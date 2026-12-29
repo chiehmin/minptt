@@ -1346,4 +1346,181 @@ describe('Unified responsive 4-tab App navigation shell', () => {
       unmount();
     }
   });
+
+  it('Tablet (>= md): toggles single-pane phone layout from Settings, persists it, uses compact dock, and supports swipe-back above 768px (#71)', async () => {
+    const prevInnerWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { value: 820, configurable: true, writable: true });
+    mockViewport(820);
+
+    const { container, unmount } = await renderApp();
+    try {
+      // Initially 2-pane with left rail
+      expect(container.querySelector('[data-testid="desktop-nav-rail"]')).not.toBeNull();
+      expect(container.querySelector('[data-testid="mobile-bottom-nav"]')).toBeNull();
+
+      // Open Settings and verify layout-mode toggle is visible
+      const rail = container.querySelector('[data-testid="desktop-nav-rail"]')!;
+      const settingsBtn = Array.from(rail.querySelectorAll('button')).find((b) =>
+        b.textContent?.includes('設定'),
+      )!;
+      await act(async () => {
+        settingsBtn.click();
+        await Promise.resolve();
+      });
+
+      const layoutRow = await waitForSelector(container, '[data-testid="settings-layout-mode-row"]');
+      expect(layoutRow).not.toBeNull();
+      expect(
+        container
+          .querySelector<HTMLButtonElement>('[data-testid="settings-layout-mode-auto"]')
+          ?.getAttribute('aria-pressed'),
+      ).toBe('true');
+
+      // Switch to single-pane -> left rail swaps to bottom 4-tab nav; toggle stays visible
+      await act(async () => {
+        container
+          .querySelector<HTMLButtonElement>('[data-testid="settings-layout-mode-single"]')!
+          .click();
+        await Promise.resolve();
+      });
+      expect(container.querySelector('[data-testid="desktop-nav-rail"]')).toBeNull();
+      const bottomNav = container.querySelector('[data-testid="mobile-bottom-nav"]')!;
+      expect(bottomNav).not.toBeNull();
+      expect(container.querySelector('[data-testid="settings-layout-mode-row"]')).not.toBeNull();
+      expect(
+        container
+          .querySelector<HTMLButtonElement>('[data-testid="settings-layout-mode-single"]')
+          ?.getAttribute('aria-pressed'),
+      ).toBe('true');
+
+      // Return to 熱門 -> single-pane list (reader hidden)
+      const hotBtn = Array.from(bottomNav.querySelectorAll('button')).find((b) =>
+        b.textContent?.includes('熱門'),
+      )!;
+      await act(async () => {
+        hotBtn.click();
+        await Promise.resolve();
+      });
+      const listPane = container.querySelector('[data-testid="article-list-pane"]') as HTMLElement;
+      const readerPane = container.querySelector('[data-testid="article-reader-pane"]') as HTMLElement;
+      expect(listPane.classList.contains('hidden')).toBe(false);
+      expect(readerPane.classList.contains('hidden')).toBe(true);
+
+      // Open article -> full-width reader with visible back button and forced compact dock
+      const articleBtn = await waitForSelector(container, 'button');
+      expect(articleBtn).not.toBeNull();
+      const hotItem = Array.from(listPane.querySelectorAll('button')).find((b) =>
+        b.textContent?.includes('熱門測試文章'),
+      )!;
+      await act(async () => {
+        hotItem.click();
+        await Promise.resolve();
+      });
+
+      const backBtn = (await waitForSelector(container, '[aria-label="返回列表"]')) as HTMLButtonElement;
+      expect(backBtn).not.toBeNull();
+      expect(backBtn.className.split(/\s+/)).not.toContain('md:hidden');
+      const mobileDock = (await waitForSelector(
+        container,
+        '[data-testid="reader-mobile-bottom-actions"]',
+      )) as HTMLElement;
+      expect(mobileDock).not.toBeNull();
+      expect(mobileDock.className.split(/\s+/)).not.toContain('@[30rem]/reader:hidden');
+      const headerMore = container.querySelector<HTMLButtonElement>(
+        '[data-testid="reader-header-more"]',
+      )!;
+      expect(headerMore.className.split(/\s+/)).not.toContain('@[30rem]/reader:flex');
+
+      // Wait for push transition to settle, then swipe back across 820px width (>= 768px)
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 260));
+      });
+      vi.spyOn(readerPane, 'getBoundingClientRect').mockReturnValue({
+        width: 820,
+        height: 1180,
+        top: 0,
+        left: 0,
+        right: 820,
+        bottom: 1180,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      });
+      const makeTouch = (type: string, x: number, y: number) => {
+        const list =
+          type === 'touchend' ? [] : [{ clientX: x, clientY: y, identifier: 1, target: readerPane }];
+        const ev = new Event(type, { bubbles: true, cancelable: true }) as TouchEvent;
+        Object.defineProperty(ev, 'touches', { value: list });
+        Object.defineProperty(ev, 'changedTouches', {
+          value: [{ clientX: x, clientY: y, identifier: 1, target: readerPane }],
+        });
+        return ev;
+      };
+      const swipeTarget = readerPane.firstElementChild as HTMLElement;
+      vi.useFakeTimers();
+      try {
+        act(() => {
+          swipeTarget.dispatchEvent(makeTouch('touchstart', 40, 300));
+          vi.advanceTimersByTime(16);
+          swipeTarget.dispatchEvent(makeTouch('touchmove', 60, 300));
+          vi.advanceTimersByTime(200);
+          swipeTarget.dispatchEvent(makeTouch('touchmove', 420, 300));
+        });
+        expect(listPane.classList.contains('hidden')).toBe(false);
+        expect(listPane.style.transform).toContain('translate3d(');
+        act(() => {
+          vi.advanceTimersByTime(16);
+          swipeTarget.dispatchEvent(makeTouch('touchend', 420, 300));
+          vi.advanceTimersByTime(400);
+        });
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(readerPane.classList.contains('hidden')).toBe(true);
+      expect(listPane.classList.contains('hidden')).toBe(false);
+    } finally {
+      vi.useRealTimers();
+      Object.defineProperty(window, 'innerWidth', {
+        value: prevInnerWidth,
+        configurable: true,
+        writable: true,
+      });
+      unmount();
+    }
+
+    // Persists across remount at 820px
+    const prevInnerWidth2 = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { value: 820, configurable: true, writable: true });
+    mockViewport(820);
+    const second = await renderApp();
+    try {
+      expect(second.container.querySelector('[data-testid="desktop-nav-rail"]')).toBeNull();
+      expect(second.container.querySelector('[data-testid="mobile-bottom-nav"]')).not.toBeNull();
+    } finally {
+      Object.defineProperty(window, 'innerWidth', {
+        value: prevInnerWidth2,
+        configurable: true,
+        writable: true,
+      });
+      second.unmount();
+    }
+
+    // Phone (< md): hides the large-screen layout-mode toggle in Settings
+    mockViewport(390);
+    const phone = await renderApp();
+    try {
+      const phoneNav = phone.container.querySelector('[data-testid="mobile-bottom-nav"]')!;
+      const phoneSettingsBtn = Array.from(phoneNav.querySelectorAll('button')).find((b) =>
+        b.textContent?.includes('設定'),
+      )!;
+      await act(async () => {
+        phoneSettingsBtn.click();
+        await Promise.resolve();
+      });
+      await waitForSelector(phone.container, '[data-testid="settings-reader-dock-side"]');
+      expect(phone.container.querySelector('[data-testid="settings-layout-mode-row"]')).toBeNull();
+    } finally {
+      phone.unmount();
+    }
+  });
 });

@@ -652,8 +652,8 @@ describe('Bottom sheets, modals & UI audit regression tests', () => {
     expect(selfPushDialog.textContent).not.toContain('封鎖 myuser');
     swipeDown(selfPushDialog.querySelector('[data-sheet-grabber="true"]')!, 115);
 
-    // 3. MoreMenu opens as swipe-dismissible bottom sheet
-    const moreBtn = container.querySelector('button[aria-label="更多功能"]') as HTMLButtonElement;
+    // 3. MoreMenu opens as swipe-dismissible bottom sheet from the bottom dock trigger
+    const moreBtn = container.querySelector('[data-testid="reader-bottom-more"]') as HTMLButtonElement;
     act(() => moreBtn.click());
     const moreDialog = container.querySelector('[role="dialog"][aria-label="文章更多功能"]')!;
     expect(moreDialog).not.toBeNull();

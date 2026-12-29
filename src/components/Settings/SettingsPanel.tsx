@@ -42,6 +42,7 @@ import {
   type HotGroupSort,
   type ListDensity,
   type PushColorStyle,
+  type LayoutMode,
   type ReaderDockSide,
   type ReaderWidth,
   type ReadTitleStyle,
@@ -111,6 +112,10 @@ interface SettingsPanelProps {
   onOpenLogin?: () => void;
   onAddAccount?: () => void;
   appUpdate?: SettingsAppUpdateOption;
+  /** True when the current device/viewport can enter the 2-pane split layout. */
+  canUseTwoPane?: boolean;
+  /** True when the 2-pane split layout is currently active. */
+  isTwoPane?: boolean;
 }
 
 export function SettingsPanel({
@@ -119,6 +124,8 @@ export function SettingsPanel({
   onOpenLogin,
   onAddAccount,
   appUpdate,
+  canUseTwoPane,
+  isTwoPane,
 }: SettingsPanelProps) {
   const bbs = useBbsSession();
   const {
@@ -725,7 +732,8 @@ export function SettingsPanel({
               <div className="min-w-0">
                 <div className="text-[0.8125rem] font-semibold leading-snug">底部操作按鈕位置</div>
                 <div className="mt-0.5 text-[0.6875rem] leading-relaxed text-[var(--text-muted)]">
-                  調整手機文章頁底部重整、跳轉最新推文與更多按鈕的慣用側
+                  調整手機、單欄與窄閱讀欄文章頁底部重整、跳轉與更多按鈕的慣用側
+                  {isTwoPane === true ? '（寬雙欄會自動顯示桌面快捷列）' : ''}
                 </div>
               </div>
               <div
@@ -1076,6 +1084,49 @@ export function SettingsPanel({
             閱讀與流量偏好
           </h3>
 
+          {canUseTwoPane !== false && (
+            <div
+              data-testid="settings-layout-mode-row"
+              className={`${
+                canUseTwoPane === true ? 'flex' : 'hidden md:flex'
+              } flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-3`}
+            >
+              <div className="min-w-0 flex-1">
+                <div className="text-[0.8125rem] font-semibold leading-snug">大螢幕版面</div>
+                <div className="mt-0.5 text-[0.6875rem] leading-relaxed text-[var(--text-muted)]">
+                  平板與寬螢幕預設雙欄顯示；不習慣分割畫面可改為與手機相同的單欄
+                </div>
+              </div>
+              <div
+                role="group"
+                aria-label="大螢幕版面"
+                className="inline-flex shrink-0 items-center rounded-lg bg-[var(--bg-segment-track)] p-0.5 text-xs font-medium ring-1 ring-[var(--border-subtle)]/70"
+              >
+                {(
+                  [
+                    { id: 'auto', label: '雙欄（自動）' },
+                    { id: 'single', label: '單欄' },
+                  ] as readonly { id: LayoutMode; label: string }[]
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    data-testid={`settings-layout-mode-${opt.id}`}
+                    aria-pressed={settings.layoutMode === opt.id}
+                    onClick={() => updateSettings({ layoutMode: opt.id })}
+                    className={`min-h-[1.875rem] whitespace-nowrap rounded-md px-2.5 py-1 transition ${
+                      settings.layoutMode === opt.id
+                        ? 'segment-active bg-[var(--bg-segment-active)] font-semibold text-[var(--accent-strong)] shadow-xs'
+                        : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           <div
             data-testid="settings-reader-width-row"
             className="hidden flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-3 md:flex"
@@ -1083,7 +1134,9 @@ export function SettingsPanel({
             <div className="min-w-0 flex-1">
               <div className="text-[0.8125rem] font-semibold leading-snug">閱讀寬度</div>
               <div className="mt-0.5 text-[0.6875rem] leading-relaxed text-[var(--text-muted)]">
-                平板與桌面寬螢幕適用；閱讀時也可點左上角收合清單欄
+                {isTwoPane === false
+                  ? '平板與桌面單欄閱讀適用，避免文字行寬過長'
+                  : '平板與桌面寬螢幕適用；閱讀時也可點左上角收合清單欄'}
               </div>
             </div>
             <div

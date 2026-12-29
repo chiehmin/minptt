@@ -453,6 +453,8 @@ interface ArticleReaderProps {
   requiresOver18?: boolean;
   onConfirmOver18?: () => void;
   showBackButton?: boolean;
+  /** Keep the phone-style compact bottom dock (pill + Refresh/Jump/More) regardless of viewport width. */
+  preferCompactDock?: boolean;
   canToggleMasterPane?: boolean;
   masterPaneCollapsed?: boolean;
   onToggleMasterPane?: () => void;
@@ -1908,6 +1910,7 @@ interface QuickPushBarProps {
   pushColorStyle?: PushColorStyle;
   readerDockSide?: ReaderDockSide;
   readerWidthClass?: string;
+  preferCompactDock?: boolean;
   isVisible?: boolean;
   onOpenLogin: () => void;
   onScrollTop: () => void;
@@ -1960,6 +1963,7 @@ const QuickPushBar = React.memo(
       pushColorStyle = 'modern',
       readerDockSide = 'right',
       readerWidthClass = 'max-w-3xl',
+      preferCompactDock = false,
       isVisible = true,
       onOpenLogin,
       onScrollTop,
@@ -2807,7 +2811,7 @@ const QuickPushBar = React.memo(
     };
 
     return (
-      <div className="@container pb-safe-nav border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 px-3 pt-2 backdrop-blur-md">
+      <div className="@container/reader pb-safe-nav border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 px-3 pt-2 backdrop-blur-md">
         <input
           ref={imageInputRef}
           type="file"
@@ -2916,16 +2920,27 @@ const QuickPushBar = React.memo(
         )}
 
         <div
-          className={`mx-auto flex ${readerWidthClass} gap-1.5 sm:gap-2 ${
+          className={`mx-auto flex ${readerWidthClass} ${
+            preferCompactDock ? 'gap-1.5' : 'gap-1.5 @[30rem]/reader:gap-2'
+          } ${
             expanded && !mobileIdle
               ? 'items-end'
               : expanded
-                ? 'items-center sm:items-end'
+                ? preferCompactDock
+                  ? 'items-center'
+                  : 'items-center @[30rem]/reader:items-end'
                 : 'items-center'
           }`}
         >
-          {/* Desktop Quick Jump Utilities (yield on narrow 2-pane Reader containers like iPhone Duo upright 669×951 so push input stays spacious) */}
-          <div className="hidden shrink-0 items-center gap-1 sm:flex @max-[27rem]:hidden">
+          {/* Desktop Quick Jump Utilities (shown only when Reader container is wide enough and not in single-pane compact dock) */}
+          <div
+            data-testid="reader-desktop-jump-actions"
+            className={
+              preferCompactDock
+                ? 'hidden'
+                : 'hidden shrink-0 items-center gap-1 @[30rem]/reader:flex'
+            }
+          >
             <button
               type="button"
               onClick={onScrollTop}
@@ -2953,16 +2968,30 @@ const QuickPushBar = React.memo(
           </div>
 
           {demoMode ? (
-            <div className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-1.5 text-xs sm:rounded-xl sm:bg-[var(--bg-app)]">
+            <div
+              className={`flex min-w-0 flex-1 items-center justify-between gap-2 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-1.5 text-xs ${
+                preferCompactDock ? '' : '@[30rem]/reader:rounded-xl @[30rem]/reader:bg-[var(--bg-app)]'
+              }`}
+            >
               <span className="truncate text-[var(--text-secondary)]">
-                <span className="sm:hidden">試用版 · 推文請下載</span>
-                <span className="hidden sm:inline">網頁試用版僅供純瀏覽；推文與互動請下載 App</span>
+                {preferCompactDock ? (
+                  '試用版 · 推文請下載'
+                ) : (
+                  <>
+                    <span className="@[30rem]/reader:hidden">試用版 · 推文請下載</span>
+                    <span className="hidden @[30rem]/reader:inline">
+                      網頁試用版僅供純瀏覽；推文與互動請下載 App
+                    </span>
+                  </>
+                )}
               </span>
               <a
                 href={DEMO_APP_DOWNLOAD_URL}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="shrink-0 rounded-full bg-[var(--accent)] px-2.5 py-1 text-[0.6875rem] font-bold text-[var(--accent-fg)] transition active:scale-95 hover:brightness-110 sm:rounded-lg"
+                className={`shrink-0 rounded-full bg-[var(--accent)] px-2.5 py-1 text-[0.6875rem] font-bold text-[var(--accent-fg)] transition active:scale-95 hover:brightness-110 ${
+                  preferCompactDock ? '' : '@[30rem]/reader:rounded-lg'
+                }`}
               >
                 下載 App
               </a>
@@ -2984,7 +3013,9 @@ const QuickPushBar = React.memo(
                 expanded && !mobileIdle
                   ? 'flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1.5'
                   : expanded
-                    ? 'flex min-w-0 flex-1 flex-nowrap items-center gap-1.5 sm:flex-wrap sm:gap-x-2 sm:gap-y-1.5'
+                    ? preferCompactDock
+                      ? 'flex min-w-0 flex-1 flex-nowrap items-center gap-1.5'
+                      : 'flex min-w-0 flex-1 flex-nowrap items-center gap-1.5 @[30rem]/reader:flex-wrap @[30rem]/reader:gap-x-2 @[30rem]/reader:gap-y-1.5'
                     : 'flex min-w-0 flex-1 flex-nowrap items-center gap-1.5'
               }
             >
@@ -2994,8 +3025,12 @@ const QuickPushBar = React.memo(
                   expanded && !mobileIdle
                     ? 'order-2 flex shrink-0 items-center gap-1.5'
                     : expanded
-                      ? 'hidden shrink-0 items-center gap-1.5 sm:order-2 sm:flex'
-                      : 'hidden shrink-0 items-center gap-1.5 sm:order-1 sm:flex'
+                      ? preferCompactDock
+                        ? 'hidden shrink-0 items-center gap-1.5'
+                        : 'hidden shrink-0 items-center gap-1.5 @[30rem]/reader:order-2 @[30rem]/reader:flex'
+                      : preferCompactDock
+                        ? 'hidden shrink-0 items-center gap-1.5'
+                        : 'hidden shrink-0 items-center gap-1.5 @[30rem]/reader:order-1 @[30rem]/reader:flex'
                 }
               >
                 {!isNestMode && (
@@ -3124,8 +3159,8 @@ const QuickPushBar = React.memo(
               <div
                 className={
                   mobileIdle
-                    ? expanded
-                      ? 'relative order-2 min-w-0 flex-1 sm:order-1 sm:w-full sm:flex-none'
+                    ? expanded && !preferCompactDock
+                      ? 'relative order-2 min-w-0 flex-1 @[30rem]/reader:order-1 @[30rem]/reader:w-full @[30rem]/reader:flex-none'
                       : 'relative order-2 min-w-0 flex-1'
                     : 'relative order-1 w-full'
                 }
@@ -3133,7 +3168,9 @@ const QuickPushBar = React.memo(
                 {mobileIdle && (
                   <MessageSquare
                     aria-hidden="true"
-                    className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--accent-strong)] sm:hidden"
+                    className={`pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--accent-strong)] ${
+                      preferCompactDock ? '' : '@[30rem]/reader:hidden'
+                    }`}
                   />
                 )}
                 <textarea
@@ -3219,12 +3256,16 @@ const QuickPushBar = React.memo(
                   }
                   className={`block w-full resize-none border border-[var(--border-subtle)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none ${
                     mobileIdle
-                      ? `h-9 overflow-hidden rounded-full bg-[var(--bg-elevated)] py-2 pl-9 pr-3 text-[0.9375rem] leading-snug placeholder:truncate sm:rounded-xl sm:bg-[var(--bg-app)] sm:px-3 sm:text-sm ${
-                          expanded ? 'sm:h-auto sm:max-h-28 sm:overflow-y-auto' : ''
-                        }`
-                      : `max-h-28 overflow-y-auto rounded-xl bg-[var(--bg-app)] py-2 pl-3 text-[0.9375rem] leading-snug sm:text-sm ${
-                          pushText.length > 0 && !pushing ? 'pr-9' : 'pr-3'
-                        }`
+                      ? preferCompactDock
+                        ? 'h-9 overflow-hidden rounded-full bg-[var(--bg-elevated)] py-2 pl-9 pr-3 text-[0.9375rem] leading-snug placeholder:truncate'
+                        : `h-9 overflow-hidden rounded-full bg-[var(--bg-elevated)] py-2 pl-9 pr-3 text-[0.9375rem] leading-snug placeholder:truncate @[30rem]/reader:rounded-xl @[30rem]/reader:bg-[var(--bg-app)] @[30rem]/reader:px-3 @[30rem]/reader:text-sm ${
+                            expanded
+                              ? '@[30rem]/reader:h-auto @[30rem]/reader:max-h-28 @[30rem]/reader:overflow-y-auto'
+                              : ''
+                          }`
+                      : `max-h-28 overflow-y-auto rounded-xl bg-[var(--bg-app)] py-2 pl-3 text-[0.9375rem] leading-snug ${
+                          preferCompactDock ? '' : '@[30rem]/reader:text-sm'
+                        } ${pushText.length > 0 && !pushing ? 'pr-9' : 'pr-3'}`
                   }`}
                 />
                 {!mobileIdle && pushText.length > 0 && !pushing && (
@@ -3254,8 +3295,12 @@ const QuickPushBar = React.memo(
                   expanded && !mobileIdle
                     ? 'order-3 ml-auto flex shrink-0 items-center gap-2'
                     : expanded
-                      ? 'hidden shrink-0 items-center gap-2 sm:order-3 sm:ml-auto sm:flex'
-                      : 'hidden shrink-0 items-center gap-1.5 sm:order-3 sm:flex'
+                      ? preferCompactDock
+                        ? 'hidden shrink-0 items-center gap-2'
+                        : 'hidden shrink-0 items-center gap-2 @[30rem]/reader:order-3 @[30rem]/reader:ml-auto @[30rem]/reader:flex'
+                      : preferCompactDock
+                        ? 'hidden shrink-0 items-center gap-1.5'
+                        : 'hidden shrink-0 items-center gap-1.5 @[30rem]/reader:order-3 @[30rem]/reader:flex'
                 }
               >
                 {isNestMode ? (
@@ -3328,7 +3373,9 @@ const QuickPushBar = React.memo(
                       pushInputRef.current?.blur();
                       setIsComposerFocused(false);
                     }}
-                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] active:scale-95 sm:hidden"
+                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] active:scale-95 ${
+                      preferCompactDock ? '' : '@[30rem]/reader:hidden'
+                    }`}
                   >
                     <X className="h-4 w-4" />
                   </button>
@@ -3352,7 +3399,15 @@ const QuickPushBar = React.memo(
                   ) : (
                     <Send className="h-3.5 w-3.5" />
                   )}
-                  <span className={expanded ? 'inline' : 'hidden lg:inline'}>
+                  <span
+                    className={
+                      expanded
+                        ? 'inline'
+                        : preferCompactDock
+                          ? 'hidden'
+                          : 'hidden @[38rem]/reader:inline'
+                    }
+                  >
                     {pushing ? (!bbs.isAuthenticated ? '重連中' : '送出中') : '送出'}
                   </span>
                 </button>
@@ -3360,12 +3415,14 @@ const QuickPushBar = React.memo(
             </form>
           )}
 
-          {/* Mobile Plan A Thumb Action Cluster (Refresh / Smart Jump / More) when composer is idle */}
+          {/* Compact Thumb Action Cluster (Refresh / Smart Jump / More) when composer is idle */}
           {showMobileDock && (
             <div
               data-testid="reader-mobile-bottom-actions"
               data-dock-side={readerDockSide}
-              className={`flex shrink-0 items-center gap-0.5 sm:hidden ${getReaderMobileDockClusterClass(readerDockSide)}`}
+              className={`flex shrink-0 items-center gap-0.5 ${
+                preferCompactDock ? '' : '@[30rem]/reader:hidden'
+              } ${getReaderMobileDockClusterClass(readerDockSide)}`}
             >
               {onMobileRefresh && (
                 <button
@@ -3441,6 +3498,7 @@ export function ArticleReader({
   requiresOver18 = false,
   onConfirmOver18,
   showBackButton,
+  preferCompactDock = false,
   canToggleMasterPane = false,
   masterPaneCollapsed = false,
   onToggleMasterPane,
@@ -3530,6 +3588,7 @@ export function ArticleReader({
   const { arm: armGhostClickGuard } = useGhostClickGuard();
   const [showAuthorMenu, setShowAuthorMenu] = useState(false);
   const [showMoreMenu, setShowMoreMenu] = useState(false);
+  const [moreMenuAnchor, setMoreMenuAnchor] = useState<'bottom' | 'header'>('header');
   const [reportTarget, setReportTarget] = useState<ReportContentTarget | null>(null);
   const [showRatingDetails, setShowRatingDetails] = useState(false);
   const [ratingDetailsLoading, setRatingDetailsLoading] = useState(false);
@@ -4404,7 +4463,7 @@ export function ArticleReader({
   });
 
   const moreMenuSwipe = useSheetSwipeDismiss({
-    enabled: Boolean(article && showMoreMenu && !deletingArticle),
+    enabled: Boolean(article && showMoreMenu && moreMenuAnchor === 'bottom' && !deletingArticle),
     onClose: closeMoreMenu,
   });
 
@@ -4464,6 +4523,7 @@ export function ArticleReader({
       !reportTarget &&
       copyFallbackText === null,
     edgeOnly: false,
+    mobileOnly: false,
     host: swipeBackHost ?? fallbackSwipeBackHost,
   });
 
@@ -5958,15 +6018,27 @@ export function ArticleReader({
     return { kind: 'latest', label: hasMergedPushes ? '跳至最新推文' : '跳至底部' };
   }, [isLongArticle, isAtBottom, inPushZone, hasMergedPushes]);
 
-  const handleToggleMoreMenu = useCallback(() => {
-    if (showMoreMenu) {
-      closeMoreMenu();
-    } else {
-      setConfirmDeleteArticle(false);
-      setDeleteArticleError(null);
-      setShowMoreMenu(true);
-    }
-  }, [showMoreMenu, closeMoreMenu]);
+  const handleToggleMoreMenu = useCallback(
+    (anchor: 'bottom' | 'header' = 'header') => {
+      if (showMoreMenu) {
+        closeMoreMenu();
+      } else {
+        setConfirmDeleteArticle(false);
+        setDeleteArticleError(null);
+        setMoreMenuAnchor(anchor);
+        setShowMoreMenu(true);
+      }
+    },
+    [showMoreMenu, closeMoreMenu],
+  );
+
+  const handleToggleHeaderMoreMenu = useCallback(() => {
+    handleToggleMoreMenu('header');
+  }, [handleToggleMoreMenu]);
+
+  const handleToggleBottomMoreMenu = useCallback(() => {
+    handleToggleMoreMenu('bottom');
+  }, [handleToggleMoreMenu]);
 
   const handleMobileRefresh = useCallback(() => {
     clearPostPushTimers();
@@ -6346,7 +6418,7 @@ export function ArticleReader({
     <div ref={setReaderRootEl} className="relative h-full w-full overflow-hidden bg-[var(--bg-app)]">
       <div className="relative flex h-full flex-col bg-[var(--bg-app)]">
         {/* Sticky Top Reader Bar */}
-        <div className="relative z-30 flex items-center justify-between gap-1.5 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 px-2.5 pt-[calc(max(var(--app-safe-top,env(safe-area-inset-top,0px)),var(--ios-duo-top-clearance,0px))+0.375rem)] pb-1.5 backdrop-blur-md sm:px-3 sm:pt-[calc(max(var(--app-safe-top,env(safe-area-inset-top,0px)),var(--ios-duo-top-clearance,0px))+0.5rem)] sm:pb-2">
+        <div className="@container/reader relative z-30 flex items-center justify-between gap-1.5 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 px-2.5 pt-[calc(max(var(--app-safe-top,env(safe-area-inset-top,0px)),var(--ios-duo-top-clearance,0px))+0.375rem)] pb-1.5 backdrop-blur-md sm:px-3 sm:pt-[calc(max(var(--app-safe-top,env(safe-area-inset-top,0px)),var(--ios-duo-top-clearance,0px))+0.5rem)] sm:pb-2">
           {/* Zero-shift hairline indeterminate progress bar during initial load & in-place refresh */}
           {!requiresOver18 && loading && <LoadingProgressBar label="載入文章中" />}
           <div className="flex min-w-0 flex-1 items-center gap-1.5">
@@ -6354,7 +6426,7 @@ export function ArticleReader({
               <button
                 type="button"
                 onClick={onBack}
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[var(--text-primary)] transition active:scale-95 hover:bg-[var(--bg-hover)] md:hidden"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[var(--text-primary)] transition active:scale-95 hover:bg-[var(--bg-hover)]"
                 title="返回列表"
                 aria-label="返回列表"
               >
@@ -6463,12 +6535,14 @@ export function ArticleReader({
               <button
                 type="button"
                 data-testid="reader-header-more"
-                onClick={handleToggleMoreMenu}
+                onClick={handleToggleHeaderMoreMenu}
                 title="更多功能"
                 aria-label="更多功能"
                 aria-haspopup="dialog"
                 aria-expanded={showMoreMenu}
-                className={`hidden h-9 w-9 items-center justify-center rounded-xl transition active:scale-95 hover:bg-[var(--bg-hover)] sm:flex ${
+                className={`hidden h-9 w-9 items-center justify-center rounded-xl transition active:scale-95 hover:bg-[var(--bg-hover)] ${
+                  preferCompactDock ? '' : '@[30rem]/reader:flex'
+                } ${
                   showMoreMenu
                     ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
                     : 'text-[var(--text-secondary)]'
@@ -7626,6 +7700,7 @@ export function ArticleReader({
             pushColorStyle={pushColorStyle}
             readerDockSide={readerDockSide}
             readerWidthClass={readerWidthClass}
+            preferCompactDock={preferCompactDock}
             isVisible={
               isVisible &&
               lightboxIdx === null &&
@@ -7644,66 +7719,89 @@ export function ArticleReader({
             mobileMoreOpen={showMoreMenu}
             mobileJump={mobileJump}
             onMobileRefresh={handleMobileRefresh}
-            onMobileToggleMore={handleToggleMoreMenu}
+            onMobileToggleMore={handleToggleBottomMoreMenu}
             onPushingChange={setIsPushing}
             onPushCommitted={handlePushCommitted}
           />
         )}
       </div>
 
-      {/* Article More Actions Bottom Sheet (mobile) / Anchored Popover Sheet (desktop) */}
+      {/* Article More Actions Bottom Sheet (compact dock) / Anchored Popover Sheet (wide header) */}
       {article && showMoreMenu && (
         <div
           role="dialog"
           aria-modal="true"
           aria-label="文章更多功能"
-          className="fixed inset-x-0 top-0 keyboard-inset-overlay pt-safe pl-safe pr-safe z-50 flex items-end justify-center sm:items-start sm:justify-end sm:pt-[calc(env(safe-area-inset-top,0px)+3.5rem)] sm:pr-[calc(env(safe-area-inset-right,0px)+0.75rem)] sm:pl-[max(0.75rem,env(safe-area-inset-left,0px))] sm:pb-[max(0.75rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))]"
+          data-anchor={moreMenuAnchor}
+          className={`fixed inset-x-0 top-0 keyboard-inset-overlay pt-safe pl-safe pr-safe z-50 flex ${
+            moreMenuAnchor === 'bottom'
+              ? 'items-end justify-center'
+              : 'items-start justify-end pt-[calc(env(safe-area-inset-top,0px)+3.5rem)] pr-[calc(env(safe-area-inset-right,0px)+0.75rem)] pl-[max(0.75rem,env(safe-area-inset-left,0px))] pb-[max(0.75rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))]'
+          }`}
           onClick={closeMoreMenu}
         >
           <div
             aria-hidden="true"
             style={moreMenuSwipe.backdropStyle}
-            className="minptt-fade-in pointer-events-none absolute inset-0 bg-black/60 backdrop-blur-xs sm:bg-black/15 sm:backdrop-blur-none"
+            className={`minptt-fade-in pointer-events-none absolute inset-0 ${
+              moreMenuAnchor === 'bottom'
+                ? 'bg-black/60 backdrop-blur-xs'
+                : 'bg-black/15 backdrop-blur-none'
+            }`}
           />
           <div
             ref={moreMenuSwipe.sheetRef}
             style={moreMenuSwipe.sheetStyle}
             onClick={(e) => e.stopPropagation()}
-            className="no-touch-callout minptt-sheet-up minptt-popover-desktop pb-sheet-safe relative z-10 flex max-h-[85dvh] w-full max-w-md select-none flex-col rounded-t-3xl border-t border-[var(--border-strong)] bg-[var(--bg-surface)] px-4 shadow-2xl sm:w-64 sm:max-w-none sm:origin-top-right sm:rounded-2xl sm:border sm:p-1.5"
+            className={`no-touch-callout minptt-sheet-up relative z-10 flex max-h-[85dvh] select-none flex-col border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-2xl ${
+              moreMenuAnchor === 'bottom'
+                ? 'pb-sheet-safe w-full max-w-md rounded-t-3xl border-t px-4'
+                : 'minptt-popover-desktop w-64 origin-top-right rounded-2xl border p-1.5'
+            }`}
           >
-            <div
-              {...moreMenuSwipe.handleProps}
-              data-sheet-grabber="true"
-              className="-mx-4 flex shrink-0 cursor-grab items-center justify-center py-3 touch-none active:cursor-grabbing sm:hidden"
-            >
-              <div className="h-1 w-10 rounded-full bg-[var(--border-strong)]" />
-            </div>
+            {moreMenuAnchor === 'bottom' && (
+              <>
+                <div
+                  {...moreMenuSwipe.handleProps}
+                  data-sheet-grabber="true"
+                  className="-mx-4 flex shrink-0 cursor-grab items-center justify-center py-3 touch-none active:cursor-grabbing"
+                >
+                  <div className="h-1 w-10 rounded-full bg-[var(--border-strong)]" />
+                </div>
 
-            <div
-              {...moreMenuSwipe.handleProps}
-              className="flex shrink-0 cursor-grab items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-2.5 select-none active:cursor-grabbing sm:hidden"
-            >
-              <div className="min-w-0">
-                <h2 className="truncate text-sm font-bold text-[var(--text-primary)]">更多功能</h2>
-                <p className="truncate text-[0.75rem] text-[var(--text-muted)]">
-                  {article.board}
-                  {article.aid ? ` · ${article.aid}` : ''}
-                </p>
-              </div>
-              <button
-                type="button"
-                disabled={deletingArticle}
-                onClick={closeMoreMenu}
-                aria-label="關閉更多功能選單"
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-[var(--text-muted)] transition active:scale-95 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-40"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
+                <div
+                  {...moreMenuSwipe.handleProps}
+                  className="flex shrink-0 cursor-grab items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-2.5 select-none active:cursor-grabbing"
+                >
+                  <div className="min-w-0">
+                    <h2 className="truncate text-sm font-bold text-[var(--text-primary)]">
+                      更多功能
+                    </h2>
+                    <p className="truncate text-[0.75rem] text-[var(--text-muted)]">
+                      {article.board}
+                      {article.aid ? ` · ${article.aid}` : ''}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={deletingArticle}
+                    onClick={closeMoreMenu}
+                    aria-label="關閉更多功能選單"
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-[var(--text-muted)] transition active:scale-95 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-40"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              </>
+            )}
 
             <div
               ref={moreMenuSwipe.scrollRef}
-              className="mt-2 flex-1 space-y-1 overflow-y-auto overscroll-contain pb-3 sm:mt-0 sm:space-y-0.5 sm:pb-0"
+              className={
+                moreMenuAnchor === 'bottom'
+                  ? 'mt-2 flex-1 space-y-1 overflow-y-auto overscroll-contain pb-3'
+                  : 'flex-1 space-y-0.5 overflow-y-auto overscroll-contain'
+              }
             >
               {onComposeReply && article.aid && (
                 <button

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import type { LayoutMode } from '../store/useAppStore';
 
 export const IOS_TRAITS_CHANGE_EVENT = 'minptt:ios-traits-change';
 
@@ -72,6 +73,20 @@ export function areIosLayoutTraitsEqual(a: IosLayoutTraits, b: IosLayoutTraits):
 }
 
 /**
+ * Returns true when the current viewport / iOS size class is capable of rendering
+ * the side-by-side 2-pane layout (used to gate the large-screen layout preference).
+ */
+export function canUseTwoPaneLayout({
+  isMdViewport,
+  iosTraits,
+}: {
+  isMdViewport: boolean;
+  iosTraits: Pick<IosLayoutTraits, 'horizontalSizeClass'>;
+}): boolean {
+  return isMdViewport || iosTraits.horizontalSizeClass === 'regular';
+}
+
+/**
  * Resolves the unified MinPtt shell layout across candy-bar phones, iPhone Duo
  * (outer 466×678 vertical bar, inner upright 669×951, inner sideways 951×669,
  * Split View leading/trailing), tablets, Android foldables, and desktop browsers.
@@ -79,11 +94,14 @@ export function areIosLayoutTraitsEqual(a: IosLayoutTraits, b: IosLayoutTraits):
 export function resolveShellLayout({
   isMdViewport,
   iosTraits,
+  layoutMode = 'auto',
 }: {
   isMdViewport: boolean;
   iosTraits: Pick<IosLayoutTraits, 'verticalBarEdge' | 'horizontalSizeClass'>;
+  layoutMode?: LayoutMode;
 }): ShellLayout {
-  const isTwoPane = isMdViewport || iosTraits.horizontalSizeClass === 'regular';
+  const isTwoPane =
+    layoutMode !== 'single' && canUseTwoPaneLayout({ isMdViewport, iosTraits });
   const isCompactTwoPane = isTwoPane && !isMdViewport;
 
   let navPlacement: NavPlacement;

@@ -677,12 +677,17 @@ async function main() {
         'SettingsPanel lazy load',
       );
       await delay(150);
-      // Verify reader width row is hidden on < md
+      // Verify reader width and large-screen layout rows are hidden on < md
       const readerWidthHidden = await evalJs(
         cdp,
         `(() => { const el = document.querySelector('[data-testid="settings-reader-width-row"]'); return !el || getComputedStyle(el).display === 'none' || el.getBoundingClientRect().height === 0; })()`,
       );
       assert(readerWidthHidden, 'Reader width setting row should be hidden on mobile (< md)');
+      const layoutModeHidden = await evalJs(
+        cdp,
+        `(() => { const el = document.querySelector('[data-testid="settings-layout-mode-row"]'); return !el || getComputedStyle(el).display === 'none' || el.getBoundingClientRect().height === 0; })()`,
+      );
+      assert(layoutModeHidden, 'Large-screen layout setting row should be hidden on mobile (< md)');
 
       // Toggle Light theme
       await clickButtonByText(cdp, null, '清爽淺色');
@@ -746,6 +751,21 @@ async function main() {
       assert(layout.artLeft >= layout.listRight - 2, `Expected 2-pane side-by-side layout, got ${JSON.stringify(layout)}`);
       assert(layout.artW >= 500, `Expected reader pane width >= 500, got ${layout.artW}`);
       assert(layout.boardPressed === 'true', `Expected NBA auto board mode on desktop, got ${layout.boardPressed}`);
+      const desktopDock = await evalJs(
+        cdp,
+        `(() => {
+          const vis = (sel) => { const el = document.querySelector(sel); return Boolean(el && getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().height > 0); };
+          return {
+            desktopJump: vis('[data-testid="reader-desktop-jump-actions"]'),
+            headerMore: vis('[data-testid="reader-header-more"]'),
+            mobileDock: vis('[data-testid="reader-mobile-bottom-actions"]'),
+          };
+        })()`,
+      );
+      assert(
+        desktopDock.desktopJump && desktopDock.headerMore && !desktopDock.mobileDock,
+        `Expected wide desktop dock + header More only, got ${JSON.stringify(desktopDock)}`,
+      );
       await assertNoHorizontalOverflow(cdp, 'desktop-nba-dark');
       await saveShot(cdp, opts.outDir, 'desktop-nba-dark.png');
     });
@@ -763,12 +783,170 @@ async function main() {
         `(() => { const el = document.querySelector('[data-testid="settings-reader-width-row"]'); return Boolean(el && el.getBoundingClientRect().height > 0); })()`,
       );
       assert(rwVisible, 'Reader width setting row should be visible on desktop (>= md)');
+      const lmVisible = await evalJs(
+        cdp,
+        `(() => { const el = document.querySelector('[data-testid="settings-layout-mode-row"]'); return Boolean(el && el.getBoundingClientRect().height > 0); })()`,
+      );
+      assert(lmVisible, 'Large-screen layout setting row should be visible on desktop (>= md)');
       await clickButtonByText(cdp, null, '清爽淺色');
       await delay(180);
       await clickButtonByText(cdp, '[data-testid="desktop-nav-rail"]', '熱門');
       await delay(250);
       await assertNoHorizontalOverflow(cdp, 'desktop-nba-light');
       await saveShot(cdp, opts.outDir, 'desktop-nba-light.png');
+    });
+
+    // =========================================================================
+    // TABLET PORTRAIT 768x1024 @ 1x (Narrow 2-Pane Dock + Single-Pane Toggle #71)
+    // =========================================================================
+    console.log('[verify:ui] Running Tablet 768x1024 checks...');
+    await runCheck('Tablet 768x1024: narrow 2-pane shows compact dock & single-pane toggle works (#71)', async () => {
+      await clickButtonByText(cdp, '[data-testid="desktop-nav-rail"]', '設定');
+      await waitUntil(
+        cdp,
+        `Array.from(document.querySelectorAll('button')).some((b) => (b.textContent || '').includes('深邃暗黑'))`,
+        8_000,
+        'SettingsPanel dark theme button for tablet',
+      );
+      await clickButtonByText(cdp, null, '深邃暗黑');
+      await delay(150);
+
+      await cdp.send('Emulation.clearDeviceMetricsOverride');
+      await setViewport(cdp, 768, 1024, 1, true);
+      await cdp.send('Page.navigate', { url: 'about:blank' });
+      await delay(100);
+      await cdp.send('Page.navigate', { url: `${origin}${BASE_PATH}#/_hot/Test/M.1798000500.A.001` });
+
+      await waitUntil(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="desktop-nav-rail"]') && document.querySelector('article h1') && document.querySelector('[data-testid="reader-mobile-bottom-actions"]'))`,
+        12_000,
+        'tablet 2-pane article render',
+      );
+      await delay(250);
+
+      const narrowDock = await evalJs(
+        cdp,
+        `(() => {
+          const vis = (sel) => { const el = document.querySelector(sel); return Boolean(el && getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().height > 0); };
+          const readerW = document.querySelector('[data-testid="article-reader-pane"]').getBoundingClientRect().width;
+          return {
+            readerW,
+            desktopJump: vis('[data-testid="reader-desktop-jump-actions"]'),
+            headerMore: vis('[data-testid="reader-header-more"]'),
+            mobileDock: vis('[data-testid="reader-mobile-bottom-actions"]'),
+          };
+        })()`,
+      );
+      assert(
+        narrowDock.readerW < 480 && narrowDock.mobileDock && !narrowDock.desktopJump && !narrowDock.headerMore,
+        `Expected compact bottom dock only on narrow tablet 2-pane, got ${JSON.stringify(narrowDock)}`,
+      );
+      await assertNoHorizontalOverflow(cdp, 'tablet-2pane-dark');
+      await saveShot(cdp, opts.outDir, 'tablet-2pane-dark.png');
+
+      // Bottom More button must open anchored bottom sheet (not top-right popover) on tablet
+      await evalJs(cdp, `document.querySelector('[data-testid="reader-bottom-more"]').click()`);
+      await waitUntil(
+        cdp,
+        `Boolean(document.querySelector('[role="dialog"][data-anchor="bottom"] [data-sheet-grabber="true"]'))`,
+        5_000,
+        'tablet bottom More sheet',
+      );
+      await evalJs(cdp, `document.querySelector('[role="dialog"][data-anchor="bottom"]').click()`);
+      await delay(150);
+
+      // Switch to single-pane (phone) layout in Settings
+      await clickButtonByText(cdp, '[data-testid="desktop-nav-rail"]', '設定');
+      await waitUntil(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="settings-layout-mode-single"]'))`,
+        8_000,
+        'tablet Settings layout toggle',
+      );
+      await evalJs(cdp, `document.querySelector('[data-testid="settings-layout-mode-single"]').click()`);
+      await delay(200);
+
+      const singleSettings = await evalJs(
+        cdp,
+        `(() => {
+          const vis = (sel) => { const el = document.querySelector(sel); return Boolean(el && getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().height > 0); };
+          return {
+            rail: vis('[data-testid="desktop-nav-rail"]'),
+            bottomNav: vis('[data-testid="mobile-bottom-nav"]'),
+            layoutRow: vis('[data-testid="settings-layout-mode-row"]'),
+            widthRow: vis('[data-testid="settings-reader-width-row"]'),
+          };
+        })()`,
+      );
+      assert(
+        !singleSettings.rail && singleSettings.bottomNav && singleSettings.layoutRow && singleSettings.widthRow,
+        `Expected bottom nav + visible layout/width settings in tablet single-pane, got ${JSON.stringify(singleSettings)}`,
+      );
+      await evalJs(
+        cdp,
+        `document.querySelector('[data-testid="settings-layout-mode-row"]')?.scrollIntoView({ block: 'center' })`,
+      );
+      await delay(100);
+      await saveShot(cdp, opts.outDir, 'tablet-single-settings-dark.png');
+
+      // Navigate back to 熱門 -> verify full-width list -> open article -> full-width reader with back button + compact dock
+      await clickButtonByText(cdp, '[data-testid="mobile-bottom-nav"]', '熱門');
+      await waitUntil(
+        cdp,
+        `(() => { const el = document.querySelector('[data-testid="article-list-pane"]'); return Boolean(el && el.getBoundingClientRect().width >= 700); })()`,
+        8_000,
+        'tablet single-pane full-width list',
+      );
+      await delay(200);
+      await saveShot(cdp, opts.outDir, 'tablet-single-list-dark.png');
+      const clickedKey = await evalJs(
+        cdp,
+        `(() => { const row = document.querySelector('[data-testid="article-list-scroll"] button[data-article-key]:not([disabled])'); if (!row) return null; const k = row.getAttribute('data-article-key'); row.click(); return k; })()`,
+      );
+      assert(Boolean(clickedKey), 'Expected at least one clickable article row in tablet single-pane list');
+      await waitUntil(
+        cdp,
+        `(() => { const back = document.querySelector('[aria-label="返回列表"]'); return Boolean(back && back.getBoundingClientRect().height > 0 && document.querySelector('[data-testid="reader-mobile-bottom-actions"]') && !document.querySelector('[data-testid="reader-swipe-scrim"]')); })()`,
+        12_000,
+        'tablet single-pane reader',
+      );
+      await delay(100);
+
+      const singleReader = await evalJs(
+        cdp,
+        `(() => {
+          const vis = (sel) => { const el = document.querySelector(sel); return Boolean(el && getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().height > 0); };
+          return {
+            readerW: document.querySelector('[data-testid="article-reader-pane"]').getBoundingClientRect().width,
+            backBtn: vis('[aria-label="返回列表"]'),
+            mobileDock: vis('[data-testid="reader-mobile-bottom-actions"]'),
+            desktopJump: vis('[data-testid="reader-desktop-jump-actions"]'),
+            headerMore: vis('[data-testid="reader-header-more"]'),
+            bottomNav: vis('[data-testid="mobile-bottom-nav"]'),
+          };
+        })()`,
+      );
+      assert(
+        singleReader.readerW >= 700 &&
+          singleReader.backBtn &&
+          singleReader.mobileDock &&
+          !singleReader.desktopJump &&
+          !singleReader.headerMore &&
+          !singleReader.bottomNav,
+        `Expected full-width single-pane tablet reader with back button + compact dock only, got ${JSON.stringify(singleReader)}`,
+      );
+      await assertNoHorizontalOverflow(cdp, 'tablet-single-reader-dark');
+      await saveShot(cdp, opts.outDir, 'tablet-single-reader-dark.png');
+
+      // Tapping back returns cleanly to the full-width list
+      await evalJs(cdp, `document.querySelector('[aria-label="返回列表"]').click()`);
+      await waitUntil(
+        cdp,
+        `(() => { const el = document.querySelector('[data-testid="article-list-pane"]'); return Boolean(el && el.getBoundingClientRect().width >= 700 && getComputedStyle(document.querySelector('[data-testid="article-reader-pane"]')).display === 'none'); })()`,
+        5_000,
+        'tablet single-pane back to list',
+      );
     });
 
     await runCheck('Zero runtime console.error & uncaught page exceptions', async () => {

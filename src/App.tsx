@@ -102,7 +102,11 @@ import { PwaInstallPrompt } from './components/Layout/PwaInstallPrompt';
 import { DemoBanner } from './components/Layout/DemoBanner';
 import { ErrorBoundary } from './components/Layout/ErrorBoundary';
 import { isDemoMode } from './lib/demoMode';
-import { resolveShellLayout, useIosLayoutTraits } from './lib/iosLayoutTraits';
+import {
+  canUseTwoPaneLayout,
+  resolveShellLayout,
+  useIosLayoutTraits,
+} from './lib/iosLayoutTraits';
 import { useAppUpdate } from './lib/update';
 import { UpdateBanner } from './components/Update/UpdateBanner';
 
@@ -1328,9 +1332,18 @@ function MinPttAppShell() {
       : false,
   );
   const iosLayoutTraits = useIosLayoutTraits();
-  const shellLayout = useMemo(
-    () => resolveShellLayout({ isMdViewport, iosTraits: iosLayoutTraits }),
+  const canUseTwoPane = useMemo(
+    () => canUseTwoPaneLayout({ isMdViewport, iosTraits: iosLayoutTraits }),
     [isMdViewport, iosLayoutTraits],
+  );
+  const shellLayout = useMemo(
+    () =>
+      resolveShellLayout({
+        isMdViewport,
+        iosTraits: iosLayoutTraits,
+        layoutMode: settings.layoutMode,
+      }),
+    [isMdViewport, iosLayoutTraits, settings.layoutMode],
   );
   const isDesktopViewport = shellLayout.isTwoPane;
   const isDesktopViewportRef = useRef(isDesktopViewport);
@@ -5123,6 +5136,8 @@ function MinPttAppShell() {
                   onOpenLogin={() => openLoginModal('default')}
                   onAddAccount={() => openLoginModal('add_account')}
                   appUpdate={settingsAppUpdate}
+                  canUseTwoPane={canUseTwoPane}
+                  isTwoPane={isDesktopViewport}
                 />
               </Suspense>
             </ErrorBoundary>
@@ -5339,6 +5354,7 @@ function MinPttAppShell() {
                   requiresOver18={articleRequiresOver18}
                   onConfirmOver18={handleConfirmOver18}
                   showBackButton={isMobileReader}
+                  preferCompactDock={!isDesktopViewport}
                   canToggleMasterPane={
                     isDesktopViewport && isBrowsing && Boolean(selectedArticle || articleDetail)
                   }

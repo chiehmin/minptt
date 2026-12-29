@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  canUseTwoPaneLayout,
   readIosLayoutTraits,
   resolveShellLayout,
 } from './iosLayoutTraits';
@@ -139,6 +140,72 @@ describe('iosLayoutTraits & iPhone Duo shell layout resolution', () => {
       isTwoPane: true,
       isCompactTwoPane: false,
       navPlacement: 'left',
+      hasSideRail: true,
+      isSlimSideRail: false,
+    });
+  });
+
+  it('forces 1-pane with bottom nav on tablets/desktops when layoutMode is single, while keeping iPhone Duo vertical bar (#71)', () => {
+    expect(
+      canUseTwoPaneLayout({
+        isMdViewport: false,
+        iosTraits: { horizontalSizeClass: 'compact' },
+      }),
+    ).toBe(false);
+    expect(
+      canUseTwoPaneLayout({
+        isMdViewport: false,
+        iosTraits: { horizontalSizeClass: 'regular' },
+      }),
+    ).toBe(true);
+    expect(
+      canUseTwoPaneLayout({
+        isMdViewport: true,
+        iosTraits: { horizontalSizeClass: 'unspecified' },
+      }),
+    ).toBe(true);
+
+    // Standard iPad / Android tablet / desktop -> 1-pane + bottom 4-tab bar
+    expect(
+      resolveShellLayout({
+        isMdViewport: true,
+        iosTraits: { verticalBarEdge: 'none', horizontalSizeClass: 'unspecified' },
+        layoutMode: 'single',
+      }),
+    ).toEqual({
+      isTwoPane: false,
+      isCompactTwoPane: false,
+      navPlacement: 'bottom',
+      hasSideRail: false,
+      isSlimSideRail: false,
+    });
+
+    // iPhone Duo inner upright (regular, < 768px, trailing bar) -> 1-pane, preserves slim trailing rail
+    expect(
+      resolveShellLayout({
+        isMdViewport: false,
+        iosTraits: { verticalBarEdge: 'trailing', horizontalSizeClass: 'regular' },
+        layoutMode: 'single',
+      }),
+    ).toEqual({
+      isTwoPane: false,
+      isCompactTwoPane: false,
+      navPlacement: 'trailing',
+      hasSideRail: true,
+      isSlimSideRail: true,
+    });
+
+    // iPhone Duo inner sideways (regular, >= 768px, trailing bar) -> 1-pane, preserves trailing rail
+    expect(
+      resolveShellLayout({
+        isMdViewport: true,
+        iosTraits: { verticalBarEdge: 'trailing', horizontalSizeClass: 'regular' },
+        layoutMode: 'single',
+      }),
+    ).toEqual({
+      isTwoPane: false,
+      isCompactTwoPane: false,
+      navPlacement: 'trailing',
       hasSideRail: true,
       isSlimSideRail: false,
     });

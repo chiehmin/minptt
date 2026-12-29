@@ -1500,17 +1500,29 @@ describe('Inline Header Reading Mode <-> Board Mode Toggle', () => {
     const article = makeArticle([], { hasAnsiArt: false });
     const view = renderReader({ article, onRefresh, loading: true });
 
-    // Header keeps More button hidden on mobile (sm:flex) and omits reader-header-jump
+    // Header keeps More button hidden below 30rem reader container width and omits reader-header-jump
     expect(view.container.querySelector('[data-testid="reader-header-jump"]')).toBeNull();
     const headerMore = view.container.querySelector<HTMLButtonElement>(
       '[data-testid="reader-header-more"]',
     )!;
     expect(headerMore).not.toBeNull();
     expect(headerMore.className.split(/\s+/)).toContain('hidden');
-    expect(headerMore.className.split(/\s+/)).toContain('sm:flex');
+    expect(headerMore.className.split(/\s+/)).toContain('@[30rem]/reader:flex');
 
-    // Bottom dock renders Refresh (spinning while loading) + More on mobile idle
-    expect(view.container.querySelector('[data-testid="reader-mobile-bottom-actions"]')).not.toBeNull();
+    // Desktop quick jump cluster uses the exact same 30rem container breakpoint so narrow 2-pane never loses both docks (#71)
+    const desktopJump = view.container.querySelector<HTMLElement>(
+      '[data-testid="reader-desktop-jump-actions"]',
+    )!;
+    expect(desktopJump).not.toBeNull();
+    expect(desktopJump.className.split(/\s+/)).toContain('hidden');
+    expect(desktopJump.className.split(/\s+/)).toContain('@[30rem]/reader:flex');
+
+    // Bottom dock renders Refresh (spinning while loading) + More below 30rem reader container width
+    const mobileDock = view.container.querySelector<HTMLElement>(
+      '[data-testid="reader-mobile-bottom-actions"]',
+    )!;
+    expect(mobileDock).not.toBeNull();
+    expect(mobileDock.className.split(/\s+/)).toContain('@[30rem]/reader:hidden');
     const refreshBtn = view.container.querySelector<HTMLButtonElement>(
       '[data-testid="reader-bottom-refresh"]',
     )!;
@@ -1531,10 +1543,10 @@ describe('Inline Header Reading Mode <-> Board Mode Toggle', () => {
       bottomMore.click();
     });
 
-    // Legacy [推|噓|→] stays mounted for state/desktop, hidden on mobile while idle
+    // Legacy [推|噓|→] stays mounted for state/desktop, hidden on narrow containers while idle
     const selector = view.container.querySelector('[data-testid="legacy-push-type-selector"]')!;
     expect(selector.parentElement?.className.split(/\s+/)).toContain('hidden');
-    expect(selector.parentElement?.className.split(/\s+/)).toContain('sm:flex');
+    expect(selector.parentElement?.className.split(/\s+/)).toContain('@[30rem]/reader:flex');
 
     // Focusing textarea keeps the exact same DOM node mounted (iOS keyboard invariant) & hides 3-icon dock
     const textareaBefore = view.container.querySelector<HTMLTextAreaElement>(
@@ -1627,6 +1639,58 @@ describe('Inline Header Reading Mode <-> Board Mode Toggle', () => {
     expect(actionsLeft.className.split(/\s+/)).toEqual(
       expect.arrayContaining(['order-first', 'flex-row-reverse']),
     );
+  });
+
+  it('locks compact bottom dock, hides header More, keeps back button un-hidden on md+, and anchors More menu by trigger (#71)', () => {
+    const article = makeArticle([], { hasAnsiArt: false });
+    const view = renderReader({
+      article,
+      showBackButton: true,
+      preferCompactDock: true,
+      onBack: vi.fn(),
+    });
+
+    const backBtn = view.container.querySelector<HTMLButtonElement>('[aria-label="返回列表"]')!;
+    expect(backBtn).not.toBeNull();
+    expect(backBtn.className.split(/\s+/)).not.toContain('md:hidden');
+
+    const headerMore = view.container.querySelector<HTMLButtonElement>(
+      '[data-testid="reader-header-more"]',
+    )!;
+    expect(headerMore.className.split(/\s+/)).toContain('hidden');
+    expect(headerMore.className.split(/\s+/)).not.toContain('@[30rem]/reader:flex');
+
+    const desktopJump = view.container.querySelector<HTMLElement>(
+      '[data-testid="reader-desktop-jump-actions"]',
+    )!;
+    expect(desktopJump.className.split(/\s+/)).toContain('hidden');
+    expect(desktopJump.className.split(/\s+/)).not.toContain('@[30rem]/reader:flex');
+
+    const bottomDock = view.container.querySelector<HTMLElement>(
+      '[data-testid="reader-mobile-bottom-actions"]',
+    )!;
+    expect(bottomDock.className.split(/\s+/)).not.toContain('@[30rem]/reader:hidden');
+    expect(bottomDock.className.split(/\s+/)).not.toContain('sm:hidden');
+
+    // Bottom trigger opens as a bottom sheet with grabber (even on >= sm viewports)
+    act(() => {
+      view.container.querySelector<HTMLButtonElement>('[data-testid="reader-bottom-more"]')!.click();
+    });
+    const bottomDialog = view.container.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(bottomDialog.getAttribute('data-anchor')).toBe('bottom');
+    expect(bottomDialog.querySelector('[data-sheet-grabber="true"]')).not.toBeNull();
+    act(() => {
+      bottomDialog.click();
+    });
+
+    // Header trigger in responsive mode opens as top-right popover without grabber
+    view.rerender({ article, preferCompactDock: false });
+    act(() => {
+      view.container.querySelector<HTMLButtonElement>('[data-testid="reader-header-more"]')!.click();
+    });
+    const headerDialog = view.container.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(headerDialog.getAttribute('data-anchor')).toBe('header');
+    expect(headerDialog.querySelector('[data-sheet-grabber="true"]')).toBeNull();
   });
 
   it('shows a one-click clear (×) button when push text is non-empty without overlapping collapse button', () => {

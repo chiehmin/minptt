@@ -1081,6 +1081,7 @@ export function MailPanel({
     onBack: handleCloseReader,
     enabled: Boolean(selectedMail) && !composeOpen && !deleting,
     edgeOnly: false,
+    mobileOnly: false,
     host: mailSwipeBackHost,
   });
 

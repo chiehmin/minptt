@@ -21,6 +21,7 @@ export type FontSizeScale = 'sm' | 'md' | 'lg' | 'xl';
 export type PushColorStyle = 'modern' | 'classic';
 export type ReaderDockSide = 'right' | 'left';
 export type ReaderWidth = 'standard' | 'wide' | 'full';
+export type LayoutMode = 'auto' | 'single';
 export type ReadTitleStyle = 'distinct' | 'subtle';
 export type ListDensity = 'comfortable' | 'compact' | 'ultra';
 export type HotFeedLayout = 'mixed' | 'by-board';
@@ -125,6 +126,7 @@ export interface AppSettings {
   pushColorStyle: PushColorStyle;
   readerDockSide: ReaderDockSide;
   readerWidth: ReaderWidth;
+  layoutMode: LayoutMode;
   readTitleStyle: ReadTitleStyle;
   listDensity: ListDensity;
   hideHotThumbnailsInUltra: boolean;
@@ -682,6 +684,7 @@ const DEFAULT_STATE: PersistedState = {
     pushColorStyle: 'modern',
     readerDockSide: 'right',
     readerWidth: 'standard',
+    layoutMode: 'auto',
     readTitleStyle: 'distinct',
     listDensity: 'comfortable',
     hideHotThumbnailsInUltra: true,
@@ -815,6 +818,7 @@ const VALID_FONT_SIZES = new Set<FontSizeScale>(['sm', 'md', 'lg', 'xl']);
 const VALID_PUSH_COLOR_STYLES = new Set<PushColorStyle>(['modern', 'classic']);
 const VALID_READER_DOCK_SIDES = new Set<ReaderDockSide>(['right', 'left']);
 const VALID_READER_WIDTHS = new Set<ReaderWidth>(['standard', 'wide', 'full']);
+const VALID_LAYOUT_MODES = new Set<LayoutMode>(['auto', 'single']);
 const VALID_READ_TITLE_STYLES = new Set<ReadTitleStyle>(['distinct', 'subtle']);
 const VALID_LIST_DENSITIES = new Set<ListDensity>(['comfortable', 'compact', 'ultra']);
 const VALID_HOT_FEED_LAYOUTS = new Set<HotFeedLayout>(['mixed', 'by-board']);
@@ -1019,6 +1023,10 @@ function loadState(): PersistedState {
       ? (rawSettings.readerWidth as ReaderWidth)
       : DEFAULT_STATE.settings.readerWidth;
 
+    const resolvedLayoutMode = VALID_LAYOUT_MODES.has(rawSettings.layoutMode as LayoutMode)
+      ? (rawSettings.layoutMode as LayoutMode)
+      : DEFAULT_STATE.settings.layoutMode;
+
     let resolvedListDensity: ListDensity;
     if (VALID_LIST_DENSITIES.has(rawSettings.listDensity as ListDensity)) {
       resolvedListDensity = rawSettings.listDensity as ListDensity;
@@ -1060,6 +1068,7 @@ function loadState(): PersistedState {
         pushColorStyle: resolvedPushColorStyle,
         readerDockSide: resolvedReaderDockSide,
         readerWidth: resolvedReaderWidth,
+        layoutMode: resolvedLayoutMode,
         readTitleStyle: VALID_READ_TITLE_STYLES.has(rawSettings.readTitleStyle as ReadTitleStyle)
           ? (rawSettings.readTitleStyle as ReadTitleStyle)
           : DEFAULT_STATE.settings.readTitleStyle,
@@ -2927,6 +2936,11 @@ export function AppStoreProvider({
         next.readerWidth = VALID_READER_WIDTHS.has(patch.readerWidth)
           ? patch.readerWidth
           : prev.settings.readerWidth;
+      }
+      if (patch.layoutMode !== undefined) {
+        next.layoutMode = VALID_LAYOUT_MODES.has(patch.layoutMode)
+          ? patch.layoutMode
+          : prev.settings.layoutMode;
       }
       if (patch.readTitleStyle !== undefined) {
         next.readTitleStyle = VALID_READ_TITLE_STYLES.has(patch.readTitleStyle)

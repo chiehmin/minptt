@@ -105,7 +105,7 @@ import {
 import { copyTextNative, openExternalUrl, shareArticleNative } from '../../native/pttNative';
 import { useBackHandler } from '../../lib/backButton';
 import { deriveUrlReplacements } from '../../lib/urlReplacements';
-import { triggerIconPop } from '../../lib/motion';
+import { prefersReducedMotion, triggerIconPop } from '../../lib/motion';
 import { formatPttArticleDate, parsePttAuthorDisplay } from '../../lib/formatArticleMeta';
 import { LoadingProgressBar, ProgressiveLoadingCard } from '../Layout/LoadingState';
 import {
@@ -313,6 +313,11 @@ export function formatOptimisticPushTime(now = new Date()): string {
 const SCROLL_ANCHOR_TOP_PADDING_PX = 16;
 const SCROLL_ANCHOR_MAX_SETTLE_MS = 1800;
 const SCROLL_ANCHOR_SETTLE_TICKS_MS = [120, 360, 800, 1350] as const;
+const SMOOTH_SCROLL_MAX_DISTANCE_RATIO = 2.5;
+const SMOOTH_SCROLL_MIN_DISTANCE_PX = 1600;
+const BOTTOM_SETTLE_MAX_MS = 1600;
+const BOTTOM_SETTLE_TICKS_MS = [120, 320, 680, 1150] as const;
+const PROGRAMMATIC_SCROLL_GUARD_MS = 900;
 const USER_INTERACT_COOLDOWN_MS = 350;
 const LIVE_UNPIN_DISTANCE_PX = 120;
 const LIVE_REPIN_DISTANCE_PX = 80;
@@ -326,6 +331,18 @@ interface ScrollAnchorOptions {
   maxSettleMs?: number;
   immediateIfPresent?: boolean;
   fallbackScrollIntoView?: ScrollIntoViewOptions;
+}
+
+function shouldUseInstantJump(scroller: HTMLDivElement, targetTop: number): boolean {
+  if (prefersReducedMotion()) return true;
+  const ch = scroller.clientHeight;
+  if (ch <= 0) return false;
+  const maxTop = Math.max(0, scroller.scrollHeight - ch);
+  const clamped = Math.max(0, Math.min(maxTop, targetTop));
+  const distance = Math.abs(clamped - scroller.scrollTop);
+  return (
+    distance > Math.max(SMOOTH_SCROLL_MIN_DISTANCE_PX, ch * SMOOTH_SCROLL_MAX_DISTANCE_RATIO)
+  );
 }
 
 function alignElementInScroller(
@@ -351,7 +368,10 @@ function alignElementInScroller(
     targetEl.scrollIntoView(fallbackScrollIntoView);
     return 'fallback';
   }
-  const targetTopInContent = targetRect.top - scrollerRect.top + scroller.scrollTop;
+  const targetTopInContent =
+    scrollerRect.height > 0 || targetRect.top !== 0 || scrollerRect.top !== 0
+      ? targetRect.top - scrollerRect.top + scroller.scrollTop
+      : targetEl.offsetTop;
   const rawTop =
     align === 'center'
       ? targetTopInContent - Math.max(0, (scroller.clientHeight - targetRect.height) / 2)
@@ -3672,6 +3692,8 @@ export function ArticleReader({
   const hasExternalLivePoller = Boolean(onLiveModeChange);
   const postPushTimersRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
   const scrollToBottomTimersRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
+  const bottomSettleCleanupRef = useRef<(() => void) | null>(null);
+  const programmaticScrollUntilRef = useRef(0);
   const scrollRafIdsRef = useRef<number[]>([]);
   const copiedAidTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const sharedToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -3725,6 +3747,10 @@ export function ArticleReader({
       clearTimeout(timer);
     }
     scrollToBottomTimersRef.current = [];
+    const settleCleanup = bottomSettleCleanupRef.current;
+    bottomSettleCleanupRef.current = null;
+    settleCleanup?.();
+    programmaticScrollUntilRef.current = 0;
   }, []);
 
   const clearPostPushTimers = useCallback(() => {
@@ -3754,6 +3780,10 @@ export function ArticleReader({
       getScrollEl: () => scrollElRef.current,
       isUserInteracting: () =>
         userInteractingRef.current || Date.now() < momentumScrollUntilRef.current,
+      isProgrammaticScrolling: () =>
+        Date.now() < programmaticScrollUntilRef.current ||
+        scrollAnchorCleanupRef.current !== null ||
+        bottomSettleCleanupRef.current !== null,
     }),
     [],
   );
@@ -3775,6 +3805,7 @@ export function ArticleReader({
       fallbackScrollIntoView = { block: align === 'center' ? 'center' : 'start' },
     }: ScrollAnchorOptions) => {
       cancelActiveScrollAnchor();
+      clearScrollToBottomTimers();
 
       let cancelled = false;
       const rafIds: number[] = [];
@@ -3938,7 +3969,7 @@ export function ArticleReader({
       });
       rafIds.push(raf1);
     },
-    [cancelActiveScrollAnchor],
+    [cancelActiveScrollAnchor, clearScrollToBottomTimers],
   );
 
   const clearToastTimers = useCallback(() => {
@@ -4046,10 +4077,162 @@ export function ArticleReader({
   const scheduleScrollToBottom = useCallback(
     (
       expectedKey: string | null,
-      opts?: { respectUserInteraction?: boolean; markLiveProgrammatic?: boolean },
+      opts?: {
+        respectUserInteraction?: boolean;
+        markLiveProgrammatic?: boolean;
+        allowInstant?: boolean;
+        forceInstant?: boolean;
+        settle?: boolean;
+      },
     ) => {
       cancelActiveScrollAnchor();
       clearScrollToBottomTimers();
+
+      const startBottomSettle = (scroller: HTMLDivElement, usedInstant: boolean) => {
+        let cancelled = false;
+        const timerIds: Array<ReturnType<typeof setTimeout>> = [];
+        let observer: ResizeObserver | null = null;
+        let windowKeyListenerAttached = false;
+        let lastObservedScrollHeight = scroller.scrollHeight;
+        let lastObservedScrollTop = scroller.scrollTop;
+        let hasReachedBottom =
+          usedInstant ||
+          isScrolledNearBottom(
+            scroller.scrollTop,
+            scroller.clientHeight,
+            scroller.scrollHeight,
+            BOTTOM_NEAR_THRESHOLD_PX,
+          );
+        let lastSnappedTop: number | null = hasReachedBottom ? scroller.scrollTop : null;
+
+        const onUserGesture = () => {
+          cleanup();
+        };
+
+        const cleanup = () => {
+          if (cancelled) return;
+          cancelled = true;
+          if (bottomSettleCleanupRef.current === cleanup) {
+            bottomSettleCleanupRef.current = null;
+          }
+          for (const tid of timerIds) {
+            clearTimeout(tid);
+          }
+          timerIds.length = 0;
+          if (observer) {
+            observer.disconnect();
+            observer = null;
+          }
+          scroller.removeEventListener('scroll', onScroll);
+          scroller.removeEventListener('touchstart', onUserGesture);
+          scroller.removeEventListener('wheel', onUserGesture);
+          scroller.removeEventListener('pointerdown', onUserGesture);
+          scroller.removeEventListener('keydown', onUserGesture);
+          if (windowKeyListenerAttached) {
+            window.removeEventListener('keydown', onUserGesture);
+            windowKeyListenerAttached = false;
+          }
+        };
+
+        const isInvalid = () =>
+          cancelled ||
+          !mountedRef.current ||
+          scrollElRef.current !== scroller ||
+          (expectedKey !== null && trackedArticleKeyRef.current !== expectedKey) ||
+          userInteractingRef.current ||
+          Boolean(opts?.respectUserInteraction && !liveFollowPinnedRef.current);
+
+        const checkUpwardEscape = (curTop: number): boolean => {
+          if (
+            curTop < lastObservedScrollTop - 4 ||
+            (lastSnappedTop !== null && curTop < lastSnappedTop - 16)
+          ) {
+            cleanup();
+            return true;
+          }
+          if (curTop > lastObservedScrollTop) {
+            lastObservedScrollTop = curTop;
+          }
+          return false;
+        };
+
+        const onScroll = () => {
+          if (isInvalid()) {
+            cleanup();
+            return;
+          }
+          const curTop = scroller.scrollTop;
+          if (checkUpwardEscape(curTop)) return;
+          if (
+            isScrolledNearBottom(
+              curTop,
+              scroller.clientHeight,
+              lastObservedScrollHeight,
+              BOTTOM_NEAR_THRESHOLD_PX,
+            )
+          ) {
+            hasReachedBottom = true;
+            lastSnappedTop = Math.max(lastSnappedTop ?? 0, curTop);
+          }
+        };
+
+        const realignIfGrown = (fromTick: boolean) => {
+          if (isInvalid()) {
+            cleanup();
+            return;
+          }
+          const curTop = scroller.scrollTop;
+          if (checkUpwardEscape(curTop)) return;
+          const nextSh = scroller.scrollHeight;
+          const nextMaxTop = Math.max(0, nextSh - scroller.clientHeight);
+          const grew = nextSh > lastObservedScrollHeight + 2;
+          if (grew) {
+            lastObservedScrollHeight = nextSh;
+          }
+          if (usedInstant || hasReachedBottom) {
+            if (grew || (fromTick && nextMaxTop - curTop > BOTTOM_NEAR_THRESHOLD_PX)) {
+              scroller.scrollTop = nextMaxTop;
+              lastScrollTopRef.current = nextMaxTop;
+              lastObservedScrollTop = nextMaxTop;
+              lastSnappedTop = nextMaxTop;
+              hasReachedBottom = true;
+            }
+          } else if (grew) {
+            programmaticScrollUntilRef.current = Date.now() + PROGRAMMATIC_SCROLL_GUARD_MS;
+            if (opts?.markLiveProgrammatic) {
+              programmaticLiveScrollUntilRef.current =
+                Date.now() + LIVE_PROGRAMMATIC_SCROLL_WINDOW_MS;
+            }
+            if (typeof scroller.scrollTo === 'function') {
+              scroller.scrollTo({ top: nextSh, behavior: 'smooth' });
+            } else {
+              scroller.scrollTop = nextMaxTop;
+            }
+          }
+        };
+
+        bottomSettleCleanupRef.current = cleanup;
+        scroller.addEventListener('scroll', onScroll, { passive: true });
+        scroller.addEventListener('touchstart', onUserGesture, { passive: true });
+        scroller.addEventListener('wheel', onUserGesture, { passive: true });
+        scroller.addEventListener('pointerdown', onUserGesture, { passive: true });
+        scroller.addEventListener('keydown', onUserGesture, { passive: true });
+        window.addEventListener('keydown', onUserGesture, { passive: true });
+        windowKeyListenerAttached = true;
+
+        const activeContent = articleContentElRef.current;
+        if (typeof ResizeObserver !== 'undefined' && (activeContent || scroller)) {
+          observer = new ResizeObserver(() => realignIfGrown(false));
+          if (activeContent) observer.observe(activeContent);
+          observer.observe(scroller);
+        }
+        for (const delay of BOTTOM_SETTLE_TICKS_MS) {
+          if (delay >= BOTTOM_SETTLE_MAX_MS) continue;
+          timerIds.push(setTimeout(() => realignIfGrown(true), delay));
+        }
+        timerIds.push(setTimeout(cleanup, BOTTOM_SETTLE_MAX_MS));
+      };
+
       const rafId = requestAnimationFrame(() => {
         scrollRafIdsRef.current = scrollRafIdsRef.current.filter((id) => id !== rafId);
         if (expectedKey !== null && trackedArticleKeyRef.current !== expectedKey) return;
@@ -4070,14 +4253,29 @@ export function ArticleReader({
           }
           const scroller = scrollElRef.current;
           if (scroller) {
+            const targetHeight = scroller.scrollHeight;
+            const useInstant = Boolean(
+              opts?.forceInstant ||
+                (opts?.allowInstant && shouldUseInstantJump(scroller, targetHeight)),
+            );
+            const behavior: ScrollBehavior = useInstant ? 'auto' : 'smooth';
             if (opts?.markLiveProgrammatic) {
               programmaticLiveScrollUntilRef.current =
                 Date.now() + LIVE_PROGRAMMATIC_SCROLL_WINDOW_MS;
             }
+            programmaticScrollUntilRef.current = useInstant
+              ? 0
+              : Date.now() + PROGRAMMATIC_SCROLL_GUARD_MS;
             if (typeof scroller.scrollTo === 'function') {
-              scroller.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' });
+              scroller.scrollTo({ top: targetHeight, behavior });
             } else {
-              scroller.scrollTop = scroller.scrollHeight;
+              scroller.scrollTop = targetHeight;
+            }
+            if (useInstant) {
+              lastScrollTopRef.current = scroller.scrollTop;
+            }
+            if (opts?.settle) {
+              startBottomSettle(scroller, useInstant);
             }
           }
         }, 40);
@@ -5706,7 +5904,11 @@ export function ArticleReader({
     setLivePausedNewCount(0);
     liveFollowPinnedRef.current = true;
     setVisiblePushLimit((cur) => Math.max(cur, mergedPushesRef.current.length + 10));
-    scheduleScrollToBottom(articleKeyRef.current, { markLiveProgrammatic: true });
+    scheduleScrollToBottom(articleKeyRef.current, {
+      markLiveProgrammatic: true,
+      allowInstant: true,
+      settle: true,
+    });
   }, [cancelActiveScrollAnchor, resetUserInteraction, scheduleScrollToBottom]);
 
   const handleToggleLiveMode = useCallback(() => {
@@ -5721,8 +5923,14 @@ export function ArticleReader({
         showBottomFeedback('demo', '試用快照為每日定時更新');
       }
       if (articleRef.current) {
+        const needsExpansion = mergedPushesRef.current.length > visiblePushLimitRef.current;
         setVisiblePushLimit((cur) => Math.max(cur, mergedPushesRef.current.length + 10));
-        scheduleScrollToBottom(articleKeyRef.current, { markLiveProgrammatic: true });
+        scheduleScrollToBottom(articleKeyRef.current, {
+          markLiveProgrammatic: true,
+          allowInstant: true,
+          forceInstant: needsExpansion,
+          settle: true,
+        });
       }
     } else {
       liveFollowPinnedRef.current = false;
@@ -6047,23 +6255,51 @@ export function ArticleReader({
 
   const handleScrollTop = useCallback(() => {
     cancelActiveScrollAnchor();
+    clearScrollToBottomTimers();
     if (liveModeRef.current) {
       liveFollowPinnedRef.current = false;
       programmaticLiveScrollUntilRef.current = 0;
-      clearScrollToBottomTimers();
     }
-    scrollEl?.scrollTo({ top: 0, behavior: 'smooth' });
+    if (!scrollEl) return;
+    const useInstant = shouldUseInstantJump(scrollEl, 0);
+    programmaticScrollUntilRef.current = useInstant
+      ? 0
+      : Date.now() + PROGRAMMATIC_SCROLL_GUARD_MS;
+    scrollEl.scrollTo({ top: 0, behavior: useInstant ? 'auto' : 'smooth' });
   }, [cancelActiveScrollAnchor, clearScrollToBottomTimers, scrollEl]);
 
   const handleScrollToPushes = useCallback(() => {
     cancelActiveScrollAnchor();
+    clearScrollToBottomTimers();
     if (liveModeRef.current) {
       liveFollowPinnedRef.current = false;
       programmaticLiveScrollUntilRef.current = 0;
-      clearScrollToBottomTimers();
     }
-    pushSectionRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [cancelActiveScrollAnchor, clearScrollToBottomTimers]);
+    const pushEl = pushSectionRef.current;
+    if (!pushEl) return;
+    const scroller = scrollElRef.current;
+    if (scroller) {
+      const scrollerRect = scroller.getBoundingClientRect();
+      const pushRect = pushEl.getBoundingClientRect();
+      const pushTop =
+        scrollerRect.height > 0 || pushRect.top !== 0 || scrollerRect.top !== 0
+          ? pushRect.top - scrollerRect.top + scroller.scrollTop
+          : pushEl.offsetTop;
+      if (shouldUseInstantJump(scroller, pushTop)) {
+        scrollToAnchoredElement({
+          elementId: 'minptt-pushes',
+          articleKey,
+          align: 'top',
+          topPaddingPx: 8,
+          immediateIfPresent: true,
+          fallbackScrollIntoView: { behavior: 'auto' },
+        });
+        return;
+      }
+      programmaticScrollUntilRef.current = Date.now() + PROGRAMMATIC_SCROLL_GUARD_MS;
+    }
+    pushEl.scrollIntoView({ behavior: 'smooth' });
+  }, [articleKey, cancelActiveScrollAnchor, clearScrollToBottomTimers, scrollToAnchoredElement]);
 
   const handleScrollToLatestPushes = useCallback(() => {
     if (!articleRef.current) return;
@@ -6073,8 +6309,14 @@ export function ArticleReader({
       liveFollowPinnedRef.current = true;
       setLivePausedNewCount(0);
     }
+    const needsExpansion = mergedPushesRef.current.length > visiblePushLimitRef.current;
     setVisiblePushLimit((cur) => Math.max(cur, mergedPushesRef.current.length + 10));
-    scheduleScrollToBottom(articleKey, { markLiveProgrammatic: liveModeRef.current });
+    scheduleScrollToBottom(articleKey, {
+      markLiveProgrammatic: liveModeRef.current,
+      allowInstant: true,
+      forceInstant: needsExpansion,
+      settle: true,
+    });
   }, [
     articleKey,
     cancelActiveScrollAnchor,
@@ -6138,8 +6380,8 @@ export function ArticleReader({
 
       // Reconcile with real PTT pushes (now live-hydrated via /v1/longpoll + /poll)
       clearPostPushTimers();
-      // Scroll immediately to the newly appended optimistic push
-      scheduleScrollToBottom(payload.articleKey);
+      // Scroll immediately to the newly appended optimistic push (instant if far from bottom)
+      scheduleScrollToBottom(payload.articleKey, { allowInstant: true, settle: true });
       const t1 = setTimeout(() => {
         if (trackedArticleKeyRef.current === payload.articleKey) {
           onRefreshRef.current();

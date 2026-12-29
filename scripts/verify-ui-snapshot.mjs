@@ -256,7 +256,11 @@ async function main() {
   const origin = `http://127.0.0.1:${port}`;
   snapshotJson = buildMergedSnapshotJson(origin);
 
-  const { proc: chromeProc, port: cdpPort } = await launchChrome(chromeBin, tempProfile);
+  const { proc: chromeProc, port: cdpPort } = await launchChrome(chromeBin, tempProfile, [
+    '--disable-background-timer-throttling',
+    '--disable-backgrounding-occluded-windows',
+    '--disable-renderer-backgrounding',
+  ]);
   let cdp = null;
   const consoleErrors = [];
   const pageErrors = [];
@@ -287,6 +291,8 @@ async function main() {
     await cdp.connect();
 
     await cdp.send('Page.enable');
+    await cdp.send('Page.bringToFront');
+    await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
     await cdp.send('Runtime.enable');
     await cdp.send('Network.enable');
     await cdp.send('Fetch.enable', {
@@ -563,11 +569,24 @@ async function main() {
       await clickSelector(cdp, '[data-testid="floor-return-btn"]');
       await delay(180);
 
-      // 3. Issue #54: Jump to bottom & scroll up — verify zero content-visibility:auto & monotonic scrollTop
-      const jumpBtnExists = await evalJs(cdp, `Boolean(document.querySelector('[data-testid="reader-bottom-jump"]'))`);
-      if (jumpBtnExists) {
-        await clickSelector(cdp, '[data-testid="reader-bottom-jump"]');
-        await delay(700);
+      // 3. Issue #54: Single-tap jump to bottom on 500-push thread lands at true bottom, then scroll up stays monotonic
+      const jumpLatestBtn = await evalJs(cdp, `Boolean(document.querySelector('button[title="捲動至最新推文"]'))`);
+      if (jumpLatestBtn) {
+        await clickSelector(cdp, 'button[title="捲動至最新推文"]');
+        try {
+          await waitUntil(
+            cdp,
+            `(() => { const sc = document.querySelector('article')?.closest('.overflow-y-auto'); return Boolean(sc && sc.scrollHeight > sc.clientHeight + 2000 && sc.scrollHeight - (sc.scrollTop + sc.clientHeight) <= 48); })()`,
+            3_000,
+            '500-push single-tap jump to bottom',
+          );
+        } catch (err) {
+          const diag = await evalJs(
+            cdp,
+            `(() => { const sc = document.querySelector('article')?.closest('.overflow-y-auto'); return { vis: document.visibilityState, top: sc?.scrollTop, sh: sc?.scrollHeight, ch: sc?.clientHeight, diff: sc ? sc.scrollHeight - (sc.scrollTop + sc.clientHeight) : null, has500: Boolean(document.querySelector('#minptt-floor-500')) }; })()`,
+          );
+          throw new Error(`${err.message} | diag=${JSON.stringify(diag)}`);
+        }
       } else {
         await evalJs(
           cdp,

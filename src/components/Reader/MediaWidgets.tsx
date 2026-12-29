@@ -102,6 +102,8 @@ export function clearMediaWidgetCachesForTests(): void {
 export interface ScrollAnchorContextValue {
   getScrollEl: () => HTMLDivElement | null;
   isUserInteracting: () => boolean;
+  /** True while an intentional programmatic scroll or anchor/bottom settle is active. */
+  isProgrammaticScrolling?: () => boolean;
 }
 
 export const ScrollAnchorContext = createContext<ScrollAnchorContextValue | null>(null);
@@ -157,7 +159,7 @@ function useAboveViewportScrollAnchor(anchorKey: string) {
     const delta = nextHeight - prevHeight;
     prevHeightRef.current = nextHeight;
     if (!el || delta === 0 || !scrollAnchor) return;
-    if (scrollAnchor.isUserInteracting()) return;
+    if (scrollAnchor.isUserInteracting() || scrollAnchor.isProgrammaticScrolling?.()) return;
     const scroller = scrollAnchor.getScrollEl();
     if (!scroller || scroller.scrollTop <= 0) return;
     const scrollerRect = scroller.getBoundingClientRect();

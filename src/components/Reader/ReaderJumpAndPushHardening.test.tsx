@@ -1608,14 +1608,236 @@ describe('ArticleReader jump-to-new-pushes scroll anchoring & push hardening', (
       });
       expect(scrollToSpy).not.toHaveBeenCalled();
 
-      // 3. Normal uninterrupted tap on 「到底」 (touchstart -> touchend -> click) still scrolls to bottom
+      // 3. Normal uninterrupted tap on 「到底」 (touchstart -> touchend -> click) jumps immediately when far (> 2.5x viewport)
       act(() => {
         bottomBtn.dispatchEvent(createTouchEvent('touchstart', 300));
         bottomBtn.dispatchEvent(createTouchEvent('touchend', 300));
         bottomBtn.click();
         vi.advanceTimersByTime(120);
       });
-      expect(scrollToSpy).toHaveBeenCalledWith({ top: 4000, behavior: 'smooth' });
+      expect(scrollToSpy).toHaveBeenCalledWith({ top: 4000, behavior: 'auto' });
+    });
+
+    it('uses instant jump + ResizeObserver bottom settle on long threads, cancels immediately on upward scroll/touch, and preserves smooth scroll for short jumps', () => {
+      const ro = installMockResizeObserver();
+      try {
+        const view = renderNode(
+          <AppStoreProvider>
+            <ArticleReader
+              article={makeArticle(20)}
+              loading={false}
+              error={null}
+              onRefresh={() => {}}
+              onSearchInBoard={() => {}}
+              onOpenLogin={() => {}}
+            />
+          </AppStoreProvider>,
+        );
+
+        const articleEl = view.container.querySelector('article') as HTMLElement;
+        const scrollEl = articleEl.parentElement as HTMLDivElement;
+        let scrollHeight = 8000;
+        let currentScrollTop = 0;
+        const scrollToSpy = vi.fn((opts?: ScrollToOptions | number) => {
+          const target = typeof opts === 'number' ? opts : (opts?.top ?? 0);
+          currentScrollTop = Math.max(0, Math.min(scrollHeight - 700, target));
+        });
+        Object.defineProperty(scrollEl, 'clientHeight', { configurable: true, get: () => 700 });
+        Object.defineProperty(scrollEl, 'scrollHeight', {
+          configurable: true,
+          get: () => scrollHeight,
+        });
+        Object.defineProperty(scrollEl, 'scrollTop', {
+          configurable: true,
+          get: () => currentScrollTop,
+          set: (v: number) => {
+            currentScrollTop = v;
+          },
+        });
+        scrollEl.scrollTo = scrollToSpy as typeof scrollEl.scrollTo;
+
+        const bottomBtn = Array.from(view.container.querySelectorAll('button')).find((b) =>
+          b.textContent?.includes('到底'),
+        )!;
+        act(() => {
+          bottomBtn.click();
+          vi.advanceTimersByTime(80);
+        });
+        expect(scrollToSpy).toHaveBeenCalledWith({ top: 8000, behavior: 'auto' });
+        expect(currentScrollTop).toBe(7300);
+
+        // Late layout growth (e.g. deferred push batch or lazy image decode) re-pins to the new true bottom
+        scrollHeight = 9600;
+        act(() => {
+          ro.triggerFor(articleEl);
+        });
+        expect(currentScrollTop).toBe(8900);
+
+        // Once the user scrolls upward (even without touchstart, e.g. scrollbar drag), settle stops and never yanks back
+        currentScrollTop = 8500;
+        act(() => {
+          scrollEl.dispatchEvent(new Event('scroll'));
+        });
+        scrollHeight = 10400;
+        act(() => {
+          ro.triggerFor(articleEl);
+          vi.advanceTimersByTime(1500);
+        });
+        expect(currentScrollTop).toBe(8500);
+
+        // Short jump (<= 2.5x viewport) stays smooth and still re-targets if height grows during settle
+        scrollHeight = 9600;
+        currentScrollTop = 8400; // maxTop = 8900, distance = 500
+        scrollToSpy.mockClear();
+        act(() => {
+          bottomBtn.click();
+          vi.advanceTimersByTime(80);
+        });
+        expect(scrollToSpy).toHaveBeenCalledWith({ top: 9600, behavior: 'smooth' });
+        expect(currentScrollTop).toBe(8900);
+
+        // Touch cancels active settle even before any upward scroll
+        act(() => {
+          scrollEl.dispatchEvent(createTouchEvent('touchstart', 300));
+        });
+        scrollHeight = 10100;
+        act(() => {
+          ro.triggerFor(articleEl);
+          vi.advanceTimersByTime(1500);
+        });
+        expect(currentScrollTop).toBe(8900);
+      } finally {
+        ro.restore();
+      }
+    });
+
+    it('forces instant jump when expanding pushes past INITIAL_PUSH_BATCH, anchors long-body jump to push section, and pauses above-viewport scroll compensation during smooth scroll', () => {
+      const ro = installMockResizeObserver();
+      try {
+        const imgUrl = 'https://i.imgur.com/smooth-guard.jpg';
+        const view = renderNode(
+          <AppStoreProvider>
+            <ArticleReader
+              article={makeArticle(220, {
+                lines: [{ segments: [{ type: 'image', url: imgUrl, originalUrl: imgUrl }] }],
+                media: [{ id: 'm-guard', url: imgUrl, originalUrl: imgUrl, source: 'body' }],
+              })}
+              loading={false}
+              error={null}
+              onRefresh={() => {}}
+              onSearchInBoard={() => {}}
+              onOpenLogin={() => {}}
+            />
+          </AppStoreProvider>,
+        );
+
+        const articleEl = view.container.querySelector('article') as HTMLElement;
+        const scrollEl = articleEl.parentElement as HTMLDivElement;
+        const pushSection = view.container.querySelector('#minptt-pushes') as HTMLElement;
+        let scrollHeight = 6000;
+        let currentScrollTop = 0;
+        let pushTop = 3200;
+        const scrollToSpy = vi.fn((opts?: ScrollToOptions | number) => {
+          const target = typeof opts === 'number' ? opts : (opts?.top ?? 0);
+          currentScrollTop = Math.max(0, Math.min(scrollHeight - 600, target));
+        });
+        Object.defineProperty(scrollEl, 'clientHeight', { configurable: true, get: () => 600 });
+        Object.defineProperty(scrollEl, 'scrollHeight', {
+          configurable: true,
+          get: () => scrollHeight,
+        });
+        Object.defineProperty(scrollEl, 'scrollTop', {
+          configurable: true,
+          get: () => currentScrollTop,
+          set: (v: number) => {
+            currentScrollTop = v;
+          },
+        });
+        scrollEl.scrollTo = scrollToSpy as typeof scrollEl.scrollTo;
+        Object.defineProperty(pushSection, 'offsetTop', {
+          configurable: true,
+          get: () => pushTop,
+        });
+
+        // 1. Long-body jump to push section (> 2.5x viewport) snaps directly and re-aligns when body grows
+        const toPushesBtn = view.container.querySelector<HTMLButtonElement>(
+          'button[title="跳至推文區 (g)"]',
+        )!;
+        act(() => {
+          toPushesBtn.click();
+        });
+        expect(currentScrollTop).toBe(3192); // 3200 - 8 topPaddingPx
+        pushTop = 3550;
+        act(() => {
+          ro.triggerFor(articleEl);
+        });
+        expect(currentScrollTop).toBe(3542);
+
+        // 2. Short smooth jump-to-top pauses above-viewport image height compensation so the animation is never cancelled
+        currentScrollTop = 800;
+        const img = view.container.querySelector<HTMLImageElement>('img')!;
+        const imgWrapper = img.closest('div') as HTMLElement;
+        let imgHeight = 160;
+        Object.defineProperty(imgWrapper, 'offsetHeight', {
+          configurable: true,
+          get: () => imgHeight,
+        });
+        imgWrapper.getBoundingClientRect = () =>
+          ({
+            top: -400,
+            bottom: -400 + imgHeight,
+            left: 0,
+            right: 300,
+            width: 300,
+            height: imgHeight,
+            x: 0,
+            y: -400,
+            toJSON: () => ({}),
+          }) as DOMRect;
+        scrollEl.getBoundingClientRect = () =>
+          ({
+            top: 0,
+            bottom: 600,
+            left: 0,
+            right: 390,
+            width: 390,
+            height: 600,
+            x: 0,
+            y: 0,
+            toJSON: () => ({}),
+          }) as DOMRect;
+        const toTopBtn = view.container.querySelector<HTMLButtonElement>('button[title="回到頂部"]')!;
+        scrollToSpy.mockClear();
+        // Stub scrollTo without jumping synchronously to 0 to simulate mid-smooth-scroll
+        scrollEl.scrollTo = vi.fn() as typeof scrollEl.scrollTo;
+        act(() => {
+          toTopBtn.click();
+        });
+        expect(scrollEl.scrollTo).toHaveBeenCalledWith({ top: 0, behavior: 'smooth' });
+        imgHeight = 420;
+        Object.defineProperty(img, 'naturalWidth', { configurable: true, value: 600 });
+        Object.defineProperty(img, 'naturalHeight', { configurable: true, value: 840 });
+        act(() => {
+          img.dispatchEvent(new Event('load'));
+        });
+        expect(currentScrollTop).toBe(800); // NOT bumped by +260 during smooth scroll
+
+        // 3. Expanding 220 pushes past INITIAL_PUSH_BATCH (180) forces instant jump even if measured scrollHeight is tiny
+        scrollEl.scrollTo = scrollToSpy as typeof scrollEl.scrollTo;
+        scrollHeight = 1200;
+        currentScrollTop = 200;
+        scrollToSpy.mockClear();
+        const bottomBtn = Array.from(view.container.querySelectorAll('button')).find((b) =>
+          b.textContent?.includes('到底'),
+        )!;
+        act(() => {
+          bottomBtn.click();
+          vi.advanceTimersByTime(80);
+        });
+        expect(scrollToSpy).toHaveBeenCalledWith({ top: 1200, behavior: 'auto' });
+      } finally {
+        ro.restore();
+      }
     });
   });
 });

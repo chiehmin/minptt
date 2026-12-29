@@ -336,6 +336,8 @@ interface BoardsPanelProps {
   isTwoPane?: boolean;
   activeTab?: BoardTab;
   onTabChange?: (tab: BoardTab) => void;
+  /** Optional parent-owned ref storing each tab's last scrollTop across unmounts (e.g. 2-pane drill or tab switches). */
+  scrollTopByTabRef?: React.MutableRefObject<Partial<Record<BoardTab, number>>>;
   onSelectBoard: (board: string) => void;
   onSelectBookmark: (board: string, articleId: string) => void;
   onRefreshHot: () => void | Promise<void>;
@@ -372,6 +374,7 @@ export function BoardsPanel({
   isTwoPane,
   activeTab: controlledTab,
   onTabChange,
+  scrollTopByTabRef,
   onSelectBoard,
   onSelectBookmark,
   onRefreshHot,
@@ -1144,25 +1147,58 @@ export function BoardsPanel({
   }, [tabSlide.slideKey, tabSlide.className]);
 
   const prevTabRef = useRef(tab);
-  const savedScrollTopRef = useRef(0);
+  const tabRef = useRef(tab);
+  tabRef.current = tab;
+  const savedScrollTopRef = useRef(scrollTopByTabRef?.current[tab] ?? 0);
+  const pendingRestoreTopRef = useRef<number | null>(null);
   const isVisibleRef = useRef(isVisible);
   isVisibleRef.current = isVisible;
   useEffect(() => {
     if (prevTabRef.current !== tab) {
       prevTabRef.current = tab;
       savedScrollTopRef.current = 0;
+      pendingRestoreTopRef.current = null;
+      if (scrollTopByTabRef) {
+        scrollTopByTabRef.current[tab] = 0;
+      }
       if (listScrollEl) {
         listScrollEl.scrollTop = 0;
       }
     }
-  }, [tab, listScrollEl]);
+  }, [tab, listScrollEl, scrollTopByTabRef]);
 
-  // Restore scrollTop after returning from `display: none` (WebKit resets scrollTop to 0 when hidden).
+  // Restore scrollTop after returning from `display: none` or remount (WebKit resets scrollTop to 0
+  // when hidden and can briefly clamp/emit a stale 0 before the first paint frame).
   useLayoutEffect(() => {
-    if ((!isVisible && !isPeeking) || !listScrollEl) return;
-    if (savedScrollTopRef.current > 0) {
-      listScrollEl.scrollTop = savedScrollTopRef.current;
+    if ((!isVisible && !isPeeking) || !listScrollEl) {
+      pendingRestoreTopRef.current = null;
+      return;
     }
+    const target = savedScrollTopRef.current;
+    if (target <= 0) {
+      pendingRestoreTopRef.current = null;
+      return;
+    }
+    pendingRestoreTopRef.current = target;
+    listScrollEl.scrollTop = target;
+    const cancelRestore = () => {
+      pendingRestoreTopRef.current = null;
+    };
+    listScrollEl.addEventListener('touchstart', cancelRestore, { passive: true, once: true });
+    listScrollEl.addEventListener('wheel', cancelRestore, { passive: true, once: true });
+    listScrollEl.addEventListener('pointerdown', cancelRestore, { passive: true, once: true });
+    const rafId = requestAnimationFrame(() => {
+      if (pendingRestoreTopRef.current === target && Math.abs(listScrollEl.scrollTop - target) > 2) {
+        listScrollEl.scrollTop = target;
+      }
+      pendingRestoreTopRef.current = null;
+    });
+    return () => {
+      cancelAnimationFrame(rafId);
+      listScrollEl.removeEventListener('touchstart', cancelRestore);
+      listScrollEl.removeEventListener('wheel', cancelRestore);
+      listScrollEl.removeEventListener('pointerdown', cancelRestore);
+    };
   }, [isVisible, isPeeking, listScrollEl]);
 
   const siteSearch = useMemo(
@@ -1614,9 +1650,15 @@ export function BoardsPanel({
       {/* List Content */}
       <div
         ref={setListScrollEl}
+        data-testid="boards-list-scroll"
         onScroll={(e) => {
-          if (isVisibleRef.current) {
-            savedScrollTopRef.current = e.currentTarget.scrollTop;
+          if (!isVisibleRef.current) return;
+          const nextTop = e.currentTarget.scrollTop;
+          // Ignore stale scrollTop=0 events emitted by WebKit right as display:none is lifted
+          if (pendingRestoreTopRef.current !== null && nextTop === 0) return;
+          savedScrollTopRef.current = nextTop;
+          if (scrollTopByTabRef) {
+            scrollTopByTabRef.current[tabRef.current] = nextTop;
           }
         }}
         className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain px-2 pb-4"

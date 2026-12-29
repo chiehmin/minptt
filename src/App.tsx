@@ -4062,13 +4062,13 @@ function MinPttAppShell() {
     isPeekingBoardsFromReader;
   const isPeekingArticleList =
     isReaderPeeking && !isPeekingBoardsFromReader && !isPeekingMailFromReader;
-  // Keep BoardsPanel mounted (hidden) on mobile while drilled into a board (or reading directly
-  // from bookmarks/history after folding) so interactive swipe-back reveals it on frame 0.
+  // Keep BoardsPanel mounted (hidden) on mobile across the entire Boards section (including while
+  // drilled into a board or reading an article inside it) so interactive swipe-back reveals it on
+  // frame 0 and scroll position, open favorite folder, and search filter are never lost.
   const mountBoardsPane =
     showBoardsPane ||
     isPeekingBoards ||
-    (!isDesktopViewport && activeSection === 'boards' && boardDrillOpen && mobileView === 'list') ||
-    (!isDesktopViewport && activeSection === 'boards' && !boardDrillOpen && mobileView === 'reader');
+    (!isDesktopViewport && activeSection === 'boards');
   const showMobileBottomNav =
     shellLayout.navPlacement === 'bottom' && (!isMobileReader || isReaderPeeking);
 
@@ -4689,6 +4689,8 @@ function MinPttAppShell() {
     [refreshFavorites],
   );
 
+  const boardsScrollTopByTabRef = useRef<Partial<Record<BoardTab, number>>>({});
+
   const boardsPanelProps = useMemo(
     () => ({
       hotBoards,
@@ -4698,6 +4700,7 @@ function MinPttAppShell() {
       selectedBoard,
       activeTab: boardTab,
       onTabChange: setBoardTab,
+      scrollTopByTabRef: boardsScrollTopByTabRef,
       onSelectBoard: handleSelectBoard,
       onSelectBookmark: handleSelectBookmark,
       onRefreshHot: handleRefreshHotBoards,
@@ -4788,6 +4791,7 @@ function MinPttAppShell() {
             if (!isDesktopViewportRef.current && mobileViewRef.current === 'reader') {
               setMobileView('list');
             } else if (!wasCollapsed) {
+              boardsScrollTopByTabRef.current[boardTab] = 0;
               boardsContainerRef.current
                 ?.querySelector('.overflow-y-auto')
                 ?.scrollTo({ top: 0, behavior: 'smooth' });
@@ -4875,6 +4879,7 @@ function MinPttAppShell() {
     [
       activeSection,
       boardDrillOpen,
+      boardTab,
       unreadMailCount,
       settings.notifyTrackedUpdates,
       trackedSnap.badge,

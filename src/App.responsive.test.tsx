@@ -1523,4 +1523,144 @@ describe('Unified responsive 4-tab App navigation shell', () => {
       phone.unmount();
     }
   });
+
+  it('preserves BoardsPanel scrollTop after drilling into a board, opening an article, and navigating back twice (mobile + 2-pane)', async () => {
+    // 1. Mobile single-pane: 看板 (scroll 420) -> NBA -> article -> back #1 -> back #2 -> still 420
+    mockViewport(390);
+    const mobile = await renderApp();
+    try {
+      const bottomNav = mobile.container.querySelector('[data-testid="mobile-bottom-nav"]')!;
+      const boardsBtn = Array.from(bottomNav.querySelectorAll('button')).find((b) =>
+        b.textContent?.includes('看板'),
+      )!;
+      act(() => boardsBtn.click());
+
+      const boardsPane = mobile.container.querySelector('[data-testid="boards-pane"]') as HTMLElement;
+      const boardsScroll = mobile.container.querySelector(
+        '[data-testid="boards-list-scroll"]',
+      ) as HTMLElement;
+      expect(boardsPane).not.toBeNull();
+      expect(boardsScroll).not.toBeNull();
+
+      boardsScroll.scrollTop = 420;
+      act(() => {
+        boardsScroll.dispatchEvent(new Event('scroll'));
+      });
+
+      // Drill into NBA
+      const nbaRowBtn = mobile.container.querySelector(
+        '[data-favorite-board="NBA"] button',
+      ) as HTMLButtonElement;
+      await act(async () => {
+        nbaRowBtn.click();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 260));
+      });
+      expect(mobile.container.querySelector('[data-testid="boards-pane"]')).toBe(boardsPane);
+
+      // Open an article inside NBA -> BoardsPanel MUST stay mounted (hidden), not unmount!
+      const listPane = mobile.container.querySelector('[data-testid="article-list-pane"]') as HTMLElement;
+      const articleRow = Array.from(listPane.querySelectorAll('button')).find((b) =>
+        b.textContent?.includes('看板文章測試'),
+      )!;
+      expect(articleRow).toBeTruthy();
+      await act(async () => {
+        articleRow.click();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      await waitForSelector(mobile.container, '[aria-label="返回列表"]');
+      expect(mobile.container.querySelector('[data-testid="boards-pane"]')).toBe(boardsPane);
+
+      // Simulate WebKit resetting scrollTop to 0 while BoardsPanel is display:none
+      boardsScroll.scrollTop = 0;
+
+      // Back #1: reader -> NBA article list
+      await act(async () => {
+        mobile.container.querySelector<HTMLButtonElement>('[aria-label="返回列表"]')!.click();
+        await Promise.resolve();
+      });
+      expect(mobile.container.querySelector('[data-testid="boards-pane"]')).toBe(boardsPane);
+
+      // Back #2: NBA article list -> 看板 (hold rAF so we can simulate a stale WebKit scrollTop=0 before first paint)
+      const pendingRafs: FrameRequestCallback[] = [];
+      const rafSpy = vi
+        .spyOn(window, 'requestAnimationFrame')
+        .mockImplementation((cb: FrameRequestCallback) => {
+          pendingRafs.push(cb);
+          return pendingRafs.length;
+        });
+      try {
+        const backToBoardsBtn = listPane.querySelector<HTMLButtonElement>(
+          'button[aria-label="返回看板列表"]',
+        )!;
+        act(() => {
+          backToBoardsBtn.click();
+        });
+        expect(mobile.container.querySelector('[data-testid="boards-pane"]')).toBe(boardsPane);
+        expect(boardsScroll.scrollTop).toBe(420);
+
+        // Stale WebKit scrollTop=0 right after reveal (before next frame) must not wipe saved 420
+        boardsScroll.scrollTop = 0;
+        act(() => {
+          boardsScroll.dispatchEvent(new Event('scroll'));
+        });
+        act(() => {
+          while (pendingRafs.length > 0) {
+            pendingRafs.shift()!(performance.now());
+          }
+        });
+        expect(boardsScroll.scrollTop).toBe(420);
+      } finally {
+        rafSpy.mockRestore();
+      }
+    } finally {
+      mobile.unmount();
+    }
+
+    // 2. Tablet/Desktop 2-pane: BoardsPanel unmounts when drilling in, yet remount restores 360
+    mockViewport(1024);
+    const tablet = await renderApp();
+    try {
+      const rail = tablet.container.querySelector('[data-testid="desktop-nav-rail"]')!;
+      const boardsBtn = Array.from(rail.querySelectorAll('button')).find((b) =>
+        b.textContent?.includes('看板'),
+      )!;
+      act(() => boardsBtn.click());
+
+      const boardsScroll = tablet.container.querySelector(
+        '[data-testid="boards-list-scroll"]',
+      ) as HTMLElement;
+      boardsScroll.scrollTop = 360;
+      act(() => {
+        boardsScroll.dispatchEvent(new Event('scroll'));
+      });
+
+      const nbaRowBtn = tablet.container.querySelector(
+        '[data-favorite-board="NBA"] button',
+      ) as HTMLButtonElement;
+      await act(async () => {
+        nbaRowBtn.click();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(tablet.container.querySelector('[data-testid="boards-pane"]')).toBeNull();
+
+      const backToBoardsBtn = tablet.container.querySelector<HTMLButtonElement>(
+        'button[aria-label="返回看板列表"]',
+      )!;
+      act(() => backToBoardsBtn.click());
+
+      const remountedScroll = tablet.container.querySelector(
+        '[data-testid="boards-list-scroll"]',
+      ) as HTMLElement;
+      expect(remountedScroll).not.toBeNull();
+      expect(remountedScroll.scrollTop).toBe(360);
+    } finally {
+      tablet.unmount();
+    }
+  });
 });

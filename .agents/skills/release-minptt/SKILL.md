@@ -41,7 +41,7 @@ git push origin main vX.Y.Z
 
 ## 4. Monitor CI & Verify Release Assets
 
-1. Pushing `main` + `vX.Y.Z` triggers `.github/workflows/mobile.yml` (tag + `main`) and `.github/workflows/pages.yml` (`main` push, plus follow-up `workflow_run` after `Mobile App` completes). Watch every triggered run with `gh run list` / `gh run watch` (never shell `sleep`) until all conclude `success`.
+1. Pushing `main` + `vX.Y.Z` triggers `.github/workflows/mobile.yml` (tag + `main`) and `.github/workflows/pages.yml` (`main` push, plus follow-up `workflow_run` after `Mobile App` completes). When `AUTO_STORE_RELEASE=true` is enabled, the stable `vX.Y.Z` tag run also automatically uploads the signed iOS App Store IPA to App Store Connect (`ios-appstore`) and stages the signed Play Store AAB as a Google Play Production Draft (`playstore-draft`, ready for manual review & submission in console). Watch every triggered run with `gh run list` / `gh run watch` (never shell `sleep`) until all conclude `success`.
 2. Confirm the signed APK and unsigned ARM64 IPA are attached and `vX.Y.Z` is marked `Latest` (note: `isLatest` is not a valid `gh release view --json` field):
    ```bash
    gh release view vX.Y.Z --json name,tagName,isDraft,isPrerelease,url,assets

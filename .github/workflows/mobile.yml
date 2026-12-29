@@ -22,6 +22,10 @@ on:
         description: "Build signed Play Store AAB with clean package.json version (disables in-app self-update)"
         type: boolean
         default: false
+      playstore_draft_upload:
+        description: "Upload signed Play Store AAB to Google Play Production track as Draft (requires playstore_release)"
+        type: boolean
+        default: false
       appstore_release:
         description: "Build signed iOS App Store IPA with clean package.json version (disables in-app self-update)"
         type: boolean
@@ -422,9 +426,13 @@ jobs:
     name: Build Signed iOS App Store IPA
     needs: [verify]
     if: >-
-      github.event_name == 'workflow_dispatch' &&
-      inputs.appstore_release == true &&
-      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+      (github.event_name == 'workflow_dispatch' &&
+       inputs.appstore_release == true &&
+       (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))) ||
+      (github.event_name == 'push' &&
+       startsWith(github.ref, 'refs/tags/v') &&
+       !contains(github.ref_name, '-') &&
+       vars.AUTO_STORE_RELEASE == 'true')
     runs-on: xcode-27
     steps:
       - uses: actions/checkout@v7
@@ -546,7 +554,12 @@ jobs:
           ls -lh artifacts-appstore/
 
       - name: Upload IPA to TestFlight / App Store Connect
-        if: inputs.appstore_upload == true
+        if: >-
+          inputs.appstore_upload == true ||
+          (github.event_name == 'push' &&
+           startsWith(github.ref, 'refs/tags/v') &&
+           !contains(github.ref_name, '-') &&
+           vars.AUTO_STORE_RELEASE == 'true')
         env:
           ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
@@ -573,6 +586,83 @@ jobs:
           name: minptt-ios-appstore-ipa
           path: artifacts-appstore/*.ipa
           retention-days: 30
+
+  playstore-draft:
+    name: Upload Signed Play Store AAB (Production Draft)
+    needs: [verify, android]
+    if: >-
+      (github.event_name == 'workflow_dispatch' &&
+       inputs.playstore_release == true &&
+       inputs.playstore_draft_upload == true &&
+       (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))) ||
+      (github.event_name == 'push' &&
+       startsWith(github.ref, 'refs/tags/v') &&
+       !contains(github.ref_name, '-') &&
+       vars.AUTO_STORE_RELEASE == 'true')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+
+      - name: Verify Google Play service account secret
+        env:
+          GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
+        run: |
+          if [ -z "$GOOGLE_PLAY_SERVICE_ACCOUNT_JSON" ]; then
+            echo "::error::Missing required GOOGLE_PLAY_SERVICE_ACCOUNT_JSON secret."
+            exit 1
+          fi
+
+      - name: Download signed Play Store AAB artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: minptt-android-aab
+          path: artifacts-aab
+
+      - name: Upload Play Store AAB to Production track as Draft
+        id: upload
+        env:
+          GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
+        run: |
+          BASE_VERSION="$(node -p "require('./package.json').version")"
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VERSION_NAME="${GITHUB_REF_NAME#v}"
+          else
+            VERSION_NAME="${BASE_VERSION}"
+          fi
+          AAB_PATH="$(find artifacts-aab -maxdepth 2 -name '*.aab' | head -n 1)"
+          if [ -z "$AAB_PATH" ] || [ ! -f "$AAB_PATH" ]; then
+            echo "::error::Signed Play Store AAB not found in downloaded minptt-android-aab artifact."
+            exit 1
+          fi
+          ls -lh "$AAB_PATH"
+          node scripts/upload-play-internal.mjs \
+            --aab "$AAB_PATH" \
+            --package-name "dev.cmwang.minptt" \
+            --track "production" \
+            --status "draft" \
+            --allow-production-draft \
+            --release-name "${VERSION_NAME}" \
+            --notes-zh "MinPtt v${VERSION_NAME} 正式版，包含最新功能與問題修正。" \
+            --notes-en "MinPtt v${VERSION_NAME} release with the latest improvements and fixes."
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "aab_path=${AAB_PATH}" >> "$GITHUB_OUTPUT"
+
+      - name: Write workflow summary
+        if: always()
+        env:
+          VERSION_NAME: ${{ steps.upload.outputs.version_name }}
+          AAB_PATH: ${{ steps.upload.outputs.aab_path }}
+        run: |
+          {
+            echo "### Google Play Production Draft Upload"
+            echo "- **Version:** \`${VERSION_NAME}\`"
+            echo "- **Track:** \`production\` (\`status=draft\`, ready for manual review & submission in Play Console)"
+            echo "- **Bundle:** \`${AAB_PATH}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
 
   release:
     name: Publish Mobile Artifacts to GitHub Release

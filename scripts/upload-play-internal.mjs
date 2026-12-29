@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 /**
  * Zero-dependency Google Play Android Publisher API v3 uploader for MinPtt.
- * Uploads a signed Play Store .aab to a non-production testing track (default: "internal").
+ * Uploads a signed Play Store .aab to a testing track (default: "internal"), or
+ * stages a "production" draft release when explicitly invoked with
+ * --track production --status draft --allow-production-draft (for v* release tags).
  *
  * Authentication:
  *   Reads Service Account JSON from GOOGLE_PLAY_SERVICE_ACCOUNT_JSON env var
@@ -81,6 +83,7 @@ export function parseArgs(argv) {
     notesEn: '',
     serviceAccountFile: '',
     status: 'completed',
+    allowProductionDraft: false,
   };
   for (let i = 0; i < argv.length; i += 1) {
     const flag = argv[i];
@@ -109,6 +112,8 @@ export function parseArgs(argv) {
     } else if (flag === '--status' && next) {
       args.status = next;
       i += 1;
+    } else if (flag === '--allow-production-draft') {
+      args.allowProductionDraft = true;
     } else {
       throw new Error(`Unknown or incomplete argument: ${flag}`);
     }
@@ -116,13 +121,19 @@ export function parseArgs(argv) {
   if (!args.aab) {
     throw new Error('Missing required --aab <path> argument.');
   }
-  if (!ALLOWED_TRACKS.has(args.track)) {
+  if (args.status !== 'completed' && args.status !== 'draft') {
+    throw new Error(`Invalid --status "${args.status}". Expected "completed" or "draft".`);
+  }
+  if (args.track === 'production') {
+    if (!args.allowProductionDraft || args.status !== 'draft') {
+      throw new Error(
+        'Refusing to upload to track "production". Production uploads require both --allow-production-draft and --status draft.',
+      );
+    }
+  } else if (!ALLOWED_TRACKS.has(args.track)) {
     throw new Error(
       `Refusing to upload to track "${args.track}". Allowed tracks: ${Array.from(ALLOWED_TRACKS).join(', ')}.`,
     );
-  }
-  if (args.status !== 'completed' && args.status !== 'draft') {
-    throw new Error(`Invalid --status "${args.status}". Expected "completed" or "draft".`);
   }
   return args;
 }
@@ -165,12 +176,17 @@ export async function uploadPlayInternal({
   notesZh = '',
   notesEn = '',
   status = 'completed',
+  allowProductionDraft = false,
   serviceAccount,
   fetchImpl = fetch,
   readFile = readFileSync,
   log = console.log,
 }) {
-  if (!ALLOWED_TRACKS.has(track)) {
+  if (track === 'production') {
+    if (!allowProductionDraft || status !== 'draft') {
+      throw new Error('Production track uploads are restricted to draft status with allowProductionDraft=true.');
+    }
+  } else if (!ALLOWED_TRACKS.has(track)) {
     throw new Error(`Unsupported track "${track}".`);
   }
 
@@ -295,6 +311,7 @@ async function main() {
     notesZh: args.notesZh,
     notesEn: args.notesEn,
     status: args.status,
+    allowProductionDraft: args.allowProductionDraft,
     serviceAccount,
   });
 }

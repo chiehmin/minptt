@@ -59,12 +59,10 @@
 3. **排隊覆蓋**：採用獨立 `concurrency`（`cancel-in-progress: true`），短時間連推多筆 commit 時會自動取消舊排隊、只上傳最新一筆，且不阻塞 Android APK／無簽章 IPA 的 Nightly 發布。
 4. **內部自動分發**：於 App Store Connect → TestFlight → 內部測試群組開啟 **Enable automatic distribution**，Apple 處理完成（約 5–15 分鐘）後即自動推播更新。
 
-### 方式 B：GitHub Actions 手動建置正式版／App Store 送審 IPA
+### 方式 B：推正式 `v*` Tag 自動上傳／或手動觸發 App Store 送審 IPA
 
-1. 前往 GitHub → Actions → **Mobile App (Android APK & iOS Build)** → **Run workflow**
-2. 勾選 **`appstore_release = true`**
-3. 若要直接送進 TestFlight，一併勾選 **`appstore_upload = true`**
-4. Workflow 會於 `xcode-27`（Xcode 27 / iOS 27 SDK）執行 `npm run build:mobile:appstore`，自動雲端簽章打包 `minptt-<ver>-<build>-appstore.ipa` 並上傳。
+- **推正式 `v*` Tag 自動上傳（推薦，已預設開啟）**：設定 Repository Variable `AUTO_STORE_RELEASE = true` 後，每次推送穩定版 Tag（如 `v0.4.12`，不含 `-` pre-release 後綴），`.github/workflows/mobile.yml` 的 `Build Signed iOS App Store IPA` 會自動於 `xcode-27` 執行 `npm run build:mobile:appstore`，雲端簽章打包乾淨正式版並透過 `xcrun altool` 直傳 App Store Connect（不自動送審，保留人工於後台確認文案後送審）。
+- **手動觸發（隨時可補跑）**：前往 GitHub → Actions → **Mobile App (Android APK & iOS Build)** → **Run workflow**，勾選 **`appstore_release = true`** 與 **`appstore_upload = true`**。
 
 ### 方式 C：本機 Xcode 27 Archive 上傳
 

@@ -653,6 +653,10 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     expect(mobileWorkflow).toContain('VITE_DISTRIBUTION_CHANNEL: playstore');
     expect(mobileWorkflow).toContain('name: minptt-android-aab');
     expect(mobileWorkflow).toContain('Download Play Store AAB artifact');
+    expect(mobileWorkflow).toContain("vars.AUTO_STORE_RELEASE == 'true'");
+    expect(mobileWorkflow).toContain('playstore-draft:');
+    expect(mobileWorkflow).toContain('--allow-production-draft');
+    expect(mobileWorkflow).toContain('--status "draft"');
 
     // Automated nightly TestFlight workflow contract (gated to trusted main pushes + repo variable)
     const tfWorkflow = readFileSync(

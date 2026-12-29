@@ -671,6 +671,23 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     expect(tfWorkflow).toContain('npm run build:mobile:appstore');
     expect(tfWorkflow).toContain('AuthKey_*.p8');
 
+    // Archive step must stay unsigned (no -allowProvisioningUpdates / API key) so
+    // ephemeral runners never mint a new "Apple Development: Created via API" cert
+    // per build; -exportArchive handles reusable cloud-managed distribution signing.
+    for (const [label, wf] of [
+      ['mobile.yml', mobileWorkflow],
+      ['testflight-nightly.yml', tfWorkflow],
+    ]) {
+      const archiveStart = wf.indexOf('xcodebuild archive \\');
+      const exportStart = wf.indexOf('xcodebuild -exportArchive \\', archiveStart);
+      expect(archiveStart, `${label} archive start`).toBeGreaterThan(0);
+      expect(exportStart, `${label} export start`).toBeGreaterThan(archiveStart);
+      const archiveBlock = wf.slice(archiveStart, exportStart);
+      expect(archiveBlock, `${label} disables archive signing`).toContain('CODE_SIGNING_ALLOWED=NO');
+      expect(archiveBlock, `${label} avoids archive provisioning updates`).not.toContain('-allowProvisioningUpdates');
+      expect(archiveBlock, `${label} avoids archive API auth`).not.toContain('-authenticationKeyPath');
+    }
+
     // Automated nightly Play Store Internal Testing workflow contract
     const playWorkflow = readFileSync(
       join(root, '.github/workflows/playstore-nightly.yml'),

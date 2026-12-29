@@ -161,6 +161,10 @@ jobs:
           ARCHIVE_PATH="${RUNNER_TEMP}/MinPtt.xcarchive"
           EXPORT_DIR="${RUNNER_TEMP}/appstore-export"
 
+          # Archive unsigned so ephemeral CI runners never create a throwaway
+          # "Apple Development: Created via API" certificate on every run.
+          # `-exportArchive` below re-signs with the reusable cloud-managed
+          # Apple Distribution certificate via App Store Connect API.
           xcodebuild archive \
             -project ios/App/App.xcodeproj \
             -scheme App \
@@ -169,14 +173,12 @@ jobs:
             -destination 'generic/platform=iOS' \
             -derivedDataPath ios/build \
             -archivePath "$ARCHIVE_PATH" \
-            DEVELOPMENT_TEAM="${APPLE_TEAM_ID}" \
-            CODE_SIGN_STYLE=Automatic \
             MARKETING_VERSION="${IOS_MARKETING_VERSION}" \
             CURRENT_PROJECT_VERSION="${APP_VERSION_CODE}" \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$KEY_PATH" \
-            -authenticationKeyID "${ASC_API_KEY_ID}" \
-            -authenticationKeyIssuerID "${ASC_ISSUER_ID}"
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO
 
           xcodebuild -exportArchive \
             -archivePath "$ARCHIVE_PATH" \

@@ -1374,6 +1374,11 @@ export function BoardsPanel({
     isTwoPane === true ? 'flex' : isTwoPane === false ? 'hidden' : 'hidden md:flex';
   const mobileTopSpacerVisibilityClass =
     isTwoPane === true ? 'hidden' : isTwoPane === false ? 'block' : 'md:hidden';
+  // Keep `selectedBoard` intact for #AID quick-jump & board cache, but only render the
+  // persistent active-row highlight in 2-pane mode so single-pane back navigation stays clean.
+  const activeBoardLower = isTwoPane !== false ? selectedBoard.toLowerCase() : '';
+  const isBoardRowActive = (boardName: string) =>
+    activeBoardLower !== '' && activeBoardLower === boardName.toLowerCase();
 
   return (
     <div className="@container flex h-full min-h-0 flex-1 flex-col bg-[var(--bg-surface)]">
@@ -1731,7 +1736,7 @@ export function BoardsPanel({
                 </div>
                 <div className="space-y-0.5">
                   {siteSearch.matchedFavorites.map((board) => {
-                    const active = selectedBoard.toLowerCase() === board.name.toLowerCase();
+                    const active = isBoardRowActive(board.name);
                     const fav = isFavorite(board.name);
                     return (
                       <div
@@ -1740,7 +1745,7 @@ export function BoardsPanel({
                         className={`group no-touch-callout flex select-none items-center justify-between gap-2 rounded-xl px-2.5 transition ${boardRowPadding} ${
                           active
                             ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
-                            : 'hover:bg-[var(--bg-hover)]'
+                            : 'active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]'
                         }`}
                       >
                         <button
@@ -1817,7 +1822,7 @@ export function BoardsPanel({
                 </div>
                 <div className="space-y-0.5">
                   {siteSearch.matchedSiteBoards.map((board) => {
-                    const active = selectedBoard.toLowerCase() === board.name.toLowerCase();
+                    const active = isBoardRowActive(board.name);
                     const fav = isFavorite(board.name);
                     return (
                       <div
@@ -1826,7 +1831,7 @@ export function BoardsPanel({
                         className={`group no-touch-callout flex select-none items-center justify-between gap-2 rounded-xl px-2.5 transition ${boardRowPadding} ${
                           active
                             ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
-                            : 'hover:bg-[var(--bg-hover)]'
+                            : 'active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]'
                         }`}
                       >
                         <button
@@ -1912,7 +1917,7 @@ export function BoardsPanel({
           const renderTopLevelFavoriteBoardRow = (name: string, idx: number, rowKey = name) => {
             const info = hotMap.get(name.toLowerCase()) ?? getDirectoryBoard(name);
             const displayName = info?.name || name;
-            const active = selectedBoard.toLowerCase() === name.toLowerCase();
+            const active = isBoardRowActive(name);
             const isDraggedRow = dragState !== null && dragState.fromIndex === idx;
 
             let siblingShiftY = 0;
@@ -2107,7 +2112,7 @@ export function BoardsPanel({
                     ? 'border border-[var(--accent)] bg-[var(--bg-segment-active)] shadow-lg shadow-black/25 ring-2 ring-[var(--accent)]/25'
                     : active && !batchReorderMode
                       ? 'bg-[var(--bg-active)] text-[var(--text-primary)] transition-colors'
-                      : 'transition-colors hover:bg-[var(--bg-hover)]'
+                      : 'transition-colors active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]'
                 }`}
               >
                 {batchReorderMode && (
@@ -2389,7 +2394,7 @@ export function BoardsPanel({
             }
             const info = hotMap.get(node.board.toLowerCase()) ?? getDirectoryBoard(node.board);
             const displayName = info?.name || node.board;
-            const active = selectedBoard.toLowerCase() === node.board.toLowerCase();
+            const active = isBoardRowActive(node.board);
             return (
               <div
                 key={`nested-board-${pathKey}-${node.board}`}
@@ -2398,7 +2403,7 @@ export function BoardsPanel({
                 className={`group no-touch-callout flex select-none items-center justify-between gap-2 rounded-xl px-2.5 transition-colors ${boardRowPadding} ${
                   active
                     ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
-                    : 'hover:bg-[var(--bg-hover)]'
+                    : 'active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]'
                 }`}
               >
                 <button
@@ -2678,7 +2683,7 @@ export function BoardsPanel({
               </div>
             ) : (
               hotBoards.map((board, idx) => {
-                const active = selectedBoard.toLowerCase() === board.name.toLowerCase();
+                const active = isBoardRowActive(board.name);
                 const fav = isFavorite(board.name);
                 return (
                   <div
@@ -2687,7 +2692,7 @@ export function BoardsPanel({
                     className={`group no-touch-callout flex select-none items-center justify-between gap-2 rounded-xl px-2.5 transition ${boardRowPadding} ${
                       active
                         ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
-                        : 'hover:bg-[var(--bg-hover)]'
+                        : 'active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]'
                     }`}
                   >
                     <button

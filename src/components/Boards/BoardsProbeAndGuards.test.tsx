@@ -308,4 +308,71 @@ describe('BoardsPanel live probe, Enter guard, and actionSheetBoard cleanup (#26
 
     view.unmount();
   });
+
+  it('shows persistent selected-board highlight only in 2-pane mode while keeping press feedback in single-pane', () => {
+    window.localStorage.setItem(
+      'minptt_state_v1',
+      JSON.stringify({ favorites: ['MobileComm', 'Stock'] }),
+    );
+    const hotBoards = [
+      { name: 'MobileComm', className: '資訊', title: '通訊板', nuser: 170, nuserRaw: '170' },
+      { name: 'Stock', className: '學術', title: '股票板', nuser: 2802, nuserRaw: '2802' },
+    ];
+
+    const singleView = mount(
+      <AppStoreProvider>
+        <BoardsPanel
+          hotBoards={hotBoards}
+          loadingHot={false}
+          hotError={null}
+          selectedBoard="MobileComm"
+          isTwoPane={false}
+          onSelectBoard={vi.fn()}
+          onSelectBookmark={vi.fn()}
+          onRefreshHot={vi.fn()}
+        />
+      </AppStoreProvider>,
+    );
+    const singleFavRow = singleView.container.querySelector<HTMLElement>(
+      '[data-favorite-board="MobileComm"]',
+    )!;
+    expect(singleFavRow.className.split(/\s+/)).not.toContain('bg-[var(--bg-active)]');
+    expect(singleFavRow.className.split(/\s+/)).toContain('active:bg-[var(--bg-active)]');
+    expect(singleFavRow.innerHTML).not.toContain('text-[var(--accent-strong)]');
+
+    // Hot tab also omits persistent active highlight in single-pane mode
+    const hotTab = Array.from(singleView.container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('熱門'),
+    )!;
+    act(() => hotTab.click());
+    const singleHotRow = singleView.container.querySelector<HTMLElement>(
+      '[data-hot-board="MobileComm"]',
+    )!;
+    expect(singleHotRow.className.split(/\s+/)).not.toContain('bg-[var(--bg-active)]');
+    expect(singleHotRow.className.split(/\s+/)).toContain('active:bg-[var(--bg-active)]');
+    expect(singleHotRow.innerHTML).not.toContain('text-[var(--accent-strong)]');
+    singleView.unmount();
+
+    // 2-pane mode keeps persistent selected-board highlight
+    const twoPaneView = mount(
+      <AppStoreProvider>
+        <BoardsPanel
+          hotBoards={hotBoards}
+          loadingHot={false}
+          hotError={null}
+          selectedBoard="MobileComm"
+          isTwoPane={true}
+          onSelectBoard={vi.fn()}
+          onSelectBookmark={vi.fn()}
+          onRefreshHot={vi.fn()}
+        />
+      </AppStoreProvider>,
+    );
+    const twoPaneFavRow = twoPaneView.container.querySelector<HTMLElement>(
+      '[data-favorite-board="MobileComm"]',
+    )!;
+    expect(twoPaneFavRow.className.split(/\s+/)).toContain('bg-[var(--bg-active)]');
+    expect(twoPaneFavRow.innerHTML).toContain('text-[var(--accent-strong)]');
+    twoPaneView.unmount();
+  });
 });

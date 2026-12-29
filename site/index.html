@@ -231,6 +231,8 @@
         color: var(--muted);
       }
       .nav-links a:hover { color: var(--text); }
+      .nav-support { color: #f59e0b !important; font-weight: 600; }
+      [data-theme='light'] .nav-support { color: #b45309 !important; }
       .nav-actions { display: flex; gap: 8px; align-items: center; }
       .icon-btn {
         height: 40px;
@@ -1611,6 +1613,42 @@
         background: radial-gradient(500px 220px at 50% 0%, rgba(16, 185, 129, 0.18), transparent 70%), var(--card);
       }
       .final h2 { margin: 0; }
+      .support-card {
+        margin-top: 24px;
+        border-radius: 22px;
+        padding: 24px 28px;
+        border: 1px solid rgba(245, 158, 11, 0.28);
+        background: radial-gradient(360px 140px at 0% 50%, rgba(245, 158, 11, 0.12), transparent 70%),
+          var(--card);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 18px 24px;
+        flex-wrap: wrap;
+        scroll-margin-top: 90px;
+      }
+      .support-copy { flex: 1 1 320px; min-width: 0; }
+      .support-copy h3 {
+        margin: 0;
+        font-size: 17px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .support-copy p {
+        margin: 6px 0 0;
+        font-size: 14px;
+        color: var(--muted);
+        line-height: 1.65;
+      }
+      .btn-coffee {
+        background: linear-gradient(135deg, #f59e0b, #d97706);
+        color: #18181b;
+        font-weight: 700;
+        box-shadow: 0 8px 24px rgba(245, 158, 11, 0.24);
+        white-space: nowrap;
+      }
+      .btn-coffee:hover { filter: brightness(1.06); transform: translateY(-1px); }
       footer {
         margin-top: 64px;
         padding: 28px 0 48px;
@@ -1628,6 +1666,8 @@
       .footer-links a:hover { color: var(--text); }
       @media (max-width: 760px) {
         .final { margin-top: 64px; padding: 36px 20px; border-radius: 22px; }
+        .support-card { padding: 20px 18px; border-radius: 20px; }
+        .support-card .btn-coffee { width: 100%; justify-content: center; height: 44px; }
         footer { margin-top: 48px; padding: 24px 0 40px; }
         .footer-links { gap: 4px 16px; }
         .footer-links a { min-height: 44px; padding: 6px 0; }
@@ -1652,6 +1692,7 @@
           <a href="./demo/" target="_blank" rel="noopener noreferrer" data-umami-event="minptt-nav-demo"><span lang="zh-TW">線上試用</span><span lang="en">Live Demo</span></a>
           <a href="#download"><span lang="zh-TW">下載安裝</span><span lang="en">Download</span></a>
           <a href="#faq">FAQ</a>
+          <a href="#support" class="nav-support">☕ <span lang="zh-TW">贊助</span><span lang="en">Support</span></a>
         </div>
 
         <div class="nav-actions">
@@ -2522,6 +2563,29 @@
           <a class="btn btn-ghost" href="https://github.com/chiehmin/minptt/wiki" target="_blank" rel="noopener">Wiki</a>
         </div>
       </div>
+
+      <div class="support-card" id="support">
+        <div class="support-copy">
+          <h3>
+            <span aria-hidden="true">☕</span>
+            <span lang="zh-TW">喜歡 MinPtt 嗎？請我喝杯咖啡</span>
+            <span lang="en">Like MinPtt? Buy Me a Coffee</span>
+          </h3>
+          <p>
+            <span lang="zh-TW">100% 免費開源、無廣告免訂閱，歡迎小額贊助分攤 App Store / Google Play 上架維護費並支持持續更新。</span>
+            <span lang="en">100% free, open-source, and ad-free. A small tip helps cover App Store / Google Play developer fees and ongoing maintenance.</span>
+          </p>
+        </div>
+        <a
+          class="btn btn-coffee"
+          href="https://www.paypal.com/ncp/payment/4TUQJT2GZZYGQ"
+          target="_blank"
+          rel="noopener"
+          data-umami-event="minptt-donate-paypal-card"
+        >
+          ☕ <span lang="zh-TW">透過 PayPal 贊助</span><span lang="en">Support via PayPal</span>
+        </a>
+      </div>
     </div>
     </main>
 
@@ -2534,6 +2598,7 @@
         <a href="./privacy.html"><span lang="zh-TW">隱私權政策</span><span lang="en">Privacy</span></a>
         <a href="./terms.html"><span lang="zh-TW">使用條款</span><span lang="en">Terms</span></a>
         <a href="./support.html"><span lang="zh-TW">支援</span><span lang="en">Support</span></a>
+        <a href="https://www.paypal.com/ncp/payment/4TUQJT2GZZYGQ" target="_blank" rel="noopener" data-umami-event="minptt-donate-paypal">Buy Me a Coffee</a>
         <a href="https://github.com/chiehmin/minptt" target="_blank" rel="noopener">GitHub</a>
         <span><a href="./zh-tw/" hreflang="zh-Hant">繁體中文</a> / <a href="./en/" hreflang="en">English</a></span>
       </div>

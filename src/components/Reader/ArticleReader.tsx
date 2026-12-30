@@ -67,7 +67,7 @@ import { getBig5ByteLength, splitPushText } from '../../../shared/aid';
 import { findMatchingRealPushIndex } from '../../../shared/bbsTailPushes';
 import { isPreviewableUrl } from '../../../shared/linkPreview';
 import { getImageFallbackCandidates, isSameUserId } from '../../../shared/pttParserCore';
-import { extractShortenableUrls, replaceUrlsInText } from '../../../shared/mediaTools';
+import { extractShortenableUrls } from '../../../shared/mediaTools';
 import {
   getUtf8ByteLength,
   NEST_COMMENT_LINE_COLS,
@@ -111,11 +111,12 @@ import {
 } from '../../lib/demoMode';
 import { copyTextNative, openExternalUrl, shareArticleNative } from '../../native/pttNative';
 import { useBackHandler } from '../../lib/backButton';
-import { deriveUrlReplacements } from '../../lib/urlReplacements';
+import { mergeShortenedUrlsIntoLiveText } from '../../lib/urlReplacements';
 import { prefersReducedMotion, triggerIconPop } from '../../lib/motion';
 import { formatPttArticleDate, parsePttAuthorDisplay } from '../../lib/formatArticleMeta';
 import { LoadingProgressBar, ProgressiveLoadingCard } from '../Layout/LoadingState';
 import {
+  ARTICLE_BODY_FONT_CLASS,
   ARTICLE_TITLE_FONT_CLASS,
   getPushContentColorClass,
   getPushTagColorClass,
@@ -522,9 +523,6 @@ function ansiClassToCss(colorClass?: string): string {
 
 type PushColorStyle = 'modern' | 'classic';
 type PushSheetOpenSource = 'click' | 'touch' | 'contextmenu';
-
-const ARTICLE_BODY_FONT_CLASS =
-  'text-[length:calc(0.96875rem*var(--article-font-scale,1))] leading-[1.72]';
 
 function matchesPushUser(p: PushItem, targetUserId: string, authorId: string): boolean {
   if (p.userId === targetUserId) return true;
@@ -2509,10 +2507,9 @@ const QuickPushBar = React.memo(
               showPushFeedback('ok', '已縮短網址', 3000);
             }
           } else {
-            const replacements = deriveUrlReplacements(sourceText, result.text);
-            const mergedText = replaceUrlsInText(liveText, replacements);
-            if (mergedText !== liveText) {
-              updatePushText(mergedText);
+            const merged = mergeShortenedUrlsIntoLiveText(sourceText, result.text, liveText);
+            if (merged.changed) {
+              updatePushText(merged.text);
               if (result.failedCount > 0) {
                 showPushFeedback(
                   'ok',
@@ -9088,41 +9085,34 @@ export const ArticleReader = React.memo(function ArticleReader({
 
       {/* Manual-copy fallback dialog for non-HTTPS / clipboard-restricted browsers */}
       {copyFallbackText !== null && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="手動複製文字"
-          className="fixed inset-x-0 top-0 keyboard-inset-overlay pt-safe pl-safe pr-safe pb-sheet-safe z-50 flex items-end justify-center bg-black/60 sm:items-center sm:pt-[max(1rem,env(safe-area-inset-top,0px))] sm:pb-[max(1rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))] sm:pl-[max(1rem,env(safe-area-inset-left,0px))] sm:pr-[max(1rem,env(safe-area-inset-right,0px))]"
-          onClick={() => setCopyFallbackText(null)}
+        <BottomSheet
+          ariaLabel="手動複製文字"
+          onClose={() => setCopyFallbackText(null)}
+          panelClassName="pt-4 pb-4"
         >
-          <div
-            className="mx-4 w-full max-w-md rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 shadow-2xl sm:mx-0"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h3 className="text-[0.9375rem] font-semibold text-[var(--text-primary)]">
-              手動複製文字
-            </h3>
-            <p className="mt-1 text-[0.75rem] text-[var(--text-muted)]">
-              目前環境不支援自動複製，請長按或全選下方文字複製。
-            </p>
-            <textarea
-              readOnly
-              rows={Math.min(8, Math.max(3, copyFallbackText.split('\n').length + 1))}
-              value={copyFallbackText}
-              onFocus={(e) => e.currentTarget.select()}
-              className="mt-3 w-full select-text rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-app)] p-2.5 text-[0.875rem] leading-relaxed text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
-            />
-            <div className="mt-3 flex justify-end">
-              <button
-                type="button"
-                onClick={() => setCopyFallbackText(null)}
-                className="rounded-lg bg-[var(--accent)] px-4 py-1.5 text-[0.8125rem] font-medium text-[var(--accent-fg)]"
-              >
-                關閉
-              </button>
-            </div>
+          <h3 className="text-[0.9375rem] font-semibold text-[var(--text-primary)]">
+            手動複製文字
+          </h3>
+          <p className="mt-1 text-[0.75rem] text-[var(--text-muted)]">
+            目前環境不支援自動複製，請長按或全選下方文字複製。
+          </p>
+          <textarea
+            readOnly
+            rows={Math.min(8, Math.max(3, copyFallbackText.split('\n').length + 1))}
+            value={copyFallbackText}
+            onFocus={(e) => e.currentTarget.select()}
+            className="mt-3 w-full select-text rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-app)] p-2.5 text-[0.875rem] leading-relaxed text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+          />
+          <div className="mt-3 flex justify-end">
+            <button
+              type="button"
+              onClick={() => setCopyFallbackText(null)}
+              className="rounded-lg bg-[var(--accent)] px-4 py-1.5 text-[0.8125rem] font-medium text-[var(--accent-fg)]"
+            >
+              關閉
+            </button>
           </div>
-        </div>
+        </BottomSheet>
       )}
     </div>
   );

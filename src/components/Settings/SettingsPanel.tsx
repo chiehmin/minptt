@@ -71,11 +71,14 @@ import { useSheetSwipeDismiss } from '../../hooks/useSheetSwipeDismiss';
 import { pttBbsSession } from '../../bbs/session';
 import { copyTextNative, isNativeApp, openExternalUrl } from '../../native/pttNative';
 import {
+  ARTICLE_BODY_FONT_CLASS,
   ARTICLE_TITLE_FONT_CLASS,
   getPushContentColorClass,
   getPushTagColorClass,
   getPushUserIdColorClass,
   getReaderMobileDockClusterClass,
+  LIST_META_FONT_CLASS,
+  LIST_TITLE_FONT_CLASS,
   PUSH_OP_BADGE_CLASS,
   PUSH_TEXT_FONT_CLASS,
 } from '../../lib/pushColorClasses';
@@ -1110,13 +1113,13 @@ export const SettingsPanel = React.memo(function SettingsPanel({
             <div className="pb-2">
               <div
                 data-testid="settings-preview-list-title"
-                className="truncate text-[length:calc(0.90625rem*var(--list-font-scale,1))] font-medium leading-snug text-[var(--text-primary)]"
+                className={`truncate ${LIST_TITLE_FONT_CLASS} font-medium leading-snug text-[var(--text-primary)]`}
               >
                 [情報] 即時字體大小預覽
               </div>
               <div
                 data-testid="settings-preview-list-meta"
-                className="mt-0.5 flex items-center gap-1.5 text-[length:calc(0.71875rem*var(--list-font-scale,1))] text-[var(--text-muted)]"
+                className={`mt-0.5 flex items-center gap-1.5 ${LIST_META_FONT_CLASS} text-[var(--text-muted)]`}
               >
                 <span className="truncate font-medium text-[var(--text-secondary)]">MinPtt</span>
                 <span className="font-mono-num ml-auto shrink-0 text-right">12/28</span>
@@ -1131,7 +1134,7 @@ export const SettingsPanel = React.memo(function SettingsPanel({
               </div>
               <p
                 data-testid="settings-preview-article-body"
-                className="text-[length:calc(0.96875rem*var(--article-font-scale,1))] leading-[1.72] text-[var(--text-primary)]"
+                className={`${ARTICLE_BODY_FONT_CLASS} text-[var(--text-primary)]`}
               >
                 文章內文會隨滑桿即時縮放，保留系統無障礙設定。
               </p>

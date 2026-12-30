@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Ban, CheckCircle2, ExternalLink, Flag, Mail, ShieldAlert, X } from 'lucide-react';
 import { useSheetSwipeDismiss } from '../../hooks/useSheetSwipeDismiss';
+import { BottomSheet } from '../UI/BottomSheet';
 import { useBackHandler } from '../../lib/backButton';
 import { openExternalUrl } from '../../native/pttNative';
 import {
@@ -102,32 +103,15 @@ export function ReportContentModal({
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={isPush ? '檢舉或隱藏推文' : '檢舉或隱藏文章'}
-      data-testid="report-content-modal"
-      className="fixed inset-x-0 top-0 keyboard-inset-overlay pt-safe pl-safe pr-safe z-50 flex items-end justify-center sm:items-center sm:pt-[max(1rem,env(safe-area-inset-top,0px))] sm:pb-[max(1rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))] sm:pl-[max(1rem,env(safe-area-inset-left,0px))] sm:pr-[max(1rem,env(safe-area-inset-right,0px))]"
-      onClick={onClose}
+    <BottomSheet
+      ariaLabel={isPush ? '檢舉或隱藏推文' : '檢舉或隱藏文章'}
+      testId="report-content-modal"
+      onClose={onClose}
+      swipe={sheetSwipe}
+      flush
+      maxHeightClass="max-h-[min(90dvh,100%)]"
+      backdropClassName="bg-black/70 backdrop-blur-xs"
     >
-      <div
-        aria-hidden="true"
-        style={sheetSwipe.backdropStyle}
-        className="minptt-fade-in pointer-events-none absolute inset-0 bg-black/70 backdrop-blur-xs"
-      />
-      <div
-        ref={sheetSwipe.sheetRef}
-        style={sheetSwipe.sheetStyle}
-        onClick={(e) => e.stopPropagation()}
-        className="minptt-sheet-up pb-sheet-safe relative z-10 flex max-h-[min(90dvh,100%)] w-full max-w-md flex-col overflow-hidden rounded-t-3xl border-t border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-2xl sm:rounded-2xl sm:border sm:pb-0"
-      >
-        <div
-          {...sheetSwipe.handleProps}
-          data-sheet-grabber="true"
-          className="flex w-full shrink-0 cursor-grab items-center justify-center py-3 touch-none active:cursor-grabbing sm:hidden"
-        >
-          <div className="h-1 w-10 rounded-full bg-[var(--border-strong)]" />
-        </div>
 
         <div
           {...sheetSwipe.handleProps}
@@ -323,7 +307,6 @@ export function ReportContentModal({
             </form>
           )}
         </div>
-      </div>
-    </div>
+    </BottomSheet>
   );
 }

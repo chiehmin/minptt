@@ -1,4 +1,8 @@
-import { stripTrailingUrlPunctuation, URL_CANDIDATE_RE } from '../../shared/mediaTools';
+import {
+  replaceUrlsInText,
+  stripTrailingUrlPunctuation,
+  URL_CANDIDATE_RE,
+} from '../../shared/mediaTools';
 
 /**
  * Trims trailing sentence punctuation and unmatched closing `)` / `]` brackets
@@ -57,4 +61,30 @@ export function deriveUrlReplacements(
     return new Map();
   }
   return replacements;
+}
+
+/**
+ * Merges URL shortenings computed against `sourceText` into `liveText` when the
+ * user kept typing while the request was in flight, without clobbering edits.
+ */
+export function mergeShortenedUrlsIntoLiveText(
+  sourceText: string,
+  shortenedText: string,
+  liveText: string,
+): { text: string; changed: boolean; appliedCount: number } {
+  const replacements = deriveUrlReplacements(sourceText, shortenedText);
+  if (replacements.size === 0) {
+    return { text: liveText, changed: false, appliedCount: 0 };
+  }
+  const mergedText = replaceUrlsInText(liveText, replacements);
+  if (mergedText === liveText) {
+    return { text: liveText, changed: false, appliedCount: 0 };
+  }
+  let appliedCount = 0;
+  for (const [origUrl, shortUrl] of replacements) {
+    if (replaceUrlsInText(liveText, new Map([[origUrl, shortUrl]])) !== liveText) {
+      appliedCount += 1;
+    }
+  }
+  return { text: mergedText, changed: true, appliedCount };
 }

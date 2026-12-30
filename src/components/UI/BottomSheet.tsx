@@ -6,14 +6,17 @@ import type { UseSheetSwipeDismissResult } from '../../hooks/useSheetSwipeDismis
 export interface BottomSheetProps {
   ariaLabel: string;
   onClose: () => void;
-  swipe: Pick<UseSheetSwipeDismissResult, 'sheetRef' | 'sheetStyle' | 'backdropStyle' | 'handleProps'>;
+  swipe?: Pick<UseSheetSwipeDismissResult, 'sheetRef' | 'sheetStyle' | 'backdropStyle' | 'handleProps'>;
   children: ReactNode;
   testId?: string;
   maxWidthClass?: string;
+  maxHeightClass?: string;
   backdropClassName?: string;
   overlayClassName?: string;
   panelClassName?: string;
   grabberClassName?: string;
+  flush?: boolean;
+  showGrabber?: boolean;
   onContextMenu?: (e: MouseEvent<HTMLDivElement>) => void;
 }
 
@@ -58,10 +61,13 @@ export function BottomSheet({
   children,
   testId,
   maxWidthClass = 'max-w-md',
-  backdropClassName = 'bg-black/60',
+  maxHeightClass = 'max-h-[min(85dvh,100%)]',
+  backdropClassName = 'bg-black/60 backdrop-blur-xs',
   overlayClassName = '',
   panelClassName = '',
   grabberClassName = '',
+  flush = false,
+  showGrabber = Boolean(swipe),
   onContextMenu,
 }: BottomSheetProps) {
   useLayoutEffect(() => {
@@ -117,22 +123,26 @@ export function BottomSheet({
     >
       <div
         aria-hidden="true"
-        style={{ ...NO_CALLOUT_INLINE_STYLE, ...swipe.backdropStyle }}
-        className={`no-touch-callout minptt-fade-in pointer-events-none absolute inset-0 select-none backdrop-blur-xs ${backdropClassName}`.trim()}
+        style={{ ...NO_CALLOUT_INLINE_STYLE, ...(swipe?.backdropStyle ?? {}) }}
+        className={`no-touch-callout minptt-fade-in pointer-events-none absolute inset-0 select-none ${backdropClassName}`.trim()}
       />
       <div
-        ref={swipe.sheetRef}
-        style={swipe.sheetStyle}
+        ref={swipe?.sheetRef}
+        style={swipe?.sheetStyle}
         onClick={(e) => e.stopPropagation()}
-        className={`no-touch-callout minptt-sheet-up minptt-popover-desktop pb-sheet-safe relative z-10 flex max-h-[min(85dvh,100%)] w-full ${maxWidthClass} select-none flex-col rounded-t-3xl border-t border-[var(--border-strong)] bg-[var(--bg-surface)] px-4 shadow-2xl sm:origin-center sm:rounded-2xl sm:border sm:pt-3.5 sm:pb-4 ${panelClassName}`.trim()}
+        className={`no-touch-callout minptt-sheet-up minptt-popover-desktop pb-sheet-safe relative z-10 flex ${maxHeightClass} w-full ${maxWidthClass} select-none flex-col rounded-t-3xl border-t border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-2xl sm:origin-center sm:rounded-2xl sm:border ${
+          flush ? 'overflow-hidden sm:pb-0' : 'px-4 sm:pt-3.5 sm:pb-4'
+        } ${panelClassName}`.trim()}
       >
-        <div
-          {...swipe.handleProps}
-          data-sheet-grabber="true"
-          className={`-mx-4 flex shrink-0 cursor-grab items-center justify-center py-3 touch-none active:cursor-grabbing sm:hidden ${grabberClassName}`.trim()}
-        >
-          <div className="h-1 w-10 rounded-full bg-[var(--border-strong)]" />
-        </div>
+        {showGrabber && (
+          <div
+            {...(swipe?.handleProps ?? {})}
+            data-sheet-grabber="true"
+            className={`${flush ? '' : '-mx-4 '}flex shrink-0 cursor-grab items-center justify-center py-3 touch-none active:cursor-grabbing sm:hidden ${grabberClassName}`.trim()}
+          >
+            <div className="h-1 w-10 rounded-full bg-[var(--border-strong)]" />
+          </div>
+        )}
         {children}
       </div>
     </div>

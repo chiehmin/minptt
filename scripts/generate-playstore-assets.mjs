@@ -6,13 +6,19 @@
 //   - phone/01..05-*.png            (828x1620 Android-clean screenshots, no iOS chrome)
 //   - tablet/01..02-*.png           (1920x1206 10-inch tablet screenshots)
 
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { findChrome } from './lib/cdp.mjs';
+import {
+  CdpClient,
+  delay as sleep,
+  findChrome,
+  launchChrome,
+  waitForDebugger,
+} from './lib/cdp.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT_DIR = join(ROOT, 'docs/screenshots/playstore');
@@ -24,50 +30,6 @@ if (!CHROME) {
 
 const svgSource = readFileSync(join(ROOT, 'public/favicon.svg'), 'utf8');
 const fullBleedSvg = svgSource.replace(/rx="116"/g, 'rx="0"');
-
-function sleep(ms) {
-  return new Promise((r) => setTimeout(r, ms));
-}
-
-async function waitForDebugger(port, timeoutMs = 10000) {
-  const start = Date.now();
-  while (Date.now() - start < timeoutMs) {
-    try {
-      const res = await fetch(`http://127.0.0.1:${port}/json/list`);
-      if (res.ok) {
-        const list = await res.json();
-        const page = list.find((t) => t.type === 'page' && t.webSocketDebuggerUrl);
-        if (page) return page;
-      }
-    } catch {}
-    await sleep(120);
-  }
-  throw new Error('Chrome debugger timeout');
-}
-
-class CDP {
-  constructor(ws) {
-    this.ws = ws;
-    this.id = 0;
-    this.pending = new Map();
-    ws.addEventListener('message', (ev) => {
-      const msg = JSON.parse(String(ev.data));
-      if (msg.id && this.pending.has(msg.id)) {
-        const { resolve: res, reject: rej } = this.pending.get(msg.id);
-        this.pending.delete(msg.id);
-        if (msg.error) rej(new Error(msg.error.message));
-        else res(msg.result);
-      }
-    });
-  }
-  send(method, params = {}) {
-    return new Promise((res, rej) => {
-      const id = ++this.id;
-      this.pending.set(id, { resolve: res, reject: rej });
-      this.ws.send(JSON.stringify({ id, method, params }));
-    });
-  }
-}
 
 function pngDataUri(relPath) {
   const buf = readFileSync(join(ROOT, relPath));
@@ -291,29 +253,13 @@ async function renderHtmlToPng(cdp, html, width, height, outPath) {
 }
 
 const tempDir = mkdtempSync(join(tmpdir(), 'minptt-playstore-'));
-const port = 9299;
-const chrome = spawn(
-  CHROME,
-  [
-    '--headless=new',
-    '--disable-gpu',
-    '--no-sandbox',
-    '--force-color-profile=srgb',
-    `--remote-debugging-port=${port}`,
-    `--user-data-dir=${tempDir}`,
-    'about:blank',
-  ],
-  { stdio: 'ignore' },
-);
+const { proc: chrome, port } = await launchChrome(CHROME, tempDir);
 
+let cdp = null;
 try {
   const target = await waitForDebugger(port);
-  const ws = new WebSocket(target.webSocketDebuggerUrl);
-  await new Promise((res, rej) => {
-    ws.addEventListener('open', res, { once: true });
-    ws.addEventListener('error', rej, { once: true });
-  });
-  const cdp = new CDP(ws);
+  cdp = new CdpClient(target.webSocketDebuggerUrl);
+  await cdp.connect();
   await cdp.send('Page.enable');
 
   console.log('Generating Google Play Store assets...');
@@ -369,9 +315,9 @@ try {
     console.log(`  ✓ docs/screenshots/playstore/tablet/${dest} (${st.width}×${st.height}, alpha=${st.alpha ? 'yes' : 'no'})`);
   }
 
-  ws.close();
   console.log('Done!');
 } finally {
+  cdp?.close();
   chrome.kill('SIGKILL');
   try {
     rmSync(tempDir, { recursive: true, force: true });

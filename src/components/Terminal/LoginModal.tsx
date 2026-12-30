@@ -19,6 +19,7 @@ import { pttBbsSession } from '../../bbs/session';
 import { useBbsSession } from '../../hooks/useBbsSession';
 import { ToggleSwitch } from '../UI/ToggleSwitch';
 import { SavedAccountsRows } from '../UI/SavedAccountsRows';
+import { BottomSheet } from '../UI/BottomSheet';
 import { resolveBbsAccountState } from '../../lib/bbsAccountState';
 import { useSheetSwipeDismiss } from '../../hooks/useSheetSwipeDismiss';
 import { useBackHandler } from '../../lib/backButton';
@@ -201,31 +202,14 @@ export function LoginModal({ open, onClose, initialMode = 'default' }: LoginModa
   if (isDemoMode()) {
     const isNightly = getDemoChannel() === 'nightly';
     return (
-      <div
-        className="fixed inset-x-0 top-0 keyboard-inset-overlay pt-safe pl-safe pr-safe z-50 flex items-end justify-center sm:items-center sm:pt-[max(1rem,env(safe-area-inset-top,0px))] sm:pb-[max(1rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))] sm:pl-[max(1rem,env(safe-area-inset-left,0px))] sm:pr-[max(1rem,env(safe-area-inset-right,0px))]"
-        role="dialog"
-        aria-modal="true"
-        aria-label={isNightly ? 'Nightly 網頁試用版' : '網頁試用版'}
-        onClick={onClose}
+      <BottomSheet
+        ariaLabel={isNightly ? 'Nightly 網頁試用版' : '網頁試用版'}
+        onClose={onClose}
+        swipe={sheetSwipe}
+        flush
+        maxHeightClass="max-h-[min(90dvh,100%)]"
+        backdropClassName="bg-black/70 backdrop-blur-sm"
       >
-        <div
-          aria-hidden="true"
-          style={sheetSwipe.backdropStyle}
-          className="minptt-fade-in pointer-events-none absolute inset-0 bg-black/70 backdrop-blur-sm"
-        />
-        <div
-          ref={sheetSwipe.sheetRef}
-          style={sheetSwipe.sheetStyle}
-          onClick={(e) => e.stopPropagation()}
-          className="minptt-sheet-up pb-sheet-safe relative z-10 flex max-h-[min(90dvh,100%)] w-full max-w-md flex-col overflow-hidden rounded-t-3xl border-t border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-2xl sm:rounded-2xl sm:border sm:pb-0"
-        >
-          <div
-            {...sheetSwipe.handleProps}
-            data-sheet-grabber="true"
-            className="flex w-full shrink-0 cursor-grab items-center justify-center py-3 touch-none active:cursor-grabbing sm:hidden"
-          >
-            <div className="h-1 w-10 rounded-full bg-[var(--border-strong)]" />
-          </div>
 
           <div
             {...sheetSwipe.handleProps}
@@ -278,8 +262,7 @@ export function LoginModal({ open, onClose, initialMode = 'default' }: LoginModa
               </button>
             </div>
           </div>
-        </div>
-      </div>
+      </BottomSheet>
     );
   }
 
@@ -499,33 +482,16 @@ export function LoginModal({ open, onClose, initialMode = 'default' }: LoginModa
     blockedUntil > nowMs;
 
   return (
-    <div
-      className="fixed inset-x-0 top-0 keyboard-inset-overlay pt-safe pl-safe pr-safe z-50 flex items-end justify-center sm:items-center sm:pt-[max(1rem,env(safe-area-inset-top,0px))] sm:pb-[max(1rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))] sm:pl-[max(1rem,env(safe-area-inset-left,0px))] sm:pr-[max(1rem,env(safe-area-inset-right,0px))]"
-      role="dialog"
-      aria-modal="true"
-      aria-label="PTT 帳號"
-      onClick={() => {
+    <BottomSheet
+      ariaLabel="PTT 帳號"
+      onClose={() => {
         if (!isBusy) onClose();
       }}
+      swipe={sheetSwipe}
+      flush
+      maxHeightClass="max-h-[min(90dvh,100%)]"
+      backdropClassName="bg-black/70 backdrop-blur-sm"
     >
-      <div
-        aria-hidden="true"
-        style={sheetSwipe.backdropStyle}
-        className="minptt-fade-in pointer-events-none absolute inset-0 bg-black/70 backdrop-blur-sm"
-      />
-      <div
-        ref={sheetSwipe.sheetRef}
-        style={sheetSwipe.sheetStyle}
-        onClick={(e) => e.stopPropagation()}
-        className="minptt-sheet-up pb-sheet-safe relative z-10 flex max-h-[min(90dvh,100%)] w-full max-w-md flex-col overflow-hidden rounded-t-3xl border-t border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-2xl sm:rounded-2xl sm:border sm:pb-0"
-      >
-        <div
-          {...sheetSwipe.handleProps}
-          data-sheet-grabber="true"
-          className="flex w-full shrink-0 cursor-grab items-center justify-center py-3 touch-none active:cursor-grabbing sm:hidden"
-        >
-          <div className="h-1 w-10 rounded-full bg-[var(--border-strong)]" />
-        </div>
 
         {/* Header */}
         <div
@@ -1138,7 +1104,6 @@ export function LoginModal({ open, onClose, initialMode = 'default' }: LoginModa
             </div>
           )}
         </div>
-      </div>
-    </div>
+    </BottomSheet>
   );
 }

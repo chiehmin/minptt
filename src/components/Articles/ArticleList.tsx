@@ -44,7 +44,7 @@ import { formatRelativeAge } from '../../../shared/hotRank';
 import { getThumbCacheKey, hydrateHotThumbnails } from '../../lib/hotThumbnailHydrator';
 import { isDemoMode } from '../../lib/demoMode';
 import { useBackHandler } from '../../lib/backButton';
-import { prefersReducedMotion, triggerIconPop, tryVibrate } from '../../lib/motion';
+import { prefersReducedMotion, triggerIconPop } from '../../lib/motion';
 import {
   BOARD_PUSH_THRESHOLD_PRESETS,
   DEFAULT_BOARD_PUSH_THRESHOLD,
@@ -74,13 +74,19 @@ import {
 } from '../../hooks/useMobileGestures';
 import { useHorizontalSwipe, useTabSlideAnimation } from '../../hooks/useHorizontalSwipe';
 import { useSheetSwipeDismiss } from '../../hooks/useSheetSwipeDismiss';
+import {
+  DEFAULT_LONG_PRESS_DELAY_MS,
+  DEFAULT_LONG_PRESS_MOVE_THRESHOLD_PX,
+  useLongPress,
+} from '../../hooks/useLongPress';
+import { LIST_META_FONT_CLASS, LIST_TITLE_FONT_CLASS } from '../../lib/pushColorClasses';
 import { PullToRefreshIndicator } from '../Layout/PullToRefreshIndicator';
 import { LoadingProgressBar, ProgressiveLoadingCard } from '../Layout/LoadingState';
 import { ReportContentModal } from '../Moderation/ReportContentModal';
 import type { ReportContentTarget } from '../../lib/legalLinks';
 
-export const LONG_PRESS_DELAY_MS = 450;
-export const LONG_PRESS_MOVE_THRESHOLD_PX = 10;
+export const LONG_PRESS_DELAY_MS = DEFAULT_LONG_PRESS_DELAY_MS;
+export const LONG_PRESS_MOVE_THRESHOLD_PX = DEFAULT_LONG_PRESS_MOVE_THRESHOLD_PX;
 const HOT_GROUP_INITIAL_LIMIT = 4;
 const LIST_SKELETON_ROWS: ReadonlyArray<readonly [string, string]> = [
   ['84%', '34%'],
@@ -254,7 +260,7 @@ const SCALED_ARTICLE_FONT_CLASSES: ArticleFontScaleConfig = {
   stackedCategoryUltra: 'text-[length:calc(0.625rem*var(--list-font-scale,1))]',
   reBadge: 'text-[length:calc(0.625rem*var(--list-font-scale,1))]',
   categoryBadge: 'text-[length:calc(0.6875rem*var(--list-font-scale,1))]',
-  meta: 'text-[length:calc(0.71875rem*var(--list-font-scale,1))]',
+  meta: LIST_META_FONT_CLASS,
   boardBadge: 'text-[length:calc(0.6875rem*var(--list-font-scale,1))]',
   pinnedBadge: 'text-[length:calc(0.65625rem*var(--list-font-scale,1))]',
   pinnedTitle: 'text-[length:calc(0.8125rem*var(--list-font-scale,1))]',
@@ -318,109 +324,41 @@ function useRowLongPress(
   onOpenActions: (article: ArticleSummary, source: 'touch' | 'contextmenu') => void,
   onLongPressTouchEnd: () => void,
 ) {
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const startPosRef = useRef<{ x: number; y: number } | null>(null);
-  const longPressFiredRef = useRef(false);
-  const suppressClickUntilRef = useRef(0);
-
-  const clearTimer = useCallback(() => {
-    if (timerRef.current) {
-      clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
-  }, []);
-
-  useEffect(() => clearTimer, [clearTimer]);
-
-  const onTouchStart = useCallback(
-    (e: React.TouchEvent) => {
-      if (article.isDeleted || e.touches.length !== 1) {
-        clearTimer();
-        startPosRef.current = null;
-        return;
-      }
-      const touch = e.touches[0];
-      startPosRef.current = { x: touch.clientX, y: touch.clientY };
-      longPressFiredRef.current = false;
-      clearTimer();
-      timerRef.current = setTimeout(() => {
-        timerRef.current = null;
-        longPressFiredRef.current = true;
-        suppressClickUntilRef.current = Date.now() + 700;
-        tryVibrate(12);
-        onOpenActions(article, 'touch');
-      }, LONG_PRESS_DELAY_MS);
-    },
-    [article, clearTimer, onOpenActions],
-  );
-
-  const onTouchMove = useCallback(
-    (e: React.TouchEvent) => {
-      if (!timerRef.current || !startPosRef.current) return;
-      if (e.touches.length !== 1) {
-        clearTimer();
-        startPosRef.current = null;
-        return;
-      }
-      const dx = e.touches[0].clientX - startPosRef.current.x;
-      const dy = e.touches[0].clientY - startPosRef.current.y;
-      if (dx * dx + dy * dy > LONG_PRESS_MOVE_THRESHOLD_PX * LONG_PRESS_MOVE_THRESHOLD_PX) {
-        clearTimer();
-        startPosRef.current = null;
-      }
-    },
-    [clearTimer],
-  );
-
-  const onTouchEndOrCancel = useCallback(
-    (e: React.TouchEvent) => {
-      clearTimer();
-      startPosRef.current = null;
-      if (longPressFiredRef.current) {
-        if (e.cancelable) {
-          e.preventDefault();
-        }
-        suppressClickUntilRef.current = Date.now() + 500;
-        longPressFiredRef.current = false;
-        onLongPressTouchEnd();
-      }
-    },
-    [clearTimer, onLongPressTouchEnd],
-  );
+  const {
+    onTouchStart,
+    onTouchMove,
+    onTouchEnd,
+    onTouchCancel,
+    onContextMenu,
+    consumeSuppressedClick,
+  } = useLongPress({
+    disabled: Boolean(article.isDeleted),
+    delayMs: LONG_PRESS_DELAY_MS,
+    moveThresholdPx: LONG_PRESS_MOVE_THRESHOLD_PX,
+    ghostClickMs: 500,
+    clearSelectionOnFire: false,
+    handleTouchContextMenu: false,
+    onOpen: (source) => onOpenActions(article, source),
+    onLongPressTouchEnd,
+  });
 
   const onClick = useCallback(
     (e: React.MouseEvent) => {
-      if (longPressFiredRef.current || Date.now() < suppressClickUntilRef.current) {
+      if (consumeSuppressedClick()) {
         e.preventDefault();
         e.stopPropagation();
-        longPressFiredRef.current = false;
-        suppressClickUntilRef.current = 0;
         return;
       }
       onSelect(article);
     },
-    [article, onSelect],
-  );
-
-  const onContextMenu = useCallback(
-    (e: React.MouseEvent) => {
-      if (article.isDeleted) return;
-      e.preventDefault();
-      clearTimer();
-      startPosRef.current = null;
-      if (longPressFiredRef.current || Date.now() < suppressClickUntilRef.current) {
-        return;
-      }
-      onOpenActions(article, 'contextmenu');
-    },
-    [article, clearTimer, onOpenActions],
+    [consumeSuppressedClick, article, onSelect],
   );
 
   return {
     onTouchStart,
     onTouchMove,
-    onTouchEnd: onTouchEndOrCancel,
-    onTouchCancel: onTouchEndOrCancel,
+    onTouchEnd,
+    onTouchCancel,
     onClick,
     onContextMenu,
   };
@@ -574,7 +512,7 @@ const ArticleRow = React.memo(function ArticleRow({
           } ${
             isCompact || isUltra
               ? 'text-[length:calc(0.84375rem*var(--list-font-scale,1))]'
-              : 'text-[length:calc(0.90625rem*var(--list-font-scale,1))]'
+              : LIST_TITLE_FONT_CLASS
           } ${
             read && !selected
               ? 'font-normal text-[var(--text-read)]'
@@ -3880,7 +3818,7 @@ function PushThresholdSheet({
       onClose={onClose}
       swipe={sheetSwipe}
       maxWidthClass="sm:max-w-xs"
-      backdropClassName="bg-black/55"
+      backdropClassName="bg-black/55 backdrop-blur-xs"
     >
 
         <div

@@ -15,7 +15,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { extractShortenableUrls, replaceUrlsInText } from '../../../shared/mediaTools';
+import { extractShortenableUrls } from '../../../shared/mediaTools';
 import { shortenUrlsInText, uploadImageFile } from '../../api/mediaTools';
 import { fetchArticleDetail } from '../../api/pttApi';
 import { isAnonymousRequiredError, isEditPartialError, pttBbsSession } from '../../bbs/session';
@@ -26,7 +26,7 @@ import { resolveBbsAccountState } from '../../lib/bbsAccountState';
 import { useSheetSwipeDismiss } from '../../hooks/useSheetSwipeDismiss';
 import { extractEditableBody } from '../../lib/articleEditUtils';
 import { useBackHandler } from '../../lib/backButton';
-import { deriveUrlReplacements } from '../../lib/urlReplacements';
+import { mergeShortenedUrlsIntoLiveText } from '../../lib/urlReplacements';
 import { useKeyboardOpen } from '../../lib/keyboardInset';
 import {
   DEMO_APP_DOWNLOAD_URL,
@@ -1012,19 +1012,13 @@ export function PostComposerModal({
             showMediaFeedback('success', `已縮短 ${result.shortenedCount} 個網址`, 3000);
           }
         } else {
-          const replacements = deriveUrlReplacements(sourceText, result.text);
-          const mergedText = replaceUrlsInText(liveBody, replacements);
-          if (mergedText !== liveBody) {
-            let appliedCount = 0;
-            for (const [origUrl, shortUrl] of replacements) {
-              if (replaceUrlsInText(liveBody, new Map([[origUrl, shortUrl]])) !== liveBody) {
-                appliedCount += 1;
-              }
-            }
-            const displayCount = appliedCount > 0 ? appliedCount : result.shortenedCount;
+          const merged = mergeShortenedUrlsIntoLiveText(sourceText, result.text, liveBody);
+          if (merged.changed) {
+            const displayCount =
+              merged.appliedCount > 0 ? merged.appliedCount : result.shortenedCount;
             skipFlushOnUnmountRef.current = false;
-            bodyRef.current = mergedText;
-            setBody(mergedText);
+            bodyRef.current = merged.text;
+            setBody(merged.text);
             if (result.failedCount > 0) {
               showMediaFeedback(
                 'info',

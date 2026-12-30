@@ -68,6 +68,24 @@ export function delay(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
 
+export async function waitForDebugger(port, timeoutMs = 10_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/json/list`);
+      if (res.ok) {
+        const list = await res.json();
+        const page = list.find((t) => t.type === 'page' && t.webSocketDebuggerUrl);
+        if (page) return page;
+      }
+    } catch {
+      // retry until timeout
+    }
+    await delay(120);
+  }
+  throw new Error('Chrome debugger timeout');
+}
+
 export function launchChrome(chromeBin, userDataDir, extraArgs = []) {
   return new Promise((resolveChrome, rejectChrome) => {
     const proc = spawn(

@@ -16,7 +16,6 @@ import { formatRelativeAge } from '../../../shared/hotRank';
 import { useBackHandler } from '../../lib/backButton';
 import { shouldUseDemoSnapshot } from '../../lib/demoMode';
 import { isNativeApp } from '../../native/pttNative';
-import { tryVibrate } from '../../lib/motion';
 import {
   getLastMyFloor,
   getTrackedThreadKey,
@@ -26,8 +25,13 @@ import {
 } from '../../lib/trackedThreads';
 import { trackedThreadsStore, useTrackedThreads } from '../../lib/trackedThreadsStore';
 import { usePullToRefresh } from '../../hooks/useMobileGestures';
-import { resolveTargetElement } from '../../hooks/gestureTargets';
 import { useSheetSwipeDismiss } from '../../hooks/useSheetSwipeDismiss';
+import {
+  DEFAULT_LONG_PRESS_DELAY_MS,
+  DEFAULT_LONG_PRESS_GHOST_CLICK_MS,
+  DEFAULT_LONG_PRESS_MOVE_THRESHOLD_PX,
+  useLongPress,
+} from '../../hooks/useLongPress';
 import { clearWindowSelection, useGhostClickGuard } from '../../hooks/useGhostClickGuard';
 import { PullToRefreshIndicator } from '../Layout/PullToRefreshIndicator';
 import { BottomSheet } from '../UI/BottomSheet';
@@ -52,9 +56,9 @@ interface TrackedThreadsViewProps {
   onNotify?: (kind: 'ok' | 'err', message: string) => void;
 }
 
-const LONG_PRESS_DELAY_MS = 450;
-const LONG_PRESS_MOVE_PX = 10;
-const LONG_PRESS_GHOST_MS = 450;
+const LONG_PRESS_DELAY_MS = DEFAULT_LONG_PRESS_DELAY_MS;
+const LONG_PRESS_MOVE_PX = DEFAULT_LONG_PRESS_MOVE_THRESHOLD_PX;
+const LONG_PRESS_GHOST_MS = DEFAULT_LONG_PRESS_GHOST_CLICK_MS;
 
 const SOURCE_META: Record<TrackedThreadSource, { label: string; className: string }> = {
   auto_post: {
@@ -99,77 +103,23 @@ const TrackedThreadRow = React.memo(function TrackedThreadRow({
   onLongPressTouchEnd,
   isGhostClickSuppressed,
 }: TrackedThreadRowProps) {
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const startRef = useRef<{ x: number; y: number } | null>(null);
-  const firedRef = useRef(false);
-  const suppressUntilRef = useRef(0);
-
-  const clearTimer = useCallback(() => {
-    if (timerRef.current !== null) {
-      clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
-  }, []);
-
-  useEffect(() => clearTimer, [clearTimer]);
-
-  const handleTouchStart = useCallback(
-    (e: React.TouchEvent) => {
-      suppressUntilRef.current = 0;
-      if (e.touches.length !== 1) {
-        clearTimer();
-        startRef.current = null;
-        return;
-      }
-      const target = resolveTargetElement(e.target);
-      if (target?.closest('[data-tracked-inline-btn="true"]')) return;
-      const t = e.touches[0];
-      startRef.current = { x: t.clientX, y: t.clientY };
-      firedRef.current = false;
-      clearTimer();
-      timerRef.current = setTimeout(() => {
-        timerRef.current = null;
-        firedRef.current = true;
-        suppressUntilRef.current = Date.now() + 700;
-        clearWindowSelection();
-        tryVibrate(12);
-        onOpenActions(thread, 'touch');
-      }, LONG_PRESS_DELAY_MS);
-    },
-    [clearTimer, onOpenActions, thread],
-  );
-
-  const handleTouchMove = useCallback(
-    (e: React.TouchEvent) => {
-      if (timerRef.current === null || !startRef.current) return;
-      if (e.touches.length !== 1) {
-        clearTimer();
-        startRef.current = null;
-        return;
-      }
-      const dx = e.touches[0].clientX - startRef.current.x;
-      const dy = e.touches[0].clientY - startRef.current.y;
-      if (dx * dx + dy * dy > LONG_PRESS_MOVE_PX * LONG_PRESS_MOVE_PX) {
-        clearTimer();
-        startRef.current = null;
-      }
-    },
-    [clearTimer],
-  );
-
-  const handleTouchEnd = useCallback(
-    (e: React.TouchEvent) => {
-      clearTimer();
-      startRef.current = null;
-      if (firedRef.current) {
-        if (e.cancelable) e.preventDefault();
-        suppressUntilRef.current = Date.now() + LONG_PRESS_GHOST_MS;
-        firedRef.current = false;
-        onLongPressTouchEnd();
-      }
-    },
-    [clearTimer, onLongPressTouchEnd],
-  );
+  const {
+    onTouchStart: handleTouchStart,
+    onTouchMove: handleTouchMove,
+    onTouchEnd: handleTouchEnd,
+    onContextMenu: handleContextMenu,
+    consumeSuppressedClick,
+  } = useLongPress({
+    delayMs: LONG_PRESS_DELAY_MS,
+    moveThresholdPx: LONG_PRESS_MOVE_PX,
+    ghostClickMs: LONG_PRESS_GHOST_MS,
+    touchSkipSelector: '[data-tracked-inline-btn="true"]',
+    resetSuppressOnTouchStart: true,
+    handleTouchContextMenu: false,
+    isExternalGhostClickSuppressed: isGhostClickSuppressed,
+    onOpen: (source) => onOpenActions(thread, source),
+    onLongPressTouchEnd,
+  });
 
   const isUnread = thread.unreadCount > 0 && !thread.deleted;
   const isActiveUnread = isUnread && !thread.muted;
@@ -188,15 +138,9 @@ const TrackedThreadRow = React.memo(function TrackedThreadRow({
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
       onTouchCancel={handleTouchEnd}
-      onContextMenu={(e) => {
-        e.preventDefault();
-        if (firedRef.current || Date.now() < suppressUntilRef.current || isGhostClickSuppressed()) {
-          return;
-        }
-        onOpenActions(thread, 'contextmenu');
-      }}
+      onContextMenu={handleContextMenu}
       onClick={() => {
-        if (Date.now() < suppressUntilRef.current || isGhostClickSuppressed()) return;
+        if (consumeSuppressedClick()) return;
         onOpen(thread);
       }}
       onKeyDown={(e) => {

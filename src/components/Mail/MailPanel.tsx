@@ -29,7 +29,7 @@ import {
   isDemoMode,
 } from '../../lib/demoMode';
 import { useBackHandler } from '../../lib/backButton';
-import { clearCssAnimation, prefersReducedMotion, replayCssAnimation, tryVibrate } from '../../lib/motion';
+import { clearCssAnimation, prefersReducedMotion, replayCssAnimation } from '../../lib/motion';
 import { formatPttArticleDate, parsePttAuthorDisplay } from '../../lib/formatArticleMeta';
 import {
   SWIPE_BACK_SCRIM_MAX_OPACITY,
@@ -39,7 +39,15 @@ import {
   type SwipeBackPhase,
 } from '../../hooks/useMobileGestures';
 import { useSheetSwipeDismiss } from '../../hooks/useSheetSwipeDismiss';
-import { clearWindowSelection, useGhostClickGuard } from '../../hooks/useGhostClickGuard';
+import {
+  DEFAULT_LONG_PRESS_DELAY_MS,
+  DEFAULT_LONG_PRESS_GHOST_CLICK_MS,
+  DEFAULT_LONG_PRESS_MOVE_THRESHOLD_PX,
+  useLongPress,
+} from '../../hooks/useLongPress';
+import { useGhostClickGuard } from '../../hooks/useGhostClickGuard';
+import { BottomSheet } from '../UI/BottomSheet';
+import { LIST_TITLE_FONT_CLASS } from '../../lib/pushColorClasses';
 import { PullToRefreshIndicator } from '../Layout/PullToRefreshIndicator';
 import { safeHttpUrl } from '../../lib/safeUrl';
 import { isNativeApp } from '../../native/pttNative';
@@ -76,9 +84,9 @@ const URL_SPLIT_RE = new RegExp(`(${URL_CANDIDATE_RE.source})`, 'gi');
 const MAIL_STALE_MS = 60_000;
 const MAIL_PAGE_SIZE = 20;
 const MAIL_DRAFT_KEY_PREFIX = 'minptt_mail_draft_';
-export const MAIL_LONG_PRESS_DELAY_MS = 450;
-const MAIL_LONG_PRESS_MOVE_THRESHOLD_PX = 10;
-const MAIL_LONG_PRESS_GHOST_CLICK_MS = 450;
+export const MAIL_LONG_PRESS_DELAY_MS = DEFAULT_LONG_PRESS_DELAY_MS;
+const MAIL_LONG_PRESS_MOVE_THRESHOLD_PX = DEFAULT_LONG_PRESS_MOVE_THRESHOLD_PX;
+const MAIL_LONG_PRESS_GHOST_CLICK_MS = DEFAULT_LONG_PRESS_GHOST_CLICK_MS;
 
 interface MailDraft {
   to: string;
@@ -154,132 +162,34 @@ const MailListRow = React.memo(function MailListRow({
   onLongPressTouchEnd,
   isGhostClickSuppressed,
 }: MailListRowProps) {
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const startPosRef = useRef<{ x: number; y: number } | null>(null);
-  const touchActiveRef = useRef(false);
-  const longPressFiredRef = useRef(false);
-  const suppressClickUntilRef = useRef(0);
-
-  const clearTimer = useCallback(() => {
-    if (timerRef.current !== null) {
-      clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
-  }, []);
-
-  useEffect(() => clearTimer, [clearTimer]);
-
-  useEffect(() => {
-    if (disabled || selectionMode) {
-      touchActiveRef.current = false;
-      clearTimer();
-      startPosRef.current = null;
-    }
-  }, [disabled, selectionMode, clearTimer]);
-
-  const handleTouchStart = useCallback(
-    (e: React.TouchEvent) => {
-      suppressClickUntilRef.current = 0;
-      if (disabled || selectionMode || e.touches.length !== 1) {
-        touchActiveRef.current = false;
-        clearTimer();
-        startPosRef.current = null;
-        return;
-      }
-      const touch = e.touches[0];
-      touchActiveRef.current = true;
-      startPosRef.current = { x: touch.clientX, y: touch.clientY };
-      longPressFiredRef.current = false;
-      clearTimer();
-      timerRef.current = setTimeout(() => {
-        timerRef.current = null;
-        longPressFiredRef.current = true;
-        suppressClickUntilRef.current = Date.now() + 700;
-        clearWindowSelection();
-        tryVibrate(12);
-        onEnterSelect(mail.index);
-      }, MAIL_LONG_PRESS_DELAY_MS);
-    },
-    [disabled, selectionMode, clearTimer, onEnterSelect, mail.index],
-  );
-
-  const handleTouchMove = useCallback(
-    (e: React.TouchEvent) => {
-      if (timerRef.current === null || !startPosRef.current) return;
-      if (e.touches.length !== 1) {
-        clearTimer();
-        startPosRef.current = null;
-        return;
-      }
-      const dx = e.touches[0].clientX - startPosRef.current.x;
-      const dy = e.touches[0].clientY - startPosRef.current.y;
-      if (
-        dx * dx + dy * dy >
-        MAIL_LONG_PRESS_MOVE_THRESHOLD_PX * MAIL_LONG_PRESS_MOVE_THRESHOLD_PX
-      ) {
-        clearTimer();
-        startPosRef.current = null;
-      }
-    },
-    [clearTimer],
-  );
-
-  const handleTouchEndOrCancel = useCallback(
-    (e: React.TouchEvent) => {
-      touchActiveRef.current = false;
-      clearTimer();
-      startPosRef.current = null;
-      if (longPressFiredRef.current) {
-        if (e.cancelable) {
-          e.preventDefault();
-        }
-        suppressClickUntilRef.current = Date.now() + MAIL_LONG_PRESS_GHOST_CLICK_MS;
-        longPressFiredRef.current = false;
-        onLongPressTouchEnd();
-      }
-    },
-    [clearTimer, onLongPressTouchEnd],
-  );
-
-  const handleContextMenu = useCallback(
-    (e: React.MouseEvent) => {
-      if (disabled) return;
-      const isTouch = touchActiveRef.current;
-      const alreadyHandled =
-        longPressFiredRef.current || Date.now() < suppressClickUntilRef.current;
-      if (isTouch && !startPosRef.current && !alreadyHandled) {
-        return;
-      }
-      e.preventDefault();
-      clearTimer();
-      startPosRef.current = null;
-      if (alreadyHandled) return;
+  const {
+    onTouchStart: handleTouchStart,
+    onTouchMove: handleTouchMove,
+    onTouchEnd: handleTouchEndOrCancel,
+    onContextMenu: handleContextMenu,
+    consumeSuppressedClick,
+  } = useLongPress({
+    disabled,
+    touchDisabled: selectionMode,
+    delayMs: MAIL_LONG_PRESS_DELAY_MS,
+    moveThresholdPx: MAIL_LONG_PRESS_MOVE_THRESHOLD_PX,
+    ghostClickMs: MAIL_LONG_PRESS_GHOST_CLICK_MS,
+    resetSuppressOnTouchStart: true,
+    onOpen: () => {
       if (selectionMode) {
         onToggleSelect(mail.index);
       } else {
-        if (isTouch) {
-          longPressFiredRef.current = true;
-          suppressClickUntilRef.current = Date.now() + 700;
-          clearWindowSelection();
-        }
         onEnterSelect(mail.index);
       }
     },
-    [disabled, clearTimer, selectionMode, onToggleSelect, onEnterSelect, mail.index],
-  );
+    onLongPressTouchEnd,
+  });
 
   const handleClick = useCallback(
     (e: React.MouseEvent) => {
-      if (
-        disabled ||
-        longPressFiredRef.current ||
-        Date.now() < suppressClickUntilRef.current ||
-        isGhostClickSuppressed()
-      ) {
+      if (consumeSuppressedClick() || disabled || isGhostClickSuppressed()) {
         e.preventDefault();
         e.stopPropagation();
-        longPressFiredRef.current = false;
-        suppressClickUntilRef.current = 0;
         return;
       }
       if (selectionMode) {
@@ -288,7 +198,7 @@ const MailListRow = React.memo(function MailListRow({
         onOpen(mail);
       }
     },
-    [disabled, isGhostClickSuppressed, selectionMode, onToggleSelect, onOpen, mail],
+    [consumeSuppressedClick, disabled, isGhostClickSuppressed, selectionMode, onToggleSelect, onOpen, mail],
   );
 
   return (
@@ -330,7 +240,7 @@ const MailListRow = React.memo(function MailListRow({
       )}
       <div className="min-w-0 flex-1">
         <div
-          className={`truncate text-[length:calc(0.90625rem*var(--list-font-scale,1))] leading-snug ${
+          className={`truncate ${LIST_TITLE_FONT_CLASS} leading-snug ${
             mail.isUnread
               ? 'font-bold text-[var(--text-primary)]'
               : 'font-medium text-[var(--text-secondary)]'
@@ -2259,31 +2169,15 @@ export const MailPanel = React.memo(function MailPanel({
 
       {/* Compose / Reply Modal */}
       {composeOpen && (
-        <div
-          className="fixed inset-x-0 top-0 keyboard-inset-overlay pt-safe pl-safe pr-safe z-50 flex items-end justify-center sm:items-center sm:pt-[max(1rem,env(safe-area-inset-top,0px))] sm:pb-[max(1rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))] sm:pl-[max(1rem,env(safe-area-inset-left,0px))] sm:pr-[max(1rem,env(safe-area-inset-right,0px))]"
-          role="dialog"
-          aria-modal="true"
-          aria-label="撰寫站內信"
-          onClick={requestCloseCompose}
+        <BottomSheet
+          ariaLabel="撰寫站內信"
+          onClose={requestCloseCompose}
+          swipe={composeSwipe}
+          flush
+          maxWidthClass="sm:max-w-lg"
+          maxHeightClass="max-h-[min(90dvh,100%)]"
+          backdropClassName="bg-black/70 backdrop-blur-sm"
         >
-          <div
-            aria-hidden="true"
-            style={composeSwipe.backdropStyle}
-            className="minptt-fade-in pointer-events-none absolute inset-0 bg-black/70 backdrop-blur-sm"
-          />
-          <div
-            ref={composeSwipe.sheetRef}
-            style={composeSwipe.sheetStyle}
-            onClick={(e) => e.stopPropagation()}
-            className="minptt-sheet-up pb-sheet-safe relative z-10 flex max-h-[min(90dvh,100%)] w-full flex-col overflow-hidden rounded-t-3xl border-t border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-2xl sm:max-w-lg sm:rounded-2xl sm:border sm:pb-0"
-          >
-            <div
-              {...composeSwipe.handleProps}
-              data-sheet-grabber="true"
-              className="flex w-full shrink-0 cursor-grab items-center justify-center py-3 touch-none active:cursor-grabbing sm:hidden"
-            >
-              <div className="h-1 w-10 rounded-full bg-[var(--border-strong)]" />
-            </div>
 
             <div
               {...composeSwipe.handleProps}
@@ -2460,8 +2354,7 @@ export const MailPanel = React.memo(function MailPanel({
                 </button>
               </div>
             </form>
-          </div>
-        </div>
+        </BottomSheet>
       )}
     </div>
   );

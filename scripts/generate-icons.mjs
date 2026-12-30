@@ -3,40 +3,22 @@
 // Icon mipmap PNGs (legacy, round, foreground, monochrome) directly from public/favicon.svg
 // using local headless Chrome CDP (zero extra deps).
 
-import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { delimiter, dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import {
+  CdpClient,
+  delay as sleep,
+  findChrome,
+  launchChrome,
+  setViewport,
+  waitForDebugger,
+} from './lib/cdp.mjs';
+
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-function findExecutableOnPath(name) {
-  const pathEnv = process.env.PATH || '';
-  for (const dir of pathEnv.split(delimiter)) {
-    if (!dir) continue;
-    const candidate = join(dir, name);
-    if (existsSync(candidate)) return candidate;
-  }
-  return null;
-}
-
-const CHROME_CANDIDATES = [
-  process.env.CHROME_PATH,
-  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-  '/Applications/Chromium.app/Contents/MacOS/Chromium',
-  '/usr/bin/google-chrome',
-  '/usr/bin/google-chrome-stable',
-  '/usr/bin/chromium',
-  '/usr/bin/chromium-browser',
-  'google-chrome',
-  'google-chrome-stable',
-  'chromium',
-  'chromium-browser',
-].filter(Boolean);
-
-const CHROME = CHROME_CANDIDATES.map((c) =>
-  c.includes('/') ? (existsSync(c) ? c : null) : findExecutableOnPath(c),
-).find(Boolean);
+const CHROME = findChrome();
 
 if (!CHROME) {
   console.error(
@@ -64,74 +46,12 @@ const foregroundSvg = svgSource
 // Monochrome silhouette variant for Android 13+ Material You themed icons (solid white inside 66% safe circle)
 const monochromeSvg = foregroundSvg.replace(/fill="url\([^)]+\)"/g, 'fill="#FFFFFF"');
 
-function sleep(ms) {
-  return new Promise((r) => setTimeout(r, ms));
-}
-
-async function waitForDebugger(port, timeoutMs = 10000) {
-  const start = Date.now();
-  while (Date.now() - start < timeoutMs) {
-    try {
-      const res = await fetch(`http://127.0.0.1:${port}/json/list`);
-      if (res.ok) {
-        const list = await res.json();
-        const page = list.find((t) => t.type === 'page' && t.webSocketDebuggerUrl);
-        if (page) return page;
-      }
-    } catch {}
-    await sleep(120);
-  }
-  throw new Error('Chrome debugger timeout');
-}
-
-class CDP {
-  constructor(ws) {
-    this.ws = ws;
-    this.id = 0;
-    this.pending = new Map();
-    ws.addEventListener('message', (ev) => {
-      const msg = JSON.parse(String(ev.data));
-      if (msg.id && this.pending.has(msg.id)) {
-        const { resolve: res, reject: rej } = this.pending.get(msg.id);
-        this.pending.delete(msg.id);
-        if (msg.error) rej(new Error(msg.error.message));
-        else res(msg.result);
-      }
-    });
-  }
-  send(method, params = {}) {
-    return new Promise((res, rej) => {
-      const id = ++this.id;
-      this.pending.set(id, { resolve: res, reject: rej });
-      this.ws.send(JSON.stringify({ id, method, params }));
-    });
-  }
-}
-
 const tempDir = mkdtempSync(join(tmpdir(), 'minptt-icons-'));
-const port = 9298;
-const chrome = spawn(
-  CHROME,
-  [
-    '--headless=new',
-    '--disable-gpu',
-    '--no-sandbox',
-    '--force-color-profile=srgb',
-    `--remote-debugging-port=${port}`,
-    `--user-data-dir=${tempDir}`,
-    'about:blank',
-  ],
-  { stdio: 'ignore' },
-);
+const { proc: chrome, port } = await launchChrome(CHROME, tempDir);
 
 async function renderSvgToPng(cdp, svg, size, outRelPath, opts = {}) {
   const { transparent = false, circle = false, paddingPct = 0 } = opts;
-  await cdp.send('Emulation.setDeviceMetricsOverride', {
-    width: size,
-    height: size,
-    deviceScaleFactor: 1,
-    mobile: false,
-  });
+  await setViewport(cdp, size, size, 1, false);
   await cdp.send('Emulation.setDefaultBackgroundColorOverride', {
     color: transparent ? { r: 0, g: 0, b: 0, a: 0 } : BG_RGBA,
   });
@@ -157,14 +77,11 @@ async function renderSvgToPng(cdp, svg, size, outRelPath, opts = {}) {
   console.log(`  ✓ ${outRelPath} (${size}x${size})`);
 }
 
+let cdp = null;
 try {
   const target = await waitForDebugger(port);
-  const ws = new WebSocket(target.webSocketDebuggerUrl);
-  await new Promise((res, rej) => {
-    ws.addEventListener('open', res, { once: true });
-    ws.addEventListener('error', rej, { once: true });
-  });
-  const cdp = new CDP(ws);
+  cdp = new CdpClient(target.webSocketDebuggerUrl);
+  await cdp.connect();
   await cdp.send('Page.enable');
 
   console.log('Generating MinPtt flat dark ribbon icons from public/favicon.svg...');
@@ -230,9 +147,9 @@ try {
     );
   }
 
-  ws.close();
   console.log('Done!');
 } finally {
+  cdp?.close();
   chrome.kill('SIGKILL');
   try {
     rmSync(tempDir, { recursive: true, force: true });

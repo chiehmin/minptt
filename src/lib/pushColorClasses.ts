@@ -1,7 +1,16 @@
 import type { PushColorStyle, ReaderDockSide, ReaderWidth } from '../store/useAppStore';
 
+export const LIST_TITLE_FONT_CLASS =
+  'text-[length:calc(0.90625rem*var(--list-font-scale,1))]';
+
+export const LIST_META_FONT_CLASS =
+  'text-[length:calc(0.71875rem*var(--list-font-scale,1))]';
+
 export const ARTICLE_TITLE_FONT_CLASS =
   'text-[length:clamp(1.125rem,calc(1.25rem*var(--article-font-scale,1)),2rem)] font-bold leading-snug tracking-tight text-[var(--text-primary)] sm:text-[length:clamp(1.25rem,calc(1.5rem*var(--article-font-scale,1)),2.25rem)]';
+
+export const ARTICLE_BODY_FONT_CLASS =
+  'text-[length:calc(0.96875rem*var(--article-font-scale,1))] leading-[1.72]';
 
 export const PUSH_TEXT_FONT_CLASS =
   'text-[length:calc(0.875rem*var(--article-font-scale,1))]';

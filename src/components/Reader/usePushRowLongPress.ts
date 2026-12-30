@@ -1,23 +1,17 @@
-import type React from 'react';
-import { useCallback, useEffect, useRef } from 'react';
-import { clearWindowSelection } from '../../hooks/useGhostClickGuard';
-import { tryVibrate } from '../../lib/motion';
+import {
+  DEFAULT_LONG_PRESS_DELAY_MS,
+  DEFAULT_LONG_PRESS_GHOST_CLICK_MS,
+  DEFAULT_LONG_PRESS_MOVE_THRESHOLD_PX,
+  useLongPress,
+  type UseLongPressResult,
+} from '../../hooks/useLongPress';
 
-export const PUSH_LONG_PRESS_DELAY_MS = 450;
-export const PUSH_LONG_PRESS_MOVE_THRESHOLD_PX = 10;
-export const PUSH_LONG_PRESS_GHOST_CLICK_MS = 450;
+export const PUSH_LONG_PRESS_DELAY_MS = DEFAULT_LONG_PRESS_DELAY_MS;
+export const PUSH_LONG_PRESS_MOVE_THRESHOLD_PX = DEFAULT_LONG_PRESS_MOVE_THRESHOLD_PX;
+export const PUSH_LONG_PRESS_GHOST_CLICK_MS = DEFAULT_LONG_PRESS_GHOST_CLICK_MS;
 
 const TOUCH_SKIP_SELECTOR = 'button, input, textarea, [data-no-long-press]';
 const CONTEXT_MENU_SKIP_SELECTOR = `a, img, ${TOUCH_SKIP_SELECTOR}`;
-
-function matchesTargetSelector(target: EventTarget | null, selector: string): boolean {
-  if (!target || typeof target !== 'object') return false;
-  const node = target as { closest?: (s: string) => unknown; parentElement?: Element | null };
-  if (typeof node.closest === 'function') {
-    return Boolean(node.closest(selector));
-  }
-  return Boolean(node.parentElement?.closest(selector));
-}
 
 export interface UsePushRowLongPressOptions {
   disabled?: boolean;
@@ -25,14 +19,10 @@ export interface UsePushRowLongPressOptions {
   onLongPressTouchEnd?: () => void;
 }
 
-export interface PushRowLongPressHandlers {
-  onTouchStart: (e: React.TouchEvent) => void;
-  onTouchMove: (e: React.TouchEvent) => void;
-  onTouchEnd: (e: React.TouchEvent) => void;
-  onTouchCancel: (e: React.TouchEvent) => void;
-  onClickCapture: (e: React.MouseEvent) => void;
-  onContextMenu: (e: React.MouseEvent) => void;
-}
+export type PushRowLongPressHandlers = Pick<
+  UseLongPressResult,
+  'onTouchStart' | 'onTouchMove' | 'onTouchEnd' | 'onTouchCancel' | 'onClickCapture' | 'onContextMenu'
+>;
 
 /**
  * Touch long-press (450ms, 10px cancel, ghost-click guard) and desktop right-click
@@ -43,151 +33,30 @@ export function usePushRowLongPress({
   onOpen,
   onLongPressTouchEnd,
 }: UsePushRowLongPressOptions): PushRowLongPressHandlers {
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const startPosRef = useRef<{ x: number; y: number } | null>(null);
-  const touchActiveRef = useRef(false);
-  const longPressFiredRef = useRef(false);
-  const suppressClickUntilRef = useRef(0);
-
-  const onOpenRef = useRef(onOpen);
-  onOpenRef.current = onOpen;
-  const onLongPressTouchEndRef = useRef(onLongPressTouchEnd);
-  onLongPressTouchEndRef.current = onLongPressTouchEnd;
-
-  const clearTimer = useCallback(() => {
-    if (timerRef.current !== null) {
-      clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
-  }, []);
-
-  useEffect(() => {
-    if (disabled) {
-      touchActiveRef.current = false;
-      clearTimer();
-      startPosRef.current = null;
-    }
-  }, [disabled, clearTimer]);
-
-  useEffect(() => clearTimer, [clearTimer]);
-
-  const onTouchStart = useCallback(
-    (e: React.TouchEvent) => {
-      // Any fresh deliberate touch clears leftover ghost-click suppression.
-      suppressClickUntilRef.current = 0;
-      if (disabled || e.touches.length !== 1 || matchesTargetSelector(e.target, TOUCH_SKIP_SELECTOR)) {
-        touchActiveRef.current = false;
-        clearTimer();
-        startPosRef.current = null;
-        return;
-      }
-      const touch = e.touches[0];
-      touchActiveRef.current = true;
-      startPosRef.current = { x: touch.clientX, y: touch.clientY };
-      longPressFiredRef.current = false;
-      clearTimer();
-      timerRef.current = setTimeout(() => {
-        timerRef.current = null;
-        longPressFiredRef.current = true;
-        suppressClickUntilRef.current = Date.now() + 700;
-        clearWindowSelection();
-        tryVibrate(12);
-        onOpenRef.current('touch');
-      }, PUSH_LONG_PRESS_DELAY_MS);
-    },
-    [disabled, clearTimer],
-  );
-
-  const onTouchMove = useCallback(
-    (e: React.TouchEvent) => {
-      if (timerRef.current === null || !startPosRef.current) return;
-      if (e.touches.length !== 1) {
-        clearTimer();
-        startPosRef.current = null;
-        return;
-      }
-      const dx = e.touches[0].clientX - startPosRef.current.x;
-      const dy = e.touches[0].clientY - startPosRef.current.y;
-      if (
-        dx * dx + dy * dy >
-        PUSH_LONG_PRESS_MOVE_THRESHOLD_PX * PUSH_LONG_PRESS_MOVE_THRESHOLD_PX
-      ) {
-        clearTimer();
-        startPosRef.current = null;
-      }
-    },
-    [clearTimer],
-  );
-
-  const onTouchEndOrCancel = useCallback(
-    (e: React.TouchEvent) => {
-      touchActiveRef.current = false;
-      clearTimer();
-      startPosRef.current = null;
-      if (longPressFiredRef.current) {
-        if (e.cancelable) {
-          e.preventDefault();
-        }
-        suppressClickUntilRef.current = Date.now() + PUSH_LONG_PRESS_GHOST_CLICK_MS;
-        longPressFiredRef.current = false;
-        onLongPressTouchEndRef.current?.();
-      }
-    },
-    [clearTimer],
-  );
-
-  const onClickCapture = useCallback((e: React.MouseEvent) => {
-    if (longPressFiredRef.current || Date.now() < suppressClickUntilRef.current) {
-      e.preventDefault();
-      e.stopPropagation();
-      longPressFiredRef.current = false;
-      suppressClickUntilRef.current = 0;
-    }
-  }, []);
-
-  const onContextMenu = useCallback(
-    (e: React.MouseEvent) => {
-      if (disabled || matchesTargetSelector(e.target, CONTEXT_MENU_SKIP_SELECTOR)) {
-        if (touchActiveRef.current) {
-          clearTimer();
-          startPosRef.current = null;
-        }
-        return;
-      }
-      const isTouch = touchActiveRef.current;
-      const hadActiveTouchGesture = isTouch && startPosRef.current !== null;
-      const alreadyHandled = longPressFiredRef.current || Date.now() < suppressClickUntilRef.current;
-      if (isTouch && !hadActiveTouchGesture && !alreadyHandled) {
-        return;
-      }
-      if (!isTouch) {
-        const selectedText =
-          typeof window !== 'undefined' ? (window.getSelection()?.toString().trim() ?? '') : '';
-        if (selectedText.length > 0) return;
-      }
-      e.preventDefault();
-      clearTimer();
-      startPosRef.current = null;
-      if (alreadyHandled) {
-        return;
-      }
-      if (isTouch) {
-        longPressFiredRef.current = true;
-        suppressClickUntilRef.current = Date.now() + 700;
-        clearWindowSelection();
-        onOpenRef.current('touch');
-        return;
-      }
-      onOpenRef.current('contextmenu');
-    },
-    [disabled, clearTimer],
-  );
+  const {
+    onTouchStart,
+    onTouchMove,
+    onTouchEnd,
+    onTouchCancel,
+    onClickCapture,
+    onContextMenu,
+  } = useLongPress({
+    disabled,
+    delayMs: PUSH_LONG_PRESS_DELAY_MS,
+    moveThresholdPx: PUSH_LONG_PRESS_MOVE_THRESHOLD_PX,
+    ghostClickMs: PUSH_LONG_PRESS_GHOST_CLICK_MS,
+    touchSkipSelector: TOUCH_SKIP_SELECTOR,
+    contextMenuSkipSelector: CONTEXT_MENU_SKIP_SELECTOR,
+    ignoreDesktopTextSelection: true,
+    onOpen,
+    onLongPressTouchEnd,
+  });
 
   return {
     onTouchStart,
     onTouchMove,
-    onTouchEnd: onTouchEndOrCancel,
-    onTouchCancel: onTouchEndOrCancel,
+    onTouchEnd,
+    onTouchCancel,
     onClickCapture,
     onContextMenu,
   };

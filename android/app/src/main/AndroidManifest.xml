@@ -37,7 +37,8 @@
                 <data android:host="www.ptt.cc" />
                 <data android:host="ptt.cc" />
                 <data android:pathPrefix="/bbs/" />
-                <data android:pathPrefix="/ask/over18" />
+                <data android:path="/ask/over18" />
+                <data android:path="/ask/over18/" />
             </intent-filter>
 
         </activity>

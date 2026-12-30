@@ -6,6 +6,7 @@ import type { ArticleDetail } from '../../../shared/types';
 
 const mocks = vi.hoisted(() => ({
   openExternalUrl: vi.fn<(url: string) => Promise<void>>(async () => {}),
+  demoMode: false,
   bbsSnapshot: {
     status: 'disconnected' as const,
     statusText: '未登入',
@@ -55,7 +56,7 @@ vi.mock('../../backend/bbsSessionProxy', () => ({
 vi.mock('../../lib/demoMode', () => ({
   IS_DEMO_BUILD: false,
   CAN_USE_DEMO_SNAPSHOT: true,
-  isDemoMode: () => false,
+  isDemoMode: () => mocks.demoMode,
   DEMO_APP_DOWNLOAD_URL: 'https://github.com/example/minptt/releases',
 }));
 
@@ -199,6 +200,7 @@ describe('ArticleReader push.inlineReplies', () => {
   beforeEach(() => {
     mocks.openExternalUrl.mockReset();
     mocks.openExternalUrl.mockResolvedValue(undefined);
+    mocks.demoMode = false;
     Object.defineProperty(globalThis, 'localStorage', {
       value: createMemoryStorage(),
       configurable: true,
@@ -441,5 +443,34 @@ describe('ArticleReader push.inlineReplies', () => {
     expect(onJumpToArticle).toHaveBeenCalledWith('NBA', 'M.1735000002.A.222');
     expect(mocks.openExternalUrl).not.toHaveBeenCalled();
     boardView.unmount();
+
+    // In Demo Mode, PTT links bypass in-app routing and open externally instead of stranding on missing-snapshot errors
+    mocks.demoMode = true;
+    onJumpToArticle.mockClear();
+    mocks.openExternalUrl.mockClear();
+    const demoView = renderNode(
+      <AppStoreProvider>
+        <ArticleReader
+          article={article}
+          loading={false}
+          error={null}
+          onRefresh={() => {}}
+          onSearchInBoard={() => {}}
+          onSelectBoard={onSelectBoard}
+          onJumpToArticle={onJumpToArticle}
+          onOpenLogin={() => {}}
+        />
+      </AppStoreProvider>,
+    );
+    const demoLink = Array.from(demoView.container.querySelectorAll<HTMLAnchorElement>('a')).find(
+      (a) => a.getAttribute('href') === otherArticleUrl,
+    );
+    expect(demoLink).toBeTruthy();
+    act(() => {
+      demoLink!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    });
+    expect(onJumpToArticle).not.toHaveBeenCalled();
+    expect(mocks.openExternalUrl).toHaveBeenCalledWith(otherArticleUrl);
+    demoView.unmount();
   });
 });

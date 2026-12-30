@@ -234,6 +234,35 @@ describe('SettingsPanel Android app-link settings guide', () => {
       view.container.querySelector('[data-testid="settings-android-app-links-error"]')?.textContent,
     ).toContain('無法開啟系統設定');
 
+    // Resuming the app clears stale appLinkError and ignores out-of-order older status responses
+    let resolveSlow!: (v: AppLinkStatus) => void;
+    let resolveFast!: (v: AppLinkStatus) => void;
+    mocks.getAndroidAppLinkStatus
+      .mockImplementationOnce(() => new Promise((r) => { resolveSlow = r; }))
+      .mockImplementationOnce(() => new Promise((r) => { resolveFast = r; }));
+
+    await act(async () => {
+      for (const listener of mocks.appStateListeners) listener({ isActive: true });
+      for (const listener of mocks.appStateListeners) listener({ isActive: true });
+    });
+    expect(view.container.querySelector('[data-testid="settings-android-app-links-error"]')).toBeNull();
+
+    await act(async () => {
+      resolveFast({ supported: true, linkHandlingAllowed: true, enabled: false, allEnabled: false, enabledDomains: [] });
+      await flushMicrotasks();
+    });
+    expect(
+      view.container.querySelector('[data-testid="settings-android-app-links-status"]')?.textContent?.trim(),
+    ).toBe('未啟用');
+
+    await act(async () => {
+      resolveSlow({ supported: true, linkHandlingAllowed: true, enabled: true, allEnabled: true, enabledDomains: ['www.ptt.cc'] });
+      await flushMicrotasks();
+    });
+    expect(
+      view.container.querySelector('[data-testid="settings-android-app-links-status"]')?.textContent?.trim(),
+    ).toBe('未啟用');
+
     view.unmount();
   });
 

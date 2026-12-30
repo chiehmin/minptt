@@ -167,10 +167,13 @@ export const SettingsPanel = React.memo(function SettingsPanel({
   useEffect(() => {
     if (!showAndroidAppLinksRow) return;
     let active = true;
+    let reqSeq = 0;
     const refresh = () => {
+      const seq = ++reqSeq;
       void getAndroidAppLinkStatus().then((status) => {
-        if (active && status) {
+        if (active && seq === reqSeq && status) {
           setAppLinkStatus(status);
+          setAppLinkError(null);
         }
       });
     };
@@ -179,6 +182,7 @@ export const SettingsPanel = React.memo(function SettingsPanel({
     if (typeof CapApp.addListener === 'function') {
       CapApp.addListener('appStateChange', ({ isActive }) => {
         if (isActive && active) {
+          setAppLinkError(null);
           refresh();
         }
       })

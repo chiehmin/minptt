@@ -88,7 +88,7 @@ export function parsePttDeepLinkUrl(
   let effectivePath = parsed.pathname;
   if (effectivePath.replace(/\/+$/, '').toLowerCase() === '/ask/over18') {
     const from = parsed.searchParams.get('from')?.trim() ?? '';
-    if (!from.startsWith('/bbs/') || from.startsWith('//') || from.includes('\\')) {
+    if (!from.toLowerCase().startsWith('/bbs/') || from.startsWith('//') || from.includes('\\')) {
       return null;
     }
     effectivePath = from.split(/[?#]/, 1)[0];

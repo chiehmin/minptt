@@ -461,15 +461,25 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     expect(manifest).toContain('android:host="www.ptt.cc"');
     expect(manifest).toContain('android:host="ptt.cc"');
     expect(manifest).toContain('android:pathPrefix="/bbs/"');
-    expect(manifest).toContain('android:pathPrefix="/ask/over18"');
+    expect(manifest).toContain('android:path="/ask/over18"');
+    expect(manifest).toContain('android:path="/ask/over18/"');
+    expect(manifest).not.toContain('android:pathPrefix="/ask/over18"');
     expect(manifest).toContain('<queries>');
     expect(manifest).toContain('android.support.customtabs.action.CustomTabsService');
+
+    const mainActivity = readFileSync(
+      join(root, 'android/app/src/main/java/dev/cmwang/minptt/MainActivity.java'),
+      'utf8',
+    );
+    expect(mainActivity).toContain('FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY');
 
     const systemHelper = readAndroidPlugin('PttNativeSystemHelper.java');
     expect(systemHelper).toContain('CustomTabsClient.getPackageName');
     expect(systemHelper).toContain('resolveExternalBrowserPackages');
     expect(systemHelper).toContain('customTabsIntent.intent.setPackage');
     expect(systemHelper).toContain('NO_BROWSER');
+    expect(systemHelper).toContain('com.android.intentresolver');
+    expect(systemHelper).toContain('MATCH_DEFAULT_ONLY');
     expect(systemHelper).toContain('DomainVerificationManager');
     expect(systemHelper).toContain('ACTION_APP_OPEN_BY_DEFAULT_SETTINGS');
     expect(systemHelper).toContain('ACTION_APPLICATION_DETAILS_SETTINGS');

@@ -2082,22 +2082,24 @@ export const ArticleReader = React.memo(function ArticleReader({
 
   const handleOpenArticleLink = useCallback(
     (url: string) => {
-      const parsed = parsePttDeepLinkUrl(url);
-      if (parsed) {
-        if (parsed.article) {
-          const cur = articleRef.current;
-          const isSameCurrentArticle = Boolean(
-            cur &&
-              cur.board.toLowerCase() === parsed.article.board.toLowerCase() &&
-              cur.id.replace(/\.html$/i, '').toUpperCase() === parsed.article.id,
-          );
-          if (!isSameCurrentArticle && onJumpToArticle) {
-            onJumpToArticle(parsed.article.board, parsed.article.id);
+      if (!isDemoMode()) {
+        const parsed = parsePttDeepLinkUrl(url);
+        if (parsed) {
+          if (parsed.article) {
+            const cur = articleRef.current;
+            const isSameCurrentArticle = Boolean(
+              cur &&
+                cur.board.toLowerCase() === parsed.article.board.toLowerCase() &&
+                cur.id.replace(/\.html$/i, '').toUpperCase() === parsed.article.id,
+            );
+            if (!isSameCurrentArticle && onJumpToArticle) {
+              onJumpToArticle(parsed.article.board, parsed.article.id);
+              return;
+            }
+          } else if (onSelectBoard) {
+            onSelectBoard(parsed.board);
             return;
           }
-        } else if (onSelectBoard) {
-          onSelectBoard(parsed.board);
-          return;
         }
       }
       void openExternalUrl(url);

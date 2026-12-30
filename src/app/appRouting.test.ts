@@ -53,6 +53,11 @@ describe('parsePttDeepLinkUrl', () => {
       board: 'Gossiping',
       article: null,
     });
+    expect(parsePttDeepLinkUrl('https://www.ptt.cc/ask/over18?from=%2FBBS%2FGossiping%2Findex.html')).toEqual({
+      board: 'Gossiping',
+      article: null,
+    });
+    expect(parsePttDeepLinkUrl('https://www.ptt.cc/ask/over180?from=%2Fbbs%2FGossiping%2Findex.html')).toBeNull();
     expect(parsePttDeepLinkUrl('https://www.ptt.cc/ask/over18?from=//evil.com/bbs/NBA')).toBeNull();
     expect(parsePttDeepLinkUrl('https://www.ptt.cc/ask/over18?from=/man/NBA/index.html')).toBeNull();
   });

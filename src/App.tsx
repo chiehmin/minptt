@@ -19,7 +19,7 @@ import {
   isValidArticleId,
 } from '../shared/aid';
 import { App as CapApp } from '@capacitor/app';
-import { isNativeApp } from './native/pttNative';
+import { isNativeApp, isPttWebUrl, PttNative } from './native/pttNative';
 import { dispatchBackButton } from './lib/backButton';
 import { clearCssAnimation, prefersReducedMotion, replayCssAnimation } from './lib/motion';
 import { trackHeartbeat } from './lib/analytics';
@@ -3479,20 +3479,41 @@ function MinPttAppShell() {
   // Native deep links (Android web links for www.ptt.cc / ptt.cc):
   // Registered once on mount via a ref; deduplicates the cold-start overlap where Capacitor
   // can deliver the same launch URI through both getLaunchUrl() and a retained appUrlOpen event.
+  const HANDLED_LAUNCH_URL_KEY = 'minptt_handled_launch_url';
   const lastHandledDeepLinkRef = useRef<{ url: string; at: number } | null>(null);
   const handleIncomingDeepLinkRef = useRef<(rawUrl: string | null | undefined) => void>(() => {});
   handleIncomingDeepLinkRef.current = (rawUrl) => {
     if (!rawUrl || typeof rawUrl !== 'string') return;
-    const parsed = parsePttDeepLinkUrl(rawUrl);
-    if (!parsed) return;
     const now = Date.now();
     const last = lastHandledDeepLinkRef.current;
     if (last && last.url === rawUrl && now - last.at < 1500) {
       return;
     }
+    const parsed = parsePttDeepLinkUrl(rawUrl);
+    if (!parsed) {
+      // Unsupported PTT paths caught by the Android /bbs/ intent filter (e.g. search, hotboards)
+      // are handed off to an external browser (scoped away from MinPtt) instead of being dropped.
+      if (isPttWebUrl(rawUrl) && typeof PttNative.openBrowser === 'function') {
+        lastHandledDeepLinkRef.current = { url: rawUrl, at: now };
+        void PttNative.openBrowser({ url: rawUrl }).catch((err: unknown) => {
+          const code =
+            err && typeof err === 'object' && typeof (err as { code?: unknown }).code === 'string'
+              ? (err as { code: string }).code
+              : undefined;
+          showGlobalToast(
+            code === 'NO_BROWSER'
+              ? '此連結不支援於 MinPtt 內開啟，且找不到可用的外部瀏覽器'
+              : '無法於外部瀏覽器開啟此連結',
+            'info',
+          );
+        });
+      }
+      return;
+    }
     lastHandledDeepLinkRef.current = { url: rawUrl, at: now };
     deferInitialHotFetchRef.current = false;
     clearExitBackArm();
+    setLoginOpen(false);
     setMasterPaneCollapsed(false);
     if (parsed.article) {
       handleSelectBookmark(parsed.article.board, parsed.article.id);
@@ -3504,8 +3525,10 @@ function MinPttAppShell() {
   useEffect(() => {
     if (!isNativeApp()) return;
     let active = true;
+    let receivedLiveAppUrl = false;
     let handle: { remove: () => Promise<void> } | null = null;
     CapApp.addListener('appUrlOpen', ({ url }) => {
+      receivedLiveAppUrl = true;
       handleIncomingDeepLinkRef.current(url);
     })
       .then((h) => {
@@ -3519,9 +3542,17 @@ function MinPttAppShell() {
     if (typeof CapApp.getLaunchUrl === 'function') {
       CapApp.getLaunchUrl()
         .then((res) => {
-          if (active && res?.url) {
-            handleIncomingDeepLinkRef.current(res.url);
+          const launchUrl = res?.url;
+          if (!active || !launchUrl) return;
+          let alreadyHandled = false;
+          try {
+            alreadyHandled = window.sessionStorage.getItem(HANDLED_LAUNCH_URL_KEY) === launchUrl;
+            window.sessionStorage.setItem(HANDLED_LAUNCH_URL_KEY, launchUrl);
+          } catch {
+            // Ignore restricted sessionStorage
           }
+          if (receivedLiveAppUrl || alreadyHandled) return;
+          handleIncomingDeepLinkRef.current(launchUrl);
         })
         .catch(() => {});
     }

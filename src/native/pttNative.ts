@@ -201,6 +201,17 @@ export async function getNativeDeviceInfo(): Promise<NativeDeviceInfo | null> {
   }
 }
 
+export function isPttWebUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url.trim());
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+    const host = parsed.hostname.toLowerCase();
+    return host === 'www.ptt.cc' || host === 'ptt.cc';
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Open an external link cleanly inside the native in-app browser
  * (SFSafariViewController on iOS, Chrome Custom Tabs on Android), or new tab on Web.
@@ -211,8 +222,21 @@ export async function openExternalUrl(url: string): Promise<void> {
     try {
       await PttNative.openBrowser({ url });
       return;
-    } catch {
-      // Fall through to window.open if native call fails
+    } catch (err) {
+      const code =
+        err && typeof err === 'object' && typeof (err as { code?: unknown }).code === 'string'
+          ? (err as { code: string }).code
+          : undefined;
+      // Never fall through to unscoped window.open when native rejected as invalid/missing
+      // browser, or for a PTT web URL on Android (where unscoped ACTION_VIEW would self-loop).
+      if (
+        code === 'NO_BROWSER' ||
+        code === 'INVALID_URL' ||
+        (getNativePlatform() === 'android' && isPttWebUrl(url))
+      ) {
+        return;
+      }
+      // Fall through to window.open if native call fails for other non-looping URLs
     }
   }
   window.open(url, '_blank', 'noopener,noreferrer');

@@ -43,6 +43,10 @@ final class PttNativeSystemHelper {
         return "www.ptt.cc".equals(lower) || "ptt.cc".equals(lower);
     }
 
+    private static boolean isSystemResolverPackage(@Nullable String pkg) {
+        return "android".equals(pkg) || "com.android.intentresolver".equals(pkg);
+    }
+
     private static void addIfExternalBrowser(
         @NonNull LinkedHashSet<String> out,
         @Nullable ResolveInfo info,
@@ -50,7 +54,7 @@ final class PttNativeSystemHelper {
     ) {
         if (info == null || info.activityInfo == null || !info.activityInfo.exported) return;
         String pkg = info.activityInfo.packageName;
-        if (pkg == null || pkg.isEmpty() || pkg.equals(selfPackage) || "android".equals(pkg)) return;
+        if (pkg == null || pkg.isEmpty() || pkg.equals(selfPackage) || isSystemResolverPackage(pkg)) return;
         out.add(pkg);
     }
 
@@ -67,9 +71,10 @@ final class PttNativeSystemHelper {
             : pm.resolveActivity(probeIntent, PackageManager.MATCH_DEFAULT_ONLY);
         addIfExternalBrowser(packages, defaultInfo, selfPackage);
 
+        int queryFlags = PackageManager.MATCH_DEFAULT_ONLY | PackageManager.MATCH_ALL;
         List<ResolveInfo> resolved = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-            ? pm.queryIntentActivities(probeIntent, PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_ALL))
-            : pm.queryIntentActivities(probeIntent, PackageManager.MATCH_ALL);
+            ? pm.queryIntentActivities(probeIntent, PackageManager.ResolveInfoFlags.of(queryFlags))
+            : pm.queryIntentActivities(probeIntent, queryFlags);
         for (ResolveInfo info : resolved) {
             addIfExternalBrowser(packages, info, selfPackage);
         }
@@ -88,28 +93,36 @@ final class PttNativeSystemHelper {
             return;
         }
         activity.runOnUiThread(() -> {
+            if (activity.isFinishing() || activity.isDestroyed()) {
+                call.reject("No active activity");
+                return;
+            }
             Uri uri = Uri.parse(safeUrl);
             boolean isPttLink = isPttWebHost(uri.getHost());
+            List<String> browserPackages = new ArrayList<>();
             String customTabPkg = null;
-            String fallbackBrowserPkg = null;
             if (isPttLink) {
-                // When MinPtt is enabled as the user's handler for www.ptt.cc/ptt.cc, explicitly
-                // target an external browser package so "Open in browser" cannot self-loop.
-                List<String> browserPackages = resolveExternalBrowserPackages(activity);
-                fallbackBrowserPkg = browserPackages.isEmpty() ? null : browserPackages.get(0);
-                if (!browserPackages.isEmpty()) {
-                    String preferred = CustomTabsClient.getPackageName(activity, browserPackages, false);
-                    if (
-                        preferred != null &&
-                        !preferred.equals(activity.getPackageName()) &&
-                        !"android".equals(preferred)
-                    ) {
-                        customTabPkg = preferred;
-                    } else {
-                        customTabPkg = fallbackBrowserPkg;
+                try {
+                    // When MinPtt is enabled as the user's handler for www.ptt.cc/ptt.cc, explicitly
+                    // target an external browser package so "Open in browser" cannot self-loop.
+                    browserPackages = resolveExternalBrowserPackages(activity);
+                    if (!browserPackages.isEmpty()) {
+                        String preferred = CustomTabsClient.getPackageName(activity, browserPackages, false);
+                        if (
+                            preferred != null &&
+                            !preferred.equals(activity.getPackageName()) &&
+                            !isSystemResolverPackage(preferred)
+                        ) {
+                            customTabPkg = preferred;
+                        } else {
+                            customTabPkg = browserPackages.get(0);
+                        }
                     }
+                } catch (Exception ex) {
+                    call.reject("無法查詢外部瀏覽器: " + ex.getMessage(), ex);
+                    return;
                 }
-                if (customTabPkg == null && fallbackBrowserPkg == null) {
+                if (customTabPkg == null) {
                     call.reject("找不到可用的外部瀏覽器", "NO_BROWSER");
                     return;
                 }
@@ -129,15 +142,25 @@ final class PttNativeSystemHelper {
                 customTabsIntent.launchUrl(activity, uri);
                 call.resolve();
             } catch (Exception ex) {
-                if (isPttLink && fallbackBrowserPkg == null) {
-                    call.reject("找不到可用的外部瀏覽器", "NO_BROWSER");
+                if (isPttLink) {
+                    Exception lastErr = ex;
+                    for (String pkg : browserPackages) {
+                        try {
+                            Intent fallback = new Intent(Intent.ACTION_VIEW, uri);
+                            fallback.addCategory(Intent.CATEGORY_BROWSABLE);
+                            fallback.setPackage(pkg);
+                            activity.startActivity(fallback);
+                            call.resolve();
+                            return;
+                        } catch (Exception inner) {
+                            lastErr = inner;
+                        }
+                    }
+                    call.reject("找不到可用的外部瀏覽器", "NO_BROWSER", lastErr);
                     return;
                 }
                 try {
                     Intent fallback = new Intent(Intent.ACTION_VIEW, uri);
-                    if (fallbackBrowserPkg != null) {
-                        fallback.setPackage(fallbackBrowserPkg);
-                    }
                     activity.startActivity(fallback);
                     call.resolve();
                 } catch (Exception inner) {
@@ -212,6 +235,10 @@ final class PttNativeSystemHelper {
             return;
         }
         activity.runOnUiThread(() -> {
+            if (activity.isFinishing() || activity.isDestroyed()) {
+                call.reject("No active activity");
+                return;
+            }
             Uri packageUri = Uri.fromParts("package", activity.getPackageName(), null);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 try {

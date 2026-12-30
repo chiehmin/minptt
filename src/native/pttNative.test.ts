@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   isNativePlatform: vi.fn(() => false),
   getPlatform: vi.fn(() => 'web'),
   saveImage: vi.fn<(opts: { url: string; filename?: string }) => Promise<{ saved?: boolean; filename?: string }>>(),
+  openBrowser: vi.fn<(opts: { url: string }) => Promise<void>>(),
   share: vi.fn(),
   copyToClipboard: vi.fn(),
 }));
@@ -16,12 +17,13 @@ vi.mock('@capacitor/core', () => ({
   },
   registerPlugin: () => ({
     saveImage: (opts: { url: string; filename?: string }) => mocks.saveImage(opts),
+    openBrowser: (opts: { url: string }) => mocks.openBrowser(opts),
     share: (opts: unknown) => mocks.share(opts),
     copyToClipboard: (opts: unknown) => mocks.copyToClipboard(opts),
   }),
 }));
 
-import { deriveImageFilename, saveImageNative, shareArticleNative } from './pttNative';
+import { deriveImageFilename, openExternalUrl, saveImageNative, shareArticleNative } from './pttNative';
 
 describe('deriveImageFilename & saveImageNative', () => {
   const origFetch = globalThis.fetch;
@@ -33,6 +35,7 @@ describe('deriveImageFilename & saveImageNative', () => {
     mocks.isNativePlatform.mockReset().mockReturnValue(false);
     mocks.getPlatform.mockReset().mockReturnValue('web');
     mocks.saveImage.mockReset();
+    mocks.openBrowser.mockReset().mockResolvedValue(undefined);
     mocks.share.mockReset();
     mocks.copyToClipboard.mockReset();
     window.open = vi.fn();
@@ -198,5 +201,31 @@ describe('deriveImageFilename & saveImageNative', () => {
     });
     expect(res).toBe('cancelled');
     expect(mocks.copyToClipboard).not.toHaveBeenCalled();
+  });
+
+  it('does not fall back to window.open on NO_BROWSER, INVALID_URL, or Android PTT web URLs (prevents self-loop)', async () => {
+    mocks.isNativePlatform.mockReturnValue(true);
+    mocks.getPlatform.mockReturnValue('android');
+
+    mocks.openBrowser.mockRejectedValueOnce(Object.assign(new Error('no browser'), { code: 'NO_BROWSER' }));
+    await openExternalUrl('https://www.ptt.cc/bbs/NBA/M.1735000001.A.ABC.html');
+    expect(window.open).not.toHaveBeenCalled();
+
+    mocks.openBrowser.mockRejectedValueOnce(Object.assign(new Error('invalid'), { code: 'INVALID_URL' }));
+    await openExternalUrl('https://example.com/');
+    expect(window.open).not.toHaveBeenCalled();
+
+    mocks.openBrowser.mockRejectedValueOnce(new Error('launch failed'));
+    await openExternalUrl('https://ptt.cc/bbs/Gossiping/index.html');
+    expect(window.open).not.toHaveBeenCalled();
+
+    // Non-PTT generic launch error still falls back to window.open
+    mocks.openBrowser.mockRejectedValueOnce(new Error('transient'));
+    await openExternalUrl('https://example.com/article');
+    expect(window.open).toHaveBeenCalledWith(
+      'https://example.com/article',
+      '_blank',
+      'noopener,noreferrer',
+    );
   });
 });

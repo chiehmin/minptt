@@ -5,7 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   clearCorsImageBlobCacheForTests,
   fetchCorsImageBlob,
+  getCachedCorsImageBlob,
   isNonHttpOrigin,
+  releaseCorsImageBlob,
+  retainCorsImageBlob,
   useResolvedImageSrc,
   type ResolvedImageSrc,
 } from './corsImageBlob';
@@ -36,7 +39,7 @@ describe('corsImageBlob', () => {
   const originalFetch = globalThis.fetch;
   let blobSeq = 0;
   let createObjectURLSpy: { mockRestore: () => void };
-  let revokeObjectURLSpy: { mockRestore: () => void };
+  let revokeObjectURLSpy: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
     clearCorsImageBlobCacheForTests();
@@ -165,5 +168,118 @@ describe('corsImageBlob', () => {
 
     act(() => root.unmount());
     container.remove();
+  });
+
+  it('protects retained blobs from LRU eviction and revokes them once released over capacity', async () => {
+    const fetchMock = vi.fn(async () =>
+      new Response(new Uint8Array([0xff, 0xd8, 0xff]), {
+        status: 200,
+        headers: { 'content-type': 'image/jpeg' },
+      }),
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const urlOf = (n: number) => `https://i.verb.tw/lru-${n}.jpg`;
+
+    // Retain #1 before filling #2..#48 so #1 sits at the oldest LRU position with refCount=1
+    const first = await fetchCorsImageBlob(urlOf(1));
+    expect(first).toBe('blob:mock-1');
+    retainCorsImageBlob(urlOf(1));
+    for (let i = 2; i <= 48; i++) {
+      await fetchCorsImageBlob(urlOf(i));
+    }
+    expect(revokeObjectURLSpy).not.toHaveBeenCalled();
+
+    // Fetching #49 skips retained #1 and evicts unreferenced #2
+    await fetchCorsImageBlob(urlOf(49));
+    expect(revokeObjectURLSpy).toHaveBeenCalledTimes(1);
+    expect(revokeObjectURLSpy).toHaveBeenCalledWith('blob:mock-2');
+    expect(getCachedCorsImageBlob(urlOf(1))).toBe('blob:mock-1');
+    expect(getCachedCorsImageBlob(urlOf(2))).toBeNull();
+
+    // Releasing #1 keeps it while at capacity (48); fetching #50 then evicts oldest #1
+    releaseCorsImageBlob(urlOf(1));
+    expect(revokeObjectURLSpy).toHaveBeenCalledTimes(1);
+    await fetchCorsImageBlob(urlOf(50));
+    expect(revokeObjectURLSpy).toHaveBeenCalledTimes(2);
+    expect(revokeObjectURLSpy).toHaveBeenLastCalledWith('blob:mock-1');
+
+    // When all 48 entries are retained, #49 temporarily exceeds capacity; releasing #1 evicts immediately
+    clearCorsImageBlobCacheForTests();
+    revokeObjectURLSpy.mockClear();
+    const keepUrlOf = (n: number) => `https://i.verb.tw/keep-${n}.jpg`;
+    const firstKept = await fetchCorsImageBlob(keepUrlOf(1));
+    retainCorsImageBlob(keepUrlOf(1));
+    for (let i = 2; i <= 48; i++) {
+      await fetchCorsImageBlob(keepUrlOf(i));
+      retainCorsImageBlob(keepUrlOf(i));
+    }
+    await fetchCorsImageBlob(keepUrlOf(49));
+    retainCorsImageBlob(keepUrlOf(49));
+    expect(revokeObjectURLSpy).not.toHaveBeenCalled();
+
+    releaseCorsImageBlob(keepUrlOf(1));
+    expect(revokeObjectURLSpy).toHaveBeenCalledTimes(1);
+    expect(revokeObjectURLSpy).toHaveBeenCalledWith(firstKept);
+    expect(getCachedCorsImageBlob(keepUrlOf(1))).toBeNull();
+  });
+
+  it('rejects oversized content-length responses (canceling the body) and oversized blobs without retrying', async () => {
+    const cancelSpy = vi.fn(async () => {});
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      headers: new Headers({
+        'content-type': 'image/jpeg',
+        'content-length': String(21 * 1024 * 1024),
+      }),
+      body: { cancel: cancelSpy },
+      blob: vi.fn(),
+    }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const hugeUrl = 'https://i.verb.tw/huge.jpg';
+    expect(await fetchCorsImageBlob(hugeUrl)).toBeNull();
+    expect(cancelSpy).toHaveBeenCalledTimes(1);
+    // Cached as failed so a second call does not hit fetch again
+    expect(await fetchCorsImageBlob(hugeUrl)).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Also guard when content-length is omitted but decoded blob exceeds 20 MiB
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      headers: new Headers({ 'content-type': 'image/png' }),
+      body: { cancel: vi.fn(async () => {}) },
+      blob: vi.fn(async () => ({ size: 21 * 1024 * 1024 }) as Blob),
+    });
+    expect(await fetchCorsImageBlob('https://i.verb.tw/huge-chunked.png')).toBeNull();
+  });
+
+  it('stays idle with undefined src and zero fetches when enabled is false on capacitor://', async () => {
+    const fetchMock = vi.fn();
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    let latest: ResolvedImageSrc | null = null;
+    function Harness() {
+      latest = useResolvedImageSrc('https://i.verb.tw/lazy.jpg', { enabled: false });
+      return null;
+    }
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root: Root = createRoot(container);
+    const restoreCap = setLocationProtocol('capacitor:');
+    try {
+      await act(async () => {
+        root.render(<Harness />);
+        await flushMicrotasks();
+      });
+      expect(latest!.src).toBeUndefined();
+      expect(latest!.triggerCorsFallback()).toBe(false);
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      restoreCap();
+      act(() => root.unmount());
+      container.remove();
+    }
   });
 });

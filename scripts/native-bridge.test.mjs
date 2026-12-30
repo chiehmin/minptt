@@ -1321,4 +1321,25 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     expect(manifest).not.toContain('READ_EXTERNAL_STORAGE');
     expect(manifest).not.toContain('READ_MEDIA_IMAGES');
   });
+
+  it('wires useResolvedImageSrc into image surfaces and preserves corsImageBlob safety contracts (#75)', () => {
+    const mediaWidgets = readFileSync(join(root, 'src/components/Reader/MediaWidgets.tsx'), 'utf8');
+    const articleRow = readFileSync(join(root, 'src/components/Articles/ArticleRow.tsx'), 'utf8');
+    const corsImageBlob = readFileSync(join(root, 'src/lib/corsImageBlob.ts'), 'utf8');
+    const nativeSmoke = readFileSync(join(root, 'src/lib/nativeSmoke.ts'), 'utf8');
+
+    expect(mediaWidgets).toContain("from '../../lib/corsImageBlob'");
+    expect((mediaWidgets.match(/useResolvedImageSrc\(/g) || []).length).toBeGreaterThanOrEqual(4);
+    expect(articleRow).toContain("import { useResolvedImageSrc } from '../../lib/corsImageBlob'");
+    expect(articleRow).toContain('useResolvedImageSrc(thumbUrl');
+
+    expect(corsImageBlob).toContain("window.location.protocol !== 'http:' && window.location.protocol !== 'https:'");
+    expect(corsImageBlob).toContain("mode: 'cors'");
+    expect(corsImageBlob).toContain("credentials: 'omit'");
+    expect(corsImageBlob).toContain('image\\/svg\\+xml');
+    expect(corsImageBlob).toContain('MAX_CORS_IMAGE_BYTES = 20 * 1024 * 1024');
+
+    expect(nativeSmoke).toContain("runCheck('live-http-verb-image-load'");
+    expect(nativeSmoke).toContain('https://i.verb.tw/WJbbWFLs.jpg');
+  });
 });

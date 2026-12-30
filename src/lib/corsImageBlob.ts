@@ -25,11 +25,11 @@ function addFailedUrl(url: string): void {
   }
 }
 
-function evictUnreferencedBlobs(): void {
+function evictUnreferencedBlobs(protectedKey?: string): void {
   if (blobCache.size <= MAX_CORS_IMAGE_BLOBS) return;
   for (const [key, entry] of blobCache) {
     if (blobCache.size <= MAX_CORS_IMAGE_BLOBS) break;
-    if (entry.refCount > 0) continue;
+    if (entry.refCount > 0 || key === protectedKey) continue;
     blobCache.delete(key);
     try {
       URL.revokeObjectURL(entry.blobUrl);
@@ -136,7 +136,9 @@ export async function fetchCorsImageBlob(url: string): Promise<string | null> {
       }
       const blobUrl = URL.createObjectURL(blob);
       blobCache.set(url, { blobUrl, refCount: 0 });
-      evictUnreferencedBlobs();
+      // Protect the freshly inserted key from self-eviction before the caller can retain it
+      // when all MAX_CORS_IMAGE_BLOBS existing entries are still mounted (refCount > 0).
+      evictUnreferencedBlobs(url);
       return blobUrl;
     } catch {
       addFailedUrl(url);

@@ -1305,4 +1305,143 @@ describe('ArticleReader link preview integration', () => {
     expect(imgurImg?.getAttribute('referrerpolicy')).toBe('no-referrer');
     readerView.unmount();
   });
+
+  it('AutoImage and ImageLightbox resolve i.verb.tw via CORS blob on capacitor:// or after <img> error while keeping canonical https:// URLs (#75)', async () => {
+    const originalLocation = window.location;
+    const originalFetch = globalThis.fetch;
+    let blobSeq = 0;
+    const createObjectURLSpy = vi.spyOn(URL, 'createObjectURL').mockImplementation(() => {
+      blobSeq += 1;
+      return `blob:mock-${blobSeq}`;
+    });
+    const revokeObjectURLSpy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    const setProtocol = (protocol: string) => {
+      Object.defineProperty(window, 'location', {
+        configurable: true,
+        value: { ...originalLocation, protocol, href: `${protocol}//localhost/` },
+      });
+    };
+    const flushAsync = async (rounds = 6) => {
+      await act(async () => {
+        for (let i = 0; i < rounds; i++) {
+          await Promise.resolve();
+        }
+      });
+    };
+
+    clearMediaWidgetCachesForTests();
+    mocks.saveImageNative.mockReset();
+    mocks.saveImageNative.mockResolvedValue({ status: 'saved', filename: 'WJbbWFLs.jpg' });
+    mocks.isNativeApp.mockReturnValue(true);
+
+    try {
+      // 1. On capacitor://, never mounts <img src="https://i.verb.tw/..."> while fetching; preserves canonical URLs
+      let resolveFetch!: (res: Response) => void;
+      const fetchMock = vi.fn(
+        () =>
+          new Promise<Response>((resolve) => {
+            resolveFetch = resolve;
+          }),
+      );
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      setProtocol('capacitor:');
+
+      const verbUrl = 'https://i.verb.tw/WJbbWFLs.jpg';
+      const onOpenLightbox = vi.fn();
+      const autoView = renderNode(
+        <AutoImage
+          url={verbUrl}
+          originalUrl={verbUrl}
+          autoLoad={true}
+          onOpenLightbox={onOpenLightbox}
+        />,
+      );
+      expect(autoView.container.querySelector('img')).toBeNull();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      resolveFetch(
+        new Response(new Uint8Array([0xff, 0xd8, 0xff]), {
+          status: 200,
+          headers: { 'content-type': 'image/jpeg' },
+        }),
+      );
+      await flushAsync();
+
+      expect(autoView.container.querySelector('img')?.getAttribute('src')).toBe('blob:mock-1');
+      act(() => {
+        autoView.container.querySelector<HTMLButtonElement>('[aria-label="檢視圖片"]')!.click();
+      });
+      expect(onOpenLightbox).toHaveBeenCalledWith(verbUrl);
+
+      // ImageLightbox reuses the cached blob (0 extra fetches) and passes canonical https:// to links & saveImageNative
+      const lbView = renderNode(
+        <ImageLightbox
+          media={[{ id: 'v1', url: verbUrl, originalUrl: verbUrl, source: 'body' }]}
+          initialIndex={0}
+          onClose={vi.fn()}
+        />,
+      );
+      await flushAsync();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(lbView.container.querySelector('[data-testid="lightbox-stage"] img')?.getAttribute('src')).toBe(
+        'blob:mock-1',
+      );
+      expect(lbView.container.querySelector('a[aria-label="開啟原圖"]')?.getAttribute('href')).toBe(verbUrl);
+      act(() => {
+        lbView.container.querySelector<HTMLButtonElement>('[data-testid="lightbox-download"]')!.click();
+      });
+      expect(mocks.saveImageNative).toHaveBeenCalledWith(verbUrl);
+
+      lbView.unmount();
+      autoView.unmount();
+
+      // 2. On http://, uses direct <img> with strict-origin-when-cross-origin, falls back to CORS blob on error
+      setProtocol('http:');
+      fetchMock.mockReset();
+      fetchMock.mockResolvedValueOnce(
+        new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
+          status: 200,
+          headers: { 'content-type': 'image/png' },
+        }),
+      );
+      const retryUrl = 'https://i.verb.tw/retry.jpg';
+      const retryView = renderNode(
+        <AutoImage url={retryUrl} originalUrl={retryUrl} autoLoad={true} onOpenLightbox={vi.fn()} />,
+      );
+      const directImg = retryView.container.querySelector<HTMLImageElement>('img')!;
+      expect(directImg.getAttribute('src')).toBe(retryUrl);
+      expect(directImg.getAttribute('referrerpolicy')).toBe('strict-origin-when-cross-origin');
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      act(() => {
+        directImg.dispatchEvent(new Event('error'));
+      });
+      await flushAsync();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(retryView.container.querySelector('img')?.getAttribute('src')).toBe('blob:mock-2');
+      expect(retryView.container.querySelector('a[href*="i.verb.tw"]')).toBeNull();
+      retryView.unmount();
+
+      // 3. When CORS fallback also fails (404), AutoImage degrades to the canonical external link pill
+      fetchMock.mockResolvedValueOnce(new Response(null, { status: 404 }));
+      const deadUrl = 'https://i.verb.tw/dead.jpg';
+      const deadView = renderNode(
+        <AutoImage url={deadUrl} originalUrl={deadUrl} autoLoad={true} onOpenLightbox={vi.fn()} />,
+      );
+      act(() => {
+        deadView.container.querySelector<HTMLImageElement>('img')!.dispatchEvent(new Event('error'));
+      });
+      await flushAsync();
+      expect(deadView.container.querySelector('img')).toBeNull();
+      expect(deadView.container.querySelector(`a[href="${deadUrl}"]`)).not.toBeNull();
+      deadView.unmount();
+    } finally {
+      Object.defineProperty(window, 'location', { configurable: true, value: originalLocation });
+      globalThis.fetch = originalFetch;
+      createObjectURLSpy.mockRestore();
+      revokeObjectURLSpy.mockRestore();
+      mocks.isNativeApp.mockReturnValue(false);
+      clearMediaWidgetCachesForTests();
+    }
+  });
 });

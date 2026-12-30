@@ -310,8 +310,11 @@ async function main() {
     });
 
     // Block all external network traffic so the run is 100% offline & deterministic.
-    // Enforce Referer on i.verb.tw / img.verb.tw to mirror their documented hotlink check (#75).
+    // Mirror i.verb.tw / img.verb.tw Cloudflare WAF rules (#75): `Sec-Fetch-Dest: image`
+    // without `Referer` (or when `blockVerbImageElement` simulates a stripped-Referer
+    // `<img>` load on `capacitor://`) returns 403, while CORS `fetch()` (`empty`) returns 200.
     const externalImageRequests = [];
+    let blockVerbImageElement = false;
     cdp.on('Fetch.requestPaused', async (params) => {
       const reqUrl = params.request?.url || '';
       try {
@@ -327,25 +330,47 @@ async function main() {
           const headers = params.request?.headers || {};
           const refererKey = Object.keys(headers).find((k) => k.toLowerCase() === 'referer');
           const referer = refererKey ? String(headers[refererKey] || '') : '';
+          const secFetchDestKey = Object.keys(headers).find((k) => k.toLowerCase() === 'sec-fetch-dest');
+          const secFetchDest = secFetchDestKey ? String(headers[secFetchDestKey] || '') : '';
+          const isImageDest = params.resourceType === 'Image' || secFetchDest.toLowerCase() === 'image';
           const requiresReferer = /^https?:\/\/(?:i|img)\.verb\.tw\//i.test(reqUrl);
-          if (requiresReferer && !referer) {
-            externalImageRequests.push({ url: reqUrl, referer, status: 403 });
+          if (requiresReferer && isImageDest && (!referer || blockVerbImageElement)) {
+            externalImageRequests.push({
+              url: reqUrl,
+              referer,
+              resourceType: params.resourceType,
+              secFetchDest,
+              status: 403,
+            });
             await cdp.send('Fetch.fulfillRequest', {
               requestId: params.requestId,
               responseCode: 403,
-              responseHeaders: [{ name: 'Content-Type', value: 'text/plain' }],
-              body: Buffer.from('Forbidden: Referer required').toString('base64'),
+              responseHeaders: [
+                { name: 'Content-Type', value: 'text/html; charset=UTF-8' },
+                { name: 'Cache-Control', value: 'no-store' },
+              ],
+              body: Buffer.from('<!doctype html><title>Attention Required! | Cloudflare</title>').toString('base64'),
             });
             return;
           }
-          externalImageRequests.push({ url: reqUrl, referer, status: 200 });
+          externalImageRequests.push({
+            url: reqUrl,
+            referer,
+            resourceType: params.resourceType,
+            secFetchDest,
+            status: 200,
+          });
+          const responseHeaders = [
+            { name: 'Content-Type', value: 'image/png' },
+            { name: 'Access-Control-Allow-Origin', value: '*' },
+          ];
+          if (requiresReferer) {
+            responseHeaders.push({ name: 'Cache-Control', value: 'no-store' });
+          }
           await cdp.send('Fetch.fulfillRequest', {
             requestId: params.requestId,
             responseCode: 200,
-            responseHeaders: [
-              { name: 'Content-Type', value: 'image/png' },
-              { name: 'Access-Control-Allow-Origin', value: '*' },
-            ],
+            responseHeaders,
             body: STUB_PNG_BASE64,
           });
           return;
@@ -581,6 +606,99 @@ async function main() {
       assert(!blockedVerb, `Found i.verb.tw request rejected without Referer: ${JSON.stringify(blockedVerb)}`);
       await assertNoHorizontalOverflow(cdp, 'mobile-verb-image-host-dark');
       await saveShot(cdp, opts.outDir, 'mobile-verb-image-host-dark.png');
+    });
+
+    await runCheck('Mobile Dark: i.verb.tw blocked <img> (403 on Sec-Fetch-Dest: image) recovers via CORS blob fetch (#75)', async () => {
+      const expectedUrls = [
+        'https://i.verb.tw/WJbbWFLs.jpg',
+        'https://i.verb.tw/HHhRj4oh.jpg',
+      ];
+      blockVerbImageElement = true;
+      try {
+        // Clear both browser HTTP cache and in-memory JS caches via a fresh document navigation
+        // so the previous i.verb.tw check cannot satisfy these <img> loads from cache.
+        await cdp.send('Network.clearBrowserCache');
+        const startIdx = externalImageRequests.length;
+        await cdp.send('Page.navigate', { url: 'about:blank' });
+        await waitUntil(cdp, `window.location.href === 'about:blank'`, 5_000, 'about:blank reset');
+        await cdp.send('Page.navigate', { url: `${origin}${BASE_PATH}#/Stock/M.1798336220.A.761` });
+        await waitForArticleTitle(cdp, 'Starship', 15_000);
+        await waitUntil(
+          cdp,
+          `document.querySelectorAll('article [aria-label="檢視圖片"]').length === 2`,
+          8_000,
+          'two AutoImage wrappers',
+        );
+        await evalJs(
+          cdp,
+          `(() => {
+            const buttons = Array.from(document.querySelectorAll('article [aria-label="檢視圖片"]'));
+            for (const btn of buttons) btn.scrollIntoView({ behavior: 'instant', block: 'center' });
+            buttons[0]?.scrollIntoView({ behavior: 'instant', block: 'center' });
+          })()`,
+        );
+        await waitUntil(
+          cdp,
+          `Array.from(document.querySelectorAll('article img')).filter((i) => i.src.startsWith('blob:') && i.complete && i.naturalWidth > 0).length === 2`,
+          10_000,
+          'two i.verb.tw images recovered as blob URLs',
+        );
+        const failedPillCount = await evalJs(
+          cdp,
+          `document.querySelectorAll('article a[href*="i.verb.tw"]').length`,
+        );
+        assert(failedPillCount === 0, `Expected 0 failed i.verb.tw link pills, got ${failedPillCount}`);
+
+        const reqs = externalImageRequests.slice(startIdx);
+        for (const u of expectedUrls) {
+          const blockedImg = reqs.find((r) => r.url === u && r.status === 403 && r.resourceType === 'Image');
+          // Chromium CDP reports programmatic fetch() as either 'Fetch' or 'XHR' depending on runtime shim;
+          // both use Sec-Fetch-Dest: empty (never 'Image').
+          const corsFetch = reqs.find(
+            (r) =>
+              r.url === u &&
+              r.status === 200 &&
+              (r.resourceType === 'Fetch' || r.resourceType === 'XHR') &&
+              r.secFetchDest.toLowerCase() !== 'image',
+          );
+          assert(
+            blockedImg && corsFetch,
+            `Expected both 403 Image and 200 Fetch/XHR for ${u}, got ${JSON.stringify(reqs.filter((r) => r.url === u))}`,
+          );
+        }
+
+        // Open ImageLightbox and confirm it renders blob: while preserving canonical https:// links
+        await clickSelector(cdp, 'article [aria-label="檢視圖片"]');
+        await waitUntil(
+          cdp,
+          `(() => {
+            const img = document.querySelector('[data-testid="lightbox-stage"] img');
+            return Boolean(img && img.src.startsWith('blob:') && img.complete && img.naturalWidth > 0);
+          })()`,
+          8_000,
+          'lightbox blob image loaded',
+        );
+        const lbLinks = await evalJs(
+          cdp,
+          `(() => {
+            const surface = document.querySelector('[data-testid="lightbox-stage"]')?.closest('[data-surface="dark"]');
+            return {
+              openOriginalHref: surface?.querySelector('a[aria-label="開啟原圖"]')?.getAttribute('href') || null,
+              blobHrefCount: surface ? surface.querySelectorAll('a[href^="blob:"]').length : -1,
+            };
+          })()`,
+        );
+        assert(
+          lbLinks.openOriginalHref === 'https://i.verb.tw/WJbbWFLs.jpg' && lbLinks.blobHrefCount === 0,
+          `Expected canonical https:// href and zero blob: links in lightbox, got ${JSON.stringify(lbLinks)}`,
+        );
+        await pressEscape(cdp);
+        const lbGone = await evalJs(cdp, `!document.querySelector('[data-testid="lightbox-stage"]')`);
+        assert(lbGone, 'ImageLightbox should close on Escape after blob recovery');
+        await assertNoHorizontalOverflow(cdp, 'mobile-verb-image-blob-recovery');
+      } finally {
+        blockVerbImageElement = false;
+      }
     });
 
     await runCheck('Mobile Dark: Hyphenated board (Boy-Girl) long prose with 0 pushes', async () => {

@@ -433,7 +433,8 @@ export async function runNativeSmokeSuite(): Promise<void> {
       });
 
       await runCheck('live-http-verb-image-load', async () => {
-        const verbUrl = 'https://i.verb.tw/ixV4ZPIK.jpg';
+        // Pinned to the permanent Stock/M.1798336220.A.761 golden fixture image (not a Test-board post)
+        const verbUrl = 'https://i.verb.tw/WJbbWFLs.jpg';
         const probeImg = (src: string, policy?: ReferrerPolicy): Promise<{ ok: boolean; w: number; h: number }> =>
           new Promise((resolve) => {
             const img = new Image();

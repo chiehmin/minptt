@@ -24,10 +24,12 @@ let loadingPromise: Promise<PttBbsSession> | null = null;
 let unsubscribeLoaded: (() => void) | null = null;
 let pendingAllowOver18: boolean | null = null;
 let pendingDisconnectBeforeLoad: { clearSavedCredentials: boolean } | null = null;
+let pendingAuthSuppressesDisconnect = false;
 let standbyAutoLoginSuppressed = false;
 let standbySnapshot: BbsSnapshot | null = null;
 let standbyVersion = 0;
 let standbyAuthEpoch = 0;
+let standbyPendingAuthSeq = 0;
 const listeners = new Set<SnapshotListener>();
 
 function normalizeSavedAccounts(raw: unknown): string[] {
@@ -247,9 +249,13 @@ export function loadBbsSession(): Promise<PttBbsSession> {
       if (pendingAllowOver18 !== null) {
         session.setAllowOver18(pendingAllowOver18);
       }
+      const suppressDisconnect = pendingAuthSuppressesDisconnect;
+      pendingAuthSuppressesDisconnect = false;
       const pendingDisconnect = pendingDisconnectBeforeLoad;
       pendingDisconnectBeforeLoad = null;
-      if (pendingDisconnect) {
+      if (suppressDisconnect) {
+        standbyAutoLoginSuppressed = false;
+      } else if (pendingDisconnect) {
         session.disconnect(pendingDisconnect.clearSavedCredentials);
       }
       if (listeners.size > 0) {
@@ -259,6 +265,7 @@ export function loadBbsSession(): Promise<PttBbsSession> {
       return session;
     })
     .catch((err) => {
+      pendingAuthSuppressesDisconnect = false;
       if (loadingPromise === promise) {
         loadingPromise = null;
       }
@@ -268,26 +275,20 @@ export function loadBbsSession(): Promise<PttBbsSession> {
   return promise;
 }
 
-async function loadForAuthAction(): Promise<PttBbsSession | null> {
+async function loadForAuthAction(supersedeEpoch: boolean): Promise<PttBbsSession | null> {
   if (loadedSession) return loadedSession;
-  const epoch = ++standbyAuthEpoch;
-  const prevPendingDisconnect = pendingDisconnectBeforeLoad;
-  const prevSuppressed = standbyAutoLoginSuppressed;
-  pendingDisconnectBeforeLoad = null;
-  standbyAutoLoginSuppressed = false;
-  try {
-    const session = await loadBbsSession();
-    if (epoch !== standbyAuthEpoch) {
-      return null;
-    }
-    return session;
-  } catch (err) {
-    if (epoch === standbyAuthEpoch) {
-      pendingDisconnectBeforeLoad = prevPendingDisconnect;
-      standbyAutoLoginSuppressed = prevSuppressed;
-    }
-    throw err;
+  if (supersedeEpoch) {
+    standbyAuthEpoch += 1;
+    standbyPendingAuthSeq += 1;
   }
+  const epoch = standbyAuthEpoch;
+  const authSeq = standbyPendingAuthSeq;
+  pendingAuthSuppressesDisconnect = true;
+  const session = await loadBbsSession();
+  if (epoch !== standbyAuthEpoch || authSeq !== standbyPendingAuthSeq) {
+    return null;
+  }
+  return session;
 }
 
 async function loadForQueuedAction(): Promise<PttBbsSession> {
@@ -417,6 +418,8 @@ export const pttBbsSession: BbsSessionFacade = {
       return;
     }
     standbyAuthEpoch += 1;
+    standbyPendingAuthSeq += 1;
+    pendingAuthSuppressesDisconnect = false;
     standbyAutoLoginSuppressed = true;
     // Always queue disconnect replay so `autoLoginSuppressed` is carried over whenever
     // `bbs-core` is lazily imported later (unless superseded by an explicit login action).
@@ -484,14 +487,23 @@ export const pttBbsSession: BbsSessionFacade = {
     loadedSession?.markCachedMailRead(index);
   },
 
+  cancelPendingAuth() {
+    if (loadedSession) {
+      loadedSession.cancelPendingAuth();
+      return;
+    }
+    standbyPendingAuthSeq += 1;
+    pendingAuthSuppressesDisconnect = false;
+  },
+
   async login(...args) {
-    const session = await loadForAuthAction();
+    const session = await loadForAuthAction(true);
     if (!session) throw new Error('登入已取消');
     return session.login(...args);
   },
 
   async reconnectNow(...args) {
-    const session = await loadForAuthAction();
+    const session = await loadForAuthAction(false);
     if (!session) return false;
     return session.reconnectNow(...args);
   },
@@ -511,13 +523,13 @@ export const pttBbsSession: BbsSessionFacade = {
   },
 
   async loginSavedAccount(...args) {
-    const session = await loadForAuthAction();
+    const session = await loadForAuthAction(true);
     if (!session) throw new Error('登入已取消');
     return session.loginSavedAccount(...args);
   },
 
   async switchAccount(...args) {
-    const session = await loadForAuthAction();
+    const session = await loadForAuthAction(true);
     if (!session) throw new Error('登入已取消');
     return session.switchAccount(...args);
   },
@@ -621,9 +633,11 @@ export function __resetBbsSessionProxyForTests(): void {
   loadingPromise = null;
   pendingAllowOver18 = null;
   pendingDisconnectBeforeLoad = null;
+  pendingAuthSuppressesDisconnect = false;
   standbyAutoLoginSuppressed = false;
   standbySnapshot = null;
   standbyVersion = 0;
   standbyAuthEpoch = 0;
+  standbyPendingAuthSeq = 0;
   listeners.clear();
 }

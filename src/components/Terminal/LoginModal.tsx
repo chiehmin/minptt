@@ -310,23 +310,35 @@ export function LoginModal({ open, onClose, initialMode = 'default' }: LoginModa
     }
   };
 
-  const handleCancelPendingAuth = () => {
+  const resetPendingAuthState = (opts?: { preserveOpenedAs?: boolean }) => {
     loginAttemptSeqRef.current += 1;
     loginSubmittingRef.current = false;
     submittedAuthRef.current = false;
     submittedUserRef.current = '';
     sawUnauthedAfterSubmitRef.current = false;
-    openedAsUserRef.current = null;
+    if (!opts?.preserveOpenedAs) {
+      openedAsUserRef.current = null;
+    }
     setLoginSubmitting(false);
     setSubmittingKick(null);
     setSubmitting2fa(false);
     setReconnectingManual(false);
     setQuickLoginUser(null);
+    setConfirmingRemoveUser(null);
     setTwoFaCode('');
     setLocalError(null);
+  };
+
+  const handleCancelPendingAuth = () => {
+    resetPendingAuthState();
     setAttemptedInAddMode(false);
     pttBbsSession.disconnect(false);
     onClose();
+  };
+
+  const handleCancelInPlaceAuth = () => {
+    resetPendingAuthState({ preserveOpenedAs: true });
+    pttBbsSession.cancelPendingAuth?.();
   };
 
   const handleKickDuplicate = async (kick: boolean) => {
@@ -644,11 +656,7 @@ export function LoginModal({ open, onClose, initialMode = 'default' }: LoginModa
               <button
                 type="button"
                 onClick={() => {
-                  loginAttemptSeqRef.current += 1;
-                  setQuickLoginUser(null);
-                  setReconnectingManual(false);
-                  setConfirmingRemoveUser(null);
-                  setLocalError(null);
+                  resetPendingAuthState();
                   pttBbsSession.disconnect(false);
                 }}
                 className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--bg-elevated)] py-2.5 text-xs font-semibold text-[var(--text-secondary)] ring-1 ring-[var(--border-subtle)] transition active:scale-[0.98] hover:bg-rose-500/12 hover:text-rose-400"
@@ -755,10 +763,11 @@ export function LoginModal({ open, onClose, initialMode = 'default' }: LoginModa
                 {isBusy && !removingUser && (
                   <button
                     type="button"
-                    onClick={handleCancelPendingAuth}
+                    data-testid="login-cancel-in-place"
+                    onClick={handleCancelInPlaceAuth}
                     className="flex w-full items-center justify-center rounded-xl bg-[var(--bg-elevated)] py-2.5 text-xs font-semibold text-[var(--text-secondary)] ring-1 ring-[var(--border-subtle)] transition active:scale-[0.98] hover:bg-rose-500/12 hover:text-rose-400"
                   >
-                    取消登入
+                    取消
                   </button>
                 )}
               </div>
@@ -835,10 +844,11 @@ export function LoginModal({ open, onClose, initialMode = 'default' }: LoginModa
                 {isBusy && !removingUser && (
                   <button
                     type="button"
-                    onClick={handleCancelPendingAuth}
+                    data-testid="login-cancel-in-place"
+                    onClick={handleCancelInPlaceAuth}
                     className="flex w-full items-center justify-center rounded-xl bg-[var(--bg-elevated)] py-2.5 text-xs font-semibold text-[var(--text-secondary)] ring-1 ring-[var(--border-subtle)] transition active:scale-[0.98] hover:bg-rose-500/12 hover:text-rose-400"
                   >
-                    取消登入
+                    取消
                   </button>
                 )}
               </div>
@@ -1013,7 +1023,7 @@ export function LoginModal({ open, onClose, initialMode = 'default' }: LoginModa
                   {isBusy ? '連線登入中...' : '登入 PTT'}
                 </button>
 
-                {isBusy && (bbs.status === 'connecting' || loginSubmitting || quickLoginUser !== null) && (
+                {isBusy && !removingUser && (
                   <button
                     type="button"
                     data-testid="login-cancel-connecting"

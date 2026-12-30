@@ -943,6 +943,29 @@ describe('Issue #27 & #17 P2 ArticleReader hardening', () => {
         'alice private draft',
       );
 
+      // Mobile idle pill vertically centers single-line placeholder inside h-9 (py-0 + leading-[calc(2.25rem-2px)])
+      const idleView = mount(
+        <AppStoreProvider>
+          <ArticleReader
+            article={{ ...withPush, id: 'M.1798600999.A.001' }}
+            loading={false}
+            error={null}
+            showBackButton={true}
+            onBack={vi.fn()}
+            onRefresh={vi.fn()}
+            onSearchInBoard={vi.fn()}
+            onOpenLogin={vi.fn()}
+          />
+        </AppStoreProvider>,
+      );
+      const idleTextarea = idleView.container.querySelector<HTMLTextAreaElement>(
+        '[data-testid="quick-push-input"]',
+      )!;
+      expect(idleTextarea.className).toContain('h-9');
+      expect(idleTextarea.className).toContain('py-0');
+      expect(idleTextarea.className).toContain('leading-[calc(2.25rem-2px)]');
+      idleView.unmount();
+
       view.unmount();
     } finally {
       mocks.bbsSnapshot.username = prevUser;

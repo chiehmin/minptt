@@ -443,7 +443,11 @@ export const MailPanel = React.memo(function MailPanel({
     try {
       const updated = await pttBbsSession.fetchOlderMails(minIndex);
       if (inboxSeq !== inboxReqSeqRef.current || olderSeq !== olderReqSeqRef.current) return;
+      const didShift = pttBbsSession.getCachedMailList().updatedAt === 0;
       setMails((prev) => {
+        if (didShift) {
+          return [...updated].sort((a, b) => b.index - a.index);
+        }
         const byIndex = new Map<number, MailSummary>();
         for (const item of updated) {
           byIndex.set(item.index, item);

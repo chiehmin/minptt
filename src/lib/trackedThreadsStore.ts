@@ -706,6 +706,7 @@ class TrackedThreadsStore {
                   sincePushCount: detail.pushes.length,
                   signal,
                 });
+                if (signal.aborted || this.epoch !== runEpoch) return;
                 if (tailRes && tailRes.status === 'updated') {
                   const deltaPushes = tailRes.pushes ?? [];
                   const totalPushes =

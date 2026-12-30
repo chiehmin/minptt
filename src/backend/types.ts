@@ -43,6 +43,7 @@ export type AuthPort = Pick<
   | 'handleAppResume'
   | 'login'
   | 'disconnect'
+  | 'cancelPendingAuth'
   | 'reconnectNow'
   | 'respondKickDuplicate'
   | 'submit2faCode'

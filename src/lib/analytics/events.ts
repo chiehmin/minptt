@@ -73,6 +73,10 @@ export function setAnalyticsOptOut(optOut: boolean): void {
   if (optOut) {
     setMemoryAnalyticsOptOut(true);
     const persisted = safeStorageSet(ANALYTICS_OPT_OUT_KEY, '1');
+    if (persisted && safeStorageGet(ANALYTICS_OPT_OUT_KEY) === '1') {
+      // Defer to localStorage when writable so opt-out changes stay synced across browser tabs.
+      setMemoryAnalyticsOptOut(null);
+    }
     abortInFlightAnalyticsRequests();
     clearSessionCacheToken();
     if (persisted) {
@@ -80,8 +84,9 @@ export function setAnalyticsOptOut(optOut: boolean): void {
     }
     inFlightHeartbeat = null;
   } else {
-    setMemoryAnalyticsOptOut(false);
     safeStorageRemove(ANALYTICS_OPT_OUT_KEY);
+    const remaining = safeStorageGet(ANALYTICS_OPT_OUT_KEY);
+    setMemoryAnalyticsOptOut(remaining === '1' || remaining === 'true' ? false : null);
   }
 }
 

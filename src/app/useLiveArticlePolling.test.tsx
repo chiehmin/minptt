@@ -116,6 +116,59 @@ describe('v0.5.3 live polling and long-press stability regressions', () => {
     act(() => root.unmount());
   });
 
+  it('escalates backoff when updated + needsRefetch loadArticle repeatedly returns false', async () => {
+    pollMock.mockResolvedValue({ status: 'updated', pushes: [] });
+    const loadArticle = vi.fn(async () => false);
+    const detailRef = { current: makeDetail() };
+    const bgAbortRef = { current: null };
+
+    function Harness() {
+      useLiveArticlePolling({
+        liveModeActive: true,
+        selectedArticle: { board: 'Gossiping', id: 'M.1798600000.A.001' },
+        isSelectedArticleLoaded: true,
+        showArticleReader: true,
+        settings: { over18Confirmed: true },
+        articleBgPollAbortRef: bgAbortRef,
+        articleDetailRef: detailRef,
+        applyPolledPushDelta: () => ({ needsRefetch: true }),
+        loadArticle,
+      });
+      return null;
+    }
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    act(() => root.render(<Harness />));
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(loadArticle).toHaveBeenCalledTimes(1);
+
+    // 1st backoff: 2.5s
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_600);
+    });
+    expect(loadArticle).toHaveBeenCalledTimes(2);
+
+    // 2nd backoff must escalate to 5s (not stay pinned at 2.5s)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3_000);
+    });
+    expect(loadArticle).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_200);
+    });
+    expect(loadArticle).toHaveBeenCalledTimes(3);
+
+    act(() => root.unmount());
+  });
+
   it('ignores touch contextmenu when handleTouchContextMenu is false while keeping touch timer intact (A-6)', async () => {
     const onOpen = vi.fn();
     function Harness() {

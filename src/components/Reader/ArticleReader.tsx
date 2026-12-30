@@ -1722,6 +1722,7 @@ export const ArticleReader = React.memo(function ArticleReader({
     ratingDetailsInFlightKeyRef.current = null;
     setRatingOverride(null);
     setRatingBusy(false);
+    setShowRatingDetails(false);
     setRatingDetailsData(null);
     setRatingDetailsError(null);
     setRatingDetailsLoading(false);

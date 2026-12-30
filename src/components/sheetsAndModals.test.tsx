@@ -68,6 +68,7 @@ const mocks = vi.hoisted(() => ({
   respondKickDuplicate: vi.fn<(kick: boolean) => Promise<void>>(async () => {}),
   submit2faCode: vi.fn<(code: string) => Promise<void>>(async () => {}),
   disconnect: vi.fn<(...args: unknown[]) => void>(),
+  cancelPendingAuth: vi.fn<() => void>(),
   refreshSavedAccounts: vi.fn<() => Promise<string[]>>(async () => []),
   loginSavedAccount: vi.fn<(username: string) => Promise<void>>(async () => {}),
   switchAccount: vi.fn<(username: string) => Promise<void>>(async () => {}),
@@ -147,6 +148,7 @@ vi.mock('../backend/bbsSessionProxy', async () => {
       respondKickDuplicate: (kick: boolean) => mocks.respondKickDuplicate(kick),
       submit2faCode: (code: string) => mocks.submit2faCode(code),
       disconnect: (...args: unknown[]) => mocks.disconnect(...args),
+      cancelPendingAuth: () => mocks.cancelPendingAuth(),
       refreshSavedAccounts: () => mocks.refreshSavedAccounts(),
       loginSavedAccount: (username: string) => mocks.loginSavedAccount(username),
       switchAccount: (username: string) => mocks.switchAccount(username),
@@ -423,6 +425,7 @@ describe('Bottom sheets, modals & UI audit regression tests', () => {
     mocks.reconnectNow.mockReset();
     mocks.reconnectNow.mockResolvedValue(true);
     mocks.disconnect.mockReset();
+    mocks.cancelPendingAuth.mockReset();
     mocks.refreshSavedAccounts.mockReset();
     mocks.refreshSavedAccounts.mockResolvedValue([]);
     mocks.loginSavedAccount.mockReset();
@@ -4297,6 +4300,7 @@ describe('Bottom sheets, modals & UI audit regression tests', () => {
     ] as const) {
       onClose.mockReset();
       mocks.disconnect.mockReset();
+    mocks.cancelPendingAuth.mockReset();
       mocks.bbsSnapshot = {
         ...mocks.bbsSnapshot,
         status,
@@ -4356,5 +4360,102 @@ describe('Bottom sheets, modals & UI audit regression tests', () => {
     });
     expect(view4.container.querySelector('[data-testid="login-cooldown-banner"]')).toBeNull();
     view4.unmount();
+
+    // 5. Logging out from reconnecting while kick/2FA is submitting must reset isBusy (no deadlock)
+    let resolveKick!: () => void;
+    mocks.respondKickDuplicate.mockImplementationOnce(
+      () => new Promise<void>((r) => (resolveKick = r)),
+    );
+    mocks.disconnect.mockReset();
+    mocks.bbsSnapshot = {
+      ...mocks.bbsSnapshot,
+      status: 'needs_kick_confirm',
+      username: 'alice',
+      savedUsername: 'alice',
+      effectiveUsername: 'alice',
+      isAuthenticated: false,
+      accountState: 'offline_ready',
+      hasSavedCredentials: true,
+      savedAccounts: ['alice'],
+      isBusy: false,
+      lastError: null,
+      autoLoginBlockedUntil: null,
+    };
+    const view5 = renderWithStore(<LoginModal open onClose={onClose} />);
+    const kickBtn = Array.from(view5.container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('刪除其他連線'),
+    ) as HTMLButtonElement;
+    act(() => kickBtn.click());
+
+    // Transition to reconnecting while respondKickDuplicate is still in flight
+    mocks.bbsSnapshot = {
+      ...mocks.bbsSnapshot,
+      status: 'logging_in',
+      accountState: 'reconnecting',
+    };
+    view5.rerender(<LoginModal open onClose={onClose} />);
+    const switchOutBtn = Array.from(view5.container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('登出並切換帳號'),
+    ) as HTMLButtonElement;
+    act(() => switchOutBtn.click());
+    expect(mocks.disconnect).toHaveBeenCalledWith(false);
+
+    mocks.bbsSnapshot = {
+      ...mocks.bbsSnapshot,
+      status: 'disconnected',
+      username: null,
+      savedUsername: null,
+      effectiveUsername: null,
+      accountState: 'logged_out',
+      hasSavedCredentials: false,
+    };
+    view5.rerender(<LoginModal open onClose={onClose} />);
+    await act(async () => {
+      resolveKick();
+      await Promise.resolve();
+    });
+    expect(
+      (view5.container.querySelector('button[aria-label="關閉"]') as HTMLButtonElement).disabled,
+    ).toBe(false);
+    view5.unmount();
+
+    // 6. Cancel button in connected/offline_ready calls cancelPendingAuth (never disconnect(false))
+    mocks.disconnect.mockReset();
+    mocks.cancelPendingAuth.mockReset();
+    let resolveReconnect!: (ok: boolean) => void;
+    mocks.reconnectNow.mockImplementationOnce(
+      () => new Promise<boolean>((r) => (resolveReconnect = r)),
+    );
+    mocks.bbsSnapshot = {
+      ...mocks.bbsSnapshot,
+      status: 'disconnected',
+      username: null,
+      savedUsername: 'alice',
+      effectiveUsername: 'alice',
+      isAuthenticated: false,
+      accountState: 'offline_ready',
+      hasSavedCredentials: true,
+      savedAccounts: ['alice'],
+      isBusy: false,
+      lastError: null,
+      autoLoginBlockedUntil: null,
+    };
+    const view6 = renderWithStore(<LoginModal open onClose={onClose} />);
+    const reconnectBtn = Array.from(view6.container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('立即重連'),
+    ) as HTMLButtonElement;
+    act(() => reconnectBtn.click());
+    const inPlaceCancel = view6.container.querySelector(
+      '[data-testid="login-cancel-in-place"]',
+    ) as HTMLButtonElement;
+    expect(inPlaceCancel).not.toBeNull();
+    act(() => inPlaceCancel.click());
+    expect(mocks.cancelPendingAuth).toHaveBeenCalledTimes(1);
+    expect(mocks.disconnect).not.toHaveBeenCalled();
+    await act(async () => {
+      resolveReconnect(false);
+      await Promise.resolve();
+    });
+    view6.unmount();
   });
 });

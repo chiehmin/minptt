@@ -1749,4 +1749,36 @@ describe('MailPanel reply, composePrefill handoff, iOS keyboard inset, and error
     ).toBe('true');
     view.unmount();
   });
+
+  it('does not resurrect stale shifted mail rows when fetchOlderMails marks cachedUpdatedAt as 0', async () => {
+    mocks.fetchMailList.mockResolvedValueOnce([
+      makeMail(22, '位移前舊列 A', false),
+      makeMail(21, '位移前舊列 B', false),
+    ]);
+    const shiftedOlder = [makeMail(21, '位移後新列 A', false), makeMail(20, '位移後舊列 C', false)];
+    mocks.fetchOlderMails.mockImplementationOnce(async () => {
+      mocks.cachedMails = shiftedOlder;
+      mocks.cachedUpdatedAt = 0;
+      return shiftedOlder;
+    });
+
+    const view = renderMailPanel(<MailPanel onOpenLogin={vi.fn()} />);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const loadOlderBtn = Array.from(view.container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('載入更早信件'),
+    ) as HTMLButtonElement;
+    await act(async () => {
+      loadOlderBtn.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(view.container.textContent).not.toContain('位移前舊列 A');
+    expect(view.container.textContent).not.toContain('位移前舊列 B');
+    expect(view.container.textContent).toContain('位移後新列 A');
+    expect(view.container.textContent).toContain('位移後舊列 C');
+    view.unmount();
+  });
 });

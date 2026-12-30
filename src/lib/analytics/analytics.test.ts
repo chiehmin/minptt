@@ -351,4 +351,15 @@ describe('MinPtt cookieless Umami daily-active analytics + mp-edge fallback prox
       setItemSpy.mockRestore();
     }
   });
+
+  it('defers to localStorage when writable so opt-out toggles in another tab are observed immediately', () => {
+    setAnalyticsOptOut(false);
+    expect(isAnalyticsOptedOut()).toBe(false);
+    // Simulate another browser tab opting out directly via localStorage
+    window.localStorage.setItem(ANALYTICS_OPT_OUT_KEY, '1');
+    expect(isAnalyticsOptedOut()).toBe(true);
+    setAnalyticsOptOut(true);
+    window.localStorage.removeItem(ANALYTICS_OPT_OUT_KEY);
+    expect(isAnalyticsOptedOut()).toBe(false);
+  });
 });

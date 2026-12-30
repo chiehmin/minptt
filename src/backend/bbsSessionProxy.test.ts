@@ -308,4 +308,85 @@ describe('src/backend/bbsSessionProxy & bbsErrors (F1)', () => {
     expect(sessionLoadMocks.session.switchAccount).toHaveBeenCalledTimes(1);
     expect(sessionLoadMocks.session.switchAccount).toHaveBeenCalledWith('carol');
   });
+
+  it('does not let reconnectNow cancel concurrent pre-load queued ops, and lets cancelPendingAuth abort reconnect without logging out', async () => {
+    nativeMocks.isNative = true;
+    storageMap.set('minptt_bbs_saved_user', 'alice');
+    sessionLoadMocks.session.fetchMailList.mockClear();
+    sessionLoadMocks.session.removeSavedAccount.mockClear();
+    sessionLoadMocks.session.reconnectNow.mockClear();
+
+    const mailP = pttBbsSession.fetchMailList(1);
+    const reconnect1 = pttBbsSession.reconnectNow();
+    const reconnect2 = pttBbsSession.reconnectNow();
+    const removeP = pttBbsSession.removeSavedAccount('bob');
+
+    await expect(mailP).resolves.toEqual([]);
+    await expect(reconnect1).resolves.toBe(true);
+    await expect(reconnect2).resolves.toBe(true);
+    await expect(removeP).resolves.toBeUndefined();
+    expect(sessionLoadMocks.session.fetchMailList).toHaveBeenCalledTimes(1);
+    expect(sessionLoadMocks.session.reconnectNow).toHaveBeenCalledTimes(2);
+
+    // cancelPendingAuth before load cancels reconnectNow without clearing offline_ready or queued ops
+    __resetBbsSessionProxyForTests();
+    storageMap.set('minptt_bbs_saved_user', 'alice');
+    nativeMocks.clearCredentials.mockClear();
+    sessionLoadMocks.session.reconnectNow.mockClear();
+    sessionLoadMocks.session.fetchFavoriteTree.mockClear();
+
+    const pendingReconnect = pttBbsSession.reconnectNow();
+    const queuedFav = pttBbsSession.fetchFavoriteTree();
+    pttBbsSession.cancelPendingAuth();
+
+    expect(nativeMocks.clearCredentials).not.toHaveBeenCalled();
+    expect(pttBbsSession.getSnapshot().accountState).toBe('offline_ready');
+    await expect(pendingReconnect).resolves.toBe(false);
+    await expect(queuedFav).resolves.toEqual([]);
+    expect(sessionLoadMocks.session.reconnectNow).not.toHaveBeenCalled();
+  });
+
+  it('preserves pending disconnect and auto-login suppression when overlapping auth calls both fail chunk import', async () => {
+    vi.resetModules();
+    let failImport = true;
+    const freshSession = {
+      ...sessionLoadMocks.session,
+      disconnect: vi.fn(),
+      subscribe: vi.fn(() => () => {}),
+    };
+    vi.doMock('../bbs/session', () => {
+      if (failImport) {
+        return Promise.reject(new Error('ChunkLoadError'));
+      }
+      return { pttBbsSession: freshSession };
+    });
+    try {
+      const mod = await import('./bbsSessionProxy');
+      nativeMocks.isNative = true;
+      mod.pttBbsSession.disconnect(false);
+      const [resA, resB] = await Promise.allSettled([
+        mod.pttBbsSession.login('alice', 'pw1'),
+        mod.pttBbsSession.login('bob', 'pw2'),
+      ]);
+      expect(resA.status).toBe('rejected');
+      expect(resB.status).toBe('rejected');
+
+      // Suppression must still be intact before load
+      nativeMocks.listSavedAccounts.mockResolvedValueOnce({
+        accounts: ['alice'],
+        activeUsername: 'alice',
+      });
+      await mod.pttBbsSession.refreshSavedAccounts();
+      expect(mod.pttBbsSession.getSnapshot().accountState).toBe('logged_out');
+
+      // Subsequent successful load must still replay disconnect(false)
+      failImport = false;
+      vi.resetModules();
+      await expect(mod.loadBbsSession()).resolves.toBeDefined();
+      expect(freshSession.disconnect).toHaveBeenCalledWith(false);
+    } finally {
+      vi.doUnmock('../bbs/session');
+      vi.resetModules();
+    }
+  });
 });

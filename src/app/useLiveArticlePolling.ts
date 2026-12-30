@@ -136,7 +136,6 @@ export function useLiveArticlePolling({
           if (isStale() || ctrl.signal.aborted) return;
 
           if (res?.status === 'updated') {
-            consecutiveErrors = 0;
             consecutiveTimeouts = 0;
             consecutiveIdles = 0;
             const { needsRefetch } = applyPolledPushDelta(targetBoard, targetId, res);
@@ -154,6 +153,7 @@ export function useLiveArticlePolling({
                 const backoffMs = Math.min(15_000, 2_500 * 2 ** Math.min(consecutiveErrors - 1, 3));
                 await sleep(backoffMs);
               } else {
+                consecutiveErrors = 0;
                 consecutiveRefetches++;
                 const delayMs =
                   consecutiveRefetches === 1
@@ -162,6 +162,7 @@ export function useLiveArticlePolling({
                 await sleep(delayMs);
               }
             } else {
+              consecutiveErrors = 0;
               consecutiveRefetches = 0;
               await sleep(1_000);
             }

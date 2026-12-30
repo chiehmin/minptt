@@ -221,6 +221,15 @@ export function parseInlineRecommendThreshold(query: string): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+/** Returns true when `query` already contains exactly one `recommend:` token equal to `threshold`. */
+export function hasSingleMatchingRecommendToken(query: string, threshold: number): boolean {
+  const trimmed = query.trim();
+  if (!trimmed || isThreadSearchQuery(trimmed)) return false;
+  const tokens = trimmed.match(RECOMMEND_TOKEN_RE);
+  if (!tokens || tokens.length !== 1) return false;
+  return parseInlineRecommendThreshold(trimmed) === Math.round(threshold);
+}
+
 export function getPushCountStyle(pushRaw: string, score: number): string {
   if (pushRaw === '爆' || score >= 100) {
     return 'text-rose-400 font-bold';

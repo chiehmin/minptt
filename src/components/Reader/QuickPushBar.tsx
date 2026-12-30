@@ -954,7 +954,7 @@ export const QuickPushBar = React.memo(
           ) {
             const expected = submitCtx.flushedDraft ?? content;
             const currentStored = readPushDraft(submitDraftKey).trim();
-            if (currentStored === '' || currentStored === expected) {
+            if (currentStored === expected || (submitCtx.flushedDraft === undefined && currentStored === '')) {
               writePushDraft(submitDraftKey, err.remainingText);
               notifySettledPushDraft(submitDraftKey, expected, err.remainingText);
             }
@@ -999,7 +999,7 @@ export const QuickPushBar = React.memo(
                 : content;
             const expected = submitCtx.flushedDraft ?? content;
             const currentStored = readPushDraft(submitDraftKey).trim();
-            if (currentStored === '' || currentStored === expected) {
+            if (currentStored === expected || (submitCtx.flushedDraft === undefined && currentStored === '')) {
               writePushDraft(submitDraftKey, remaining);
               notifySettledPushDraft(submitDraftKey, expected, remaining);
             }
@@ -1488,10 +1488,10 @@ export const QuickPushBar = React.memo(
                   className={`block w-full resize-none border border-[var(--border-subtle)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none ${
                     mobileIdle
                       ? preferCompactDock
-                        ? 'h-9 overflow-hidden rounded-full bg-[var(--bg-elevated)] py-2 pl-9 pr-3 text-[0.9375rem] leading-snug placeholder:truncate'
-                        : `h-9 overflow-hidden rounded-full bg-[var(--bg-elevated)] py-2 pl-9 pr-3 text-[0.9375rem] leading-snug placeholder:truncate @[30rem]/reader:rounded-xl @[30rem]/reader:bg-[var(--bg-app)] @[30rem]/reader:px-3 @[30rem]/reader:text-sm ${
+                        ? 'h-9 overflow-hidden whitespace-nowrap rounded-full bg-[var(--bg-elevated)] py-0 pl-9 pr-3 text-[0.9375rem] leading-[calc(2.25rem-2px)] placeholder:truncate'
+                        : `h-9 overflow-hidden whitespace-nowrap rounded-full bg-[var(--bg-elevated)] py-0 pl-9 pr-3 text-[0.9375rem] leading-[calc(2.25rem-2px)] placeholder:truncate @[30rem]/reader:rounded-xl @[30rem]/reader:bg-[var(--bg-app)] @[30rem]/reader:px-3 @[30rem]/reader:text-sm ${
                             expanded
-                              ? '@[30rem]/reader:h-auto @[30rem]/reader:max-h-28 @[30rem]/reader:overflow-y-auto'
+                              ? '@[30rem]/reader:h-auto @[30rem]/reader:max-h-28 @[30rem]/reader:overflow-y-auto @[30rem]/reader:whitespace-normal @[30rem]/reader:py-2 @[30rem]/reader:leading-snug'
                               : ''
                           }`
                       : `max-h-28 overflow-y-auto rounded-xl bg-[var(--bg-app)] py-2 pl-3 text-[0.9375rem] leading-snug ${

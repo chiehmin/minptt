@@ -59,6 +59,7 @@ import {
   HOT_GROUP_INITIAL_LIMIT,
   LIST_SKELETON_ROWS,
   LONG_PRESS_DELAY_MS,
+  hasSingleMatchingRecommendToken,
   LONG_PRESS_MOVE_THRESHOLD_PX,
   MAX_THUMB_CACHE_ENTRIES,
   mergeBoundedRecord,
@@ -201,14 +202,17 @@ export const ArticleList = React.memo(function ArticleList({
       ? thresholdMap[boardLower]
       : DEFAULT_BOARD_PUSH_THRESHOLD;
   const exactRecommendThreshold = isHotFeed ? null : parseRecommendThreshold(activeQuery);
+  const inlineRecommendThreshold = isHotFeed ? null : parseInlineRecommendThreshold(activeQuery);
   const initialSelectedCategory =
-    exactRecommendThreshold === 100
+    inlineRecommendThreshold === 100
       ? '__boom__'
-      : exactRecommendThreshold !== null && exactRecommendThreshold === pushThreshold
+      : inlineRecommendThreshold !== null && inlineRecommendThreshold === pushThreshold
         ? '__hot30__'
         : '__all__';
   const [searchOpen, setSearchOpen] = useState(
-    Boolean(activeQuery) && initialSelectedCategory === '__all__',
+    Boolean(activeQuery) &&
+      (exactRecommendThreshold === null ||
+        (exactRecommendThreshold !== 100 && exactRecommendThreshold !== pushThreshold)),
   );
   const [searchInput, setSearchInput] = useState(activeQuery);
   const [localHotFilter, setLocalHotFilter] = useState('');
@@ -602,10 +606,13 @@ export const ArticleList = React.memo(function ArticleList({
     }
   });
 
-  // Release hidden search input focus when navigating away from the list on mobile
+  // Release hidden search input focus and dismiss transient sheets when navigating away from the list
   useEffect(() => {
     if (!isVisible) {
       searchInputRef.current?.blur();
+      setActionSheetArticle(null);
+      setReportTarget(null);
+      setPushThresholdSheetOpen(false);
     }
   }, [isVisible]);
 
@@ -786,12 +793,23 @@ export const ArticleList = React.memo(function ArticleList({
         );
       } else if (!isHotFeed && trimmed && chipRecommendQueryRef.current !== trimmed) {
         chipRecommendQueryRef.current = null;
-        const rec = parseRecommendThreshold(trimmed);
+        const exactRec = parseRecommendThreshold(trimmed);
         const inlineRec = parseInlineRecommendThreshold(trimmed);
-        if (rec === 100) {
-          setSelectedCategory('__boom__');
-        } else if (rec !== null && rec === pushThreshold) {
-          setSelectedCategory('__hot30__');
+        if (inlineRec === 100) {
+          setSelectedCategory((prev) =>
+            prev === '__all__' || prev === '__boom__' || prev === '__hot30__' || exactRec === 100
+              ? '__boom__'
+              : prev,
+          );
+        } else if (inlineRec !== null && inlineRec === pushThreshold) {
+          setSelectedCategory((prev) =>
+            prev === '__all__' ||
+            prev === '__boom__' ||
+            prev === '__hot30__' ||
+            exactRec === pushThreshold
+              ? '__hot30__'
+              : prev,
+          );
         } else {
           setSelectedCategory((prev) => {
             if (prev === '__boom__' && inlineRec !== 100) return '__all__';
@@ -800,14 +818,24 @@ export const ArticleList = React.memo(function ArticleList({
           });
         }
       }
-    }
-    if (!isHotFeed && trimmed) {
-      const rec = parseRecommendThreshold(trimmed);
-      if (rec === 100) {
-        setSelectedCategory('__boom__');
-      } else if (rec !== null && rec === pushThreshold) {
-        setSelectedCategory('__hot30__');
-      }
+    } else if (!isHotFeed && trimmed) {
+      const exactRec = parseRecommendThreshold(trimmed);
+      const inlineRec = parseInlineRecommendThreshold(trimmed);
+      setSelectedCategory((prev) => {
+        if (inlineRec === 100 && (exactRec === 100 || prev === '__all__' || prev === '__hot30__')) {
+          return '__boom__';
+        }
+        if (
+          inlineRec !== null &&
+          inlineRec === pushThreshold &&
+          (exactRec === pushThreshold || prev === '__all__' || prev === '__boom__')
+        ) {
+          return '__hot30__';
+        }
+        if (prev === '__boom__' && inlineRec !== 100) return '__all__';
+        if (prev === '__hot30__' && inlineRec !== pushThreshold) return '__all__';
+        return prev;
+      });
     }
   }, [activeQuery, pushThreshold, isHotFeed]);
 
@@ -816,9 +844,14 @@ export const ArticleList = React.memo(function ArticleList({
     chipRecommendQueryRef.current = null;
     suppressAutoOpenSearchForQueryRef.current = null;
     const trimmed = activeQueryRef.current.trim();
-    const rec = board === HOT_ARTICLES_BOARD ? null : parseRecommendThreshold(trimmed);
+    const exactRec = board === HOT_ARTICLES_BOARD ? null : parseRecommendThreshold(trimmed);
+    const inlineRec = board === HOT_ARTICLES_BOARD ? null : parseInlineRecommendThreshold(trimmed);
     const nextCat =
-      rec === 100 ? '__boom__' : rec !== null && rec === pushThreshold ? '__hot30__' : '__all__';
+      inlineRec === 100
+        ? '__boom__'
+        : inlineRec !== null && inlineRec === pushThreshold
+          ? '__hot30__'
+          : '__all__';
     setSelectedCategory(nextCat);
     setLocalHotFilter('');
     setExpandedHotGroups({});
@@ -827,7 +860,9 @@ export const ArticleList = React.memo(function ArticleList({
     setReportTarget(null);
     setPushThresholdSheetOpen(false);
     dismissScopedToast();
-    if (board === HOT_ARTICLES_BOARD || !trimmed || nextCat !== '__all__') {
+    const isExactChipQuery =
+      exactRec !== null && (exactRec === 100 || exactRec === pushThreshold);
+    if (board === HOT_ARTICLES_BOARD || !trimmed || isExactChipQuery) {
       setSearchOpen(false);
       if (!trimmed) setSearchInput('');
     }
@@ -908,6 +943,10 @@ export const ArticleList = React.memo(function ArticleList({
   const applyChipRecommendQuery = useCallback(
     (threshold: number) => {
       const trimmed = activeQueryRef.current.trim();
+      if (hasSingleMatchingRecommendToken(trimmed, threshold)) {
+        chipRecommendQueryRef.current = trimmed;
+        return;
+      }
       const nextQuery = withRecommendQuery(trimmed, threshold);
       if (nextQuery === null) return;
       chipRecommendQueryRef.current = nextQuery;
@@ -957,7 +996,16 @@ export const ArticleList = React.memo(function ArticleList({
 
   const handleSavePushThreshold = useCallback(
     (nextThreshold: number, activateFilter = true) => {
-      if (isHotFeed || !boardLower) return;
+      if (
+        isHotFeed ||
+        !boardLower ||
+        boardLower === '__proto__' ||
+        boardLower === 'constructor' ||
+        boardLower === 'prototype'
+      ) {
+        setPushThresholdSheetOpen(false);
+        return;
+      }
       const clamped = Math.max(
         MIN_BOARD_PUSH_THRESHOLD,
         Math.min(MAX_BOARD_PUSH_THRESHOLD, Math.round(nextThreshold)),
@@ -1525,6 +1573,8 @@ export const ArticleList = React.memo(function ArticleList({
     const inlineRec = parseInlineRecommendThreshold(next);
     setSelectedCategory((prev) => {
       if (!next && (prev === '__boom__' || prev === '__hot30__')) return '__all__';
+      if (inlineRec === 100) return '__boom__';
+      if (inlineRec !== null && inlineRec === pushThreshold) return '__hot30__';
       if (prev === '__boom__' && inlineRec !== 100) return '__all__';
       if (prev === '__hot30__' && inlineRec !== pushThreshold) return '__all__';
       return prev;

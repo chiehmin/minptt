@@ -1116,5 +1116,31 @@ describe('ArticleList filters, search presets, #AID/URL jump, Escape, Over-18 & 
     const protoView = renderWithStore(<ArticleList {...props} board="constructor" />);
     expect(protoView.container.textContent).not.toContain('[native code]');
     protoView.unmount();
+
+    // 6. Compound `新聞 recommend:100` highlights 爆 without firing redundant search when 爆 is clicked after local category
+    const onSearch2 = vi.fn();
+    const view2 = renderWithStore(
+      <ArticleList {...makeDefaultProps({ articles: [boomArt, normalArt], onSearch: onSearch2 })} activeQuery="新聞 recommend:100" />,
+    );
+    const getChip2 = (label: string) =>
+      Array.from(view2.container.querySelectorAll<HTMLButtonElement>('[data-testid="board-category-strip"] button')).find(
+        (b) => b.textContent?.trim() === label,
+      )!;
+    // Clicking 爆 while active toggles off to `新聞`
+    act(() => getChip2('爆').click());
+    expect(onSearch2).toHaveBeenCalledWith('新聞');
+    // Hiding the list closes transient sheets so they don't reopen when isVisible returns true
+    const thresholdPill = view2.container.querySelector<HTMLButtonElement>('[data-testid="board-push-threshold-pill"]')!;
+    act(() => {
+      thresholdPill.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    });
+    view2.rerender(
+      <ArticleList {...makeDefaultProps({ articles: [boomArt, normalArt], onSearch: onSearch2 })} activeQuery="" isVisible={false} />,
+    );
+    view2.rerender(
+      <ArticleList {...makeDefaultProps({ articles: [boomArt, normalArt], onSearch: onSearch2 })} activeQuery="" isVisible={true} />,
+    );
+    expect(view2.container.querySelector('[role="dialog"]')).toBeNull();
+    view2.unmount();
   });
 });

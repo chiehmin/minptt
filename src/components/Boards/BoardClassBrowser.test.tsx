@@ -11,10 +11,19 @@ import { AppStoreProvider, useAppStore } from '../../store/useAppStore';
 import { BoardsPanel } from './BoardsPanel';
 
 const mocks = vi.hoisted(() => ({
+  nativePlatform: 'web' as 'ios' | 'android' | 'web',
   fetchBoardClass: vi.fn<
     (classId?: number, refresh?: boolean, signal?: AbortSignal) => Promise<BoardClassResponse>
   >(),
 }));
+
+vi.mock('../../native/pttNative', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../native/pttNative')>();
+  return {
+    ...actual,
+    getNativePlatform: () => mocks.nativePlatform,
+  };
+});
 
 vi.mock('../../api/pttApi', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../api/pttApi')>();
@@ -355,5 +364,241 @@ describe('BoardsPanel full-site board category directory (/cls/1, #74)', () => {
     expect(view.container.querySelector('[data-testid="board-class-item-2870"]')).not.toBeNull();
 
     view.unmount();
+  });
+
+  it('aborts in-flight child fetch and clears loading without leaking errors when navigating back to a cached parent', async () => {
+    let childSignal: AbortSignal | undefined;
+    let rejectChild!: (err: Error) => void;
+    mocks.fetchBoardClass.mockImplementation((classId = 1, _refresh, signal) => {
+      if (classId === 1) {
+        return Promise.resolve({
+          classId: 1,
+          entries: [
+            {
+              kind: 'class',
+              classId: 802,
+              name: 'H_Group',
+              className: '一一',
+              title: '戰略高手',
+            },
+          ],
+        });
+      }
+      childSignal = signal;
+      return new Promise((_resolve, reject) => {
+        rejectChild = reject;
+      });
+    });
+
+    const view = mount(
+      <AppStoreProvider>
+        <BoardsPanel
+          hotBoards={[]}
+          loadingHot={false}
+          hotError={null}
+          selectedBoard=""
+          activeTab="cls"
+          onSelectBoard={vi.fn()}
+          onSelectBookmark={vi.fn()}
+          onRefreshHot={vi.fn()}
+        />
+      </AppStoreProvider>,
+    );
+    await flushMicrotasks();
+
+    // Enter uncached child 802 (stays in-flight)
+    act(() => {
+      (
+        view.container.querySelector('[data-testid="board-class-item-802"]') as HTMLButtonElement
+      ).click();
+    });
+    expect(childSignal).toBeDefined();
+    expect(childSignal?.aborted).toBe(false);
+    expect(view.container.querySelector('[data-testid="board-class-loading"]')).not.toBeNull();
+
+    // Navigate back to cached root before child resolves
+    act(() => {
+      (
+        view.container.querySelector('[data-testid="board-class-back"]') as HTMLButtonElement
+      ).click();
+    });
+    expect(childSignal?.aborted).toBe(true);
+    expect(view.container.querySelector('[data-testid="board-class-loading"]')).toBeNull();
+    expect(view.container.querySelector('[data-testid="board-class-item-802"]')).not.toBeNull();
+
+    // Late rejection from aborted child must not surface an error banner on root
+    rejectChild(new Error('Network failure'));
+    await flushMicrotasks();
+    expect(view.container.querySelector('[data-testid="board-class-error"]')).toBeNull();
+
+    view.unmount();
+  });
+
+  it('pops parent category on right-swipe inside subfolders and switches to 熱門 only at root (with iOS-only left-edge pop)', async () => {
+    const dispatchSwipe = (el: HTMLElement, startX: number, endX: number, y = 200) => {
+      const makeTouchEvent = (type: string, touches: Array<{ clientX: number; clientY: number }>) => {
+        const ev = new Event(type, { bubbles: true, cancelable: true });
+        Object.defineProperty(ev, 'touches', { value: touches, configurable: true });
+        return ev;
+      };
+      act(() => {
+        el.dispatchEvent(makeTouchEvent('touchstart', [{ clientX: startX, clientY: y }]));
+        el.dispatchEvent(
+          makeTouchEvent('touchmove', [{ clientX: Math.round((startX + endX) / 2), clientY: y }]),
+        );
+        el.dispatchEvent(makeTouchEvent('touchmove', [{ clientX: endX, clientY: y }]));
+        el.dispatchEvent(makeTouchEvent('touchend', []));
+      });
+    };
+
+    mocks.fetchBoardClass.mockImplementation(async (classId = 1) => {
+      if (classId === 1) {
+        return {
+          classId: 1,
+          entries: [
+            { kind: 'class', classId: 802, name: 'H_Group', className: '一一', title: '戰略高手' },
+          ],
+        };
+      }
+      if (classId === 802) {
+        return {
+          classId: 802,
+          entries: [
+            { kind: 'class', classId: 900, name: 'Sub', className: '一一', title: '數位生活' },
+          ],
+        };
+      }
+      return {
+        classId: 900,
+        entries: [
+          {
+            kind: 'board',
+            name: 'CodeJob',
+            nuser: 12,
+            nuserRaw: '12',
+            className: '工作',
+            title: '軟體外包',
+          },
+        ],
+      };
+    });
+
+    mocks.nativePlatform = 'android';
+    const onTabChange = vi.fn();
+    const view = mount(
+      <AppStoreProvider>
+        <BoardsPanel
+          hotBoards={[]}
+          loadingHot={false}
+          hotError={null}
+          selectedBoard=""
+          activeTab="cls"
+          onTabChange={onTabChange}
+          onSelectBoard={vi.fn()}
+          onSelectBookmark={vi.fn()}
+          onRefreshHot={vi.fn()}
+        />
+      </AppStoreProvider>,
+    );
+
+    try {
+      await flushMicrotasks();
+      act(() => {
+        (
+          view.container.querySelector('[data-testid="board-class-item-802"]') as HTMLButtonElement
+        ).click();
+      });
+      await flushMicrotasks();
+      act(() => {
+        (
+          view.container.querySelector('[data-testid="board-class-item-900"]') as HTMLButtonElement
+        ).click();
+      });
+      await flushMicrotasks();
+      expect(
+        view.container.querySelector('[data-testid="board-class-crumb-2"]')?.textContent,
+      ).toContain('數位生活');
+      expect(view.container.textContent).toContain('CodeJob');
+
+      const scroller = view.container.querySelector(
+        '[data-testid="boards-list-scroll"]',
+      ) as HTMLElement;
+
+      // On Android, left-edge swipe (startX <= 28) is reserved for OS back gesture
+      dispatchSwipe(scroller, 10, 140);
+      expect(
+        view.container.querySelector('[data-testid="board-class-crumb-2"]')?.textContent,
+      ).toContain('數位生活');
+      expect(view.container.textContent).toContain('CodeJob');
+      expect(onTabChange).not.toHaveBeenCalled();
+
+      // Normal right-swipe pops grandchild (900) -> child (802) without switching tab
+      dispatchSwipe(scroller, 100, 220);
+      expect(view.container.querySelector('[data-testid="board-class-item-900"]')).not.toBeNull();
+      expect(onTabChange).not.toHaveBeenCalled();
+
+      // Second right-swipe pops child (802) -> root (1) without switching tab
+      dispatchSwipe(scroller, 100, 220);
+      expect(view.container.querySelector('[data-testid="board-class-item-802"]')).not.toBeNull();
+      expect(onTabChange).not.toHaveBeenCalled();
+
+      // Third right-swipe at root switches to 熱門
+      dispatchSwipe(scroller, 100, 220);
+      expect(onTabChange).toHaveBeenCalledWith('hot');
+      view.unmount();
+
+      // On iOS native, left-edge swipe (startX <= 28) inside a subfolder also pops parent
+      // and keeps the post-swipe click guard armed when returning to root (edgeExclusionPx 0 -> 28)
+      mocks.nativePlatform = 'ios';
+      const iosTabChange = vi.fn();
+      const iosView = mount(
+        <AppStoreProvider>
+          <BoardsPanel
+            hotBoards={[]}
+            loadingHot={false}
+            hotError={null}
+            selectedBoard=""
+            activeTab="cls"
+            onTabChange={iosTabChange}
+            onSelectBoard={vi.fn()}
+            onSelectBookmark={vi.fn()}
+            onRefreshHot={vi.fn()}
+          />
+        </AppStoreProvider>,
+      );
+      try {
+        await flushMicrotasks();
+        act(() => {
+          (
+            iosView.container.querySelector(
+              '[data-testid="board-class-item-802"]',
+            ) as HTMLButtonElement
+          ).click();
+        });
+        await flushMicrotasks();
+        const iosScroller = iosView.container.querySelector(
+          '[data-testid="boards-list-scroll"]',
+        ) as HTMLElement;
+        dispatchSwipe(iosScroller, 10, 140);
+        const rootItem = iosView.container.querySelector(
+          '[data-testid="board-class-item-802"]',
+        ) as HTMLButtonElement;
+        expect(rootItem).not.toBeNull();
+        expect(iosTabChange).not.toHaveBeenCalled();
+        // Immediate synthetic click right after release must be swallowed by the click guard
+        act(() => {
+          rootItem.click();
+        });
+        expect(iosView.container.querySelector('[data-testid="board-class-item-802"]')).not.toBeNull();
+        // At root on iOS, left-edge exclusion (28px) is restored
+        dispatchSwipe(iosScroller, 10, 140);
+        expect(iosTabChange).not.toHaveBeenCalled();
+      } finally {
+        iosView.unmount();
+      }
+    } finally {
+      mocks.nativePlatform = 'web';
+      if (activeRoot) view.unmount();
+    }
   });
 });

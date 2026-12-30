@@ -138,6 +138,8 @@ export function useHorizontalSwipe(
   canSwipeLeftRef.current = canSwipeLeft;
   const canSwipeRightRef = useRef(canSwipeRight);
   canSwipeRightRef.current = canSwipeRight;
+  const edgeExclusionPxRef = useRef(edgeExclusionPx);
+  edgeExclusionPxRef.current = edgeExclusionPx;
 
   useEffect(() => {
     const el = target;
@@ -244,7 +246,8 @@ export function useHorizontalSwipe(
       startX = touch.clientX;
       startY = touch.clientY;
       startTime = Date.now();
-      startedInLeftEdge = edgeExclusionPx > 0 && startX <= edgeExclusionPx;
+      const edgeExclusion = edgeExclusionPxRef.current;
+      startedInLeftEdge = edgeExclusion > 0 && startX <= edgeExclusion;
       lastDx = 0;
       lastOffset = 0;
       startTarget = e.target;
@@ -395,7 +398,7 @@ export function useHorizontalSwipe(
       setIsSnappingBack(false);
       setDragOffset(0);
     };
-  }, [target, enabled, edgeExclusionPx]);
+  }, [target, enabled]);
 
   const swipeStyle = useMemo<CSSProperties>(() => {
     if (isSwiping && dragOffset !== 0) {

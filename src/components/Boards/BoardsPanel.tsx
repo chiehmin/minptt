@@ -47,6 +47,7 @@ import { isAbortError } from '../../api/http';
 import { fetchBoardClass, fetchBoardPage } from '../../api/pttApi';
 import { getDirectoryBoard, searchAllBoards } from '../../data/pttBoardDirectory';
 import { isDemoMode } from '../../lib/demoMode';
+import { getNativePlatform } from '../../native/pttNative';
 import { useBackHandler } from '../../lib/backButton';
 import { triggerIconPop, tryVibrate } from '../../lib/motion';
 import {
@@ -63,7 +64,11 @@ import { useBbsSessionSelector } from '../../hooks/useBbsSession';
 import { resolveBbsAccountState } from '../../lib/bbsAccountState';
 import { clearWindowSelection, useGhostClickGuard } from '../../hooks/useGhostClickGuard';
 import { usePullToRefresh } from '../../hooks/useMobileGestures';
-import { useHorizontalSwipe, useTabSlideAnimation } from '../../hooks/useHorizontalSwipe';
+import {
+  HORIZONTAL_SWIPE_EDGE_EXCLUSION_PX,
+  useHorizontalSwipe,
+  useTabSlideAnimation,
+} from '../../hooks/useHorizontalSwipe';
 import { useSheetSwipeDismiss } from '../../hooks/useSheetSwipeDismiss';
 import { PullToRefreshIndicator } from '../Layout/PullToRefreshIndicator';
 import { BottomSheet } from '../UI/BottomSheet';
@@ -674,6 +679,9 @@ export const BoardsPanel = React.memo(function BoardsPanel({
   const clsAbortRef = useRef<AbortController | null>(null);
   const clsFetchSeqRef = useRef(0);
   const clsScrollByIdRef = useRef<Record<number, number>>({});
+  const clsScrollRafRef = useRef<number | null>(null);
+  const currentClsIdRef = useRef(PTT_ROOT_CLASS_ID);
+  const isClsBrowserActiveRef = useRef(false);
   const [batchReorderMode, setBatchReorderMode] = useState(false);
   const [expandedFolders, setExpandedFolders] = useState<Record<string, boolean>>({});
   const [actionSheetBoard, setActionSheetBoard] = useState<string | null>(null);
@@ -1424,6 +1432,10 @@ export const BoardsPanel = React.memo(function BoardsPanel({
   useEffect(() => {
     return () => {
       clsAbortRef.current?.abort();
+      if (clsScrollRafRef.current !== null) {
+        cancelAnimationFrame(clsScrollRafRef.current);
+        clsScrollRafRef.current = null;
+      }
     };
   }, []);
 
@@ -1432,6 +1444,10 @@ export const BoardsPanel = React.memo(function BoardsPanel({
       if (classId === currentClsId) return;
       clsAbortRef.current?.abort();
       clsFetchSeqRef.current++;
+      if (clsScrollRafRef.current !== null) {
+        cancelAnimationFrame(clsScrollRafRef.current);
+        clsScrollRafRef.current = null;
+      }
       clsScrollByIdRef.current[currentClsId] = listScrollElRef.current?.scrollTop ?? 0;
       setClsLoading(false);
       setClsError(null);
@@ -1440,11 +1456,14 @@ export const BoardsPanel = React.memo(function BoardsPanel({
         if (existingIdx >= 0) return prev.slice(0, existingIdx + 1);
         return [...prev, { classId, label }];
       });
+      if (scrollTopByTabRef) {
+        scrollTopByTabRef.current.cls = 0;
+      }
       if (listScrollElRef.current) {
         listScrollElRef.current.scrollTop = 0;
       }
     },
-    [currentClsId],
+    [currentClsId, scrollTopByTabRef],
   );
 
   const handleNavigateBreadcrumb = useCallback(
@@ -1453,17 +1472,30 @@ export const BoardsPanel = React.memo(function BoardsPanel({
       if (!target || index >= clsPath.length - 1) return;
       clsAbortRef.current?.abort();
       clsFetchSeqRef.current++;
+      if (clsScrollRafRef.current !== null) {
+        cancelAnimationFrame(clsScrollRafRef.current);
+        clsScrollRafRef.current = null;
+      }
       setClsLoading(false);
       setClsError(null);
       setClsPath((prev) => prev.slice(0, index + 1));
       const savedTop = clsScrollByIdRef.current[target.classId] ?? 0;
-      requestAnimationFrame(() => {
-        if (listScrollElRef.current) {
+      if (scrollTopByTabRef) {
+        scrollTopByTabRef.current.cls = savedTop;
+      }
+      const targetClassId = target.classId;
+      clsScrollRafRef.current = requestAnimationFrame(() => {
+        clsScrollRafRef.current = null;
+        if (
+          isClsBrowserActiveRef.current &&
+          currentClsIdRef.current === targetClassId &&
+          listScrollElRef.current
+        ) {
           listScrollElRef.current.scrollTop = savedTop;
         }
       });
     },
-    [clsPath],
+    [clsPath, scrollTopByTabRef],
   );
 
   const handleCombinedRefresh = useCallback(async () => {
@@ -1547,11 +1579,17 @@ export const BoardsPanel = React.memo(function BoardsPanel({
     (tab === 'favorites' || tab === 'hot' || tab === 'cls') && trimmed.length > 0 && !parsedJump;
 
   const isClsBrowserActive = isVisible && tab === 'cls' && !isBoardSearchMode;
+  currentClsIdRef.current = currentClsId;
+  isClsBrowserActiveRef.current = isClsBrowserActive;
 
   useEffect(() => {
     if (!isClsBrowserActive) {
       clsAbortRef.current?.abort();
       clsFetchSeqRef.current++;
+      if (clsScrollRafRef.current !== null) {
+        cancelAnimationFrame(clsScrollRafRef.current);
+        clsScrollRafRef.current = null;
+      }
       setClsLoading(false);
       return;
     }
@@ -1559,7 +1597,8 @@ export const BoardsPanel = React.memo(function BoardsPanel({
     void loadBoardClass(currentClsId, false);
   }, [isClsBrowserActive, hasCurrentClsCached, currentClsId, loadBoardClass]);
 
-  useBackHandler(isClsBrowserActive && clsPath.length > 1, () => {
+  const canPopCls = isClsBrowserActive && clsPath.length > 1;
+  useBackHandler(canPopCls, () => {
     handleNavigateBreadcrumb(clsPath.length - 2);
   });
 
@@ -1655,17 +1694,23 @@ export const BoardsPanel = React.memo(function BoardsPanel({
   }, [tabIndex, setTab]);
 
   const handleSwipeRight = useCallback(() => {
+    if (canPopCls) {
+      handleNavigateBreadcrumb(clsPath.length - 2);
+      return;
+    }
     if (tabIndex > 0) {
       setTab(BOARD_TABS[tabIndex - 1]);
     }
-  }, [tabIndex, setTab]);
+  }, [canPopCls, clsPath.length, handleNavigateBreadcrumb, tabIndex, setTab]);
 
   const swipe = useHorizontalSwipe({
     target: listScrollEl,
     onSwipeLeft: handleSwipeLeft,
     onSwipeRight: handleSwipeRight,
     canSwipeLeft: tabIndex < BOARD_TABS.length - 1,
-    canSwipeRight: tabIndex > 0,
+    canSwipeRight: tabIndex > 0 || canPopCls,
+    edgeExclusionPx:
+      canPopCls && getNativePlatform() === 'ios' ? 0 : HORIZONTAL_SWIPE_EDGE_EXCLUSION_PX,
     enabled:
       isVisible &&
       !isBoardSearchMode &&

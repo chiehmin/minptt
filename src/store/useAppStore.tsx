@@ -1843,7 +1843,14 @@ export function AppStoreProvider({
             ? Object.fromEntries(entries.slice(-(MAX_BOARD_READ_WATERMARKS - 1)))
             : nextWatermarks;
         const finalWatermarks = { ...trimmed, [boardLower]: nextWatermark };
-        const nextLatestRead = advanceBoardLatestReadMap(prev.boardLatestRead, boardLower, cleanId);
+        const nextLatestMap = { ...prev.boardLatestRead };
+        delete nextLatestMap[boardLower];
+        const latestEntries = Object.entries(nextLatestMap);
+        const trimmedLatest =
+          latestEntries.length >= MAX_BOARD_READ_WATERMARKS
+            ? Object.fromEntries(latestEntries.slice(-(MAX_BOARD_READ_WATERMARKS - 1)))
+            : nextLatestMap;
+        const nextLatestRead = { ...trimmedLatest, [boardLower]: nextWatermark };
         return {
           ...prev,
           readIds: nextReadIds,

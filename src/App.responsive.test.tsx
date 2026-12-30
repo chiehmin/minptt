@@ -1670,4 +1670,58 @@ describe('Unified responsive 4-tab App navigation shell', () => {
       tablet.unmount();
     }
   });
+
+  it('applies explicit Hot Articles refresh immediately even when scrolled down (>= 120px) instead of deferring to pending banner', async () => {
+    mockViewport(390);
+    const refreshedHot: ArticleSummary[] = [
+      {
+        ...appMocks.hotArticles[0],
+        id: 'M.1798269999.A.NEW',
+        title: '[爆卦] 手動刷新立即顯示的新熱門',
+        cleanTitle: '手動刷新立即顯示的新熱門',
+        aid: '#1newhot1',
+      },
+    ];
+    let callCount = 0;
+    appMocks.fetchHotArticles.mockImplementation(async () => {
+      callCount += 1;
+      return {
+        articles: callCount >= 2 ? refreshedHot : appMocks.hotArticles,
+        scannedBoards: ['NBA', 'Gossiping'],
+        skippedOver18Boards: [],
+        updatedAt: Date.now(),
+      };
+    });
+
+    const view = await renderApp();
+    try {
+      const scrollEl = view.container.querySelector<HTMLDivElement>(
+        '[data-testid="article-list-scroll"]',
+      )!;
+      expect(scrollEl).not.toBeNull();
+      expect(view.container.textContent).toContain('熱門測試文章');
+
+      // Scroll down past the 120px defer threshold
+      scrollEl.scrollTop = 360;
+      act(() => {
+        scrollEl.dispatchEvent(new Event('scroll'));
+      });
+
+      // Click explicit Refresh button -> opts.refresh=true must update list immediately
+      const refreshBtn = view.container.querySelector<HTMLButtonElement>(
+        'button[aria-label="重新整理文章列表"]',
+      )!;
+      expect(refreshBtn).not.toBeNull();
+      await act(async () => {
+        refreshBtn.click();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(view.container.textContent).toContain('手動刷新立即顯示的新熱門');
+      expect(view.container.textContent).not.toContain('有新熱門文章');
+    } finally {
+      view.unmount();
+    }
+  });
 });

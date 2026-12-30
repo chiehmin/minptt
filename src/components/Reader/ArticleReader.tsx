@@ -1519,6 +1519,7 @@ export const ArticleReader = React.memo(function ArticleReader({
       setLightboxIdx(null);
       setCopyFallbackText(null);
       setFloorPreview(null);
+      setReportTarget(null);
     }
   }, [isVisible]);
 
@@ -1534,8 +1535,24 @@ export const ArticleReader = React.memo(function ArticleReader({
     ) {
       return;
     }
+    const hasReaderDialog =
+      copyFallbackText !== null ||
+      showRatingDetails ||
+      Boolean(pushUserSheet) ||
+      showMoreMenu ||
+      showAuthorMenu;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented || lightboxIdx !== null) return;
+      if (
+        e.key !== 'Escape' ||
+        e.defaultPrevented ||
+        lightboxIdx !== null ||
+        reportTarget !== null ||
+        (!hasReaderDialog && Boolean(document.querySelector('[role="dialog"]')))
+      ) {
+        return;
+      }
+      e.preventDefault();
+      e.stopImmediatePropagation();
       if (copyFallbackText !== null) {
         setCopyFallbackText(null);
         return;
@@ -1556,7 +1573,18 @@ export const ArticleReader = React.memo(function ArticleReader({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isVisible, lightboxIdx, pushUserSheet, showMoreMenu, showAuthorMenu, showRatingDetails, deletingArticle, copyFallbackText, floorPreview]);
+  }, [
+    isVisible,
+    lightboxIdx,
+    reportTarget,
+    pushUserSheet,
+    showMoreMenu,
+    showAuthorMenu,
+    showRatingDetails,
+    deletingArticle,
+    copyFallbackText,
+    floorPreview,
+  ]);
 
   // Track article transitions & record baseline floor for "new pushes" highlight
   useEffect(() => {

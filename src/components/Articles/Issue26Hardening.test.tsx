@@ -572,4 +572,187 @@ describe('Issue #26 hardening (ArticleList, ErrorBoundary, UpdateBanner)', () =>
     expect(bannerView.container.textContent).toContain('GitHub Releases 已發布最新版本');
     bannerView.unmount();
   });
+
+  it('bounds normal-mode IntersectionObserver auto-pagination at 3 unfilled loads, skips hidden or 0-visible lists, and resets on manual load-more click', () => {
+    const originalIO = globalThis.IntersectionObserver;
+    let observeCalls = 0;
+    let ioCallback: IntersectionObserverCallback | null = null;
+    class MockIO implements IntersectionObserver {
+      readonly root = null;
+      readonly rootMargin = '';
+      readonly thresholds = [];
+      constructor(cb: IntersectionObserverCallback) {
+        ioCallback = cb;
+      }
+      observe() {
+        observeCalls++;
+      }
+      unobserve() {}
+      disconnect() {}
+      takeRecords() {
+        return [];
+      }
+    }
+    Object.defineProperty(globalThis, 'IntersectionObserver', {
+      value: MockIO,
+      configurable: true,
+      writable: true,
+    });
+
+    try {
+      const onLoadMore = vi.fn();
+      // Only 1 matching rare article -> unfilled viewport in normal mode
+      const page1 = [
+        makeArticle(1, { category: '稀有', title: '[稀有] 第一篇' }),
+        ...Array.from({ length: 10 }, (_, i) =>
+          makeArticle(i + 2, { category: '問卦', title: `[問卦] 其他 #${i}` }),
+        ),
+      ];
+
+      // 1. When isVisible=false, observer must NOT attach at all
+      const view = mount(
+        <AppStoreProvider>
+          <ArticleList {...baseProps({ articles: page1, isVisible: false, onLoadMore })} />
+        </AppStoreProvider>,
+      );
+      expect(observeCalls).toBe(0);
+
+      // Become visible & select the rare category (1 visible row -> unfilled viewport)
+      view.rerender(
+        <AppStoreProvider>
+          <ArticleList {...baseProps({ articles: page1, isVisible: true, onLoadMore })} />
+        </AppStoreProvider>,
+      );
+      const scrollEl = view.container.querySelector<HTMLDivElement>(
+        '[data-testid="article-list-scroll"]',
+      )!;
+      Object.defineProperty(scrollEl, 'clientHeight', { value: 700, configurable: true });
+      Object.defineProperty(scrollEl, 'scrollHeight', { value: 260, configurable: true });
+
+      const strip = view.container.querySelector('[data-testid="board-category-strip"]')!;
+      const rareBtn = Array.from(strip.querySelectorAll('button')).find(
+        (b) => b.textContent?.trim() === '稀有',
+      )!;
+      act(() => {
+        rareBtn.click();
+      });
+
+      // Simulate 4 successive pages where each page appends non-matching articles -> cap at 3 auto-loads!
+      let curArticles = [...page1];
+      for (let step = 1; step <= 4; step++) {
+        act(() => {
+          ioCallback?.([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver);
+        });
+        curArticles = [
+          ...curArticles,
+          makeArticle(100 + step, { category: '問卦', title: `[問卦] 舊頁 #${step}` }),
+        ];
+        view.rerender(
+          <AppStoreProvider>
+            <ArticleList {...baseProps({ articles: curArticles, isVisible: true, onLoadMore })} />
+          </AppStoreProvider>,
+        );
+      }
+      expect(onLoadMore).toHaveBeenCalledTimes(3);
+
+      // Manual click on 載入更舊文章 button resets the auto-fill counter and triggers immediately
+      const manualBtn = Array.from(
+        view.container.querySelectorAll<HTMLButtonElement>('[data-testid="article-list-load-more"] button'),
+      ).find((b) => b.textContent?.includes('載入更舊文章'))!;
+      expect(manualBtn).toBeTruthy();
+      act(() => {
+        manualBtn.click();
+      });
+      expect(onLoadMore).toHaveBeenCalledTimes(4);
+
+      // Refreshing the board (loading: true -> false) resets the cap even when page 1 has the
+      // same short article count as before refresh
+      view.rerender(
+        <AppStoreProvider>
+          <ArticleList {...baseProps({ articles: page1, loading: true, isVisible: true, onLoadMore })} />
+        </AppStoreProvider>,
+      );
+      view.rerender(
+        <AppStoreProvider>
+          <ArticleList {...baseProps({ articles: page1, loading: false, isVisible: true, onLoadMore })} />
+        </AppStoreProvider>,
+      );
+      act(() => {
+        ioCallback?.([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver);
+      });
+      expect(onLoadMore).toHaveBeenCalledTimes(5);
+
+      // 2. When client-side filter leaves visibleArticles.length === 0, observer does NOT attach
+      observeCalls = 0;
+      const zeroMatchArticles = Array.from({ length: 10 }, (_, i) =>
+        makeArticle(200 + i, { category: '問卦', title: `[問卦] 無匹配 #${i}` }),
+      );
+      view.rerender(
+        <AppStoreProvider>
+          <ArticleList {...baseProps({ articles: zeroMatchArticles, isVisible: true, onLoadMore })} />
+        </AppStoreProvider>,
+      );
+      expect(observeCalls).toBe(0);
+      view.unmount();
+    } finally {
+      Object.defineProperty(globalThis, 'IntersectionObserver', {
+        value: originalIO,
+        configurable: true,
+        writable: true,
+      });
+    }
+  });
+
+  it('preserves ArticleList search when Escape closes an open dialog overlay (2-pane & sheet precedence)', () => {
+    const view = mount(
+      <AppStoreProvider>
+        <ArticleList {...baseProps({ activeQuery: 'NBA' })} />
+      </AppStoreProvider>,
+    );
+    // activeQuery='NBA' opens search bar
+    const searchInput = () =>
+      view.container.querySelector<HTMLInputElement>('input[placeholder*="搜尋"]');
+    expect(searchInput()).not.toBeNull();
+
+    // 1. Simulate a 2-pane Reader dialog or inline floor-ref-preview popup (even when searchInput retains focus!)
+    const externalDialog = document.createElement('div');
+    externalDialog.setAttribute('role', 'dialog');
+    document.body.appendChild(externalDialog);
+    try {
+      const inputEl = searchInput()!;
+      inputEl.focus();
+      const inputEv = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+      act(() => {
+        inputEl.dispatchEvent(inputEv);
+      });
+      // Neither <input onKeyDown> nor window listener may swallow Escape while a dialog is open
+      expect(inputEv.defaultPrevented).toBe(false);
+      expect(searchInput()).not.toBeNull();
+    } finally {
+      externalDialog.remove();
+    }
+
+    const floorPreview = document.createElement('div');
+    floorPreview.setAttribute('data-testid', 'floor-ref-preview');
+    document.body.appendChild(floorPreview);
+    try {
+      const inputEl = searchInput()!;
+      inputEl.focus();
+      const previewEv = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+      act(() => {
+        inputEl.dispatchEvent(previewEv);
+      });
+      expect(previewEv.defaultPrevented).toBe(false);
+      expect(searchInput()).not.toBeNull();
+    } finally {
+      floorPreview.remove();
+    }
+
+    // 2. Once dialog is gone, Escape closes ArticleList's search bar cleanly
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
+    });
+    expect(searchInput()).toBeNull();
+    view.unmount();
+  });
 });

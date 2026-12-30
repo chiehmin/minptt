@@ -808,6 +808,20 @@ describe('Bottom sheets, modals & UI audit regression tests', () => {
           onOpenLogin={() => {}}
           onPublished={() => {}}
         />
+        <LoginModal open={false} onClose={onCloseLogin} />
+      </>,
+    );
+
+    // Sequentially open LoginModal AFTER PostComposerModal is already mounted (mirrors clicking
+    // "登入" inside PostComposerModal in App.tsx) -> Escape must close ONLY LoginModal!
+    rerender(
+      <>
+        <PostComposerModal
+          target={{ kind: 'post', board: 'Test' }}
+          onClose={onCloseComposer}
+          onOpenLogin={() => {}}
+          onPublished={() => {}}
+        />
         <LoginModal open onClose={onCloseLogin} />
       </>,
     );

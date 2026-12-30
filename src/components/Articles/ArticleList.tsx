@@ -417,6 +417,11 @@ export const ArticleList = React.memo(function ArticleList({
   }, []);
 
   const handlePtrRefresh = useCallback(() => {
+    normalAutoFillCountRef.current = {
+      key: '',
+      count: 0,
+      lastAttemptArticleCount: -1,
+    };
     setPtrRefreshing(true);
     onRefresh();
   }, [onRefresh]);
@@ -443,6 +448,11 @@ export const ArticleList = React.memo(function ArticleList({
   });
 
   const handleBoardRefresh = useCallback(() => {
+    normalAutoFillCountRef.current = {
+      key: '',
+      count: 0,
+      lastAttemptArticleCount: -1,
+    };
     if (isReversedBoardList) {
       pendingPrependScrollHeightRef.current = null;
       reversedAnchorRef.current = null;
@@ -616,10 +626,24 @@ export const ArticleList = React.memo(function ArticleList({
     }
   }, [isVisible]);
 
+  const normalAutoFillKey = `${scrollKey}\0${selectedCategory}\0${activeQuery}`;
+  const normalAutoFillKeyRef = useRef(normalAutoFillKey);
+  normalAutoFillKeyRef.current = normalAutoFillKey;
+  const normalAutoFillCountRef = useRef<{
+    key: string;
+    count: number;
+    lastAttemptArticleCount: number;
+  }>({ key: '', count: 0, lastAttemptArticleCount: -1 });
+
   const handleTriggerLoadMore = useCallback((): void | Promise<unknown> => {
     if (loadingMore) return;
     reversedAutoLoadCooldownUntilRef.current = 0;
     setReversedManualFallback(false);
+    normalAutoFillCountRef.current = {
+      key: normalAutoFillKeyRef.current,
+      count: 0,
+      lastAttemptArticleCount: -1,
+    };
     if (isReversedBoardList && feedScrollElRef.current) {
       if (reversedAnchorRafRef.current !== null) {
         cancelAnimationFrame(reversedAnchorRafRef.current);
@@ -720,43 +744,6 @@ export const ArticleList = React.memo(function ArticleList({
       }
     }
   }, [scrollToTopSignal, feedScrollEl, isReversedBoardList, onScrollTopChange]);
-
-  // Infinite scroll (normal order): automatically load older pages when approaching bottom
-  useEffect(() => {
-    if (isReversedBoardList) return;
-    const sentinel = loadMoreSentinelRef.current;
-    if (
-      !sentinel ||
-      !feedScrollEl ||
-      !hasMore ||
-      loadingMore ||
-      loading ||
-      requiresOver18 ||
-      Boolean(loadMoreError)
-    ) {
-      return;
-    }
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries[0]?.isIntersecting) {
-          onLoadMore();
-        }
-      },
-      { root: feedScrollEl, rootMargin: '260px' },
-    );
-    observer.observe(sentinel);
-    return () => observer.disconnect();
-  }, [
-    isReversedBoardList,
-    hasMore,
-    loadingMore,
-    loading,
-    requiresOver18,
-    loadMoreError,
-    onLoadMore,
-    articles.length,
-    feedScrollEl,
-  ]);
 
   const visiblePinnedArticles = useMemo(() => {
     if (pinnedArticles.length === 0) return pinnedArticles;
@@ -1221,6 +1208,81 @@ export const ArticleList = React.memo(function ArticleList({
     requestReversedLoadMore,
   ]);
 
+  // Infinite scroll (normal order): automatically load older pages when approaching bottom.
+  // Mirrors reversed mode's safeguards (`isVisible`, `visibleArticles.length > 0`, and a max
+  // of 3 consecutive auto-loads when client-side filters leave the viewport unfilled) so rare
+  // category chips or blacklist rules can never trigger an unbounded pagination storm.
+  useEffect(() => {
+    if (normalAutoFillCountRef.current.key !== normalAutoFillKey || loading) {
+      normalAutoFillCountRef.current = {
+        key: normalAutoFillKey,
+        count: 0,
+        lastAttemptArticleCount: -1,
+      };
+    }
+    if (
+      isReversedBoardList ||
+      !isVisible ||
+      !hasMore ||
+      loadingMore ||
+      loading ||
+      requiresOver18 ||
+      Boolean(loadMoreError) ||
+      visibleArticles.length === 0 ||
+      !feedScrollEl
+    ) {
+      return;
+    }
+    const sentinel = loadMoreSentinelRef.current;
+    if (!sentinel || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!entries[0]?.isIntersecting) return;
+        const isUnfilledViewport =
+          (feedScrollEl.clientHeight > 0 &&
+            feedScrollEl.scrollHeight <= feedScrollEl.clientHeight + 160) ||
+          (feedScrollEl.clientHeight === 0 && visibleArticles.length < 12);
+        if (isUnfilledViewport) {
+          const cur = normalAutoFillCountRef.current;
+          if (
+            cur.key === normalAutoFillKey &&
+            (cur.count >= 3 || cur.lastAttemptArticleCount === articles.length)
+          ) {
+            return;
+          }
+          normalAutoFillCountRef.current = {
+            key: normalAutoFillKey,
+            count: cur.key === normalAutoFillKey ? cur.count + 1 : 1,
+            lastAttemptArticleCount: articles.length,
+          };
+        } else {
+          normalAutoFillCountRef.current = {
+            key: normalAutoFillKey,
+            count: 0,
+            lastAttemptArticleCount: -1,
+          };
+        }
+        onLoadMore();
+      },
+      { root: feedScrollEl, rootMargin: '260px' },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [
+    isReversedBoardList,
+    isVisible,
+    hasMore,
+    loadingMore,
+    loading,
+    requiresOver18,
+    loadMoreError,
+    normalAutoFillKey,
+    articles.length,
+    visibleArticles.length,
+    feedScrollEl,
+    onLoadMore,
+  ]);
+
   // Restore saved scrollTop when briefly revealed under a sliding ArticleReader on mobile
   useLayoutEffect(() => {
     if (!isPeeking || isVisible || !feedScrollEl || requiresOver18) return;
@@ -1599,18 +1661,39 @@ export const ArticleList = React.memo(function ArticleList({
     setSearchOpen(false);
   }, [isHotFeed, onSearch]);
 
-  // Escape closes open search input & clears transient filter
+  // Escape closes open search input & clears transient filter (yields to any open overlay/dialog)
   useEffect(() => {
-    if (!isVisible || !searchOpen || actionSheetArticle !== null || reportTarget !== null) return;
+    if (
+      !isVisible ||
+      !searchOpen ||
+      actionSheetArticle !== null ||
+      reportTarget !== null ||
+      pushThresholdSheetOpen
+    ) {
+      return;
+    }
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
+      if (
+        e.key !== 'Escape' ||
+        e.defaultPrevented ||
+        document.querySelector('[role="dialog"], [data-testid="floor-ref-preview"]')
+      ) {
+        return;
+      }
       e.preventDefault();
       handleClearSearch();
       searchInputRef.current?.blur();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isVisible, searchOpen, actionSheetArticle, reportTarget, handleClearSearch]);
+  }, [
+    isVisible,
+    searchOpen,
+    actionSheetArticle,
+    reportTarget,
+    pushThresholdSheetOpen,
+    handleClearSearch,
+  ]);
 
   const handleOpenHotGroupBoard = useCallback(
     (targetBoard: string) => {
@@ -1892,7 +1975,14 @@ export const ArticleList = React.memo(function ArticleList({
                     isHotFeed ? setLocalHotFilter(e.target.value) : setSearchInput(e.target.value)
                   }
                   onKeyDown={(e) => {
-                    if (e.key === 'Escape') {
+                    if (
+                      e.key === 'Escape' &&
+                      !e.defaultPrevented &&
+                      actionSheetArticle === null &&
+                      reportTarget === null &&
+                      !pushThresholdSheetOpen &&
+                      !document.querySelector('[role="dialog"], [data-testid="floor-ref-preview"]')
+                    ) {
                       e.preventDefault();
                       e.stopPropagation();
                       handleClearSearch();

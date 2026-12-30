@@ -286,8 +286,12 @@ export function seedBoardLatestRead(
     const id = key.slice(colonIdx + 1);
     merged = advanceBoardLatestReadMap(merged, boardLower, id);
   }
-  for (const item of history) {
-    merged = advanceBoardLatestReadMap(merged, item.board, item.id);
+  // Only migrate history into boardLatestRead on one-time upgrades where `boardLatestRead`
+  // has never been persisted; afterwards, preserve explicit rewinds from `markBoardReadUpTo`.
+  if (rawBoardLatestRead === undefined) {
+    for (const item of history) {
+      merged = advanceBoardLatestReadMap(merged, item.board, item.id);
+    }
   }
   return merged;
 }

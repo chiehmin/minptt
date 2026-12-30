@@ -1283,7 +1283,9 @@ export function ImageLightbox({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (e.defaultPrevented) return;
         e.preventDefault();
+        e.stopImmediatePropagation();
         closeImmediately();
       } else if (e.key === 'ArrowRight' && media.length > 1) {
         goNext();
@@ -1291,8 +1293,8 @@ export function ImageLightbox({
         goPrev();
       }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [media.length, goNext, goPrev, closeImmediately]);
 
   // Unified non-passive touch & mouse gestures (reads zoom via refs so pinching/tap-drag never tears down listeners):

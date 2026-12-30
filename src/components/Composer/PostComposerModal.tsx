@@ -652,7 +652,10 @@ export function PostComposerModal({
   useEffect(() => {
     if (!target) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || submitting) return;
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (submitting) return;
       if (confirmCloseDraft) setConfirmCloseDraft(false);
       else handleCloseKeepingDraft();
     };

@@ -1163,6 +1163,7 @@ function MinPttAppShell() {
             updatedAt: res.updatedAt,
           };
           if (
+            !opts.refresh &&
             shouldDeferHotFeedUpdate(
               hadExistingHot,
               feedScrollTopRef.current,

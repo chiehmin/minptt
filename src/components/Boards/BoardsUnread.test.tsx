@@ -470,4 +470,67 @@ describe('BoardsPanel unread indicator & gentle prefetch', () => {
     expect(view.container.querySelector('[data-testid="board-unread-Stock"]')).not.toBeNull();
     view.unmount();
   });
+
+  it('rewinds boardLatestRead on markBoardReadUpTo and preserves the rewind across reload without history re-advancing it', () => {
+    const olderId = 'M.1798500100.A.111';
+    const newerId = 'M.1798500900.A.999';
+    recordBoardPageSnapshot('Stock', false, makeBoardPage('Stock', [newerId, olderId]));
+
+    let storeApi!: ReturnType<typeof useAppStore>;
+    function Harness() {
+      storeApi = useAppStore();
+      return (
+        <BoardsPanel
+          hotBoards={[]}
+          loadingHot={false}
+          hotError={null}
+          selectedBoard=""
+          onSelectBoard={vi.fn()}
+          onSelectBookmark={vi.fn()}
+          onRefreshHot={vi.fn()}
+        />
+      );
+    }
+
+    const view1 = mount(
+      <AppStoreProvider>
+        <Harness />
+      </AppStoreProvider>,
+    );
+    act(() => {
+      storeApi.updateSettings({ showBoardUnreadIndicator: true });
+      storeApi.recordArticleVisit({
+        board: 'Stock',
+        id: newerId,
+        title: 'Newest',
+        author: 'op',
+        date: '12/30',
+      });
+    });
+    expect(view1.container.querySelector('[data-testid="board-unread-Stock"]')).toBeNull();
+
+    // Mark up to older article -> newer article becomes unread again AND board badge returns
+    act(() => {
+      storeApi.markBoardReadUpTo('Stock', olderId);
+    });
+    expect(view1.container.querySelector('[data-testid="board-unread-Stock"]')).not.toBeNull();
+    view1.unmount();
+
+    // Cold reload: persisted boardLatestRead must NOT be overwritten by older history visit to newerId
+    const view2 = mount(
+      <AppStoreProvider>
+        <BoardsPanel
+          hotBoards={[]}
+          loadingHot={false}
+          hotError={null}
+          selectedBoard=""
+          onSelectBoard={vi.fn()}
+          onSelectBookmark={vi.fn()}
+          onRefreshHot={vi.fn()}
+        />
+      </AppStoreProvider>,
+    );
+    expect(view2.container.querySelector('[data-testid="board-unread-Stock"]')).not.toBeNull();
+    view2.unmount();
+  });
 });

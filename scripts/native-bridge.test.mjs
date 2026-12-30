@@ -520,7 +520,8 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     expect(androidPlugin).toContain('SAFE_PREVIEW_DNS');
     expect(androidPlugin).toContain('isBlockedInetAddress(');
     expect(androidPlugin).toContain('isBlockedIPv4Bytes(');
-    expect(androidPlugin).toContain('isNumericIpLiteral(');
+    expect(androidPlugin).toContain('parseStrictIPv4Bytes(');
+    expect(androidPlugin).toContain('isLegacyNumericIPv4Host(');
     expect(androidPlugin).toContain('isAllowedLinkPreviewUrl(');
     expect(androidPlugin).toContain('LINK_PREVIEW_MAX_REDIRECTS = 4');
     expect(androidPlugin).toContain('UNSUPPORTED_CONTENT_TYPE');
@@ -931,7 +932,8 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
       androidPlugin.indexOf('private static String normalizeManufacturerName'),
     );
     expect(androidShareSlice).toContain('sanitizeExternalUrl(url)');
-    expect(androidShareSlice).toContain('call.reject("Nothing to share")');
+    expect(androidShareSlice).toContain('call.reject("Nothing to share", ERR_INVALID_ARGUMENT)');
+    expect(iosPlugin).toContain('call.reject("Nothing to share", "INVALID_ARGUMENT")');
 
     // Duplicate uploadImage requestId cancels prior in-flight task/call
     expect(iosPlugin).toContain('replacedTask?.cancel()');
@@ -955,6 +957,9 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     expect(iosPlugin).toContain('sniffImageMime(');
     expect(iosPlugin).toContain('let code = state.needsSniff ? "UNSUPPORTED_CONTENT_TYPE" : "INVALID_IMAGE_DATA"');
     expect(iosPlugin).toContain('validateLinkPreviewUrlAndDns(targetUrl)');
+    expect(iosPlugin).toContain('mediaShortenSession.invalidateAndCancel()');
+    expect(iosPlugin).toContain('min(Int(http.expectedContentLength), 1_048_576)');
+    expect(iosPlugin).toContain('if PttNativePlugin.isCancelledError(error) {');
 
     const androidPlugin = readFileSync(
       join(root, 'android/app/src/main/java/dev/cmwang/minptt/PttNativePlugin.java'),
@@ -971,6 +976,10 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     expect(androidPlugin).toContain('sniffImageMime(');
     expect(androidPlugin).toContain('call.reject("Invalid image data", "INVALID_IMAGE_DATA")');
     expect(androidPlugin).toContain('hasRawUserInfo(trimmedUrl)');
+    expect(androidPlugin).toContain('BlockedAddressException');
+    expect(androidPlugin).toContain('parseStrictIPv4Bytes');
+    expect(androidPlugin).toContain('removeHeader("Referer")');
+    expect(androidPlugin).toContain('removeHeader("Authorization")');
     expect(androidPlugin).not.toContain('.apply()');
 
     // Android manifest remains zero-storage-permission (uses MediaStore on API 29+ and ACTION_CREATE_DOCUMENT on API 24-28)

@@ -1,4 +1,4 @@
-import { isBlockedHostname } from './linkPreview.js';
+import { isBlockedHostname, isSafeLinkPreviewUrlSyntax } from './linkPreview.js';
 
 export const ALLOWED_IMAGE_MIME_TYPES = [
   'image/jpeg',
@@ -98,29 +98,7 @@ export function isSafeHttpsUrl(raw: string): boolean {
  * (rejects credentials, control characters, localhost, .local, .internal, and private/reserved IPs).
  */
 export function isValidShortenTargetUrl(raw: string): boolean {
-  if (typeof raw !== 'string') return false;
-  const trimmed = raw.trim();
-  if (!trimmed || trimmed.length > MAX_SHORTEN_URL_LENGTH) return false;
-  if (/[\u0000-\u001f\u007f]/.test(trimmed)) return false;
-
-  let parsed: URL;
-  try {
-    parsed = new URL(trimmed);
-  } catch {
-    return false;
-  }
-
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    return false;
-  }
-  if (parsed.username || parsed.password) {
-    return false;
-  }
-  if (isBlockedHostname(parsed.hostname)) {
-    return false;
-  }
-
-  return true;
+  return isSafeLinkPreviewUrlSyntax(raw);
 }
 
 function isAlreadyShortHost(hostname: string): boolean {

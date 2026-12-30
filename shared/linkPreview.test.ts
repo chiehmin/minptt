@@ -307,4 +307,29 @@ describe('isDirectImageContentType & buildDirectImageLinkPreview', () => {
       '&constructor; &toString; &__proto__; &',
     );
   });
+
+  it('binds http/https ports to their scheme and blocks additional IANA reserved CIDRs', () => {
+    expect(isPreviewableUrl('http://example.com:80/a')).toBe(true);
+    expect(isPreviewableUrl('https://example.com:443/a')).toBe(true);
+    expect(isPreviewableUrl('http://example.com:443/a')).toBe(false);
+    expect(isPreviewableUrl('https://example.com:80/a')).toBe(false);
+
+    for (const blocked of [
+      '192.0.0.1',
+      '192.0.2.1',
+      '198.18.0.1',
+      '198.19.255.254',
+      '198.51.100.1',
+      '203.0.113.1',
+      '::ffff:0:0:1',
+      '64:ff9b:1::1',
+      '2001::1',
+      '2001:db8::1',
+      '2002:c000:201::1',
+    ]) {
+      expect(isBlockedIpAddress(blocked), blocked).toBe(true);
+    }
+    expect(isBlockedIpAddress('93.184.216.34')).toBe(false);
+    expect(isBlockedIpAddress('2606:2800:220:1:248:1893:25c8:1946')).toBe(false);
+  });
 });

@@ -110,6 +110,7 @@ public class PttNativePlugin extends Plugin {
     private static final String ERR_TOO_MANY_REDIRECTS = "TOO_MANY_REDIRECTS";
     private static final String ERR_FORBIDDEN_REDIRECT = "FORBIDDEN_REDIRECT";
     private static final String ERR_INVALID_HEADER = "INVALID_HEADER";
+    private static final String ERR_INVALID_ARGUMENT = "INVALID_ARGUMENT";
     private static final int LINK_PREVIEW_MAX_REDIRECTS = 4;
     private static final int LINK_PREVIEW_DEFAULT_MAX_BYTES = 98304;
     private static final int LINK_PREVIEW_MIN_MAX_BYTES = 8192;
@@ -178,6 +179,12 @@ public class PttNativePlugin extends Plugin {
         }
     }
 
+    private static final class BlockedAddressException extends UnknownHostException {
+        BlockedAddressException(String message) {
+            super(message);
+        }
+    }
+
     private static final class ExposedByteArrayOutputStream extends ByteArrayOutputStream {
         byte[] buffer() {
             return this.buf;
@@ -185,6 +192,9 @@ public class PttNativePlugin extends Plugin {
     }
 
     private static String classifyIoErrorCode(@Nullable Throwable e, @Nullable Call httpCall) {
+        if (httpCall != null && httpCall.isCanceled()) {
+            return ERR_REQUEST_CANCELLED;
+        }
         if (e instanceof ResponseTooLargeException) {
             return ERR_RESPONSE_TOO_LARGE;
         }
@@ -194,6 +204,9 @@ public class PttNativePlugin extends Plugin {
         if (e instanceof ForbiddenRedirectException) {
             return ERR_FORBIDDEN_REDIRECT;
         }
+        if (e instanceof BlockedAddressException) {
+            return ERR_INVALID_URL;
+        }
         if (e instanceof SocketTimeoutException) {
             return ERR_REQUEST_TIMEOUT;
         }
@@ -202,9 +215,6 @@ public class PttNativePlugin extends Plugin {
             if (msg != null && msg.toLowerCase(Locale.ROOT).contains("timeout")) {
                 return ERR_REQUEST_TIMEOUT;
             }
-        }
-        if (httpCall != null && httpCall.isCanceled()) {
-            return ERR_REQUEST_CANCELLED;
         }
         return ERR_NETWORK_ERROR;
     }
@@ -261,7 +271,7 @@ public class PttNativePlugin extends Plugin {
         }
         for (InetAddress address : addresses) {
             if (isBlockedInetAddress(address)) {
-                throw new UnknownHostException("Blocked non-public address for " + hostname);
+                throw new BlockedAddressException("Blocked non-public address for " + hostname);
             }
         }
         return addresses;
@@ -275,7 +285,7 @@ public class PttNativePlugin extends Plugin {
         .addInterceptor(chain -> {
             Request currentReq = chain.request();
             if (!isAllowedLinkPreviewUrl(currentReq.url())) {
-                throw new IOException("Blocked link preview URL");
+                throw new BlockedAddressException("Blocked link preview URL");
             }
             Response response = chain.proceed(currentReq);
             int redirects = 0;
@@ -289,13 +299,21 @@ public class PttNativePlugin extends Plugin {
                     throw new TooManyRedirectsException("Too many redirects");
                 }
                 HttpUrl nextUrl = currentReq.url().resolve(location);
-                if (nextUrl == null || !isAllowedLinkPreviewUrl(nextUrl)) {
+                if (nextUrl == null || !isAllowedLinkPreviewUrl(nextUrl) || hasRawUserInfo(location)) {
                     response.close();
                     throw new ForbiddenRedirectException("Redirect to blocked link preview URL");
                 }
                 response.close();
-                currentReq = currentReq.newBuilder().url(nextUrl).build();
-                response = chain.proceed(currentReq);
+                currentReq = currentReq.newBuilder()
+                    .url(nextUrl)
+                    .removeHeader("Referer")
+                    .removeHeader("Authorization")
+                    .build();
+                try {
+                    response = chain.proceed(currentReq);
+                } catch (BlockedAddressException ex) {
+                    throw new ForbiddenRedirectException("Redirect resolved to blocked address");
+                }
             }
             return response;
         })
@@ -410,13 +428,19 @@ public class PttNativePlugin extends Plugin {
     private static boolean isBlockedIPv4Bytes(byte[] raw, int offset) {
         int b0 = raw[offset] & 0xFF;
         int b1 = raw[offset + 1] & 0xFF;
+        int b2 = raw[offset + 2] & 0xFF;
         if (b0 == 0) return true; // 0.0.0.0/8 unspecified
         if (b0 == 10) return true; // 10.0.0.0/8 RFC1918
         if (b0 == 100 && b1 >= 64 && b1 <= 127) return true; // 100.64.0.0/10 CGNAT
         if (b0 == 127) return true; // 127.0.0.0/8 loopback
         if (b0 == 169 && b1 == 254) return true; // 169.254.0.0/16 link-local
         if (b0 == 172 && b1 >= 16 && b1 <= 31) return true; // 172.16.0.0/12 RFC1918
+        if (b0 == 192 && b1 == 0 && b2 == 0) return true; // 192.0.0.0/24 IETF protocol assignments
+        if (b0 == 192 && b1 == 0 && b2 == 2) return true; // 192.0.2.0/24 TEST-NET-1
         if (b0 == 192 && b1 == 168) return true; // 192.168.0.0/16 RFC1918
+        if (b0 == 198 && (b1 == 18 || b1 == 19)) return true; // 198.18.0.0/15 benchmarking
+        if (b0 == 198 && b1 == 51 && b2 == 100) return true; // 198.51.100.0/24 TEST-NET-2
+        if (b0 == 203 && b1 == 0 && b2 == 113) return true; // 203.0.113.0/24 TEST-NET-3
         return b0 >= 224; // 224.0.0.0/4 multicast + 240.0.0.0/4 reserved
     }
 
@@ -487,8 +511,44 @@ public class PttNativePlugin extends Plugin {
                     return isBlockedIPv4Bytes(raw, 12);
                 }
             }
+            // IPv4-translated ::ffff:0:0:0/96 (RFC 2765)
+            boolean isIpv4Translated = true;
+            for (int i = 0; i < 8; i++) {
+                if (raw[i] != 0) {
+                    isIpv4Translated = false;
+                    break;
+                }
+            }
+            if (
+                isIpv4Translated
+                    && (raw[8] & 0xFF) == 0xFF
+                    && (raw[9] & 0xFF) == 0xFF
+                    && raw[10] == 0
+                    && raw[11] == 0
+            ) {
+                return true;
+            }
+            // NAT64 local-use prefix 64:ff9b:1::/48 (RFC 8215)
+            if (
+                (raw[0] & 0xFF) == 0x00
+                    && (raw[1] & 0xFF) == 0x64
+                    && (raw[2] & 0xFF) == 0xFF
+                    && (raw[3] & 0xFF) == 0x9B
+                    && raw[4] == 0
+                    && (raw[5] & 0xFF) == 0x01
+            ) {
+                return true;
+            }
             int first = raw[0] & 0xFF;
             int second = raw[1] & 0xFF;
+            int third = raw[2] & 0xFF;
+            int fourth = raw[3] & 0xFF;
+            // Teredo 2001::/32
+            if (first == 0x20 && second == 0x01 && third == 0x00 && fourth == 0x00) return true;
+            // Documentation 2001:db8::/32
+            if (first == 0x20 && second == 0x01 && third == 0x0D && fourth == 0xB8) return true;
+            // 6to4 2002::/16
+            if (first == 0x20 && second == 0x02) return true;
             // ULA fc00::/7
             if ((first & 0xFE) == 0xFC) return true;
             // Link-local fe80::/10
@@ -513,31 +573,82 @@ public class PttNativePlugin extends Plugin {
         return true;
     }
 
-    private static boolean isNumericIpLiteral(@NonNull String host) {
-        if (host.contains(":")) return true;
-        boolean hasDot = false;
+    private static boolean isNumericIpv4Label(@NonNull String label) {
+        if (label.isEmpty()) return false;
+        if (label.length() > 2 && label.charAt(0) == '0' && (label.charAt(1) == 'x' || label.charAt(1) == 'X')) {
+            for (int i = 2; i < label.length(); i++) {
+                char c = label.charAt(i);
+                boolean hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+                if (!hex) return false;
+            }
+            return true;
+        }
+        for (int i = 0; i < label.length(); i++) {
+            char c = label.charAt(i);
+            if (c < '0' || c > '9') return false;
+        }
+        return true;
+    }
+
+    @Nullable
+    private static byte[] parseStrictIPv4Bytes(@NonNull String host) {
+        String[] parts = host.split("\\.", -1);
+        if (parts.length != 4) return null;
+        byte[] out = new byte[4];
+        for (int i = 0; i < 4; i++) {
+            String part = parts[i];
+            if (part.isEmpty() || part.length() > 3) return null;
+            if (part.length() > 1 && part.charAt(0) == '0') return null; // reject octal/leading-zero
+            int val = 0;
+            for (int j = 0; j < part.length(); j++) {
+                char c = part.charAt(j);
+                if (c < '0' || c > '9') return null;
+                val = val * 10 + (c - '0');
+            }
+            if (val > 255) return null;
+            out[i] = (byte) val;
+        }
+        return out;
+    }
+
+    private static boolean isLegacyNumericIPv4Host(@NonNull String host) {
+        if (host.isEmpty() || host.contains(":")) return false;
+        String[] parts = host.split("\\.", -1);
+        if (parts.length < 1 || parts.length > 4) return false;
+        for (String part : parts) {
+            if (!isNumericIpv4Label(part)) return false;
+        }
+        return true;
+    }
+
+    private static boolean isStrictIPv6LiteralSyntax(@NonNull String host) {
+        if (!host.contains(":") || host.length() > 45) return false;
         for (int i = 0; i < host.length(); i++) {
             char c = host.charAt(i);
-            if (c == '.') {
-                hasDot = true;
-            } else if (c < '0' || c > '9') {
-                return false;
-            }
+            boolean ok =
+                (c >= '0' && c <= '9')
+                    || (c >= 'a' && c <= 'f')
+                    || (c >= 'A' && c <= 'F')
+                    || c == ':'
+                    || c == '.';
+            if (!ok) return false;
         }
-        return hasDot;
+        return true;
     }
 
     private static boolean isAllowedLinkPreviewUrl(@Nullable HttpUrl url) {
         if (url == null) return false;
         String scheme = url.scheme();
-        if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) {
+        boolean isHttp = "http".equalsIgnoreCase(scheme);
+        boolean isHttps = "https".equalsIgnoreCase(scheme);
+        if (!isHttp && !isHttps) {
             return false;
         }
         if (!url.username().isEmpty() || !url.password().isEmpty()) {
             return false;
         }
         int port = url.port();
-        if (port != 80 && port != 443) {
+        if ((isHttp && port != 80) || (isHttps && port != 443)) {
             return false;
         }
         String host = url.host().trim().toLowerCase(Locale.ROOT);
@@ -561,14 +672,23 @@ public class PttNativePlugin extends Plugin {
         if (!host.contains(".") && !host.contains(":")) {
             return false;
         }
-        // OkHttp skips custom Dns.lookup() for IP literals, so validate numeric IP literals explicitly here
-        if (isNumericIpLiteral(host)) {
+        // OkHttp skips custom Dns.lookup() for IP literals; parse IPv4/legacy numeric literals purely in
+        // Java (never blocking on DNS for malformed `999.999.999.999`, hex, octal, or shorthand IPv4).
+        if (host.contains(":")) {
+            if (!isStrictIPv6LiteralSyntax(host)) return false;
             try {
-                InetAddress addr = InetAddress.getByName(host);
+                InetAddress addr = InetAddress.getByName("[" + host + "]");
                 return !isBlockedInetAddress(addr);
             } catch (Exception ex) {
                 return false;
             }
+        }
+        byte[] strictV4 = parseStrictIPv4Bytes(host);
+        if (strictV4 != null) {
+            return !isBlockedIPv4Bytes(strictV4, 0);
+        }
+        if (isLegacyNumericIPv4Host(host)) {
+            return false;
         }
         return true;
     }
@@ -965,7 +1085,12 @@ public class PttNativePlugin extends Plugin {
     @PluginMethod
     public void fetchLinkPreview(PluginCall call) {
         String rawUrl = call.getString("url");
-        HttpUrl parsedUrl = rawUrl != null ? HttpUrl.parse(rawUrl.trim()) : null;
+        String trimmedUrl = rawUrl != null ? rawUrl.trim() : "";
+        if (trimmedUrl.isEmpty() || trimmedUrl.length() > 2048 || hasRawUserInfo(trimmedUrl)) {
+            call.reject("Invalid or blocked link preview URL", ERR_INVALID_URL);
+            return;
+        }
+        HttpUrl parsedUrl = HttpUrl.parse(trimmedUrl);
         if (!isAllowedLinkPreviewUrl(parsedUrl)) {
             call.reject("Invalid or blocked link preview URL", ERR_INVALID_URL);
             return;
@@ -1059,7 +1184,9 @@ public class PttNativePlugin extends Plugin {
     private static boolean isValidReturnedHttpsUrl(@Nullable String raw, @NonNull String... allowedHosts) {
         if (raw == null) return false;
         String trimmed = raw.trim();
-        if (!trimmed.startsWith("https://") || trimmed.length() > 2048) return false;
+        if (!trimmed.startsWith("https://") || trimmed.length() > 2048 || hasRawUserInfo(trimmed)) {
+            return false;
+        }
         for (int i = 0; i < trimmed.length(); i++) {
             char c = trimmed.charAt(i);
             if (c <= 0x20 || c == 0x7f) return false;
@@ -1116,7 +1243,7 @@ public class PttNativePlugin extends Plugin {
             return;
         }
         String trimmed = rawUrl.trim();
-        if (trimmed.isEmpty() || trimmed.length() > 2048) {
+        if (trimmed.isEmpty() || trimmed.length() > 2048 || hasRawUserInfo(trimmed)) {
             call.reject("Invalid or blocked URL", ERR_INVALID_URL);
             return;
         }
@@ -2187,17 +2314,22 @@ public class PttNativePlugin extends Plugin {
             @Override
             public void onFailure(@NonNull Call callRef, @NonNull IOException e) {
                 activeImageDownloads.remove(callRef);
-                if (e instanceof TooManyRedirectsException) {
-                    call.reject("Too many redirects", ERR_TOO_MANY_REDIRECTS, e);
-                } else if (e instanceof ForbiddenRedirectException) {
-                    call.reject("Redirect to blocked host", ERR_FORBIDDEN_REDIRECT, e);
-                } else if (e instanceof SocketTimeoutException || e instanceof InterruptedIOException) {
-                    call.reject("Image download timed out", ERR_REQUEST_TIMEOUT, e);
-                } else if (callRef.isCanceled()) {
-                    call.reject("Image download cancelled", ERR_REQUEST_CANCELLED, e);
+                String code = classifyIoErrorCode(e, callRef);
+                String message;
+                if (ERR_REQUEST_CANCELLED.equals(code)) {
+                    message = "Image download cancelled";
+                } else if (ERR_TOO_MANY_REDIRECTS.equals(code)) {
+                    message = "Too many redirects";
+                } else if (ERR_FORBIDDEN_REDIRECT.equals(code)) {
+                    message = "Redirect to blocked host";
+                } else if (ERR_INVALID_URL.equals(code)) {
+                    message = "Invalid or blocked image URL";
+                } else if (ERR_REQUEST_TIMEOUT.equals(code)) {
+                    message = "Image download timed out";
                 } else {
-                    call.reject("Image download failed", ERR_NETWORK_ERROR, e);
+                    message = "Image download failed";
                 }
+                call.reject(message, code, e);
             }
 
             @Override
@@ -2247,14 +2379,14 @@ public class PttNativePlugin extends Plugin {
                     saveImageToGallery(call, bytes, resolved[0], filename);
                 } catch (ResponseTooLargeException ex) {
                     call.reject("Image exceeds size limit", "IMAGE_TOO_LARGE", ex);
-                } catch (InterruptedIOException ex) {
-                    call.reject("Image download timed out", ERR_REQUEST_TIMEOUT, ex);
                 } catch (IOException ex) {
-                    if (callRef.isCanceled()) {
-                        call.reject("Image download cancelled", ERR_REQUEST_CANCELLED, ex);
-                    } else {
-                        call.reject("Image download failed", ERR_NETWORK_ERROR, ex);
-                    }
+                    String code = classifyIoErrorCode(ex, callRef);
+                    String message = ERR_REQUEST_CANCELLED.equals(code)
+                        ? "Image download cancelled"
+                        : ERR_REQUEST_TIMEOUT.equals(code)
+                            ? "Image download timed out"
+                            : "Image download failed";
+                    call.reject(message, code, ex);
                 } finally {
                     activeImageDownloads.remove(callRef);
                 }
@@ -2276,17 +2408,21 @@ public class PttNativePlugin extends Plugin {
         String trimmedText = text != null ? text.trim() : "";
         String safeUrl = (url != null && !url.trim().isEmpty()) ? sanitizeExternalUrl(url) : null;
         StringBuilder body = new StringBuilder();
-        if (!trimmedText.isEmpty()) {
+        if (trimmedText.isEmpty()) {
+            if (!trimmedTitle.isEmpty()) {
+                body.append(trimmedTitle);
+            }
+        } else if (trimmedTitle.isEmpty() || trimmedText.equals(trimmedTitle)) {
             body.append(trimmedText);
-        } else if (!trimmedTitle.isEmpty()) {
-            body.append(trimmedTitle);
+        } else {
+            body.append(trimmedTitle).append("\n").append(trimmedText);
         }
         if (safeUrl != null) {
             if (body.length() > 0) body.append("\n");
             body.append(safeUrl);
         }
         if (body.length() == 0) {
-            call.reject("Nothing to share");
+            call.reject("Nothing to share", ERR_INVALID_ARGUMENT);
             return;
         }
         final String shareSubject = trimmedTitle;

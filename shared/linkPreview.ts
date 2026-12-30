@@ -60,14 +60,19 @@ function parseIPv4Octets(ip: string): [number, number, number, number] | null {
   return [octets[0], octets[1], octets[2], octets[3]];
 }
 
-export function isBlockedIPv4Octets(a: number, b: number, _c: number, _d: number): boolean {
+export function isBlockedIPv4Octets(a: number, b: number, c: number, _d: number): boolean {
   if (a === 0) return true; // 0.0.0.0/8 unspecified
   if (a === 10) return true; // 10.0.0.0/8 RFC1918
   if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 CGNAT
   if (a === 127) return true; // 127.0.0.0/8 loopback
   if (a === 169 && b === 254) return true; // 169.254.0.0/16 link-local / cloud metadata
   if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12 RFC1918
+  if (a === 192 && b === 0 && c === 0) return true; // 192.0.0.0/24 IETF protocol assignments
+  if (a === 192 && b === 0 && c === 2) return true; // 192.0.2.0/24 TEST-NET-1
   if (a === 192 && b === 168) return true; // 192.168.0.0/16 RFC1918
+  if (a === 198 && (b === 18 || b === 19)) return true; // 198.18.0.0/15 benchmarking
+  if (a === 198 && b === 51 && c === 100) return true; // 198.51.100.0/24 TEST-NET-2
+  if (a === 203 && b === 0 && c === 113) return true; // 203.0.113.0/24 TEST-NET-3
   if (a >= 224) return true; // 224.0.0.0/4 multicast + 240.0.0.0/4 reserved/broadcast
   return false;
 }
@@ -197,6 +202,37 @@ export function isBlockedIpAddress(ip: string): boolean {
     return isBlockedIPv4Octets(v6[12], v6[13], v6[14], v6[15]);
   }
 
+  // IPv4-translated ::ffff:0:0:0/96 (RFC 2765)
+  let isIpv4Translated = true;
+  for (let i = 0; i < 8; i++) {
+    if (v6[i] !== 0) {
+      isIpv4Translated = false;
+      break;
+    }
+  }
+  if (isIpv4Translated && v6[8] === 0xff && v6[9] === 0xff && v6[10] === 0 && v6[11] === 0) {
+    return true;
+  }
+
+  // NAT64 local-use prefix 64:ff9b:1::/48 (RFC 8215)
+  if (
+    v6[0] === 0x00 &&
+    v6[1] === 0x64 &&
+    v6[2] === 0xff &&
+    v6[3] === 0x9b &&
+    v6[4] === 0x00 &&
+    v6[5] === 0x01
+  ) {
+    return true;
+  }
+
+  // Teredo 2001::/32
+  if (v6[0] === 0x20 && v6[1] === 0x01 && v6[2] === 0x00 && v6[3] === 0x00) return true;
+  // Documentation 2001:db8::/32
+  if (v6[0] === 0x20 && v6[1] === 0x01 && v6[2] === 0x0d && v6[3] === 0xb8) return true;
+  // 6to4 2002::/16
+  if (v6[0] === 0x20 && v6[1] === 0x02) return true;
+
   // ULA fc00::/7
   if ((v6[0] & 0xfe) === 0xfc) return true;
   // Link-local fe80::/10
@@ -270,8 +306,11 @@ export function isSafeLinkPreviewUrlSyntax(raw: string): boolean {
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     return false;
   }
-  if (parsed.port && parsed.port !== '80' && parsed.port !== '443') {
-    return false;
+  if (parsed.port) {
+    const expectedPort = parsed.protocol === 'https:' ? '443' : '80';
+    if (parsed.port !== expectedPort) {
+      return false;
+    }
   }
   if (parsed.username || parsed.password) {
     return false;

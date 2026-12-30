@@ -125,6 +125,21 @@ public class PttNativePlugin: CAPPlugin, CAPBridgedPlugin {
         return mediaToolsSession.delegate as? MediaToolsSessionDelegate
     }
 
+    private let mediaShortenSession: URLSession = {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.httpShouldSetCookies = false
+        cfg.httpCookieAcceptPolicy = .never
+        cfg.urlCache = nil
+        cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
+        cfg.timeoutIntervalForRequest = 6
+        cfg.timeoutIntervalForResource = 7
+        return URLSession(configuration: cfg, delegate: MediaToolsSessionDelegate(), delegateQueue: nil)
+    }()
+
+    private var mediaShortenDelegate: MediaToolsSessionDelegate? {
+        return mediaShortenSession.delegate as? MediaToolsSessionDelegate
+    }
+
     private let imageDownloadSession: URLSession = {
         let cfg = URLSessionConfiguration.ephemeral
         cfg.httpShouldSetCookies = false
@@ -253,9 +268,13 @@ public class PttNativePlugin: CAPPlugin, CAPBridgedPlugin {
         if b0 == 127 { return true } // 127.0.0.0/8 loopback
         if b0 == 169 && b1 == 254 { return true } // 169.254.0.0/16 link-local
         if b0 == 172 && b1 >= 16 && b1 <= 31 { return true } // 172.16.0.0/12 RFC1918
+        if b0 == 192 && b1 == 0 && b2 == 0 { return true } // 192.0.0.0/24 IETF protocol assignments
+        if b0 == 192 && b1 == 0 && b2 == 2 { return true } // 192.0.2.0/24 TEST-NET-1
         if b0 == 192 && b1 == 168 { return true } // 192.168.0.0/16 RFC1918
+        if b0 == 198 && (b1 == 18 || b1 == 19) { return true } // 198.18.0.0/15 benchmarking
+        if b0 == 198 && b1 == 51 && b2 == 100 { return true } // 198.51.100.0/24 TEST-NET-2
+        if b0 == 203 && b1 == 0 && b2 == 113 { return true } // 203.0.113.0/24 TEST-NET-3
         if b0 >= 224 { return true } // 224.0.0.0/4 multicast + 240.0.0.0/4 reserved
-        _ = b2
         _ = b3
         return false
     }
@@ -278,6 +297,29 @@ public class PttNativePlugin: CAPPlugin, CAPBridgedPlugin {
         if bytes[0] == 0x00 && bytes[1] == 0x64 && bytes[2] == 0xff && bytes[3] == 0x9b
             && bytes[4..<12].allSatisfy({ $0 == 0 }) {
             return isBlockedIPv4(bytes[12], bytes[13], bytes[14], bytes[15])
+        }
+        // IPv4-translated ::ffff:0:0:0/96 (RFC 2765)
+        if bytes[0..<8].allSatisfy({ $0 == 0 })
+            && bytes[8] == 0xff && bytes[9] == 0xff
+            && bytes[10] == 0 && bytes[11] == 0 {
+            return true
+        }
+        // NAT64 local-use prefix 64:ff9b:1::/48 (RFC 8215)
+        if bytes[0] == 0x00 && bytes[1] == 0x64 && bytes[2] == 0xff && bytes[3] == 0x9b
+            && bytes[4] == 0x00 && bytes[5] == 0x01 {
+            return true
+        }
+        // Teredo 2001::/32
+        if bytes[0] == 0x20 && bytes[1] == 0x01 && bytes[2] == 0x00 && bytes[3] == 0x00 {
+            return true
+        }
+        // Documentation 2001:db8::/32
+        if bytes[0] == 0x20 && bytes[1] == 0x01 && bytes[2] == 0x0d && bytes[3] == 0xb8 {
+            return true
+        }
+        // 6to4 2002::/16
+        if bytes[0] == 0x20 && bytes[1] == 0x02 {
+            return true
         }
         // ULA fc00::/7
         if (bytes[0] & 0xfe) == 0xfc { return true }
@@ -326,8 +368,11 @@ public class PttNativePlugin: CAPPlugin, CAPBridgedPlugin {
               !isBlockedLinkPreviewHostname(host) else {
             return false
         }
-        if let port = url.port, port != 80 && port != 443 {
-            return false
+        if let port = url.port {
+            let expectedPort = scheme == "https" ? 443 : 80
+            if port != expectedPort {
+                return false
+            }
         }
         return true
     }
@@ -591,6 +636,19 @@ public class PttNativePlugin: CAPPlugin, CAPBridgedPlugin {
         return task
     }
 
+    private func makeMediaShortenTask(
+        with request: URLRequest,
+        completion: @escaping (Data?, HTTPURLResponse?, Error?) -> Void
+    ) -> URLSessionDataTask {
+        let task = mediaShortenSession.dataTask(with: request)
+        mediaShortenDelegate?.register(
+            taskId: task.taskIdentifier,
+            maxBytes: Self.maxMediaResponseBytes,
+            completion: completion
+        )
+        return task
+    }
+
     private static func isBlockedIpLiteral(_ rawHost: String) -> Bool {
         var clean = rawHost.trimmingCharacters(in: .whitespacesAndNewlines)
         while clean.hasSuffix(".") {
@@ -728,7 +786,7 @@ public class PttNativePlugin: CAPPlugin, CAPBridgedPlugin {
             fallbackReq.setValue("text/plain", forHTTPHeaderField: "Accept")
             fallbackReq.setValue("MinPtt/1.0", forHTTPHeaderField: "User-Agent")
 
-            self.makeMediaToolsTask(with: fallbackReq) { data, http, error in
+            self.makeMediaShortenTask(with: fallbackReq) { data, http, error in
                 guard error == nil,
                       let http = http,
                       (200...299).contains(http.statusCode),
@@ -756,7 +814,7 @@ public class PttNativePlugin: CAPPlugin, CAPBridgedPlugin {
         primaryReq.setValue("application/json", forHTTPHeaderField: "Accept")
         primaryReq.setValue("MinPtt/1.0", forHTTPHeaderField: "User-Agent")
 
-        makeMediaToolsTask(with: primaryReq) { data, http, error in
+        makeMediaShortenTask(with: primaryReq) { data, http, error in
             if error == nil,
                let http = http,
                (200...299).contains(http.statusCode),
@@ -1615,7 +1673,7 @@ public class PttNativePlugin: CAPPlugin, CAPBridgedPlugin {
             items.append(url)
         }
         if items.isEmpty {
-            call.reject("Nothing to share")
+            call.reject("Nothing to share", "INVALID_ARGUMENT")
             return
         }
 
@@ -2036,6 +2094,7 @@ public class PttNativePlugin: CAPPlugin, CAPBridgedPlugin {
         httpSession.invalidateAndCancel()
         linkPreviewSession.invalidateAndCancel()
         mediaToolsSession.invalidateAndCancel()
+        mediaShortenSession.invalidateAndCancel()
         imageDownloadSession.invalidateAndCancel()
         pingTimer?.cancel()
         pingTimer = nil
@@ -2871,7 +2930,7 @@ private final class ImageDownloadSessionDelegate: NSObject, URLSessionDataDelega
                 state.needsSniff = needsSniff
                 state.finalUrl = http.url
                 if http.expectedContentLength > 0 && http.expectedContentLength <= Int64(state.maxBytes) {
-                    state.buffer.reserveCapacity(Int(http.expectedContentLength))
+                    state.buffer.reserveCapacity(min(Int(http.expectedContentLength), 1_048_576))
                 }
             }
         }
@@ -2910,7 +2969,14 @@ private final class ImageDownloadSessionDelegate: NSObject, URLSessionDataDelega
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard let state = takeState(for: task.taskIdentifier) else { return }
         if let error = error {
-            let code = PttNativePlugin.isTimeoutError(error) ? "REQUEST_TIMEOUT" : "NETWORK_ERROR"
+            let code: String
+            if PttNativePlugin.isCancelledError(error) {
+                code = "REQUEST_CANCELLED"
+            } else if PttNativePlugin.isTimeoutError(error) {
+                code = "REQUEST_TIMEOUT"
+            } else {
+                code = "NETWORK_ERROR"
+            }
             state.completion(.failure(DownloadFailure(code: code, message: error.localizedDescription, error: error)))
             return
         }

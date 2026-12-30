@@ -119,7 +119,10 @@ async function assertSafePublicHost(
   timeoutMs: number,
 ): Promise<ResolvedAddress[] | null> {
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
-  if (url.port && url.port !== '80' && url.port !== '443') return null;
+  if (url.port) {
+    const expectedPort = url.protocol === 'https:' ? '443' : '80';
+    if (url.port !== expectedPort) return null;
+  }
   if (url.username || url.password) return null;
 
   const rawHost = url.hostname.trim().toLowerCase();

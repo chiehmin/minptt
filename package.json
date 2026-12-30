@@ -1,7 +1,7 @@
 {
   "name": "minptt",
   "version": "0.5.0",
-  "nightlyVersion": "0.5.0",
+  "nightlyVersion": "0.5.1",
   "private": true,
   "type": "module",
   "description": "MinPtt — 零廣告、開源跨平台 PTT PWA（Web / Android / iOS / 平板）",

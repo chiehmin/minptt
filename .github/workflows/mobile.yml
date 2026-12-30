@@ -141,18 +141,25 @@ jobs:
               echo "::error::package.json version '${BASE_VERSION}' must match MAJOR.MINOR.PATCH."
               exit 1
             fi
-            V_MAJ="${BASH_REMATCH[1]}"
-            V_MIN="${BASH_REMATCH[2]}"
-            V_PAT="${BASH_REMATCH[3]}"
-            VERSION_NAME="${BASE_VERSION}-nightly+${GITHUB_RUN_NUMBER}.${SHORT_SHA}"
-            ANDROID_VERSION_NAME="${BASE_VERSION}-nightly+${GITHUB_RUN_NUMBER}"
+            NIGHTLY_BASE_VERSION="$(node scripts/resolve-nightly-version.mjs)"
+            VERSION_NAME="${NIGHTLY_BASE_VERSION}-nightly+${GITHUB_RUN_NUMBER}.${SHORT_SHA}"
+            ANDROID_VERSION_NAME="${NIGHTLY_BASE_VERSION}-nightly+${GITHUB_RUN_NUMBER}"
             if [ "${PLAYSTORE_RELEASE_INPUT}" = "true" ]; then
               PLAYSTORE_VERSION_NAME="${BASE_VERSION}"
               PLAYSTORE_VITE_VERSION="${BASE_VERSION}"
+              CODE_BASE_VERSION="${BASE_VERSION}"
             else
               PLAYSTORE_VERSION_NAME="${ANDROID_VERSION_NAME}"
               PLAYSTORE_VITE_VERSION="${VERSION_NAME}"
+              CODE_BASE_VERSION="${NIGHTLY_BASE_VERSION}"
             fi
+            if [[ ! "${CODE_BASE_VERSION}" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+              echo "::error::Resolved version '${CODE_BASE_VERSION}' must match MAJOR.MINOR.PATCH."
+              exit 1
+            fi
+            V_MAJ="${BASH_REMATCH[1]}"
+            V_MIN="${BASH_REMATCH[2]}"
+            V_PAT="${BASH_REMATCH[3]}"
           fi
           ARTIFACT_VERSION="${VERSION_NAME/+/.}"
           PLAYSTORE_ARTIFACT_VERSION="${PLAYSTORE_VERSION_NAME/+/.}"
@@ -363,7 +370,8 @@ jobs:
             fi
             VERSION_NAME="${GITHUB_REF_NAME#v}"
           else
-            VERSION_NAME="${BASE_VERSION}-nightly+${GITHUB_RUN_NUMBER}.${SHORT_SHA}"
+            NIGHTLY_BASE_VERSION="$(node scripts/resolve-nightly-version.mjs)"
+            VERSION_NAME="${NIGHTLY_BASE_VERSION}-nightly+${GITHUB_RUN_NUMBER}.${SHORT_SHA}"
           fi
           ARTIFACT_VERSION="${VERSION_NAME/+/.}"
           echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"

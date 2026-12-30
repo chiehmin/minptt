@@ -55,7 +55,7 @@
 獨立 workflow **Upload Nightly iOS Build to TestFlight**（`.github/workflows/testflight-nightly.yml`）會在 **Mobile App (Android APK & iOS Build)** 於 `main` 分支的 `push` 執行成功後自動觸發：
 
 1. **總開關**：透過 GitHub → Settings → Secrets and variables → Actions → **Variables** 的 `AUTO_TESTFLIGHT_NIGHTLY = true` 控制（移除或改為其他值即可暫停自動上傳；仍可隨時手動 `workflow_dispatch`）。
-2. **版號規則（避免與已上架正式版衝突）**：自動將 `CFBundleShortVersionString` 設為 `package.json` 的**下一個 patch 版號**（例如 `0.4.10` → `0.4.11`），`CFBundleVersion` 沿用上游 `mobile.yml` 的 `run_number`（手動觸發時為 `<mobile_run>.<tf_run>`），App 內設定頁則顯示 `0.4.11-nightly+<build>.<sha>` 方便辨識 commit。
+2. **版號規則（與所有 Nightly 管道一致，並避免與已上架正式版衝突）**：由 `scripts/resolve-nightly-version.mjs` 統一決定（若 `package.json` 設有且大於 `version` 的 `nightlyVersion`，例如 `0.5.0`，則採用之；否則自動使用下一個 patch 版號，例如 `0.5.0` → `0.5.1`）。Apple 規範 `CFBundleShortVersionString` 僅能為三段數字（因此 TestFlight 顯示 `0.5.0 (183)`），`CFBundleVersion` 沿用上游 `mobile.yml` 的 `run_number`（手動觸發時為 `<mobile_run>.<tf_run>`），App 內設定頁則顯示 `0.5.0-nightly+<build>.<sha>` 方便辨識 commit。
 3. **排隊覆蓋**：採用獨立 `concurrency`（`cancel-in-progress: true`），短時間連推多筆 commit 時會自動取消舊排隊、只上傳最新一筆，且不阻塞 Android APK／無簽章 IPA 的 Nightly 發布。
 4. **內部自動分發**：於 App Store Connect → TestFlight → 內部測試群組開啟 **Enable automatic distribution**，Apple 處理完成（約 5–15 分鐘）後即自動推播更新。
 

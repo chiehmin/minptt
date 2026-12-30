@@ -103,19 +103,19 @@ jobs:
             fi
           fi
           if [ "$EVENT_NAME" = "workflow_run" ]; then
-            BASE_VERSION="$(node -p "require('./package.json').version")"
+            NIGHTLY_BASE_VERSION="$(node scripts/resolve-nightly-version.mjs)"
           else
-            BASE_VERSION="$(gh api "repos/${REPO}/contents/package.json?ref=${TARGET_SHA}" --jq '.content' | tr -d '\r\n' | base64 --decode | node -e "console.log(JSON.parse(require('fs').readFileSync(0,'utf8')).version || '')")"
+            NIGHTLY_BASE_VERSION="$(gh api "repos/${REPO}/contents/package.json?ref=${TARGET_SHA}" --jq '.content' | tr -d '\r\n' | base64 --decode | node scripts/resolve-nightly-version.mjs --stdin)"
           fi
-          if [ -z "$BASE_VERSION" ]; then
-            echo "::error::Failed to resolve package.json version for commit ${TARGET_SHA}."
+          if [ -z "$NIGHTLY_BASE_VERSION" ]; then
+            echo "::error::Failed to resolve nightly base version for commit ${TARGET_SHA}."
             exit 1
           fi
           SHORT_SHA="${TARGET_SHA:0:7}"
           echo "run_id=${RUN_ID}" >> "$GITHUB_OUTPUT"
           echo "run_number=${RUN_NUMBER}" >> "$GITHUB_OUTPUT"
           echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
-          echo "release_name=${BASE_VERSION}-nightly+${RUN_NUMBER} (${SHORT_SHA})" >> "$GITHUB_OUTPUT"
+          echo "release_name=${NIGHTLY_BASE_VERSION}-nightly+${RUN_NUMBER} (${SHORT_SHA})" >> "$GITHUB_OUTPUT"
           echo "Resolved upstream run #${RUN_NUMBER} (id=${RUN_ID}, sha=${SHORT_SHA})"
 
       - name: Download signed Play Store AAB artifact from upstream run

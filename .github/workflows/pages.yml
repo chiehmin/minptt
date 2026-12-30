@@ -56,7 +56,7 @@ jobs:
         run: npm run demo:snapshot
       - name: Build Nightly Web Demo (from main)
         run: |
-          BASE_VER="$(node -p "require('./package.json').version")"
+          BASE_VER="$(node scripts/resolve-nightly-version.mjs)"
           SHORT_SHA="$(git rev-parse --short=7 HEAD)"
           VITE_APP_VERSION="${BASE_VER}-nightly+${SHORT_SHA}" npm run build:demo:nightly
       - name: Build Stable Web Demo (from latest v* release tag, fallback to main)

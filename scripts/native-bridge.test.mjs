@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { verifyDemoAssets } from './build-site.mjs';
 import { isValidSnapshotData } from './generate-demo-snapshot.mjs';
+import { resolveNightlyBaseVersion } from './resolve-nightly-version.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -729,6 +730,18 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     expect(playWorkflow).toContain('GOOGLE_PLAY_SERVICE_ACCOUNT_JSON');
     expect(playWorkflow).toContain('--json databaseId,headSha,number');
     expect(playWorkflow).not.toContain('runNumber');
+
+    // Unified nightly version train contract across all 4 workflows
+    expect(mobileWorkflow).toContain('node scripts/resolve-nightly-version.mjs');
+    expect(tfWorkflow).toContain('node scripts/resolve-nightly-version.mjs');
+    expect(playWorkflow).toContain('node scripts/resolve-nightly-version.mjs');
+    expect(playWorkflow).toContain('node scripts/resolve-nightly-version.mjs --stdin');
+    expect(pagesWorkflow).toContain('node scripts/resolve-nightly-version.mjs');
+    expect(resolveNightlyBaseVersion({ version: '0.4.11', nightlyVersion: '0.5.0' })).toBe('0.5.0');
+    expect(resolveNightlyBaseVersion({ version: '0.5.0', nightlyVersion: '0.5.0' })).toBe('0.5.1');
+    expect(resolveNightlyBaseVersion({ version: '0.5.1', nightlyVersion: '0.5.0' })).toBe('0.5.2');
+    expect(resolveNightlyBaseVersion({ version: '0.4.11' })).toBe('0.4.12');
+    expect(() => resolveNightlyBaseVersion({ version: '0.4.11', nightlyVersion: 'v0.5' })).toThrow();
 
     // Demo snapshot partial-failure guard & verification contract (NAT-2)
     const demoGen = readFileSync(join(root, 'scripts/generate-demo-snapshot.mjs'), 'utf8');

@@ -100,7 +100,18 @@ export const MailPanel = React.memo(function MailPanel({
     username: s.username,
     savedUsername: s.savedUsername,
     effectiveUsername: s.effectiveUsername,
+    ddosBlockedUntil: s.ddosBlockedUntil ?? null,
   }));
+  const [ddosNowMs, setDdosNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    const current = Date.now();
+    setDdosNowMs(current);
+    if (bbs.ddosBlockedUntil === null || bbs.ddosBlockedUntil <= current) return;
+    const delay = Math.min(bbs.ddosBlockedUntil - current, 2_147_000_000);
+    const timer = window.setTimeout(() => setDdosNowMs(Date.now()), delay);
+    return () => window.clearTimeout(timer);
+  }, [bbs.ddosBlockedUntil]);
+  const isDdosBlocked = bbs.ddosBlockedUntil !== null && bbs.ddosBlockedUntil > ddosNowMs;
   const accountState = bbs.accountState;
   const isAuthenticated = bbs.isAuthenticated;
   const isSignedIn = accountState !== 'logged_out';
@@ -459,6 +470,15 @@ export const MailPanel = React.memo(function MailPanel({
         }
         return Array.from(byIndex.values()).sort((a, b) => b.index - a.index);
       });
+      if (didShift) {
+        clearSelectionState();
+        showScopedToast({
+          kind: 'ok',
+          text: '信箱順序已變動，正在重新整理最新信件',
+          durationMs: 2600,
+        });
+        void loadInbox(true, { pages: 1, preserveError: true });
+      }
     } catch (err) {
       if (inboxSeq !== inboxReqSeqRef.current || olderSeq !== olderReqSeqRef.current) return;
       setOlderError(err instanceof Error && err.message ? err.message : '無法載入更早信件');
@@ -512,12 +532,13 @@ export const MailPanel = React.memo(function MailPanel({
         mailsCountRef.current > 0 || pttBbsSession.getCachedMailList().mails.length > 0;
       if (!didInitialEmptyConnectRef.current) {
         didInitialEmptyConnectRef.current = true;
-        if (!bbs.lastError && !hasMails && !awaitingInteractiveAuth) {
+        const blockedByDdos = bbs.ddosBlockedUntil !== null && bbs.ddosBlockedUntil > Date.now();
+        if (!bbs.lastError && !hasMails && !awaitingInteractiveAuth && !blockedByDdos) {
           void pttBbsSession.reconnectNow();
         }
       }
     }
-  }, [accountState, currentOwner, bbs.lastError, awaitingInteractiveAuth, loadInbox, resetAllMailState, isTrackedTab]);
+  }, [accountState, currentOwner, bbs.lastError, bbs.ddosBlockedUntil, awaitingInteractiveAuth, loadInbox, resetAllMailState, isTrackedTab]);
 
   const setComposeFields = useCallback(
     (fields: { to: string; subject: string; body: string; initialTo: string; initialSubject: string }) => {
@@ -1647,21 +1668,37 @@ export const MailPanel = React.memo(function MailPanel({
                   <Mail className="h-6 w-6" />
                 </div>
                 <h2 className="text-base font-bold text-[var(--text-primary)]">
-                  {bbs.lastError ? '已離線 · 點擊立即重連' : '待命中 · 點擊立即連線'}
+                  {isDdosBlocked
+                    ? '已離線 · 冷卻保護中'
+                    : bbs.lastError
+                      ? '已離線 · 點擊立即重連'
+                      : '待命中 · 點擊立即連線'}
                 </h2>
                 <p className="mt-1.5 text-xs leading-relaxed text-[var(--text-secondary)]">
                   {bbs.lastError ||
-                    (displayUsername
-                      ? `帳號 ${displayUsername} 已就緒，重連後即可讀取站內信。`
-                      : '點擊立即重連即可讀取站內信。')}
+                    (isDdosBlocked
+                      ? 'PTT 防護系統冷卻保護中，請等冷卻結束後再重連。'
+                      : displayUsername
+                        ? `帳號 ${displayUsername} 已就緒，重連後即可讀取站內信。`
+                        : '點擊立即重連即可讀取站內信。')}
                 </p>
                 <button
                   type="button"
+                  disabled={!awaitingInteractiveAuth && isDdosBlocked}
+                  title={
+                    !awaitingInteractiveAuth && isDdosBlocked
+                      ? 'PTT 防護系統冷卻保護中，請勿重複重連以免延長限制'
+                      : undefined
+                  }
                   onClick={() => void handleReconnectNow()}
-                  className="mt-5 inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--accent)] py-2.5 text-sm font-bold text-[var(--accent-fg)] transition active:scale-[0.98] hover:brightness-110"
+                  className="mt-5 inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--accent)] py-2.5 text-sm font-bold text-[var(--accent-fg)] transition active:scale-[0.98] hover:brightness-110 disabled:opacity-50"
                 >
                   <RefreshCw className="h-4 w-4" />
-                  {awaitingInteractiveAuth ? '前往驗證／確認' : '立即重連'}
+                  {awaitingInteractiveAuth
+                    ? '前往驗證／確認'
+                    : isDdosBlocked
+                      ? '冷卻保護中'
+                      : '立即重連'}
                 </button>
               </div>
             </div>
@@ -1701,15 +1738,29 @@ export const MailPanel = React.memo(function MailPanel({
                   className="mx-3 mt-2.5 flex items-center justify-between gap-2 rounded-xl border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-xs text-amber-300"
                 >
                   <span className="min-w-0 truncate font-medium">
-                    {bbs.lastError ? `已離線 · ${bbs.lastError}` : '待命中 · 操作時自動連線'}
+                    {bbs.lastError
+                      ? `已離線 · ${bbs.lastError}`
+                      : isDdosBlocked
+                        ? '已離線 · PTT 防護系統冷卻保護中'
+                        : '待命中 · 操作時自動連線'}
                   </span>
                   <button
                     type="button"
+                    disabled={!awaitingInteractiveAuth && isDdosBlocked}
+                    title={
+                      !awaitingInteractiveAuth && isDdosBlocked
+                        ? 'PTT 防護系統冷卻保護中，請勿重複重連以免延長限制'
+                        : undefined
+                    }
                     onClick={() => void handleReconnectNow()}
-                    className="inline-flex min-h-[2rem] shrink-0 items-center gap-1 rounded-lg bg-[var(--accent)] px-2.5 py-1 text-[0.75rem] font-bold text-[var(--accent-fg)] transition active:scale-95 hover:brightness-110"
+                    className="inline-flex min-h-[2rem] shrink-0 items-center gap-1 rounded-lg bg-[var(--accent)] px-2.5 py-1 text-[0.75rem] font-bold text-[var(--accent-fg)] transition active:scale-95 hover:brightness-110 disabled:opacity-50"
                   >
                     <RefreshCw className="h-3 w-3" />
-                    {awaitingInteractiveAuth ? '前往驗證／確認' : '立即重連'}
+                    {awaitingInteractiveAuth
+                      ? '前往驗證／確認'
+                      : isDdosBlocked
+                        ? '冷卻保護中'
+                        : '立即重連'}
                   </button>
                 </div>
               )}

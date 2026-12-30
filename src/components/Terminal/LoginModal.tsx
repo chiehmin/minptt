@@ -34,10 +34,18 @@ import {
 
 const PTT_SIGNUP_URL = 'https://term.ptt.cc/';
 
-function formatCooldownRemaining(remainingSec: number): string {
+export function formatCooldownRemaining(remainingSec: number): string {
   const clamped = Math.max(1, Math.ceil(remainingSec));
-  const mins = Math.floor(clamped / 60);
+  const days = Math.floor(clamped / 86_400);
+  const hours = Math.floor((clamped % 86_400) / 3_600);
+  const mins = Math.floor((clamped % 3_600) / 60);
   const secs = clamped % 60;
+  if (days > 0) {
+    return hours > 0 ? `${days} 天 ${hours} 小時` : `${days} 天`;
+  }
+  if (hours > 0) {
+    return mins > 0 ? `${hours} 小時 ${mins} 分` : `${hours} 小時`;
+  }
   if (mins <= 0) return `${secs} 秒`;
   return `${mins} 分 ${String(secs).padStart(2, '0')} 秒`;
 }
@@ -148,7 +156,10 @@ export function LoginModal({ open, onClose, initialMode = 'default' }: LoginModa
     }
   }, [open, bbs.isAuthenticated, bbs.username, bbs.effectiveUsername, onClose]);
 
-  const blockedUntil = bbs.autoLoginBlockedUntil ?? null;
+  const ddosBlockedUntil = bbs.ddosBlockedUntil ?? null;
+  const rawBlockedUntil = Math.max(bbs.autoLoginBlockedUntil ?? 0, ddosBlockedUntil ?? 0);
+  const blockedUntil = rawBlockedUntil > 0 ? rawBlockedUntil : null;
+  const isDdosBlocked = ddosBlockedUntil !== null && ddosBlockedUntil > nowMs;
   useEffect(() => {
     if (!open || blockedUntil === null) return;
     const current = Date.now();
@@ -324,6 +335,7 @@ export function LoginModal({ open, onClose, initialMode = 'default' }: LoginModa
     setSubmitting2fa(false);
     setReconnectingManual(false);
     setQuickLoginUser(null);
+    setRemovingUser(null);
     setConfirmingRemoveUser(null);
     setTwoFaCode('');
     setLocalError(null);
@@ -783,7 +795,9 @@ export function LoginModal({ open, onClose, initialMode = 'default' }: LoginModa
                   {displayUser}
                 </div>
                 <div className="mt-1 text-[0.6875rem] text-[var(--text-muted)]">
-                  已保留本機加密登入狀態，點擊下方即可立即重連
+                  {isDdosBlocked
+                    ? 'PTT 防護系統暫停連線中，請等冷卻結束後再重連'
+                    : '已保留本機加密登入狀態，點擊下方即可立即重連'}
                 </div>
               </div>
               {displayError && (
@@ -814,12 +828,13 @@ export function LoginModal({ open, onClose, initialMode = 'default' }: LoginModa
               <div className="space-y-2">
                 <button
                   type="button"
-                  disabled={isBusy}
+                  disabled={isBusy || isDdosBlocked}
+                  title={isDdosBlocked ? 'PTT 防護系統冷卻保護中，請勿重複重連以免延長限制' : undefined}
                   onClick={() => void handleReconnectNow()}
                   className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--accent)] py-2.5 text-sm font-bold text-[var(--accent-fg)] transition active:scale-[0.98] hover:brightness-110 disabled:opacity-50"
                 >
                   <RefreshCw className={`h-4 w-4 ${reconnectingManual ? 'animate-spin' : ''}`} />
-                  {reconnectingManual ? '正在重連…' : '立即重連'}
+                  {reconnectingManual ? '正在重連…' : isDdosBlocked ? '冷卻保護中' : '立即重連'}
                 </button>
                 <button
                   type="button"

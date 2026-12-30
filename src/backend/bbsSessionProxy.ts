@@ -13,7 +13,7 @@ const AUTO_LOGIN_GUARD_STORAGE_KEY = 'minptt_bbs_autologin_guard_v1';
 const STANDBY_STATUS_MESSAGE = '待命中 · 操作時自動連線';
 const DISCONNECTED_STATUS_MESSAGE = '尚未連線至 PTT';
 const MAX_SAVED_ACCOUNTS = 20;
-const MAX_PERSISTED_COOLDOWN_MS = 60 * 60_000;
+const MAX_PERSISTED_COOLDOWN_MS = 14 * 24 * 60 * 60_000;
 const AUTO_LOGIN_MIN_INTERVAL_MS = 3 * 60_000;
 const AUTO_LOGIN_WINDOW_MS = 15 * 60_000;
 const AUTO_LOGIN_MAX_PER_WINDOW = 3;
@@ -77,33 +77,50 @@ function normalizeUserKey(username: string | null | undefined): string | null {
 }
 
 /**
+ * Pure read-only mirror of `PttBbsSession.getDdosBlockedUntil` so UI surfaces can disable
+ * reconnect buttons for persisted server-side PTT DDoS/BOT lockouts before `bbs-core` loads.
+ */
+function readPersistedDdosBlockedUntil(
+  username: string | null | undefined,
+  now = Date.now(),
+): number | null {
+  const userKey = normalizeUserKey(username);
+  if (!userKey) return null;
+  const rawCooldown = readStorageItem(LOGIN_COOLDOWN_STORAGE_KEY);
+  if (!rawCooldown) return null;
+  let until = 0;
+  try {
+    const parsed = JSON.parse(rawCooldown) as unknown;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      for (const [rawKey, rawEntry] of Object.entries(parsed as Record<string, unknown>)) {
+        if (normalizeUserKey(rawKey) !== userKey || !rawEntry || typeof rawEntry !== 'object') {
+          continue;
+        }
+        const rec = rawEntry as { until?: unknown; kind?: unknown };
+        if (
+          (rec.kind === undefined || rec.kind === 'ddos_bot') &&
+          typeof rec.until === 'number' &&
+          Number.isFinite(rec.until) &&
+          rec.until > now
+        ) {
+          until = Math.max(until, Math.min(rec.until, now + MAX_PERSISTED_COOLDOWN_MS));
+        }
+      }
+    }
+  } catch {
+    // Ignore malformed storage; PttBbsSession cleans it up when loaded
+  }
+  return until > now ? until : null;
+}
+
+/**
  * Pure read-only mirror of `PttBbsSession.getAutoLoginBlockedUntil` so `LoginModal`
  * and diagnostics display active cooldown countdowns before `bbs-core` is lazy-loaded.
  */
 function readPersistedBlockedUntil(username: string | null | undefined, now = Date.now()): number | null {
   const userKey = normalizeUserKey(username);
   if (!userKey) return null;
-  let until = 0;
-
-  const rawCooldown = readStorageItem(LOGIN_COOLDOWN_STORAGE_KEY);
-  if (rawCooldown) {
-    try {
-      const parsed = JSON.parse(rawCooldown) as unknown;
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        for (const [rawKey, rawEntry] of Object.entries(parsed as Record<string, unknown>)) {
-          if (normalizeUserKey(rawKey) !== userKey || !rawEntry || typeof rawEntry !== 'object') {
-            continue;
-          }
-          const rec = rawEntry as { until?: unknown };
-          if (typeof rec.until === 'number' && Number.isFinite(rec.until) && rec.until > now) {
-            until = Math.max(until, Math.min(rec.until, now + MAX_PERSISTED_COOLDOWN_MS));
-          }
-        }
-      }
-    } catch {
-      // Ignore malformed storage; PttBbsSession cleans it up when loaded
-    }
-  }
+  let until = readPersistedDdosBlockedUntil(username, now) ?? 0;
 
   const rawGuard = readStorageItem(AUTO_LOGIN_GUARD_STORAGE_KEY);
   if (rawGuard) {
@@ -202,6 +219,7 @@ function buildInitialStandbySnapshot(): BbsSnapshot {
     lastError: null,
     hasSavedCredentials,
     autoLoginBlockedUntil: readPersistedBlockedUntil(savedUsername),
+    ddosBlockedUntil: readPersistedDdosBlockedUntil(savedUsername),
     version: standbyVersion,
   };
 }
@@ -384,7 +402,11 @@ export const pttBbsSession: BbsSessionFacade = {
     }
 
     const nextBlockedUntil = readPersistedBlockedUntil(nextSavedUsername);
-    if (nextBlockedUntil !== snap.autoLoginBlockedUntil) {
+    const nextDdosBlockedUntil = readPersistedDdosBlockedUntil(nextSavedUsername);
+    if (
+      nextBlockedUntil !== snap.autoLoginBlockedUntil ||
+      nextDdosBlockedUntil !== (snap.ddosBlockedUntil ?? null)
+    ) {
       changed = true;
     }
 
@@ -399,6 +421,7 @@ export const pttBbsSession: BbsSessionFacade = {
         accountState: nextHasSaved ? 'offline_ready' : 'logged_out',
         statusMessage: nextStatusMessage,
         autoLoginBlockedUntil: nextBlockedUntil,
+        ddosBlockedUntil: nextDdosBlockedUntil,
         version: standbyVersion,
       };
       notifyListeners(standbySnapshot);
@@ -449,7 +472,7 @@ export const pttBbsSession: BbsSessionFacade = {
       // `refreshSavedAccounts()` finishes hydrating `savedUsername` from Keychain/Keystore.
       PttNative.clearCredentials({ deactivateOnly: true }).catch(() => {});
     }
-    if (hadIdentity || snap.autoLoginBlockedUntil !== null) {
+    if (hadIdentity || snap.autoLoginBlockedUntil !== null || (snap.ddosBlockedUntil ?? null) !== null) {
       standbyVersion += 1;
       standbySnapshot = {
         ...snap,
@@ -461,6 +484,7 @@ export const pttBbsSession: BbsSessionFacade = {
         statusMessage: DISCONNECTED_STATUS_MESSAGE,
         lastError: null,
         autoLoginBlockedUntil: null,
+        ddosBlockedUntil: null,
         version: standbyVersion,
       };
       notifyListeners(standbySnapshot);

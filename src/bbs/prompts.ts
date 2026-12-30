@@ -45,7 +45,7 @@ export interface PttLoginBlockInfo {
 
 const MIN_DDOS_COOLDOWN_MS = 5 * 60_000;
 const DEFAULT_DDOS_COOLDOWN_MS = 15 * 60_000;
-const MAX_DDOS_COOLDOWN_MS = 60 * 60_000;
+const MAX_DDOS_COOLDOWN_MS = 14 * 24 * 60 * 60_000;
 
 /**
  * Detects PTT server-side login blocks / rate limits / anti-bot suspensions (including
@@ -265,6 +265,9 @@ export function detectMailboxQuotaPrompt(
  * Matches the real `m_read()` mailbox list screen (`mbbsd/mail.c:2160,2169`) anchored strictly to
  * header rows 0 and 2, excluding the `【電子郵件】` / `【私人信件區】` submenu and main/board chrome.
  */
+const MAIL_COMPOSE_HEADER_RE = /【\s*(?:站內寄信|寫\s*信|寄信|轉寄信件)\s*】/;
+const MAIL_COMPOSE_PROMPT_LINE_RE = /^\s*(?:(?:請輸入)?(?:收信人|使用者代號)|主題)\s*[：:]/;
+
 export function isMailInboxScreen(lines: readonly string[]): boolean {
   const row0 = lines[0] ?? '';
   const row2 = lines[2] ?? '';
@@ -272,7 +275,8 @@ export function isMailInboxScreen(lines: readonly string[]): boolean {
     row0.includes('【電子郵件】') ||
     row0.includes('【私人信件區】') ||
     row0.includes('【主功能表】') ||
-    row0.includes('【板主:')
+    row0.includes('【板主:') ||
+    MAIL_COMPOSE_HEADER_RE.test(row0)
   ) {
     return false;
   }
@@ -298,7 +302,8 @@ export function hasMailListChrome(lines: readonly string[]): boolean {
   if (
     row0.includes('【主功能表】') ||
     row0.includes('【板主:') ||
-    row0.includes('【電子郵件】')
+    row0.includes('【電子郵件】') ||
+    MAIL_COMPOSE_HEADER_RE.test(row0)
   ) {
     return false;
   }
@@ -391,7 +396,12 @@ export function isVeditSaveMenuScreen(lines: string[]): boolean {
 export function hasBoardDirectoryListChrome(lines: readonly string[]): boolean {
   const row0 = lines[0] ?? '';
   const row2 = lines[2] ?? '';
-  if (row0.includes('【主功能表】') || row0.includes('【電子郵件】') || row0.includes('【私人信件區】')) {
+  if (
+    row0.includes('【主功能表】') ||
+    row0.includes('【電子郵件】') ||
+    row0.includes('【私人信件區】') ||
+    MAIL_COMPOSE_HEADER_RE.test(row0)
+  ) {
     return false;
   }
   if (row0.includes('看板列表') || row0.includes('我的最愛') || row0.includes('分類看板')) {
@@ -402,9 +412,6 @@ export function hasBoardDirectoryListChrome(lines: readonly string[]): boolean {
     (row2.includes('看  板') || row2.includes('看板'))
   );
 }
-
-const MAIL_COMPOSE_HEADER_RE = /【\s*(?:站內寄信|寫\s*信|寄信|轉寄信件)\s*】/;
-const MAIL_COMPOSE_PROMPT_LINE_RE = /^\s*(?:(?:請輸入)?(?:收信人|使用者代號)|主題)\s*[：:]/;
 
 /**
  * Matches `pttbbs` `m_send()` (`mbbsd/mail.c:1341` `vs_hdr("站內寄信")` + `usercomplete`) and
@@ -585,7 +592,11 @@ export function hasBoardListChrome(lines: string[]): boolean {
   const line0 = lines[0] ?? '';
   const line1 = lines[1] ?? '';
   const line2 = lines[2] ?? '';
-  if (line0.includes('【郵件選單】') || MAIL_INBOX_TITLE_COL_RE.test(line2)) {
+  if (
+    line0.includes('【郵件選單】') ||
+    MAIL_INBOX_TITLE_COL_RE.test(line2) ||
+    MAIL_COMPOSE_HEADER_RE.test(line0)
+  ) {
     return false;
   }
   const hasColHeader =

@@ -211,10 +211,12 @@ export function parseRecommendThreshold(query: string): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
-/** Extracts a standalone `recommend:<N>` threshold from either an exact or compound query (returns `null` for `thread:`). */
+/** Extracts a standalone `recommend:<N>` threshold only when the query contains a single non-negative `recommend:` token (returns `null` for `thread:` or multi-token queries). */
 export function parseInlineRecommendThreshold(query: string): number | null {
   const trimmed = query.trim();
   if (!trimmed || isThreadSearchQuery(trimmed)) return null;
+  const tokens = trimmed.match(RECOMMEND_TOKEN_RE);
+  if (!tokens || tokens.length !== 1) return null;
   const match = RECOMMEND_POSITIVE_TOKEN_RE.exec(trimmed);
   if (!match) return null;
   const n = Number.parseInt(match[1], 10);
@@ -223,11 +225,7 @@ export function parseInlineRecommendThreshold(query: string): number | null {
 
 /** Returns true when `query` already contains exactly one `recommend:` token equal to `threshold`. */
 export function hasSingleMatchingRecommendToken(query: string, threshold: number): boolean {
-  const trimmed = query.trim();
-  if (!trimmed || isThreadSearchQuery(trimmed)) return false;
-  const tokens = trimmed.match(RECOMMEND_TOKEN_RE);
-  if (!tokens || tokens.length !== 1) return false;
-  return parseInlineRecommendThreshold(trimmed) === Math.round(threshold);
+  return parseInlineRecommendThreshold(query) === Math.round(threshold);
 }
 
 export function getPushCountStyle(pushRaw: string, score: number): string {

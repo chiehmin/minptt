@@ -27,6 +27,29 @@ const mocks = vi.hoisted(() => ({
     savedAccounts: ['cmturtle'] as string[],
     isBusy: false,
     lastError: null as string | null,
+    ddosBlockedUntil: null as number | null | undefined,
+  } as {
+    status:
+      | 'disconnected'
+      | 'connecting'
+      | 'logging_in'
+      | 'logged_in'
+      | 'busy'
+      | 'error'
+      | 'needs_2fa'
+      | 'needs_kick_confirm';
+    statusMessage: string;
+    username: string | null;
+    savedUsername: string | null;
+    effectiveUsername: string | null;
+    isAuthenticated: boolean;
+    isReconnecting: boolean;
+    accountState: 'logged_out' | 'reconnecting' | 'offline_ready' | 'connected';
+    hasSavedCredentials: boolean;
+    savedAccounts: string[];
+    isBusy: boolean;
+    lastError: string | null;
+    ddosBlockedUntil?: number | null;
   },
   cachedMails: [] as MailSummary[],
   cachedUpdatedAt: Date.now(),
@@ -456,6 +479,20 @@ describe('MailPanel strict on-demand connection (no implicit background auto-rec
       await Promise.resolve();
     });
     expect(mocks.reconnectNow).toHaveBeenCalledTimes(2);
+
+    // 2b. When ddosBlockedUntil is active, banner 立即重連 button is disabled and shows 冷卻保護中
+    mocks.bbsSnapshot = {
+      ...mocks.bbsSnapshot,
+      ddosBlockedUntil: Date.now() + 335 * 3_600_000,
+    };
+    view.rerender(<MailPanel onOpenLogin={vi.fn()} />);
+    const disabledBannerBtn = Array.from(
+      view.container.querySelectorAll('[data-testid="mail-offline-ready-banner"] button'),
+    ).find((b) => b.textContent?.includes('冷卻保護中')) as HTMLButtonElement;
+    expect(disabledBannerBtn).toBeTruthy();
+    expect(disabledBannerBtn.disabled).toBe(true);
+    mocks.bbsSnapshot = { ...mocks.bbsSnapshot, ddosBlockedUntil: null };
+    view.rerender(<MailPanel onOpenLogin={vi.fn()} />);
 
     // 3. Explicit 載入更早信件 calls fetchOlderMails (which invokes ensureAuthenticated internally)
     const loadOlderBtn = Array.from(view.container.querySelectorAll('button')).find((b) =>
@@ -1750,11 +1787,16 @@ describe('MailPanel reply, composePrefill handoff, iOS keyboard inset, and error
     view.unmount();
   });
 
-  it('does not resurrect stale shifted mail rows when fetchOlderMails marks cachedUpdatedAt as 0', async () => {
-    mocks.fetchMailList.mockResolvedValueOnce([
-      makeMail(22, '位移前舊列 A', false),
-      makeMail(21, '位移前舊列 B', false),
-    ]);
+  it('does not resurrect stale shifted mail rows and triggers inbox refresh when fetchOlderMails marks cachedUpdatedAt as 0', async () => {
+    mocks.fetchMailList
+      .mockResolvedValueOnce([
+        makeMail(22, '位移前舊列 A', false),
+        makeMail(21, '位移前舊列 B', false),
+      ])
+      .mockResolvedValueOnce([
+        makeMail(21, '重整後最新 A', false),
+        makeMail(20, '位移後舊列 C', false),
+      ]);
     const shiftedOlder = [makeMail(21, '位移後新列 A', false), makeMail(20, '位移後舊列 C', false)];
     mocks.fetchOlderMails.mockImplementationOnce(async () => {
       mocks.cachedMails = shiftedOlder;
@@ -1774,10 +1816,12 @@ describe('MailPanel reply, composePrefill handoff, iOS keyboard inset, and error
       loadOlderBtn.click();
       await Promise.resolve();
       await Promise.resolve();
+      await Promise.resolve();
     });
+    expect(mocks.fetchMailList).toHaveBeenCalledTimes(2);
     expect(view.container.textContent).not.toContain('位移前舊列 A');
     expect(view.container.textContent).not.toContain('位移前舊列 B');
-    expect(view.container.textContent).toContain('位移後新列 A');
+    expect(view.container.textContent).toContain('重整後最新 A');
     expect(view.container.textContent).toContain('位移後舊列 C');
     view.unmount();
   });

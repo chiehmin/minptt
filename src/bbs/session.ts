@@ -150,6 +150,8 @@ export interface BbsSnapshot {
   hasSavedCredentials: boolean;
   /** Epoch ms until which automatic background logins are blocked by DDoS cooldown or anti-storm guard */
   autoLoginBlockedUntil?: number | null;
+  /** Epoch ms until which reconnects are blocked by a server-side PTT DDoS/BOT cooldown (excludes benign 3m auto-login guard) */
+  ddosBlockedUntil?: number | null;
   version: number;
 }
 
@@ -594,7 +596,7 @@ const MAX_SAVED_ACCOUNTS = 20;
 const MAX_CACHED_MAIL_DETAILS = 50;
 const KEEPALIVE_INTERVAL_MS = 120_000;
 const DDOS_HARD_GUARD_MS = 60_000;
-const MAX_PERSISTED_COOLDOWN_MS = 60 * 60_000;
+const MAX_PERSISTED_COOLDOWN_MS = 14 * 24 * 60 * 60_000;
 
 interface LoginBlockState {
   until: number;
@@ -1115,6 +1117,14 @@ export class PttBbsSession {
     return until > now ? until : null;
   }
 
+  getDdosBlockedUntil(username?: string | null, now = Date.now()): number | null {
+    const target = username !== undefined ? username : this.getEffectiveUser();
+    const userKey = this.normalizeUserKey(target);
+    if (!userKey) return null;
+    const block = this.getActiveLoginBlock(userKey, now);
+    return block && block.kind === 'ddos_bot' && block.until > now ? block.until : null;
+  }
+
   private getActiveLoginBlock(
     targetUsername: string | null | undefined,
     now = Date.now(),
@@ -1284,11 +1294,14 @@ export class PttBbsSession {
   }
 
   getSnapshot(): BbsSnapshot {
+    const now = Date.now();
     const cachedBlockedUntil = this.cachedSnapshot?.autoLoginBlockedUntil ?? null;
+    const cachedDdosBlockedUntil = this.cachedSnapshot?.ddosBlockedUntil ?? null;
     if (
       this.cachedSnapshot &&
       this.cachedSnapshot.version === this.version &&
-      (cachedBlockedUntil === null || cachedBlockedUntil > Date.now())
+      (cachedBlockedUntil === null || cachedBlockedUntil > now) &&
+      (cachedDdosBlockedUntil === null || cachedDdosBlockedUntil > now)
     ) {
       return this.cachedSnapshot;
     }
@@ -1318,7 +1331,8 @@ export class PttBbsSession {
           ? STANDBY_STATUS_MESSAGE
           : '尚未連線至 PTT'
         : this.statusMessage;
-    const autoLoginBlockedUntil = this.getAutoLoginBlockedUntil(effectiveUsername);
+    const autoLoginBlockedUntil = this.getAutoLoginBlockedUntil(effectiveUsername, now);
+    const ddosBlockedUntil = this.getDdosBlockedUntil(effectiveUsername, now);
     const snap: BbsSnapshot = {
       status: this.status,
       isAuthenticated: this.authenticated,
@@ -1333,6 +1347,7 @@ export class PttBbsSession {
       lastError: exposedLastError,
       hasSavedCredentials: this.hasSavedCredentials,
       autoLoginBlockedUntil,
+      ddosBlockedUntil,
       version: this.version,
     };
     this.cachedSnapshot = snap;
@@ -2021,6 +2036,8 @@ export class PttBbsSession {
     if (this.authenticated && this.isTransportOpen()) {
       return;
     }
+    const versionBefore = this.version;
+    const hadPending = this.autoLoginPromise !== null || this.username !== null;
     this.bumpAuthEpoch('登入已取消');
     this.autoLoginPromise = null;
     this.pendingRememberCreds = null;
@@ -2030,6 +2047,9 @@ export class PttBbsSession {
       'disconnected',
       this.hasSavedCredentials ? STANDBY_STATUS_MESSAGE : '尚未連線至 PTT',
     );
+    if (hadPending && this.version === versionBefore) {
+      this.emit();
+    }
   }
 
   /**
@@ -2632,6 +2652,9 @@ export class PttBbsSession {
     timeoutMs = 2_500,
     beforeRevision?: number,
   ): Promise<string> {
+    if (!this.isTransportOpen()) {
+      throw new Error('與 PTT 的連線已中斷');
+    }
     const startEpoch = this.authEpoch;
     try {
       await this.waitForCondition(
@@ -9373,7 +9396,12 @@ export class PttBbsSession {
     return this.runQueuedOp('正在載入更早信件...', async (opEpoch) => {
       try {
         const hasMail = await this.enterMailInbox();
-        if (!hasMail) return [];
+        if (!hasMail) {
+          if (this.isEpochActive(opEpoch)) {
+            this.clearMailCache();
+          }
+          return [];
+        }
 
         const snap = this.screen.getPlainText();
         this.sendRaw(`${target}\r`);
@@ -9395,8 +9423,11 @@ export class PttBbsSession {
           shifted = this.invalidateShiftedMailDetails(freshByIndex, minIdx, false);
         }
 
+        const sameOwner = this.isSameUser(this.cachedMailOwner, this.username);
+        const prevValidUpdatedAt =
+          sameOwner && this.cachedMailUpdatedAt > 0 ? this.cachedMailUpdatedAt : 0;
         const byIndex = new Map<number, MailSummary>();
-        if (!shifted && this.isSameUser(this.cachedMailOwner, this.username)) {
+        if (!shifted && sameOwner) {
           for (const existing of this.cachedMailList) {
             byIndex.set(existing.index, existing);
           }
@@ -9411,7 +9442,7 @@ export class PttBbsSession {
         const list = Array.from(byIndex.values()).sort((a, b) => b.index - a.index);
         if (this.isEpochActive(opEpoch)) {
           this.cachedMailList = list;
-          this.cachedMailUpdatedAt = shifted ? 0 : Date.now();
+          this.cachedMailUpdatedAt = shifted ? 0 : prevValidUpdatedAt;
           this.cachedMailOwner = this.username;
         }
         return list;
@@ -9499,6 +9530,12 @@ export class PttBbsSession {
           ).catch((err) => {
             this.rethrowIfDisconnected(err, opEpoch);
           });
+          if (isMailReaderScreen(this.getScreenLines())) {
+            // Brief trailing settle when `stopEarly` exits mid-footer before body/line-range finishes.
+            await this.waitForScreenQuietSettle(65, 200).catch((err) => {
+              this.rethrowIfDisconnected(err, opEpoch);
+            });
+          }
         } else {
           await this.delay(80);
         }
@@ -9537,39 +9574,52 @@ export class PttBbsSession {
           }
 
           let advanced = false;
+          const beforePageText = this.screen.getPlainText();
+          const beforeBody = pageLines.join('\n');
+          const beforeRev = this.screenRevision;
+          const hasFooterAdvanced = (l: string[]): boolean => {
+            if (!isMailReaderScreen(l)) return false;
+            const candidateFooter = l[23] ?? '';
+            if (candidateFooter === footer) return false;
+            const candidateStatus = parseMailPagerFooter(candidateFooter);
+            if (status.endLine !== null) {
+              return (
+                (candidateStatus.endLine !== null && candidateStatus.endLine > status.endLine) ||
+                (candidateStatus.endLine === null &&
+                  (candidateStatus.isEnd ||
+                    (candidateStatus.percent !== null &&
+                      status.percent !== null &&
+                      candidateStatus.percent > status.percent)))
+              );
+            }
+            return candidateFooter.trim().length > 0;
+          };
+          const isKnownNonReader = (l: string[]): boolean =>
+            !isMailReaderScreen(l) &&
+            (hasMailListChrome(l) ||
+              isMailSubmenuScreen(l) ||
+              isMainMenuScreen(l) ||
+              isBoardListScreen(l) ||
+              (l[23] ?? '').includes('任意鍵'));
+
           for (let retry = 0; retry < 2; retry++) {
-            const beforeNext = this.screen.getPlainText();
-            const hasFooterProgress = (l: string[]): boolean => {
-              if (!isMailReaderScreen(l)) return false;
-              const candidateFooter = l[23] ?? '';
-              if (candidateFooter === footer) return false;
-              const candidateStatus = parseMailPagerFooter(candidateFooter);
-              if (status.endLine !== null) {
-                return (
-                  (candidateStatus.endLine !== null && candidateStatus.endLine > status.endLine) ||
-                  (candidateStatus.endLine === null &&
-                    (candidateStatus.percent === 100 || candidateFooter.includes('文章已結束')))
-                );
-              }
-              return candidateFooter.trim().length > 0;
-            };
-            this.sendRaw(' ');
+            const screenChangedSinceSend =
+              retry > 0 &&
+              (this.screenRevision !== beforeRev || this.screen.getPlainText() !== beforePageText);
+            if (!screenChangedSinceSend) {
+              // Avoid sending a second Space if a partial redraw is already in flight (would skip a page or exit).
+              this.sendRaw(' ');
+            }
             await this.waitForLines(
               (l) =>
-                hasFooterProgress(l) ||
+                (hasFooterAdvanced(l) && l.slice(0, 23).join('\n') !== beforeBody) ||
                 (status.endLine === null &&
                   isMailReaderScreen(l) &&
-                  this.screen.getPlainText() !== beforeNext) ||
-                (!isMailReaderScreen(l) && l.some((row) => row.trim().length > 0)),
+                  this.screen.getPlainText() !== beforePageText) ||
+                isKnownNonReader(l),
               1_200,
               '信件翻頁',
             ).catch(this.catchWaitTimeoutLines(opEpoch));
-            if (!isMailReaderScreen(this.getScreenLines())) {
-              // Allow a split `\x1b[24;1H\x1b[K` redraw frame to receive the replacement footer.
-              await this.waitForScreenQuietSettle(100, 300, hasFooterProgress).catch((err) => {
-                this.rethrowIfDisconnected(err, opEpoch);
-              });
-            }
             if (isMailReaderScreen(this.getScreenLines())) {
               // Let trailing in-place ANSI body/footer chunks settle before merging or caching.
               await this.waitForScreenQuietSettle(65, 250).catch((err) => {
@@ -9579,16 +9629,14 @@ export class PttBbsSession {
             const nextLines = this.getScreenLines();
             const afterNext = this.screen.getPlainText();
             const nextFooter = nextLines[23] ?? '';
-            if (afterNext !== beforeNext || nextFooter !== footer) {
+            if (afterNext !== beforePageText || nextFooter !== footer) {
               if (!isMailReaderScreen(nextLines)) {
                 throw new Error('讀取信件翻頁時意外離開閱讀畫面，請重新開啟');
               }
-              const nextStatus = parseMailPagerFooter(nextFooter);
               const progressed =
                 status.endLine !== null
-                  ? (nextStatus.endLine !== null && nextStatus.endLine > status.endLine) ||
-                    (nextStatus.endLine === null && nextStatus.isEnd && nextFooter !== footer)
-                  : nextFooter !== footer || afterNext !== beforeNext;
+                  ? hasFooterAdvanced(nextLines)
+                  : nextFooter !== footer || afterNext !== beforePageText;
               if (progressed) {
                 advanced = true;
                 break;

@@ -819,16 +819,15 @@ export const ArticleList = React.memo(function ArticleList({
         }
       }
     } else if (!isHotFeed && trimmed) {
-      const exactRec = parseRecommendThreshold(trimmed);
       const inlineRec = parseInlineRecommendThreshold(trimmed);
       setSelectedCategory((prev) => {
-        if (inlineRec === 100 && (exactRec === 100 || prev === '__all__' || prev === '__hot30__')) {
+        if (inlineRec === 100 && (prev === '__all__' || prev === '__hot30__')) {
           return '__boom__';
         }
         if (
           inlineRec !== null &&
           inlineRec === pushThreshold &&
-          (exactRec === pushThreshold || prev === '__all__' || prev === '__boom__')
+          (prev === '__all__' || prev === '__boom__')
         ) {
           return '__hot30__';
         }

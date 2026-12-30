@@ -15,6 +15,7 @@ import {
   findLatestRegularBoardArticle,
   formatSanitizedLoginSnippet,
   getTopBottomPromptText,
+  hasBoardDirectoryListChrome,
   hasBoardListChrome,
   hasEmptyFavoritesMarker,
   hasMailListChrome,
@@ -849,7 +850,14 @@ describe('BBS 24x80 bottom-line prompt detection', () => {
     expect(block?.kind).toBe('ddos_bot');
     expect(block?.message).toContain('約 1440 小時後恢復');
     expect(block?.message).toContain('已暫停自動重連');
-    expect(block?.cooldownMs).toBe(60 * 60_000); // clamped to 60 min max local backoff
+    expect(block?.cooldownMs).toBe(14 * 24 * 60 * 60_000); // clamped to 14-day (336h) max local backoff
+
+    const multiDayDdos =
+      '[PTT DDoS/BOT 偵測系統] 帳號 demo 有疑似不當連續登入行為所以暫停連線，約 335 小時後恢復。';
+    const multiDayBlock = detectPttLoginBlock(multiDayDdos);
+    expect(multiDayBlock?.kind).toBe('ddos_bot');
+    expect(multiDayBlock?.message).toContain('約 335 小時後恢復');
+    expect(multiDayBlock?.cooldownMs).toBe(335 * 3_600_000);
 
     const minutesDdos =
       '[PTT DDoS/BOT 偵測系統] 帳號 demo 有疑似不當連續登入行為所以暫停連線，約 12 分鐘後恢復。';
@@ -2096,5 +2104,30 @@ describe('BBS 24x80 bottom-line prompt detection', () => {
     expect(
       isMailComposePrompt(makeScreen({ 0: '看板《Test》', 2: '主題：假標題' })),
     ).toBe(false);
+
+    // Echoed mail-compose subjects containing 編號+看板 / 編號+作者+標題 must NOT spoof list chrome
+    const echoedDirSubject = makeScreen({
+      0: '【站內寄信】',
+      1: '收信人：alice',
+      2: '主題：請問看板編號怎麼查',
+    });
+    expect(hasBoardDirectoryListChrome(echoedDirSubject)).toBe(false);
+    expect(isMailComposePrompt(echoedDirSubject)).toBe(true);
+
+    const echoedBoardSubject = makeScreen({
+      0: '【站內寄信】',
+      1: '收信人：alice',
+      2: '主題：編號 作者 標題 格式詢問',
+    });
+    expect(hasBoardListChrome(echoedBoardSubject)).toBe(false);
+    expect(isMailComposePrompt(echoedBoardSubject)).toBe(true);
+
+    const echoedMailSubject = makeScreen({
+      0: '【站內寄信】',
+      1: '收信人：alice',
+      2: '主題：編號 作者 信件標題 詢問',
+    });
+    expect(hasMailListChrome(echoedMailSubject)).toBe(false);
+    expect(isMailComposePrompt(echoedMailSubject)).toBe(true);
   });
 });

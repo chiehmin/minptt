@@ -2936,14 +2936,16 @@ describe('PttBbsSession protocol state machine', () => {
       nativeBridge.storedCreds = { username: 'cmturtle', password: 'secret' };
 
       const session = new PttBbsSession();
-      // Hydrated skewed timestamps must be safely clamped to <= 60 min / 60s
+      // Hydrated skewed timestamps (30d) must be clamped to <= 14 days (336h) / 60s
       const internal = session as unknown as {
         loginBlocks: Map<string, { until: number; hardGuardUntil: number }>;
       };
       const block = internal.loginBlocks.get('cmturtle');
       expect(block).toBeTruthy();
-      expect(block!.until - Date.now()).toBeLessThanOrEqual(60 * 60_000 + 1_000);
+      expect(block!.until - Date.now()).toBeLessThanOrEqual(14 * 24 * 60 * 60_000 + 1_000);
+      expect(block!.until - Date.now()).toBeGreaterThan(13 * 24 * 60 * 60_000);
       expect(block!.hardGuardUntil - Date.now()).toBeLessThanOrEqual(60_000 + 1_000);
+      expect(session.getSnapshot().ddosBlockedUntil).toBe(block!.until);
 
       // Option A: within clamped 60s hard guard, manual login is rejected with remaining seconds
       await expect(session.login('cmturtle', 'secret', { remember: true })).rejects.toThrow(
@@ -9158,6 +9160,138 @@ describe('PttBbsSession protocol state machine', () => {
       await expect(s6.fetchMailDetail(1)).rejects.toThrow();
       s6.disconnect(false);
       env6.restore();
+
+      // 9. fetchMailDetail page 2 -> 3 (no 作者 on row 0) survives >100ms split redraw without duplicate Space
+      let spaceCount = 0;
+      const env7 = setupNativeTestHarness({
+        onSend: (raw) => {
+          if (raw === 'm\r') {
+            env7.controls.emitScreen({ 0: '【電子郵件】', 5: '(R)ead 讀取信件' });
+          } else if (raw === 'r\r') {
+            env7.controls.emitScreen({
+              0: '【郵件選單】',
+              2: '  編號    日 期  作  者       信  件  標  題',
+              3: '  ●  1  12/30 alice        □ 三頁長信',
+              23: ' 郵件選單  (h)說明',
+            });
+          } else if (raw === '\r' || raw === '1\r') {
+            env7.controls.emitScreen({
+              0: ' 作者  alice (a)',
+              1: ' 標題  三頁長信',
+              2: ' 時間  Wed Dec 30 12:00:00 2026',
+              4: '第一頁',
+              23: '  瀏覽 第 1/3 頁 ( 33%)  目前顯示: 第 01~23 行',
+            });
+          } else if (raw === ' ') {
+            spaceCount += 1;
+            if (spaceCount === 1) {
+              env7.controls.emitScreen({
+                0: '第二頁頂行',
+                23: '  瀏覽 第 2/3 頁 ( 66%)  目前顯示: 第 24~46 行',
+              });
+            } else if (spaceCount === 2) {
+              // Clear row 23 on page 2 (row 0 has no 作者); delay replacement footer by 180ms (> old 100ms settle)
+              env7.controls.emitRaw(enc.encode('\x1b[24;1H\x1b[K'));
+              setTimeout(() => {
+                env7.controls.emitRaw(
+                  enc.encode(
+                    '\x1b[1;1H\x1b[K第三頁末行\x1b[24;1H\x1b[K  瀏覽 第 3/3 頁 (100%)  目前顯示: 第 47~50 行',
+                  ),
+                );
+              }, 180);
+            }
+          } else if (raw === 'q' || raw === '\x1b[D') {
+            env7.controls.emitScreen({ 0: '【主功能表】', 5: '(F)avorite', 6: '(M)ail' });
+          }
+        },
+      });
+      cleanup = env7.restore;
+      const s7 = new PttBbsSession();
+      await s7.connect({ forceReconnect: true });
+      const p7 = s7 as unknown as typeof pFav & {
+        waitForScreenUpdate: (snap: string, timeoutMs?: number) => Promise<string>;
+      };
+      p7.authenticated = true;
+      p7.username = 'alice';
+      p7.decoder.setEncoding('utf-8');
+      env7.controls.emitScreen({ 0: '【主功能表】', 5: '(F)avorite', 6: '(M)ail' });
+      const d3 = await s7.fetchMailDetail(1);
+      expect(spaceCount).toBe(2);
+      expect(d3.lines.join('\n')).toContain('第三頁末行');
+
+      // 10. waitForScreenUpdate rejects on disconnect even when screen already changed before the drop
+      env7.controls.emitClose();
+      await expect(p7.waitForScreenUpdate('old-screen-snapshot', 500)).rejects.toThrow();
+      s7.disconnect(false);
+      env7.restore();
+
+      // 11. cancelPendingAuth emits when status is already disconnected/standby while autoLoginPromise is non-null
+      const env8 = setupNativeTestHarness({ initialStorage: { minptt_bbs_saved_user: 'alice' } });
+      cleanup = env8.restore;
+      const s8 = new PttBbsSession();
+      const p8 = s8 as unknown as {
+        hasSavedCredentials: boolean;
+        autoLoginPromise: Promise<boolean> | null;
+        emit: () => void;
+      };
+      p8.hasSavedCredentials = true;
+      p8.autoLoginPromise = new Promise(() => {});
+      p8.emit();
+      expect(s8.getSnapshot().accountState).toBe('reconnecting');
+      const snapStates: string[] = [];
+      const unsub = s8.subscribe((snap) => snapStates.push(snap.accountState));
+      s8.cancelPendingAuth();
+      unsub();
+      expect(s8.getSnapshot().accountState).toBe('offline_ready');
+      expect(snapStates).toContain('offline_ready');
+      s8.disconnect(false);
+      env8.restore();
+
+      // 12. fetchOlderMails keeps cachedMailUpdatedAt = 0 when already 0 (no shift) and clears cache on empty inbox
+      const env9 = setupNativeTestHarness({
+        onSend: (raw) => {
+          if (raw === 'm\r') {
+            env9.controls.emitScreen({ 0: '【電子郵件】', 5: '(R)ead 讀取信件' });
+          } else if (raw === 'r\r') {
+            env9.controls.emitScreen({
+              0: '【郵件選單】',
+              2: '  編號    日 期  作  者       信  件  標  題',
+              3: '  ● 21  12/30 alice        □ 信 A',
+              23: ' 郵件選單  (h)說明',
+            });
+          } else if (/^\d+\r$/.test(raw)) {
+            env9.controls.emitScreen({
+              0: '【郵件選單】',
+              2: '  編號    日 期  作  者       信  件  標  題',
+              3: '  ● 20  12/29 bob          □ 信 B',
+              23: ' 郵件選單  (h)說明',
+            });
+          } else if (raw === '\x1b[D') {
+            env9.controls.emitScreen({ 0: '【主功能表】', 5: '(F)avorite', 6: '(M)ail' });
+          }
+        },
+      });
+      cleanup = env9.restore;
+      const s9 = new PttBbsSession();
+      await s9.connect({ forceReconnect: true });
+      const p9 = s9 as unknown as typeof pFav & {
+        cachedMailList: unknown[];
+        cachedMailOwner: string | null;
+        cachedMailUpdatedAt: number;
+      };
+      p9.authenticated = true;
+      p9.username = 'alice';
+      p9.decoder.setEncoding('utf-8');
+      p9.cachedMailOwner = 'alice';
+      p9.cachedMailUpdatedAt = 0;
+      p9.cachedMailList = [
+        { index: 21, date: '12/30', author: 'alice', title: '信 A', isUnread: false, isReplied: false, isMarked: false, isReply: false },
+      ];
+      env9.controls.emitScreen({ 0: '【主功能表】', 5: '(F)avorite', 6: '(M)ail' });
+      await s9.fetchOlderMails(21);
+      expect(s9.getCachedMailList().updatedAt).toBe(0);
+      s9.disconnect(false);
+      env9.restore();
     });
 
     it('detects Big5 wrong-password, locked account, and reverted login prompt immediately after UTF-8 switch (Issue #39)', async () => {

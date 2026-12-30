@@ -181,6 +181,48 @@ describe('src/backend/bbsSessionProxy & bbsErrors (F1)', () => {
     expect(getLoadedBbsSession()).toBeNull();
   });
 
+  it('preserves persisted 335h DDoS cooldown up to 14d separately from benign 3m auto-login guard', () => {
+    nativeMocks.isNative = true;
+    const now = Date.now();
+    const hours335 = 335 * 3_600_000;
+    const days14 = 14 * 86_400_000;
+
+    storageMap.set('minptt_bbs_saved_user', 'alice');
+    storageMap.set(
+      'minptt_bbs_login_cooldown_v2',
+      JSON.stringify({
+        alice: { until: now + hours335, kind: 'ddos_bot', reason: 'PTT 防護系統暫停連線' },
+        bob: { until: now + 30 * 86_400_000, kind: 'ddos_bot', reason: 'skewed' },
+      }),
+    );
+    __resetBbsSessionProxyForTests();
+    const aliceSnap = pttBbsSession.getSnapshot();
+    expect(aliceSnap.ddosBlockedUntil).toBe(now + hours335);
+    expect(aliceSnap.autoLoginBlockedUntil).toBe(now + hours335);
+
+    // 30d skewed cooldown clamps to 14d
+    storageMap.set('minptt_bbs_saved_user', 'bob');
+    __resetBbsSessionProxyForTests();
+    const bobSnap = pttBbsSession.getSnapshot();
+    expect(bobSnap.ddosBlockedUntil).not.toBeNull();
+    expect(bobSnap.ddosBlockedUntil! - Date.now()).toBeLessThanOrEqual(days14 + 1_000);
+    expect(bobSnap.ddosBlockedUntil! - Date.now()).toBeGreaterThan(13 * 86_400_000);
+
+    // Benign 3m auto-login guard populates autoLoginBlockedUntil WITHOUT ddosBlockedUntil
+    storageMap.set('minptt_bbs_saved_user', 'carol');
+    storageMap.set(
+      'minptt_bbs_autologin_guard_v1',
+      JSON.stringify({
+        carol: { lastAutoAttemptAt: now - 10_000, attemptTimestamps: [now - 10_000], backoffUntil: 0 },
+      }),
+    );
+    __resetBbsSessionProxyForTests();
+    const carolSnap = pttBbsSession.getSnapshot();
+    expect(carolSnap.ddosBlockedUntil).toBeNull();
+    expect(carolSnap.autoLoginBlockedUntil).not.toBeNull();
+    expect(getLoadedBbsSession()).toBeNull();
+  });
+
   it('lazily loads bbs/session once on concurrent async calls, replays over18, and forwards updates', async () => {
     const received: BbsSnapshot[] = [];
     pttBbsSession.setAllowOver18(false);

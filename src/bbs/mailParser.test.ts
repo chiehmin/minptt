@@ -169,6 +169,15 @@ describe('PTT mailParser', () => {
       percent: 80,
       isEnd: false,
     });
+    // Truncated split packet mid-percent must NOT set isEnd = true
+    expect(parseMailPagerFooter('  瀏覽 第 2/2 頁 ( 8')).toMatchObject({
+      percent: null,
+      isEnd: false,
+    });
+    expect(parseMailPagerFooter('  瀏覽 第 3/3 頁 (10')).toMatchObject({
+      percent: null,
+      isEnd: false,
+    });
   });
 
   it('parseMailContent stops header parsing after divider or body and does not overwrite date', () => {

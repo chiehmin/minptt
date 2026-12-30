@@ -1142,5 +1142,22 @@ describe('ArticleList filters, search presets, #AID/URL jump, Escape, Over-18 & 
     );
     expect(view2.container.querySelector('[role="dialog"]')).toBeNull();
     view2.unmount();
+
+    // 7. Multi-token / mixed-sign recommend: queries must NOT activate 爆 local filtering
+    const multiView = renderWithStore(
+      <ArticleList
+        {...makeDefaultProps({ articles: [boomArt, normalArt], onSearch: vi.fn() })}
+        activeQuery="recommend:100 recommend:30"
+      />,
+    );
+    expect(multiView.container.textContent).toContain('普通文章');
+    multiView.rerender(
+      <ArticleList
+        {...makeDefaultProps({ articles: [boomArt, normalArt], onSearch: vi.fn() })}
+        activeQuery="recommend:-10 recommend:100"
+      />,
+    );
+    expect(multiView.container.textContent).toContain('普通文章');
+    multiView.unmount();
   });
 });

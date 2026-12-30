@@ -26,6 +26,7 @@ const mocks = vi.hoisted(() => ({
     isBusy: false,
     lastError: null,
     autoLoginBlockedUntil: null,
+    ddosBlockedUntil: null,
   } as {
     status:
       | 'disconnected'
@@ -33,6 +34,7 @@ const mocks = vi.hoisted(() => ({
       | 'logging_in'
       | 'logged_in'
       | 'busy'
+      | 'error'
       | 'needs_kick_confirm'
       | 'needs_2fa';
     statusMessage: string;
@@ -47,6 +49,7 @@ const mocks = vi.hoisted(() => ({
     isBusy: boolean;
     lastError: string | null;
     autoLoginBlockedUntil?: number | null;
+    ddosBlockedUntil?: number | null;
   },
   cachedMails: [] as MailSummary[],
   fetchMailList: vi.fn<() => Promise<MailSummary[]>>(async () => []),
@@ -4457,5 +4460,116 @@ describe('Bottom sheets, modals & UI audit regression tests', () => {
       await Promise.resolve();
     });
     view6.unmount();
+
+    // 7. Logging out from reconnecting while removeSavedAccount is in flight must clear removingUser (no deadlock)
+    let resolveRemove!: () => void;
+    mocks.removeSavedAccount.mockImplementationOnce(
+      () => new Promise<void>((r) => (resolveRemove = r)),
+    );
+    mocks.disconnect.mockReset();
+    mocks.bbsSnapshot = {
+      ...mocks.bbsSnapshot,
+      status: 'disconnected',
+      username: null,
+      savedUsername: 'alice',
+      effectiveUsername: 'alice',
+      isAuthenticated: false,
+      accountState: 'offline_ready',
+      hasSavedCredentials: true,
+      savedAccounts: ['alice', 'bob'],
+      isBusy: false,
+      lastError: null,
+      autoLoginBlockedUntil: null,
+    };
+    const view7 = renderWithStore(<LoginModal open onClose={onClose} />);
+    const removeTrigger = view7.container.querySelector(
+      'button[aria-label="移除帳號 bob"]',
+    ) as HTMLButtonElement;
+    expect(removeTrigger).not.toBeNull();
+    act(() => removeTrigger.click());
+    const confirmRemove = view7.container.querySelector(
+      'button[aria-label="確認移除帳號 bob"]',
+    ) as HTMLButtonElement;
+    expect(confirmRemove).not.toBeNull();
+    act(() => confirmRemove.click());
+    mocks.bbsSnapshot = {
+      ...mocks.bbsSnapshot,
+      status: 'logging_in',
+      accountState: 'reconnecting',
+    };
+    view7.rerender(<LoginModal open onClose={onClose} />);
+    const logoutSwitchBtn = Array.from(view7.container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('登出並切換帳號'),
+    ) as HTMLButtonElement;
+    expect(logoutSwitchBtn).toBeTruthy();
+    act(() => logoutSwitchBtn.click());
+    mocks.bbsSnapshot = {
+      ...mocks.bbsSnapshot,
+      status: 'disconnected',
+      savedUsername: null,
+      effectiveUsername: null,
+      accountState: 'logged_out',
+      hasSavedCredentials: false,
+      savedAccounts: [],
+    };
+    view7.rerender(<LoginModal open onClose={onClose} />);
+    await act(async () => {
+      resolveRemove();
+      await Promise.resolve();
+    });
+    expect(
+      (view7.container.querySelector('button[aria-label="關閉"]') as HTMLButtonElement).disabled,
+    ).toBe(false);
+    view7.unmount();
+
+    // 8. Active ddosBlockedUntil disables 立即重連 (冷卻保護中) and renders 335h as 天/小時;
+    //    benign 3m autoLoginBlockedUntil (without ddosBlockedUntil) keeps 立即重連 enabled.
+    const baseNow = Date.now();
+    mocks.reconnectNow.mockReset();
+    mocks.bbsSnapshot = {
+      ...mocks.bbsSnapshot,
+      status: 'error',
+      username: null,
+      savedUsername: 'alice',
+      effectiveUsername: 'alice',
+      isAuthenticated: false,
+      accountState: 'offline_ready',
+      hasSavedCredentials: true,
+      savedAccounts: ['alice'],
+      isBusy: false,
+      lastError: 'PTT 防護系統暫停連線（約 335 小時後恢復）',
+      autoLoginBlockedUntil: baseNow + 335 * 3_600_000,
+      ddosBlockedUntil: baseNow + 335 * 3_600_000,
+    };
+    const view8 = renderWithStore(<LoginModal open onClose={onClose} />);
+    const ddosBanner = view8.container.querySelector(
+      '[data-testid="login-cooldown-banner"]',
+    ) as HTMLElement;
+    expect(ddosBanner).not.toBeNull();
+    expect(ddosBanner.textContent).toContain('13 天 23 小時');
+    expect(ddosBanner.textContent).not.toContain('20100');
+    const blockedReconnectBtn = Array.from(view8.container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('冷卻保護中'),
+    ) as HTMLButtonElement;
+    expect(blockedReconnectBtn).toBeTruthy();
+    expect(blockedReconnectBtn.disabled).toBe(true);
+    act(() => blockedReconnectBtn.click());
+    expect(mocks.reconnectNow).not.toHaveBeenCalled();
+
+    // Benign 3m auto-login guard (ddosBlockedUntil = null) keeps 立即重連 enabled
+    mocks.bbsSnapshot = {
+      ...mocks.bbsSnapshot,
+      status: 'disconnected',
+      lastError: null,
+      autoLoginBlockedUntil: baseNow + 180_000,
+      ddosBlockedUntil: null,
+    };
+    view8.rerender(<LoginModal open onClose={onClose} />);
+    const enabledReconnectBtn = Array.from(view8.container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('立即重連'),
+    ) as HTMLButtonElement;
+    expect(enabledReconnectBtn).toBeTruthy();
+    expect(enabledReconnectBtn.disabled).toBe(false);
+    view8.unmount();
   });
 });

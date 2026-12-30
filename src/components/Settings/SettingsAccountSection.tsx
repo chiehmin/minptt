@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { Download, Loader2, LogIn, LogOut, Plus, RefreshCw, User } from 'lucide-react';
 import type { BbsSnapshot } from '../../bbs/session';
 import { pttBbsSession } from '../../backend';
@@ -39,6 +40,17 @@ export function SettingsAccountSection({
   handleRemoveSavedAccount,
   handleOpenAddAccount,
 }: SettingsAccountSectionProps) {
+  const ddosBlockedUntil = bbs.ddosBlockedUntil ?? null;
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    const current = Date.now();
+    setNowMs(current);
+    if (ddosBlockedUntil === null || ddosBlockedUntil <= current) return;
+    const delay = Math.min(ddosBlockedUntil - current, 2_147_000_000);
+    const timer = window.setTimeout(() => setNowMs(Date.now()), delay);
+    return () => window.clearTimeout(timer);
+  }, [ddosBlockedUntil]);
+
   return (
         <section>
           <h3 className="mb-2.5 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">
@@ -59,6 +71,8 @@ export function SettingsAccountSection({
               (u) => u.trim().toLowerCase() !== activeLower,
             );
             const accountOpBusy = accountActionUser !== null || removingAccountUser !== null;
+            const isDdosBlocked =
+              !demoMode && ddosBlockedUntil !== null && ddosBlockedUntil > nowMs;
 
             return (
               <div className="space-y-2.5">
@@ -112,7 +126,7 @@ export function SettingsAccountSection({
                         } ${
                           isReconnecting
                             ? 'font-medium text-[var(--accent-strong)]'
-                            : isOfflineReady && bbs.lastError
+                            : isOfflineReady && (bbs.lastError || isDdosBlocked)
                               ? 'text-amber-300'
                               : 'text-[var(--text-muted)]'
                         }`}
@@ -134,7 +148,9 @@ export function SettingsAccountSection({
                           <span className="line-clamp-3 break-words">
                             {bbs.lastError
                               ? `已離線 · ${bbs.lastError}`
-                              : '待命中 · 操作時自動連線'}
+                              : isDdosBlocked
+                                ? '已離線 · PTT 防護系統冷卻保護中，請稍後再試'
+                                : '待命中 · 操作時自動連線'}
                           </span>
                         ) : savedAccounts.length > 0 ? (
                           <span className="truncate">點擊下方已儲存帳號即可一鍵登入</span>
@@ -185,8 +201,14 @@ export function SettingsAccountSection({
                     <div className="flex shrink-0 items-center gap-1.5">
                       <button
                         type="button"
-                        disabled={accountOpBusy}
+                        disabled={accountOpBusy || isDdosBlocked}
+                        title={
+                          isDdosBlocked
+                            ? 'PTT 防護系統冷卻保護中，請勿重複重連以免延長限制'
+                            : undefined
+                        }
                         onClick={async () => {
+                          if (isDdosBlocked) return;
                           setConfirmingRemoveAccount(null);
                           setAccountActionError(null);
                           const ok = await pttBbsSession.reconnectNow();
@@ -200,7 +222,7 @@ export function SettingsAccountSection({
                         className="inline-flex min-h-[2.25rem] shrink-0 items-center gap-1 whitespace-nowrap rounded-xl bg-[var(--accent)] px-2.5 py-2 text-xs font-bold text-[var(--accent-fg)] transition active:scale-95 hover:brightness-110 disabled:opacity-50"
                       >
                         <RefreshCw className="h-3.5 w-3.5" />
-                        立即重連
+                        {isDdosBlocked ? '冷卻保護中' : '立即重連'}
                       </button>
                       <button
                         type="button"

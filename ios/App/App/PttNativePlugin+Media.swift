@@ -482,7 +482,7 @@ extension PttNativePlugin {
         let requestedFilename = call.getString("filename")
 
         let deadline = Date().addingTimeInterval(Self.imageSaveTimeoutSeconds)
-        Self.validateLinkPreviewUrlAndDns(url, timeoutSeconds: deadline.timeIntervalSinceNow) { [weak self] dnsResult in
+        Self.validateLinkPreviewUrlAndDns(url, timeoutSeconds: deadline.timeIntervalSinceNow, reserved: true) { [weak self] dnsResult in
             guard let self = self else {
                 call.reject("Plugin unavailable", "SAVE_FAILED")
                 return
@@ -791,7 +791,7 @@ final class ImageDownloadSessionDelegate: NSObject, URLSessionDataDelegate {
             completionHandler(nil)
             return
         }
-        PttNativePlugin.validateLinkPreviewUrlAndDns(targetUrl, timeoutSeconds: remainingTimeout) { [weak self, weak task] result in
+        PttNativePlugin.validateLinkPreviewUrlAndDns(targetUrl, timeoutSeconds: remainingTimeout, reserved: true) { [weak self, weak task] result in
             guard let self = self, let task = task else {
                 completionHandler(nil)
                 return

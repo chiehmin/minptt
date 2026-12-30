@@ -35,8 +35,18 @@ extension PttNativePlugin {
                 call.resolve()
             }
         }
-        if let coordinator = presenter.transitionCoordinator {
-            coordinator.animate(alongsideTransition: nil) { _ in
+        if let coordinator = presenter.transitionCoordinator ?? presenter.presentedViewController?.transitionCoordinator {
+            coordinator.animate(alongsideTransition: nil) { context in
+                if context.isCancelled {
+                    call.reject("Another view controller is already being presented", "PRESENTATION_BUSY")
+                    return
+                }
+                DispatchQueue.main.async {
+                    performPresent()
+                }
+            }
+        } else if presenter.presentedViewController?.isBeingDismissed == true {
+            DispatchQueue.main.async {
                 performPresent()
             }
         } else {

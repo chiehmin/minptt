@@ -196,11 +196,13 @@ extension PttNativePlugin {
     )
     private static let dnsLock = NSLock()
     private static var activeDnsLookups = 0
+    private static let maxPreviewDnsLookups = 12
     private static let maxConcurrentDnsLookups = 16
 
     static func validateLinkPreviewUrlAndDns(
         _ url: URL,
         timeoutSeconds: TimeInterval,
+        reserved: Bool = false,
         completion: @escaping (DnsValidationResult) -> Void
     ) {
         guard isAllowedLinkPreviewUrlSyntax(url), let rawHost = url.host,
@@ -212,8 +214,9 @@ extension PttNativePlugin {
             completion(.timedOut)
             return
         }
+        let limit = reserved ? maxConcurrentDnsLookups : maxPreviewDnsLookups
         dnsLock.lock()
-        guard activeDnsLookups < maxConcurrentDnsLookups else {
+        guard activeDnsLookups < limit else {
             dnsLock.unlock()
             completion(.timedOut)
             return

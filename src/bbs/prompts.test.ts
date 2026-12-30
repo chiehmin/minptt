@@ -6,6 +6,7 @@ import {
   detectBbsRestriction,
   detectDeleteRejection,
   detectEditRejection,
+  isMailComposePrompt,
   detectMailSendRejection,
   detectMailboxQuotaPrompt,
   detectPttLoginBlock,
@@ -2050,5 +2051,50 @@ describe('BBS 24x80 bottom-line prompt detection', () => {
       23: '                                                    請按任意鍵繼續',
     });
     expect(detectEditRejection(benignAnyKeyWithSpoofTitle)).toBeNull();
+
+    // Tight status flags and custom cursor glyphs must also be filtered as board rows
+    const tightAndCustomCursorSpoof = makeScreen({
+      0: '【板主:SYSOP】 測試板                                     看板《Test》',
+      2: '   編號    日 期 作  者       文  章  標  題                             人氣:3',
+      4: ' 123456+12/28 alice        □ [測試] 無法寫入',
+      5: '●123457m12/28 cmturtle     □ [測試] 無法寫入',
+      6: '  12345~ 12/30 alice       □ [測試] 無法寫入',
+      7: '▶  1234   12/30 bob        □ [測試] 無法寫入',
+      8: '>> 1235   12/30 carol      □ [測試] 無法寫入',
+      9: '▶   ★  !  9/10 hank2579    □ [公告] 無法寫入',
+      10: '   ★!12/30 mod             □ [公告] 無法寫入',
+      23: '                                                    請按任意鍵繼續',
+    });
+    expect(detectEditRejection(tightAndCustomCursorSpoof)).toBeNull();
+
+    // isMailComposePrompt strictly matches mail-compose chrome & line-start prompts, never lists/overlays/readers
+    expect(
+      isMailComposePrompt(makeScreen({ 0: '【站內寄信】', 1: '收信人：alice' })),
+    ).toBe(true);
+    expect(
+      isMailComposePrompt(makeScreen({ 0: '【 寫 信 】', 2: '主題：哈囉' })),
+    ).toBe(true);
+    expect(
+      isMailComposePrompt(
+        makeScreen({
+          0: '【看板列表】 批踢踢實業坊',
+          2: '  編號    看  板       類別   中   文   敘   述',
+          3: '    1   DSLR         攝影   ◎本月主題：街拍',
+          22: '   20   Test         測試   收信人：測試板',
+          23: ' 選擇看板  (←)離開  (a)增加看板  我的最愛',
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      isMailComposePrompt(
+        makeScreen({ 0: '【站內寄信】', 1: '收信人：nobody', 23: '無此使用者 [請按任意鍵繼續]' }),
+      ),
+    ).toBe(false);
+    expect(
+      isMailComposePrompt(makeScreen({ 0: ' 作者  alice', 3: '主題：測試信件' })),
+    ).toBe(false);
+    expect(
+      isMailComposePrompt(makeScreen({ 0: '看板《Test》', 2: '主題：假標題' })),
+    ).toBe(false);
   });
 });

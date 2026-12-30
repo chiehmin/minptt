@@ -8891,13 +8891,13 @@ describe('PttBbsSession protocol state machine', () => {
       s3.disconnect(false);
       env3.restore();
 
-      // D-11
+      // Mail compose prompt unwinds via Ctrl-C (\x03), never Ctrl-U (\x15)
       const sent: string[] = [];
       let env4!: ReturnType<typeof setupNativeTestHarness>;
       env4 = setupNativeTestHarness({
         onSend: (raw) => {
           sent.push(raw);
-          if (raw === '\x15\r') {
+          if (raw === '\x03') {
             env4.controls.emitScreen({ 0: '【主功能表】', 5: '(F)avorite', 6: '(M)ail' });
           }
         },
@@ -8911,9 +8911,253 @@ describe('PttBbsSession protocol state machine', () => {
       env4.controls.emitScreen({ 0: '【 寫 信 】', 2: '收信人：' });
       await new Promise((r) => setTimeout(r, 10));
       await (s4 as unknown as { ensureMainMenu: () => Promise<void> }).ensureMainMenu();
-      expect(sent).toContain('\x15\r');
+      expect(sent).toContain('\x03');
+      expect(sent).not.toContain('\x15\r');
       s4.disconnect(false);
       env4.restore();
+    });
+
+    it('v0.5.3 follow-up: ensureMainMenu avoids Ctrl-U on Favorites/any-key/partial mail reader, tryAutoLogin clears pendingRememberCreds, cancelPendingAuth preserves session, and fetchOlderMails marks shifted cache stale', async () => {
+      // 1. ensureMainMenu on Favorites with 主題： / 收信人： sends KEY_LEFT, never Ctrl-U or Ctrl-C
+      const favSent: string[] = [];
+      let envFav!: ReturnType<typeof setupNativeTestHarness>;
+      envFav = setupNativeTestHarness({
+        onSend: (raw) => {
+          favSent.push(raw);
+          if (raw === '\x1b[D') {
+            envFav.controls.emitScreen({ 0: '【主功能表】', 5: '(F)avorite', 6: '(M)ail' });
+          }
+        },
+      });
+      cleanup = envFav.restore;
+      const sFav = new PttBbsSession();
+      await sFav.connect({ forceReconnect: true });
+      const pFav = sFav as unknown as {
+        authenticated: boolean;
+        username: string | null;
+        decoder: { setEncoding: (e: 'utf-8') => void };
+        ensureMainMenu: () => Promise<void>;
+      };
+      pFav.authenticated = true;
+      pFav.username = 'alice';
+      pFav.decoder.setEncoding('utf-8');
+      envFav.controls.emitScreen({
+        0: '【看板列表】 批踢踢實業坊',
+        2: '  編號    看  板       類別   中   文   敘   述',
+        3: '    1   DSLR         攝影   ◎本月主題：街拍',
+        22: '   20   Test         測試   收信人：測試板',
+        23: ' 選擇看板  (←)離開  (a)增加看板  我的最愛',
+      });
+      await new Promise((r) => setTimeout(r, 10));
+      await pFav.ensureMainMenu();
+      expect(favSent).toEqual(['\x1b[D']);
+      sFav.disconnect(false);
+      envFav.restore();
+
+      const keySent2: string[] = [];
+      let env2!: ReturnType<typeof setupNativeTestHarness>;
+      env2 = setupNativeTestHarness({
+        onSend: (raw) => {
+          keySent2.push(raw);
+          if (raw === ' ') {
+            env2.controls.emitScreen({ 0: '【主功能表】', 5: '(F)avorite', 6: '(M)ail' });
+          } else if (raw === 'q') {
+            env2.controls.emitScreen({ 0: '【主功能表】', 5: '(F)avorite', 6: '(M)ail' });
+          }
+        },
+      });
+      cleanup = env2.restore;
+      const s2 = new PttBbsSession();
+      await s2.connect({ forceReconnect: true });
+      const p2 = s2 as unknown as typeof pFav;
+      p2.authenticated = true;
+      p2.username = 'alice';
+      p2.decoder.setEncoding('utf-8');
+      env2.controls.emitScreen({
+        0: '【站內寄信】',
+        1: '收信人：nobody',
+        23: '無此使用者                                  [請按任意鍵繼續]',
+      });
+      await new Promise((r) => setTimeout(r, 10));
+      await p2.ensureMainMenu();
+      expect(keySent2).toEqual([' ']);
+
+      // 3. Partial mail reader frame (row 0 作者, row 3 主題：) sends 'q'
+      keySent2.length = 0;
+      env2.controls.emitScreen({ 0: ' 作者  alice (a)', 3: '主題：哈囉' });
+      await new Promise((r) => setTimeout(r, 10));
+      await p2.ensureMainMenu();
+      expect(keySent2).toEqual(['q']);
+
+      // 4. cancelPendingAuth while connected cancels pending switchAccount without disconnecting
+      (s2 as unknown as { emit: () => void }).emit();
+      let resolveCreds!: (v: { username: string | null; password: string | null }) => void;
+      nativeBridge.loadCredentials.mockImplementationOnce(
+        () => new Promise((r) => (resolveCreds = r)),
+      );
+      const switchP = s2.switchAccount('bob');
+      s2.cancelPendingAuth();
+      resolveCreds({ username: 'bob', password: 'pw' });
+      await expect(switchP).rejects.toThrow('登入已取消');
+      expect(s2.getSnapshot().accountState).toBe('connected');
+      expect(s2.getSnapshot().username).toBe('alice');
+      s2.disconnect(false);
+      env2.restore();
+
+      // 5. tryAutoLogin early return clears pendingRememberCreds from aborted login
+      const env3 = setupNativeTestHarness({});
+      cleanup = env3.restore;
+      const s3 = new PttBbsSession();
+      const p3 = s3 as unknown as {
+        pendingRememberCreds: { username: string; password: string; remember: boolean } | null;
+        tryAutoLogin: (silent: boolean) => Promise<boolean>;
+      };
+      p3.pendingRememberCreds = { username: 'bob', password: 'secret', remember: true };
+      nativeBridge.loadCredentials.mockResolvedValueOnce({ username: null, password: null });
+      nativeBridge.listSavedAccounts.mockResolvedValueOnce({ accounts: [], activeUsername: null });
+      const ok = await p3.tryAutoLogin(false);
+      expect(ok).toBe(false);
+      expect(p3.pendingRememberCreds).toBeNull();
+      s3.disconnect(false);
+      env3.restore();
+
+      // 6. fetchOlderMails marks cachedMailUpdatedAt = 0 when index shift drops newer rows
+      const env4 = setupNativeTestHarness({
+        onSend: (raw) => {
+          if (raw === 'm\r') {
+            env4.controls.emitScreen({ 0: '【電子郵件】', 5: '(R)ead 讀取信件' });
+          } else if (raw === 'r\r') {
+            env4.controls.emitScreen({
+              0: '【郵件選單】',
+              2: '  編號    日 期  作  者       信  件  標  題',
+              3: '  ● 22  12/30 alice        □ 新信 A',
+              4: '    21  12/30 bob          □ 新信 B',
+              23: ' 郵件選單  (h)說明',
+            });
+          } else if (/^\d+\r$/.test(raw)) {
+            env4.controls.emitScreen({
+              0: '【郵件選單】',
+              2: '  編號    日 期  作  者       信  件  標  題',
+              3: '  ● 21  12/30 alice        □ 位移後的信 A',
+              4: '    20  12/29 carol        □ 舊信 C',
+              23: ' 郵件選單  (h)說明',
+            });
+          } else if (raw === '\x1b[D') {
+            env4.controls.emitScreen({ 0: '【主功能表】', 5: '(F)avorite', 6: '(M)ail' });
+          }
+        },
+      });
+      cleanup = env4.restore;
+      const s4 = new PttBbsSession();
+      await s4.connect({ forceReconnect: true });
+      const p4 = s4 as unknown as typeof pFav & {
+        cachedMailList: unknown[];
+        cachedMailOwner: string | null;
+        cachedMailUpdatedAt: number;
+      };
+      p4.authenticated = true;
+      p4.username = 'alice';
+      p4.decoder.setEncoding('utf-8');
+      p4.cachedMailOwner = 'alice';
+      p4.cachedMailUpdatedAt = Date.now();
+      p4.cachedMailList = [
+        { index: 22, date: '12/30', author: 'alice', title: '新信 A', isUnread: false, isReplied: false, isMarked: false, isReply: false },
+        { index: 21, date: '12/30', author: 'bob', title: '新信 B', isUnread: false, isReplied: false, isMarked: false, isReply: false },
+      ];
+      env4.controls.emitScreen({ 0: '【主功能表】', 5: '(F)avorite', 6: '(M)ail' });
+      const older = await s4.fetchOlderMails(21);
+      expect(older.map((m) => m.index)).toEqual([21, 20]);
+      expect(s4.getCachedMailList().updatedAt).toBe(0);
+      s4.disconnect(false);
+      env4.restore();
+
+      // 7. fetchMailDetail waits through split-packet row-23 clear + partial footer before advancing
+      const enc = new TextEncoder();
+      const env5 = setupNativeTestHarness({
+        onSend: (raw) => {
+          if (raw === 'm\r') {
+            env5.controls.emitScreen({ 0: '【電子郵件】', 5: '(R)ead 讀取信件' });
+          } else if (raw === 'r\r') {
+            env5.controls.emitScreen({
+              0: '【郵件選單】',
+              2: '  編號    日 期  作  者       信  件  標  題',
+              3: '  ●  1  12/30 alice        □ 長信測試',
+              23: ' 郵件選單  (h)說明',
+            });
+          } else if (raw === '\r' || raw === '1\r') {
+            env5.controls.emitScreen({
+              0: ' 作者  alice (a)',
+              1: ' 標題  長信測試',
+              2: ' 時間  Wed Dec 30 12:00:00 2026',
+              4: '第一頁內容',
+              23: '  瀏覽 第 1/2 頁 ( 50%)  目前顯示: 第 01~23 行',
+            });
+          } else if (raw === ' ') {
+            // Packet 1: clear row 23 (simulates split redraw before replacement footer arrives)
+            env5.controls.emitRaw(enc.encode('\x1b[24;1H\x1b[K'));
+            // Packet 2: partial row-23 update changing 1/2 -> 2/2 while endLine is still 01~23
+            setTimeout(() => {
+              env5.controls.emitRaw(
+                enc.encode('\x1b[24;1H  瀏覽 第 2/2 頁 ( 50%)  目前顯示: 第 01~23 行'),
+              );
+            }, 25);
+            // Packet 3: final page 2 body + updated 24~26 (100%) footer
+            setTimeout(() => {
+              env5.controls.emitRaw(
+                enc.encode(
+                  '\x1b[1;1H\x1b[K第二頁最後一行\x1b[24;1H\x1b[K  瀏覽 第 2/2 頁 (100%)  目前顯示: 第 24~26 行',
+                ),
+              );
+            }, 55);
+          } else if (raw === 'q' || raw === '\x1b[D') {
+            env5.controls.emitScreen({ 0: '【主功能表】', 5: '(F)avorite', 6: '(M)ail' });
+          }
+        },
+      });
+      cleanup = env5.restore;
+      const s5 = new PttBbsSession();
+      await s5.connect({ forceReconnect: true });
+      const p5 = s5 as unknown as typeof pFav;
+      p5.authenticated = true;
+      p5.username = 'alice';
+      p5.decoder.setEncoding('utf-8');
+      env5.controls.emitScreen({ 0: '【主功能表】', 5: '(F)avorite', 6: '(M)ail' });
+      const detail = await s5.fetchMailDetail(1);
+      expect(detail.lines.join('\n')).toContain('第一頁內容');
+      expect(detail.lines.join('\n')).toContain('第二頁最後一行');
+      s5.disconnect(false);
+      env5.restore();
+
+      // 8. fetchMailDetail rejects instead of returning empty mail if transport drops during initial settle
+      const env6 = setupNativeTestHarness({
+        onSend: (raw) => {
+          if (raw === 'm\r') {
+            env6.controls.emitScreen({ 0: '【電子郵件】', 5: '(R)ead 讀取信件' });
+          } else if (raw === 'r\r') {
+            env6.controls.emitScreen({
+              0: '【郵件選單】',
+              2: '  編號    日 期  作  者       信  件  標  題',
+              3: '  ●  1  12/30 alice        □ 斷線信測試',
+              23: ' 郵件選單  (h)說明',
+            });
+          } else if (raw === '\r' || raw === '1\r') {
+            // Partial row-0 header only, then disconnect during waitForScreenQuietSettle
+            env6.controls.emitScreen({ 0: ' 作者  alice (a)' });
+            setTimeout(() => env6.controls.emitClose(), 20);
+          }
+        },
+      });
+      cleanup = env6.restore;
+      const s6 = new PttBbsSession();
+      await s6.connect({ forceReconnect: true });
+      const p6 = s6 as unknown as typeof pFav;
+      p6.authenticated = true;
+      p6.username = 'alice';
+      p6.decoder.setEncoding('utf-8');
+      env6.controls.emitScreen({ 0: '【主功能表】', 5: '(F)avorite', 6: '(M)ail' });
+      await expect(s6.fetchMailDetail(1)).rejects.toThrow();
+      s6.disconnect(false);
+      env6.restore();
     });
 
     it('detects Big5 wrong-password, locked account, and reverted login prompt immediately after UTF-8 switch (Issue #39)', async () => {

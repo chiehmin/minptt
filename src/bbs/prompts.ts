@@ -385,6 +385,64 @@ export function isVeditSaveMenuScreen(lines: string[]): boolean {
 }
 
 /**
+ * Returns true when rows 0..2 display Favorites / Class / All-boards list chrome
+ * (so entries on rows 3..22 can never spoof mail-compose or bottom-line prompts).
+ */
+export function hasBoardDirectoryListChrome(lines: readonly string[]): boolean {
+  const row0 = lines[0] ?? '';
+  const row2 = lines[2] ?? '';
+  if (row0.includes('【主功能表】') || row0.includes('【電子郵件】') || row0.includes('【私人信件區】')) {
+    return false;
+  }
+  if (row0.includes('看板列表') || row0.includes('我的最愛') || row0.includes('分類看板')) {
+    return true;
+  }
+  return (
+    (row2.includes('編號') || row2.includes('總數') || row2.includes('文章數')) &&
+    (row2.includes('看  板') || row2.includes('看板'))
+  );
+}
+
+const MAIL_COMPOSE_HEADER_RE = /【\s*(?:站內寄信|寫\s*信|寄信|轉寄信件)\s*】/;
+const MAIL_COMPOSE_PROMPT_LINE_RE = /^\s*(?:(?:請輸入)?(?:收信人|使用者代號)|主題)\s*[：:]/;
+
+/**
+ * Matches `pttbbs` `m_send()` (`mbbsd/mail.c:1341` `vs_hdr("站內寄信")` + `usercomplete`) and
+ * `mail_ui_send()` (`mbbsd/mail.c:1236` `getdata(2, 0, "主題：", ...)`), anchored strictly to
+ * mail-compose header chrome on row 0 and line-start prompts on rows 1..2 or 22..23 (never list
+ * rows 3..21, Favorites/board/mail lists, reader views, editors, or `pressanykey()` overlays).
+ */
+export function isMailComposePrompt(lines: string[]): boolean {
+  if (
+    isMainMenuScreen(lines) ||
+    isBoardListScreen(lines) ||
+    hasBoardListChrome(lines) ||
+    hasMailListChrome(lines) ||
+    hasBoardDirectoryListChrome(lines) ||
+    isFavoritesScreen(lines) ||
+    isMailSubmenuScreen(lines) ||
+    isMailReaderScreen(lines) ||
+    isArticleReaderScreen(lines) ||
+    isPagerScreen(lines) ||
+    isEditorScreen(lines) ||
+    isVeditSaveMenuScreen(lines)
+  ) {
+    return false;
+  }
+  const row0 = lines[0] ?? '';
+  if (row0.includes('看板《') || !MAIL_COMPOSE_HEADER_RE.test(row0)) {
+    return false;
+  }
+  const bottom = getBottomPromptText(lines);
+  if (bottom.includes('任意鍵')) {
+    return false;
+  }
+  return [lines[1] ?? '', lines[2] ?? '', lines[22] ?? '', lines[23] ?? ''].some((line) =>
+    MAIL_COMPOSE_PROMPT_LINE_RE.test(line),
+  );
+}
+
+/**
  * Detects `sendMail` recipient/post-save rejection prompts anchored strictly to top (0..2) and
  * bottom (21..23) rows so draft/body lines on rows 3..20 can never trigger false rejections.
  */
@@ -1384,7 +1442,7 @@ export function detectEditRejection(lines: string[]): string | null {
         ? [
             ...lines
               .slice(3, 23)
-              .filter((line) => !/^\s*(?:[●>]\s*)?(?:\d+|★)\s/.test(line)),
+              .filter((line) => !BOARD_LIST_ROW_PREFIX_RE.test(line)),
             row23,
           ].join('\n')
         : lines.join('\n')
@@ -1587,6 +1645,8 @@ const BOARD_CURSOR_LINE_RE =
   /^(?:\s{0,1}★|\s{0,2}(?:>>|=>|->|[●>＞》◆◇☆◎■□▲△▼▽►▶▸▹▷→⇒➔➜➤➢➣»❯›※♠♥♣♦•‣⁃◉○◈❖*]))/;
 const BOARD_REGULAR_ROW_RE =
   /^(?:(?:\s{0,1}(★)|\s{0,2}(>>|=>|->|[●>＞》◆◇☆◎■□▲△▼▽►▶▸▹▷→⇒➔➜➤➢➣»❯›※♠♥♣♦•‣⁃◉○◈❖*]))\s*|\s*)(\d{1,7})(?:\s+|(?=[+~=\-!msXSD*]))(.*)$/;
+const BOARD_LIST_ROW_PREFIX_RE =
+  /^(?:(?:\s{0,1}★|\s{0,2}(?:>>|=>|->|[●>＞》◆◇☆◎■□▲△▼▽►▶▸▹▷→⇒➔➜➤➢➣»❯›※♠♥♣♦•‣⁃◉○◈❖*]))\s*|\s*)(?:\d{1,7}|★)(?:\s|(?=[+~=\-!msSMXSDgGLr*]))/;
 
 /**
  * Lists all regular (non-pinned `★`) numbered article rows on a board list screen (rows 3..22)

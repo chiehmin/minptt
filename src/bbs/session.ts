@@ -53,6 +53,7 @@ import {
   formatScreenDebugSnippet,
   getBottomPromptText,
   getTopBottomPromptText,
+  hasBoardDirectoryListChrome,
   hasBoardListChrome,
   hasEmptyFavoritesMarker,
   hasMailListChrome,
@@ -71,6 +72,7 @@ import {
   isIndependentRatingPrompt,
   isLegacyCompatVotePrompt,
   isLegacyPushTypePrompt,
+  isMailComposePrompt,
   isMailDeleteConfirmPrompt,
   isMailInboxScreen,
   isMailReaderScreen,
@@ -697,6 +699,7 @@ export class PttBbsSession {
   private autoLoginGuards = new Map<string, AutoLoginGuardEntry>();
   private loginBlocks = new Map<string, LoginBlockState>();
   private authEpoch = 0;
+  private savedCredsLoadEpoch = 0;
   private disconnectSeq = 0;
   private sessionAbortController = new AbortController();
   private allowOver18 = true;
@@ -1445,8 +1448,22 @@ export class PttBbsSession {
 
   private bumpAuthEpoch(reason = '與 PTT 的連線已中斷'): number {
     this.authEpoch++;
+    this.savedCredsLoadEpoch++;
     this.resetSessionAbortController(reason);
     return this.authEpoch;
+  }
+
+  private rethrowIfDisconnected(err: unknown, startEpoch: number): void {
+    if (!this.isTransportOpen() || startEpoch !== this.authEpoch) {
+      throw err;
+    }
+  }
+
+  private catchWaitTimeoutLines(startEpoch: number): (err: unknown) => string[] {
+    return (err: unknown) => {
+      this.rethrowIfDisconnected(err, startEpoch);
+      return this.getScreenLines();
+    };
   }
 
   /**
@@ -1728,8 +1745,12 @@ export class PttBbsSession {
     }
     this.assertNotInDdosHardGuard(cleanId);
     const epoch = this.authEpoch;
+    const credsEpoch = this.savedCredsLoadEpoch;
     const creds = await PttNative.loadCredentials({ username: cleanId });
     this.assertAuthEpoch(epoch);
+    if (credsEpoch !== this.savedCredsLoadEpoch) {
+      throw new Error('登入已取消');
+    }
     const storedUser = creds?.username?.trim() || '';
     const storedPass = creds?.password || '';
     if (!storedUser || !storedPass) {
@@ -1866,6 +1887,10 @@ export class PttBbsSession {
     }
 
     const epoch = this.bumpAuthEpoch('開始自動重連');
+    this.pendingRememberCreds = null;
+    if (!this.authenticated) {
+      this.username = null;
+    }
     this.autoLoginSilent = silent;
     let attemptedUser: string | null = expectedUser;
     let loginInvoked = false;
@@ -1985,6 +2010,26 @@ export class PttBbsSession {
       this.emit();
     }
     return currentPromise;
+  }
+
+  /**
+   * Cancels a pending reconnect or saved-account switch without deactivating saved
+   * credentials or dropping an already-authenticated active session.
+   */
+  cancelPendingAuth(): void {
+    this.savedCredsLoadEpoch++;
+    if (this.authenticated && this.isTransportOpen()) {
+      return;
+    }
+    this.bumpAuthEpoch('登入已取消');
+    this.autoLoginPromise = null;
+    this.pendingRememberCreds = null;
+    this.username = null;
+    this.teardownTransportOnly();
+    this.setStatus(
+      'disconnected',
+      this.hasSavedCredentials ? STANDBY_STATUS_MESSAGE : '尚未連線至 PTT',
+    );
   }
 
   /**
@@ -3895,7 +3940,10 @@ export class PttBbsSession {
       const full = lines.join('\n');
       const bottom = getBottomPromptText(lines);
       const row23 = lines[23] ?? '';
-      const hasListChrome = hasBoardListChrome(lines) || hasMailListChrome(lines);
+      const hasListChrome =
+        hasBoardListChrome(lines) ||
+        hasMailListChrome(lines) ||
+        hasBoardDirectoryListChrome(lines);
       const mailboxQuota = detectMailboxQuotaPrompt(lines);
 
       if (isEditorScreen(lines)) {
@@ -3978,22 +4026,22 @@ export class PttBbsSession {
           throw new Error('站內信箱超出上限，PTT 限制目前無法離開電子郵件選單，請先刪除部分信件後再試');
         }
         continue;
-      } else if (isArticleReaderScreen(lines) || isPagerScreen(lines)) {
-        this.sendRaw('q', startEpoch);
       } else if (
-        !hasListChrome &&
-        /收信人\s*[：:]|使用者代號\s*[：:]|主題\s*[：:]/.test(
-          `${lines.slice(0, 4).join('\n')}\n${bottom}`,
-        )
+        isArticleReaderScreen(lines) ||
+        isPagerScreen(lines) ||
+        isMailReaderScreen(lines)
       ) {
-        // Cancel pttbbs `sendMail()` `usercomplete`/`getdata` prompts (`Ctrl-U` + empty Enter).
-        this.sendRaw('\x15\r', startEpoch);
+        this.sendRaw('q', startEpoch);
       } else if (
         hasListChrome
           ? row23.includes('任意鍵')
           : bottom.includes('任意鍵') || full.includes('請按任意鍵')
       ) {
         this.sendRaw(' ', startEpoch);
+      } else if (!hasListChrome && isMailComposePrompt(lines)) {
+        // pttbbs mbbsd/vtuikit.c:1593 & mbbsd/name.c:641: Ctrl-C aborts usercomplete()/getdata()
+        // cleanly with empty output (never Ctrl-U, which opens 【休閒聊天】).
+        this.sendRaw(KEY_CTRL_C, startEpoch);
       } else if (i >= 5) {
         this.sendRaw(`q${KEY_LEFT}`, startEpoch);
       } else {
@@ -4027,7 +4075,7 @@ export class PttBbsSession {
           parseFavoritesScreen(l).entries.length > 0 ||
           hasEmptyFavoritesMarker(l),
         220,
-      ).catch(() => this.getScreenLines());
+      ).catch(this.catchWaitTimeoutLines(this.authEpoch));
       if (!isFavoritesScreen(settledLines)) {
         throw new Error(`進入 PTT 我的最愛後畫面異常（${formatScreenDebugSnippet(settledLines)}）`);
       }
@@ -4042,7 +4090,7 @@ export class PttBbsSession {
       const toggledLines = await this.waitForLines(
         (l) => isFavoritesScreen(l) && !isFavoritesArticleCountMode(l),
         1_000,
-      ).catch(() => this.getScreenLines());
+      ).catch(this.catchWaitTimeoutLines(this.authEpoch));
       if (isFavoritesScreen(toggledLines)) {
         currentLines = toggledLines;
         parsed = parseFavoritesScreen(toggledLines);
@@ -4071,7 +4119,7 @@ export class PttBbsSession {
         isFavoritesScreen(l) &&
         (parseFavoritesScreen(l).minIndex === 1 || this.screen.getPlainText() !== beforeHome),
       2_500,
-    ).catch(() => this.getScreenLines());
+    ).catch(this.catchWaitTimeoutLines(this.authEpoch));
 
     let parsed = parseFavoritesScreen(afterHomeLines);
     if (parsed.minIndex !== null && parsed.minIndex > 1) {
@@ -4082,7 +4130,7 @@ export class PttBbsSession {
           isFavoritesScreen(l) &&
           (parseFavoritesScreen(l).minIndex === 1 || this.screen.getPlainText() !== beforeJump),
         2_000,
-      ).catch(() => this.getScreenLines());
+      ).catch(this.catchWaitTimeoutLines(this.authEpoch));
       parsed = parseFavoritesScreen(afterJumpLines);
     }
 
@@ -4474,8 +4522,8 @@ export class PttBbsSession {
       let afterEnterLines = this.getScreenLines();
       if (!isFavoritesScreen(afterEnterLines)) {
         // Guard against a split `\x1b[2J` frame still awaiting row 23 before treating as non-favorites.
-        afterEnterLines = await this.waitForLines((l) => isFavoritesScreen(l), 200).catch(() =>
-          this.getScreenLines(),
+        afterEnterLines = await this.waitForLines((l) => isFavoritesScreen(l), 200).catch(
+          this.catchWaitTimeoutLines(this.authEpoch),
         );
       }
 
@@ -4498,7 +4546,7 @@ export class PttBbsSession {
             parseFavoritesScreen(l).entries.length > 0 ||
             hasEmptyFavoritesMarker(l),
           70,
-        ).catch(() => this.getScreenLines());
+        ).catch(this.catchWaitTimeoutLines(this.authEpoch));
         if (!isFavoritesScreen(settledLines)) {
           const exited = await this.exitFavoriteSubfolder(beforeEnter);
           if (!exited) {
@@ -4708,10 +4756,7 @@ export class PttBbsSession {
             return echo !== null && echo.toLowerCase() === targetLower;
           },
           2_000,
-        ).catch((err) => {
-          if (!this.isTransportOpen()) throw err;
-          return this.getScreenLines();
-        });
+        ).catch(this.catchWaitTimeoutLines(opEpoch));
 
         const echoed = parseAddFavoriteEcho(afterTypeLines) ?? '';
         if (echoed.toLowerCase() !== targetLower) {
@@ -4740,7 +4785,7 @@ export class PttBbsSession {
             );
           },
           4_000,
-        ).catch(() => this.getScreenLines());
+        ).catch(this.catchWaitTimeoutLines(opEpoch));
 
         const afterRow23 = afterSubmitLines[23] ?? '';
         const isFavAfterSubmit = isFavoritesScreen(afterSubmitLines);
@@ -5071,7 +5116,7 @@ export class PttBbsSession {
             );
           },
           4_000,
-        ).catch(() => this.getScreenLines());
+        ).catch(this.catchWaitTimeoutLines(opEpoch));
 
         if (!isMoveFavoritePrompt(promptLines)) {
           const row23 = promptLines[23] ?? '';
@@ -5114,7 +5159,7 @@ export class PttBbsSession {
             );
           },
           5_000,
-        ).catch(() => this.getScreenLines());
+        ).catch(this.catchWaitTimeoutLines(opEpoch));
 
         const afterRow23 = afterMoveLines[23] ?? '';
         if (afterRow23.includes('輸入範圍有誤') || afterRow23.includes('任意鍵')) {
@@ -5251,7 +5296,7 @@ export class PttBbsSession {
               return parsed.entries.length > 0;
             },
             4_000,
-          ).catch(() => this.getScreenLines());
+          ).catch(this.catchWaitTimeoutLines(opEpoch));
 
           const row23 = afterLines[23] ?? '';
           const isLimitOrVmsg =
@@ -5340,7 +5385,7 @@ export class PttBbsSession {
             const promptLines = await this.waitForLines(
               (l) => isMoveFavoritePrompt(l) || (l[23] ?? '').includes('任意鍵'),
               4_000,
-            ).catch(() => this.getScreenLines());
+            ).catch(this.catchWaitTimeoutLines(opEpoch));
             if (!isMoveFavoritePrompt(promptLines)) {
               if ((promptLines[23] ?? '').includes('任意鍵')) {
                 this.sendRaw(' ');
@@ -5365,7 +5410,7 @@ export class PttBbsSession {
                 (l[23] ?? '').includes('任意鍵') ||
                 isMoved(l),
               5_000,
-            ).catch(() => this.getScreenLines());
+            ).catch(this.catchWaitTimeoutLines(opEpoch));
             if (
               (afterMoveLines[23] ?? '').includes('輸入範圍有誤') ||
               (afterMoveLines[23] ?? '').includes('任意鍵')
@@ -5858,7 +5903,7 @@ export class PttBbsSession {
             );
           },
           options.mode === 'edit' ? 4_500 : 1_500,
-        ).catch(() => this.getScreenLines());
+        ).catch(this.catchWaitTimeoutLines(this.authEpoch));
         continue;
       }
       if (options.mode === 'post' && !sentAnon && topBottom.includes('請輸入你想用的ID')) {
@@ -5914,6 +5959,7 @@ export class PttBbsSession {
       }
 
       const snap = this.screen.getPlainText();
+      const waitEpoch = this.authEpoch;
       await this.waitForLines(
         (l) =>
           isReturned(l) ||
@@ -5922,7 +5968,9 @@ export class PttBbsSession {
           getBottomPromptText(l).includes('任意鍵') ||
           this.screen.getPlainText() !== snap,
         options.mode === 'edit' ? 800 : 250,
-      ).catch(() => {});
+      ).catch((err) => {
+        this.rethrowIfDisconnected(err, waitEpoch);
+      });
     }
 
     if (!returned && !isReturned(this.getScreenLines())) {
@@ -6206,7 +6254,7 @@ export class PttBbsSession {
             return Boolean(next?.isCursor);
           },
           Math.min(800, Math.max(120, remaining())),
-        ).catch(() => this.getScreenLines());
+        ).catch(this.catchWaitTimeoutLines(this.authEpoch));
         const landedRow = listRegularBoardArticles(this.getScreenLines()).rows.find(
           (r) => r.articleNum === liveRow.articleNum,
         );
@@ -6445,7 +6493,7 @@ export class PttBbsSession {
       qLines = await this.waitForLines(
         (l) => Boolean(parseArticleInfoFromScreen(l)),
         600,
-      ).catch(() => this.getScreenLines());
+      ).catch(this.catchWaitTimeoutLines(this.authEpoch));
       parsed = parseArticleInfoFromScreen(qLines);
     }
     const curLines = this.getScreenLines();
@@ -6676,10 +6724,7 @@ export class PttBbsSession {
             !isBoardListScreen(l) ||
             this.screen.getPlainText() !== beforeDelete,
           2_500,
-        ).catch((err) => {
-          if (!this.isTransportOpen()) throw err;
-          return this.getScreenLines();
-        });
+        ).catch(this.catchWaitTimeoutLines(opEpoch));
 
         const rejection = detectDeleteRejection(afterD);
         if (rejection) {
@@ -6710,7 +6755,7 @@ export class PttBbsSession {
               isModRemovalFormScreen(l) ||
               Boolean(detectDeleteRejection(l)),
             1_000,
-          ).catch(() => this.getScreenLines());
+          ).catch(this.catchWaitTimeoutLines(opEpoch));
 
           const settledRejection = detectDeleteRejection(settled);
           if (settledRejection) {
@@ -6758,7 +6803,7 @@ export class PttBbsSession {
               );
             },
             5_000,
-          ).catch(() => this.getScreenLines());
+          ).catch(this.catchWaitTimeoutLines(opEpoch));
 
           const postRejection = detectDeleteRejection(lines);
           if (postRejection) {
@@ -6857,10 +6902,7 @@ export class PttBbsSession {
         !isBoardListScreen(l) ||
         this.screen.getPlainText() !== beforeT,
       2_500,
-    ).catch((err) => {
-      if (!this.isTransportOpen()) throw err;
-      return this.getScreenLines();
-    });
+    ).catch(this.catchWaitTimeoutLines(this.authEpoch));
 
     const rejection = detectEditRejection(afterT);
     if (rejection) {
@@ -6880,7 +6922,7 @@ export class PttBbsSession {
       const settled = await this.waitForLines(
         (l) => isEditTitlePrompt(l) || Boolean(detectEditRejection(l)),
         800,
-      ).catch(() => this.getScreenLines());
+      ).catch(this.catchWaitTimeoutLines(this.authEpoch));
       const settledRejection = detectEditRejection(settled);
       if (settledRejection) {
         this.sendRaw(' ');
@@ -6906,7 +6948,7 @@ export class PttBbsSession {
         isBoardListScreen(l) ||
         isMainMenuScreen(l),
       4_000,
-    ).catch(() => this.getScreenLines());
+    ).catch(this.catchWaitTimeoutLines(this.authEpoch));
 
     const titleRejection = detectEditRejection(afterTitle);
     if (titleRejection) {
@@ -6935,7 +6977,7 @@ export class PttBbsSession {
             );
           },
           4_000,
-        ).catch(() => this.getScreenLines());
+        ).catch(this.catchWaitTimeoutLines(this.authEpoch));
 
         const postRejection = detectEditRejection(lines);
         if (postRejection) {
@@ -7058,10 +7100,7 @@ export class PttBbsSession {
         !isBoardListScreen(l) ||
         this.screen.getPlainText() !== beforeE,
       2_500,
-    ).catch((err) => {
-      if (!this.isTransportOpen()) throw err;
-      return this.getScreenLines();
-    });
+    ).catch(this.catchWaitTimeoutLines(this.authEpoch));
 
     if (isEditChoicePrompt(afterE)) {
       this.sendRaw('1\r');
@@ -7101,7 +7140,7 @@ export class PttBbsSession {
           Boolean(detectEditRejection(l)) ||
           Boolean(detectBbsRestriction(l)),
         1_200,
-      ).catch(() => this.getScreenLines());
+      ).catch(this.catchWaitTimeoutLines(this.authEpoch));
       if (isEditChoicePrompt(settled)) {
         this.sendRaw('1\r');
         settled = await this.waitForLines(
@@ -7440,7 +7479,7 @@ export class PttBbsSession {
           return this.getEditorCursorRow(l, prevRow) >= prevRow + 1;
         },
         1_500,
-      ).catch(() => this.getScreenLines());
+      ).catch(this.catchWaitTimeoutLines(this.authEpoch));
       if (
         !isEditorScreen(afterSplit) ||
         this.getEditorCursorRow(afterSplit, prevRow) < prevRow + 1
@@ -8504,10 +8543,7 @@ export class PttBbsSession {
           },
           4_000,
           '讀取評分明細',
-        ).catch((err) => {
-          if (!this.isTransportOpen()) throw err;
-          return this.getScreenLines();
-        });
+        ).catch(this.catchWaitTimeoutLines(opEpoch));
 
         const vRestriction = detectBbsRestriction(afterV);
         if (vRestriction) {
@@ -8606,10 +8642,7 @@ export class PttBbsSession {
         Boolean(detectEditRejection(l)),
       4_000,
       '開啟我的留言',
-    ).catch((err) => {
-      if (!this.isTransportOpen()) throw err;
-      return this.getScreenLines();
-    });
+    ).catch(this.catchWaitTimeoutLines(this.authEpoch));
 
     const restriction = detectBbsRestriction(afterE);
     if (restriction) {
@@ -9378,7 +9411,7 @@ export class PttBbsSession {
         const list = Array.from(byIndex.values()).sort((a, b) => b.index - a.index);
         if (this.isEpochActive(opEpoch)) {
           this.cachedMailList = list;
-          this.cachedMailUpdatedAt = Date.now();
+          this.cachedMailUpdatedAt = shifted ? 0 : Date.now();
           this.cachedMailOwner = this.username;
         }
         return list;
@@ -9463,7 +9496,9 @@ export class PttBbsSession {
             120,
             800,
             (l) => isArticleReaderScreen(l) || !isMailReaderScreen(l),
-          ).catch(() => {});
+          ).catch((err) => {
+            this.rethrowIfDisconnected(err, opEpoch);
+          });
         } else {
           await this.delay(80);
         }
@@ -9504,25 +9539,44 @@ export class PttBbsSession {
           let advanced = false;
           for (let retry = 0; retry < 2; retry++) {
             const beforeNext = this.screen.getPlainText();
-            this.sendRaw(' ');
-            const nextLines = await this.waitForLines(
-              (l) => {
-                if (!isMailReaderScreen(l)) return true;
-                const candidateFooter = l[23] ?? '';
-                if (candidateFooter !== footer) return true;
-                const candidateStatus = parseMailPagerFooter(candidateFooter);
+            const hasFooterProgress = (l: string[]): boolean => {
+              if (!isMailReaderScreen(l)) return false;
+              const candidateFooter = l[23] ?? '';
+              if (candidateFooter === footer) return false;
+              const candidateStatus = parseMailPagerFooter(candidateFooter);
+              if (status.endLine !== null) {
                 return (
-                  candidateStatus.endLine !== null &&
-                  status.endLine !== null &&
-                  candidateStatus.endLine > status.endLine
+                  (candidateStatus.endLine !== null && candidateStatus.endLine > status.endLine) ||
+                  (candidateStatus.endLine === null &&
+                    (candidateStatus.percent === 100 || candidateFooter.includes('文章已結束')))
                 );
-              },
+              }
+              return candidateFooter.trim().length > 0;
+            };
+            this.sendRaw(' ');
+            await this.waitForLines(
+              (l) =>
+                hasFooterProgress(l) ||
+                (status.endLine === null &&
+                  isMailReaderScreen(l) &&
+                  this.screen.getPlainText() !== beforeNext) ||
+                (!isMailReaderScreen(l) && l.some((row) => row.trim().length > 0)),
               1_200,
               '信件翻頁',
-            ).catch((err) => {
-              if (!this.isTransportOpen()) throw err;
-              return this.getScreenLines();
-            });
+            ).catch(this.catchWaitTimeoutLines(opEpoch));
+            if (!isMailReaderScreen(this.getScreenLines())) {
+              // Allow a split `\x1b[24;1H\x1b[K` redraw frame to receive the replacement footer.
+              await this.waitForScreenQuietSettle(100, 300, hasFooterProgress).catch((err) => {
+                this.rethrowIfDisconnected(err, opEpoch);
+              });
+            }
+            if (isMailReaderScreen(this.getScreenLines())) {
+              // Let trailing in-place ANSI body/footer chunks settle before merging or caching.
+              await this.waitForScreenQuietSettle(65, 250).catch((err) => {
+                this.rethrowIfDisconnected(err, opEpoch);
+              });
+            }
+            const nextLines = this.getScreenLines();
             const afterNext = this.screen.getPlainText();
             const nextFooter = nextLines[23] ?? '';
             if (afterNext !== beforeNext || nextFooter !== footer) {
@@ -9531,11 +9585,10 @@ export class PttBbsSession {
               }
               const nextStatus = parseMailPagerFooter(nextFooter);
               const progressed =
-                nextFooter !== footer ||
-                (nextStatus.endLine !== null &&
-                  status.endLine !== null &&
-                  nextStatus.endLine > status.endLine) ||
-                (status.endLine === null && nextStatus.endLine === null && afterNext !== beforeNext);
+                status.endLine !== null
+                  ? (nextStatus.endLine !== null && nextStatus.endLine > status.endLine) ||
+                    (nextStatus.endLine === null && nextStatus.isEnd && nextFooter !== footer)
+                  : nextFooter !== footer || afterNext !== beforeNext;
               if (progressed) {
                 advanced = true;
                 break;

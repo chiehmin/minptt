@@ -3,6 +3,8 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ErrorBoundary } from './ErrorBoundary';
+import { FEEDBACK_FORM_URL } from '../../lib/legalLinks';
+import * as pttNative from '../../native/pttNative';
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -216,5 +218,42 @@ describe('ErrorBoundary', () => {
     });
     expect(onCloseBackdrop).toHaveBeenCalledTimes(1);
     view2.unmount();
+  });
+
+  it('renders report button on non-chunk errors, opens sanitized prefilled Google Form, and never throws if openExternalUrl fails', () => {
+    const openSpy = vi.spyOn(pttNative, 'openExternalUrl').mockImplementation(() => {
+      throw new Error('bridge unavailable');
+    });
+
+    const view = mount(
+      <ErrorBoundary variant="app">
+        <Boom shouldThrow={true} message="Crash at https://u:p@www.ptt.cc/bbs/Test/M.1798372886.A.FE7.html?secret=1" />
+      </ErrorBoundary>,
+    );
+
+    const reportBtn = view.container.querySelector('[data-testid="error-boundary-report-btn"]') as HTMLButtonElement;
+    expect(reportBtn).not.toBeNull();
+    expect(() => {
+      act(() => {
+        reportBtn.click();
+      });
+    }).not.toThrow();
+
+    expect(openSpy).toHaveBeenCalledTimes(1);
+    const calledUrl = new URL(openSpy.mock.calls[0][0]);
+    expect(calledUrl.origin + calledUrl.pathname).toBe(FEEDBACK_FORM_URL);
+    expect(calledUrl.toString()).not.toContain('secret=1');
+    expect(calledUrl.toString()).not.toContain('M.1798372886.A.FE7');
+    view.unmount();
+
+    // ChunkLoadError omits the report button so users reload cleanly
+    const chunkView = mount(
+      <ErrorBoundary variant="panel">
+        <Boom shouldThrow={true} message="Failed to fetch dynamically imported module: /x.js" />
+      </ErrorBoundary>,
+    );
+    expect(chunkView.container.querySelector('[data-testid="error-boundary-report-btn"]')).toBeNull();
+    chunkView.unmount();
+    openSpy.mockRestore();
   });
 });

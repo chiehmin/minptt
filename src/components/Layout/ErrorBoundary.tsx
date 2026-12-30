@@ -1,6 +1,8 @@
 import React from 'react';
-import { AlertTriangle, ArrowLeft, RotateCcw, RefreshCw, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Bug, RotateCcw, RefreshCw, X } from 'lucide-react';
 import { registerBackHandler } from '../../lib/backButton';
+import { buildFeedbackFormUrl, collectBugReportDiagnostics } from '../../lib/bugReport';
+import { openExternalUrl } from '../../native/pttNative';
 
 export interface ErrorBoundaryProps {
   children: React.ReactNode;
@@ -16,6 +18,7 @@ export interface ErrorBoundaryProps {
 
 interface ErrorBoundaryState {
   hasError: boolean;
+  errorName: string | null;
   errorMessage: string | null;
   isChunkError: boolean;
 }
@@ -28,17 +31,17 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
 
   constructor(props: ErrorBoundaryProps) {
     super(props);
-    this.state = { hasError: false, errorMessage: null, isChunkError: false };
+    this.state = { hasError: false, errorName: null, errorMessage: null, isChunkError: false };
   }
 
   static getDerivedStateFromError(error: unknown): ErrorBoundaryState {
-    const rawName = error instanceof Error ? error.name : '';
+    const rawName = error instanceof Error && error.name.trim() ? error.name.trim() : '';
     const message =
       error instanceof Error && error.message.trim()
         ? error.message.trim()
         : '畫面渲染或模組載入時發生未預期的錯誤';
     const isChunkError = CHUNK_LOAD_ERROR_RE.test(rawName) || CHUNK_LOAD_ERROR_RE.test(message);
-    return { hasError: true, errorMessage: message, isChunkError };
+    return { hasError: true, errorName: rawName || null, errorMessage: message, isChunkError };
   }
 
   override componentDidCatch(error: unknown): void {
@@ -57,7 +60,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
       this.props.resetKey !== undefined &&
       prevProps.resetKey !== this.props.resetKey
     ) {
-      this.setState({ hasError: false, errorMessage: null, isChunkError: false });
+      this.setState({ hasError: false, errorName: null, errorMessage: null, isChunkError: false });
       return;
     }
     if (
@@ -121,23 +124,38 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
   };
 
   private handleReset = (): void => {
-    this.setState({ hasError: false, errorMessage: null, isChunkError: false });
+    this.setState({ hasError: false, errorName: null, errorMessage: null, isChunkError: false });
     this.props.onReset?.();
   };
 
   private handleBack = (): void => {
-    this.setState({ hasError: false, errorMessage: null, isChunkError: false });
+    this.setState({ hasError: false, errorName: null, errorMessage: null, isChunkError: false });
     this.props.onBack?.();
   };
 
   private handleClose = (): void => {
-    this.setState({ hasError: false, errorMessage: null, isChunkError: false });
+    this.setState({ hasError: false, errorName: null, errorMessage: null, isChunkError: false });
     this.props.onClose?.();
   };
 
   private handleReload = (): void => {
     if (typeof window !== 'undefined') {
       window.location.reload();
+    }
+  };
+
+  private handleReportError = (): void => {
+    try {
+      const { errorName, errorMessage } = this.state;
+      const summary =
+        errorName && errorMessage
+          ? `${errorName}: ${errorMessage}`
+          : (errorMessage ?? errorName ?? undefined);
+      const diagnostics = collectBugReportDiagnostics({ errorSummary: summary });
+      const url = buildFeedbackFormUrl(diagnostics);
+      Promise.resolve(openExternalUrl(url)).catch(() => {});
+    } catch {
+      // Never allow the fallback error screen itself to throw
     }
   };
 
@@ -216,6 +234,17 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
             <RefreshCw className="h-3.5 w-3.5" />
             <span>重新載入</span>
           </button>
+          {!this.state.isChunkError && (
+            <button
+              type="button"
+              data-testid="error-boundary-report-btn"
+              onClick={this.handleReportError}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] px-3.5 py-2 text-xs font-semibold text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] active:scale-95"
+            >
+              <Bug className="h-3.5 w-3.5" />
+              <span>回報此錯誤</span>
+            </button>
+          )}
           {variant === 'modal' && this.props.onClose && (
             <button
               type="button"

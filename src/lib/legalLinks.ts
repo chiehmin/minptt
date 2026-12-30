@@ -2,6 +2,8 @@ export const GITHUB_REPO_URL = 'https://github.com/chiehmin/minptt';
 export const PRIVACY_POLICY_URL = 'https://cmwang.dev/minptt/privacy.html';
 export const TERMS_OF_USE_URL = 'https://cmwang.dev/minptt/terms.html';
 export const SUPPORT_URL = 'https://cmwang.dev/minptt/support.html';
+export const FEEDBACK_FORM_URL =
+  'https://docs.google.com/forms/d/e/1FAIpQLSeYLBa59Gf0vCvptWSo6XBpfRJ1nsZv5D1HM3GBMKbf9MrV-g/viewform';
 export const MODERATION_REPORT_EMAIL = 'chiehmin18@gmail.com';
 
 export type ReportReasonId = 'spam' | 'harassment' | 'nsfw_violence' | 'rule_violation';

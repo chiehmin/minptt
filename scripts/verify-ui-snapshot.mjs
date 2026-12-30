@@ -861,6 +861,39 @@ async function main() {
       await assertNoHorizontalOverflow(cdp, 'mobile-settings-light');
       await saveShot(cdp, opts.outDir, 'mobile-settings-light.png');
 
+      // Issue #73: Bug report bottom sheet opens with Demo diagnostics & closes on Escape
+      await evalJs(
+        cdp,
+        `(() => {
+          const btn = document.querySelector('[data-testid="settings-bug-report-btn"]');
+          if (!btn) throw new Error('Missing settings-bug-report-btn');
+          btn.scrollIntoView({ block: 'center' });
+          btn.click();
+        })()`,
+      );
+      await waitUntil(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="bug-report-sheet"]') && document.documentElement.dataset.sheetOpen === 'true')`,
+        4_000,
+        'Bug report bottom sheet open',
+      );
+      const bugReportPreview = await evalJs(
+        cdp,
+        `document.querySelector('[data-testid="bug-report-diagnostics-preview"]')?.textContent || ''`,
+      );
+      assert(
+        bugReportPreview.includes('線上試用 Demo'),
+        `Expected bug report preview to include Demo platform, got: ${bugReportPreview}`,
+      );
+      await saveShot(cdp, opts.outDir, 'mobile-bug-report-light.png');
+      await pressEscape(cdp);
+      await waitUntil(
+        cdp,
+        `!document.querySelector('[data-testid="bug-report-sheet"]') && (document.documentElement.dataset.sheetOpen || '') === ''`,
+        4_000,
+        'Bug report bottom sheet Escape close',
+      );
+
       await clickButtonByText(cdp, '[data-testid="mobile-bottom-nav"]', '熱門');
       await delay(250);
       await assertNoHorizontalOverflow(cdp, 'mobile-hot-light');

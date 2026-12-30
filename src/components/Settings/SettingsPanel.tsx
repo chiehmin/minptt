@@ -1,10 +1,12 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownToLine,
   Ban,
   Bell,
+  Bug,
   Check,
   ChevronDown,
+  Copy,
   Database,
   Download,
   ExternalLink,
@@ -50,10 +52,20 @@ import {
 } from '../../store/useAppStore';
 import { useBbsSession } from '../../hooks/useBbsSession';
 import { ToggleSwitch } from '../UI/ToggleSwitch';
+import { BottomSheet } from '../UI/BottomSheet';
 import { SavedAccountsRows } from '../UI/SavedAccountsRows';
 import { resolveBbsAccountState } from '../../lib/bbsAccountState';
+import { useBackHandler } from '../../lib/backButton';
+import { readIosLayoutTraits } from '../../lib/iosLayoutTraits';
+import {
+  buildFeedbackFormUrl,
+  buildGitHubBugReportUrl,
+  collectBugReportDiagnostics,
+  formatDiagnosticsText,
+} from '../../lib/bugReport';
+import { useSheetSwipeDismiss } from '../../hooks/useSheetSwipeDismiss';
 import { pttBbsSession } from '../../bbs/session';
-import { isNativeApp, openExternalUrl } from '../../native/pttNative';
+import { copyTextNative, isNativeApp, openExternalUrl } from '../../native/pttNative';
 import {
   ARTICLE_TITLE_FONT_CLASS,
   getPushContentColorClass,
@@ -155,6 +167,9 @@ export function SettingsPanel({
     () => !analyticsDisabledByBuild && !isAnalyticsOptedOut(),
   );
   const [analyticsDetailsOpen, setAnalyticsDetailsOpen] = useState(false);
+  const [bugReportOpen, setBugReportOpen] = useState(false);
+  const [copiedDiagnostics, setCopiedDiagnostics] = useState(false);
+  const copiedDiagnosticsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [deviceSignatureLine, setDeviceSignatureLine] = useState(() =>
     getCachedDeviceSignatureLine(),
   );
@@ -169,8 +184,33 @@ export function SettingsPanel({
       if (savedWsTimerRef.current) clearTimeout(savedWsTimerRef.current);
       if (clearedHistoryTimerRef.current) clearTimeout(clearedHistoryTimerRef.current);
       if (restoredHiddenTimerRef.current) clearTimeout(restoredHiddenTimerRef.current);
+      if (copiedDiagnosticsTimerRef.current) clearTimeout(copiedDiagnosticsTimerRef.current);
     };
   }, []);
+
+  const closeBugReport = useCallback(() => {
+    setBugReportOpen(false);
+    setCopiedDiagnostics(false);
+  }, []);
+
+  const bugReportSwipe = useSheetSwipeDismiss({
+    enabled: bugReportOpen,
+    onClose: closeBugReport,
+  });
+
+  useBackHandler(bugReportOpen, closeBugReport);
+
+  useEffect(() => {
+    if (!bugReportOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeBugReport();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [bugReportOpen, closeBugReport]);
 
   useEffect(() => {
     setAnalyticsEnabled(!analyticsDisabledByBuild && !isAnalyticsOptedOut());
@@ -309,6 +349,53 @@ export function SettingsPanel({
     } finally {
       setRemovingAccountUser(null);
     }
+  };
+
+  const bugReportDiagnostics = useMemo(() => {
+    if (!bugReportOpen) return null;
+    return collectBugReportDiagnostics({
+      appVersion: appUpdate?.currentVersion || APP_VERSION,
+      theme: settings.theme,
+      isTwoPane,
+      canUseTwoPane,
+      layoutMode: settings.layoutMode,
+      iosTraits: readIosLayoutTraits(),
+      bbs: {
+        isAuthenticated: bbs.isAuthenticated,
+        status: bbs.status,
+        accountState: bbs.accountState,
+        hasSavedCredentials: bbs.hasSavedCredentials,
+        isReconnecting: bbs.isReconnecting,
+        savedAccountCount: (bbs.savedAccounts ?? []).length,
+        autoLoginBlockedUntil: bbs.autoLoginBlockedUntil,
+      },
+    });
+  }, [
+    bugReportOpen,
+    appUpdate?.currentVersion,
+    settings.theme,
+    settings.layoutMode,
+    isTwoPane,
+    canUseTwoPane,
+    bbs.isAuthenticated,
+    bbs.status,
+    bbs.accountState,
+    bbs.hasSavedCredentials,
+    bbs.isReconnecting,
+    bbs.savedAccounts,
+    bbs.autoLoginBlockedUntil,
+  ]);
+
+  const handleCopyDiagnostics = async () => {
+    if (!bugReportDiagnostics) return;
+    const ok = await copyTextNative(formatDiagnosticsText(bugReportDiagnostics));
+    if (!ok) return;
+    setCopiedDiagnostics(true);
+    if (copiedDiagnosticsTimerRef.current) clearTimeout(copiedDiagnosticsTimerRef.current);
+    copiedDiagnosticsTimerRef.current = setTimeout(() => {
+      setCopiedDiagnostics(false);
+      copiedDiagnosticsTimerRef.current = null;
+    }, 2000);
   };
 
   const content = (
@@ -1774,6 +1861,20 @@ export function SettingsPanel({
             data-testid="settings-legal-links"
             className="divide-y divide-[var(--border-subtle)] overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]"
           >
+            <button
+              type="button"
+              data-testid="settings-bug-report-btn"
+              onClick={() => setBugReportOpen(true)}
+              className="flex min-h-[2.75rem] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left text-[0.8125rem] font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-hover)] hover:bg-[var(--bg-hover)]"
+            >
+              <span className="flex items-center gap-2.5">
+                <Bug className="h-4 w-4 shrink-0 text-[var(--accent-strong)]" />
+                <span>回報問題與建議</span>
+              </span>
+              <span className="shrink-0 rounded-md bg-[var(--accent-soft)] px-1.5 py-0.5 text-[0.65625rem] font-semibold text-[var(--accent-strong)]">
+                免登入
+              </span>
+            </button>
             {[
               {
                 label: '隱私權政策',
@@ -2041,6 +2142,96 @@ export function SettingsPanel({
         </footer>
         </div>
       </div>
+
+      {bugReportOpen && bugReportDiagnostics && (
+        <BottomSheet
+          ariaLabel="回報問題與建議"
+          testId="bug-report-sheet"
+          onClose={closeBugReport}
+          swipe={bugReportSwipe}
+        >
+          <div
+            {...bugReportSwipe.handleProps}
+            className="flex shrink-0 cursor-grab items-start justify-between gap-2 border-b border-[var(--border-subtle)] pb-3 active:cursor-grabbing"
+          >
+            <div className="min-w-0 flex-1">
+              <h2 className="text-sm font-bold text-[var(--text-primary)]">回報問題與建議</h2>
+              <p className="mt-0.5 text-[0.75rem] text-[var(--text-muted)]">
+                預設以系統瀏覽器開啟免登入表單，並自動預填精簡環境資訊
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={closeBugReport}
+              aria-label="關閉回報問題選單"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          <div
+            ref={bugReportSwipe.scrollRef}
+            className="mt-3 flex-1 space-y-3 overflow-y-auto overscroll-contain pb-3 sm:pb-0"
+          >
+            <button
+              type="button"
+              data-testid="bug-report-form-btn"
+              onClick={() => void openExternalUrl(buildFeedbackFormUrl(bugReportDiagnostics))}
+              className="flex min-h-[2.75rem] w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-2.5 text-sm font-bold text-[var(--accent-fg)] transition active:scale-[0.98] hover:brightness-110"
+            >
+              <ExternalLink className="h-4 w-4 shrink-0" />
+              填寫問題回報表單（免登入）
+            </button>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                data-testid="bug-report-github-btn"
+                onClick={() => void openExternalUrl(buildGitHubBugReportUrl(bugReportDiagnostics))}
+                className="flex min-h-[2.5rem] items-center justify-center gap-1.5 rounded-xl bg-[var(--bg-elevated)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)] ring-1 ring-[var(--border-subtle)] transition active:scale-[0.98] hover:bg-[var(--bg-hover)]"
+              >
+                <ExternalLink className="h-3.5 w-3.5 shrink-0 text-[var(--text-secondary)]" />
+                GitHub Issues
+              </button>
+              <button
+                type="button"
+                data-testid="bug-report-copy-btn"
+                onClick={() => void handleCopyDiagnostics()}
+                className="flex min-h-[2.5rem] items-center justify-center gap-1.5 rounded-xl bg-[var(--bg-elevated)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)] ring-1 ring-[var(--border-subtle)] transition active:scale-[0.98] hover:bg-[var(--bg-hover)]"
+              >
+                {copiedDiagnostics ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                    已複製診斷資訊
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3.5 w-3.5 shrink-0 text-[var(--text-secondary)]" />
+                    複製診斷資訊
+                  </>
+                )}
+              </button>
+            </div>
+
+            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-app)]/70 p-3">
+              <div className="mb-1.5 text-[0.6875rem] font-semibold text-[var(--text-secondary)]">
+                將預填的環境摘要
+              </div>
+              <pre
+                data-testid="bug-report-diagnostics-preview"
+                className="select-text whitespace-pre-wrap break-words font-mono text-[0.6875rem] leading-relaxed text-[var(--text-muted)]"
+              >
+                {formatDiagnosticsText(bugReportDiagnostics)}
+              </pre>
+            </div>
+
+            <p className="text-[0.6875rem] leading-relaxed text-[var(--text-muted)]">
+              僅帶入以上非個人化環境資訊，絕不附帶 PTT 帳號、密碼、驗證碼、瀏覽看板、文章或信件內容；開啟表單後可先檢視與修改再決定是否送出。
+            </p>
+          </div>
+        </BottomSheet>
+      )}
     </div>
   );
 

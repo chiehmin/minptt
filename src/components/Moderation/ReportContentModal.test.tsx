@@ -2,27 +2,45 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { clearAllBackHandlers } from '../../lib/backButton';
+import { clearAllBackHandlers, dispatchBackButton } from '../../lib/backButton';
 import {
+  FEEDBACK_FORM_URL,
   MODERATION_REPORT_EMAIL,
   PRIVACY_POLICY_URL,
   SUPPORT_URL,
   TERMS_OF_USE_URL,
 } from '../../lib/legalLinks';
+import type { BbsSnapshot } from '../../bbs/session';
+
+const DEFAULT_BBS_SNAPSHOT = {
+  status: 'disconnected' as BbsSnapshot['status'],
+  statusMessage: '尚未登入',
+  username: null as string | null,
+  savedUsername: null as string | null,
+  effectiveUsername: null as string | null,
+  isAuthenticated: false,
+  isReconnecting: false,
+  accountState: 'logged_out' as BbsSnapshot['accountState'],
+  hasSavedCredentials: false,
+  savedAccounts: [] as string[],
+  isBusy: false,
+  lastError: null as string | null,
+};
 
 const mocks = vi.hoisted(() => ({
   nativePlatform: 'ios' as 'ios' | 'android' | 'web',
   isNative: true,
   openExternalUrl: vi.fn<(url: string) => Promise<void>>(async () => {}),
+  copyTextNative: vi.fn<(text: string) => Promise<boolean>>(async () => true),
   bbsSnapshot: {
-    status: 'disconnected' as const,
+    status: 'disconnected' as BbsSnapshot['status'],
     statusMessage: '尚未登入',
     username: null as string | null,
     savedUsername: null as string | null,
     effectiveUsername: null as string | null,
     isAuthenticated: false,
     isReconnecting: false,
-    accountState: 'logged_out' as const,
+    accountState: 'logged_out' as BbsSnapshot['accountState'],
     hasSavedCredentials: false,
     savedAccounts: [] as string[],
     isBusy: false,
@@ -55,6 +73,7 @@ vi.mock('../../native/pttNative', async () => {
     isNativeApp: () => mocks.isNative,
     getNativePlatform: () => mocks.nativePlatform,
     openExternalUrl: (url: string) => mocks.openExternalUrl(url),
+    copyTextNative: (text: string) => mocks.copyTextNative(text),
   };
 });
 
@@ -138,6 +157,9 @@ describe('App Store UGC moderation, legal links, and platform compliance', () =>
     mocks.nativePlatform = 'ios';
     mocks.isNative = true;
     mocks.openExternalUrl.mockReset();
+    mocks.copyTextNative.mockReset();
+    mocks.copyTextNative.mockResolvedValue(true);
+    mocks.bbsSnapshot = { ...DEFAULT_BBS_SNAPSHOT, savedAccounts: [] };
     clearAllBackHandlers();
   });
 
@@ -290,6 +312,113 @@ describe('App Store UGC moderation, legal links, and platform compliance', () =>
       expect(mocks.openExternalUrl).toHaveBeenNthCalledWith(1, PRIVACY_POLICY_URL);
       expect(mocks.openExternalUrl).toHaveBeenNthCalledWith(2, TERMS_OF_USE_URL);
       expect(mocks.openExternalUrl).toHaveBeenNthCalledWith(3, SUPPORT_URL);
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('opens the bug report sheet with prefilled non-PII diagnostics and supports copy, GitHub, Escape, and back dismiss', async () => {
+    mocks.bbsSnapshot = {
+      ...DEFAULT_BBS_SNAPSHOT,
+      status: 'logged_in',
+      isAuthenticated: true,
+      accountState: 'connected',
+      username: 'secretPttUser',
+      savedUsername: 'secretPttUser',
+      effectiveUsername: 'secretPttUser',
+      hasSavedCredentials: true,
+      savedAccounts: ['secretPttUser', 'secondUser'],
+    };
+
+    const view = mount(
+      <AppStoreProvider>
+        <SettingsPanel
+          appUpdate={{
+            enabled: false,
+            status: 'idle',
+            update: null,
+            currentVersion: '0.4.11',
+            checkNow: vi.fn(async () => null),
+            openDownload: vi.fn(async () => {}),
+          }}
+        />
+      </AppStoreProvider>,
+    );
+
+    try {
+      expect(view.container.textContent).not.toContain('檢查更新');
+
+      const openBtn = view.container.querySelector(
+        '[data-testid="settings-bug-report-btn"]',
+      ) as HTMLButtonElement | null;
+      expect(openBtn).not.toBeNull();
+
+      act(() => {
+        openBtn!.click();
+      });
+
+      const sheet = document.querySelector('[data-testid="bug-report-sheet"]');
+      expect(sheet).not.toBeNull();
+      expect(document.documentElement.dataset.sheetOpen).toBe('true');
+
+      const previewText =
+        document.querySelector('[data-testid="bug-report-diagnostics-preview"]')?.textContent ?? '';
+      expect(previewText).toContain('v0.4.11');
+      expect(previewText).toContain('已登入（多帳號切換）');
+      expect(previewText).not.toContain('secretPttUser');
+      expect(previewText).not.toContain('secondUser');
+
+      const formBtn = document.querySelector('[data-testid="bug-report-form-btn"]') as HTMLButtonElement;
+      const githubBtn = document.querySelector('[data-testid="bug-report-github-btn"]') as HTMLButtonElement;
+      const copyBtn = document.querySelector('[data-testid="bug-report-copy-btn"]') as HTMLButtonElement;
+
+      act(() => {
+        formBtn.click();
+        githubBtn.click();
+      });
+
+      expect(mocks.openExternalUrl).toHaveBeenCalledTimes(2);
+      const formUrl = new URL(mocks.openExternalUrl.mock.calls[0][0]);
+      expect(`${formUrl.origin}${formUrl.pathname}`).toBe(FEEDBACK_FORM_URL);
+      expect(formUrl.searchParams.get('usp')).toBe('pp_url');
+      expect(formUrl.searchParams.get('entry.530203158')).toBeNull();
+      expect(formUrl.toString()).not.toContain('secretPttUser');
+      expect(formUrl.toString()).not.toContain('secondUser');
+
+      const githubUrl = new URL(mocks.openExternalUrl.mock.calls[1][0]);
+      expect(`${githubUrl.origin}${githubUrl.pathname}`).toBe(
+        'https://github.com/chiehmin/minptt/issues/new',
+      );
+      expect(githubUrl.searchParams.get('template')).toBe('bug_report.yml');
+      expect(githubUrl.searchParams.get('login_state')).toBe('已登入（多帳號切換）');
+      expect(githubUrl.toString()).not.toContain('secretPttUser');
+
+      await act(async () => {
+        copyBtn.click();
+        await Promise.resolve();
+      });
+      expect(mocks.copyTextNative).toHaveBeenCalledTimes(1);
+      expect(mocks.copyTextNative.mock.calls[0][0]).toContain('已登入（多帳號切換）');
+      expect(mocks.copyTextNative.mock.calls[0][0]).not.toContain('secretPttUser');
+      expect(copyBtn.textContent).toContain('已複製診斷資訊');
+
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      });
+      expect(document.querySelector('[data-testid="bug-report-sheet"]')).toBeNull();
+      expect(document.documentElement.dataset.sheetOpen ?? '').toBe('');
+
+      // Reopen and verify Android/hardware back handler dismisses it
+      act(() => {
+        openBtn!.click();
+      });
+      expect(document.querySelector('[data-testid="bug-report-sheet"]')).not.toBeNull();
+      let handled = false;
+      act(() => {
+        handled = dispatchBackButton();
+      });
+      expect(handled).toBe(true);
+      expect(document.querySelector('[data-testid="bug-report-sheet"]')).toBeNull();
     } finally {
       view.unmount();
     }

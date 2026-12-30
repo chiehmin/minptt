@@ -81,7 +81,7 @@ import { SettingsAccountSection } from './SettingsAccountSection';
 import { SettingsAppearanceSection } from './SettingsAppearanceSection';
 import { SettingsBugReportSheet } from './SettingsBugReportSheet';
 
-const APP_VERSION = import.meta.env.VITE_APP_VERSION || '0.5.1';
+const APP_VERSION = import.meta.env.VITE_APP_VERSION || '0.5.2';
 
 export interface SettingsAppUpdateOption {
   enabled: boolean;

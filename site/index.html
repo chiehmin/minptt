@@ -1457,9 +1457,19 @@
       }
       .star-callout-copy strong svg { width: 16px; height: 16px; color: var(--amber); flex: none; }
       .star-callout-copy p { margin: 5px 0 0; font-size: 13.5px; line-height: 1.6; color: var(--muted); }
+      .beta-callout {
+        scroll-margin-top: 90px;
+        border-color: color-mix(in srgb, var(--cyan) 30%, var(--border));
+        background:
+          radial-gradient(360px 160px at 0% 0%, color-mix(in srgb, var(--cyan) 10%, transparent), transparent 70%),
+          var(--card);
+      }
+      .beta-callout .star-callout-copy strong svg { color: var(--cyan); }
+      .callout-actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
       @media (max-width: 600px) {
         .star-callout { padding: 16px 18px; }
-        .star-callout .btn { width: 100%; }
+        .star-callout .btn,
+        .callout-actions { width: 100%; }
       }
 
       /* Nightly Box */
@@ -2434,6 +2444,30 @@
           <span lang="zh-TW">電腦端目前尚未推出獨立版；如果想在電腦瀏覽器或 NAS 使用雙欄介面，可參考 <a href="https://github.com/chiehmin/minptt/wiki/Architecture-and-Self-Hosting" target="_blank" rel="noopener">系統架構與自架部署指南</a> 自行架設網頁版。</span>
           <span lang="en">No standalone desktop app yet. To use the 2-pane layout in a desktop browser or on a NAS, follow the <a href="https://github.com/chiehmin/minptt/wiki/Architecture-and-Self-Hosting" target="_blank" rel="noopener">Architecture &amp; Self-Hosting Guide</a>.</span>
         </p>
+
+        <div id="beta-testing" class="star-callout beta-callout">
+          <div class="star-callout-copy">
+            <strong>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+              <span lang="zh-TW">想幫忙提前測試新版本嗎？</span>
+              <span lang="en">Want to help test upcoming builds?</span>
+            </strong>
+            <p>
+              <span lang="zh-TW">不論是 Android（Google Play 測試版）或 iOS（TestFlight），都歡迎填寫同一個申請表單加入測試志工（表單內勾選平台即可，避免在公開頁面曝光個人信箱）。我會人工查看後寄出邀請，也希望你在遇到問題或有建議時能回到 GitHub Issues（或透過 TestFlight）回報。</span>
+              <span lang="en">Whether you use Android (Google Play) or iOS (TestFlight), apply through one shared form to join as a volunteer tester (pick your platform there so your email stays off public pages). Requests are reviewed manually before invites go out — if you run into a bug or have feedback, please share it on GitHub Issues or via TestFlight.</span>
+            </p>
+          </div>
+          <div class="callout-actions">
+            <a class="btn btn-primary btn-sm" href="https://docs.google.com/forms/d/e/1FAIpQLSe7pkQ0tFsaO2Ty8qqfpOG7ztDZS7KtHQEjl16NQZrKYmy7MQ/viewform" target="_blank" rel="noopener" data-umami-event="minptt-beta-apply">
+              <span lang="zh-TW">填寫申請表單</span>
+              <span lang="en">Apply to Join Beta</span>
+            </a>
+            <a class="btn btn-ghost btn-sm" href="https://github.com/chiehmin/minptt/issues/new/choose" target="_blank" rel="noopener" data-umami-event="minptt-beta-issues">
+              <span lang="zh-TW">回報問題 (GitHub)</span>
+              <span lang="en">Report an Issue</span>
+            </a>
+          </div>
+        </div>
 
         <div class="star-callout">
           <div class="star-callout-copy">

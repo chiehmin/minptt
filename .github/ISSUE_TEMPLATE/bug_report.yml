@@ -48,9 +48,11 @@ body:
     attributes:
       label: 使用平台
       options:
-        - Android (APK)
+        - Android (Google Play / 測試版)
+        - Android (APK / Obtainium)
+        - iOS (App Store / TestFlight)
         - iOS (IPA / Sideloadly / AltStore / SideStore)
-        - iPadOS (IPA)
+        - iPadOS
         - Desktop / 自架 Web PWA
         - 線上試用 Demo
     validations:

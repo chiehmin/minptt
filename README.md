@@ -113,6 +113,10 @@ MinPtt 是一款免費、無廣告且採 MIT 授權的現代化批踢踢實業�
 | **iOS / iPadOS** | 🟡 **App Store 上架準備中** | [Sideloadly / AltStore 側載](#ios) |
 | **桌面端 / NAS** | 選配自架 Web PWA | [自架部署指南 (Wiki)](https://github.com/chiehmin/minptt/wiki/Architecture-and-Self-Hosting) |
 
+### 加入測試志工（Android / iOS 統一申請）
+
+如果你想幫忙提前測試 **Android（Google Play 測試版）** 或 **iOS（TestFlight）**，並願意在遇到問題時回到 [GitHub Issues](https://github.com/chiehmin/minptt/issues/new/choose)（或透過 TestFlight 截圖／信箱）回報，歡迎填寫**[測試志工申請表單](https://docs.google.com/forms/d/e/1FAIpQLSe7pkQ0tFsaO2Ty8qqfpOG7ztDZS7KtHQEjl16NQZrKYmy7MQ/viewform)**。表單內可直接選擇平台，不用在公開 Issue 留下個人信箱；我會人工查看後寄出邀請（填寫的 Email 僅供開通測試資格使用）。
+
 <a id="android"></a>
 
 ### Android

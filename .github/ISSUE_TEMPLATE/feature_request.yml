@@ -32,8 +32,8 @@ body:
       label: 主要使用平台
       options:
         - 全平台
-        - Android (APK)
-        - iOS / iPadOS (IPA)
+        - Android (Google Play / APK)
+        - iOS / iPadOS (TestFlight / IPA)
         - Desktop / 自架 Web PWA
     validations:
       required: true

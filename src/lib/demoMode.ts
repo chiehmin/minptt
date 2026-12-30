@@ -39,6 +39,18 @@ export function isDemoMode(): boolean {
   return parseBoolEnv(import.meta.env.VITE_DEMO_MODE);
 }
 
+/**
+ * Returns `true` when board/article/hot-feed reads should be served strictly from the
+ * bundled offline `demo-snapshot.json` instead of calling live `www.ptt.cc` HTTPS.
+ *
+ * Production native builds always keep `VITE_DEMO_MODE` unset; only `verify:ios` /
+ * `verify:android` set both `VITE_DEMO_MODE=true` and `VITE_NATIVE_SMOKE=1` together
+ * so native simulator runs stay 100% offline and deterministic.
+ */
+export function shouldUseDemoSnapshot(isNative: boolean): boolean {
+  return isDemoMode() && (import.meta.env.VITE_NATIVE_SMOKE === '1' || !isNative);
+}
+
 export function getDemoChannel(): DemoChannel | null {
   if (!isDemoMode()) return null;
   const raw =

@@ -40,6 +40,7 @@ Run through this checklist whenever changing any of the following:
    ```bash
    npm run test && npm run build:mobile && npm run build
    ```
+   When changing `ios/`, `android/`, `src/native/`, or `connectNative` in `src/bbs/session.ts`, also run the offline native simulator/emulator verification suite (see `.agents/skills/native-verify/SKILL.md`): `npm run verify:ios` (and `npm run verify:android` when Android SDK/AVD is installed).
 3. **Permanent offline regression test**:
    - Every protocol/state-machine bug fix or change in `src/bbs/` **must** include a multi-packet offline regression test in `src/bbs/` reproducing the exact 24×80 screen sequence. Never weaken or flip existing user-contract assertions without user confirmation.
 
@@ -54,6 +55,8 @@ npm run test:live:status   # inspect cooldown/lockout & 1h/24h budget (0 network
 npm run test:live:http     # stateless www.ptt.cc HTML/polling smoke (0 BBS logins)
 npm run test:live          # defaults to PTT_LIVE_SCOPE=readonly (0 writes)
 PTT_LIVE_SCOPE=standard npm run test:live  # 1-post + 1-reply consolidated Test-board writes
+npm run verify:ios:live-bbs -- --scope=readonly     # native iOS connectNative (1 login; shares liveGuard)
+npm run verify:android:live-bbs -- --scope=readonly # native Android connectNative (1 login; shares liveGuard)
 ```
 
 - Capped by `src/bbs/liveGuard.ts` to **1 shared BBS login**, an atomic cross-process lockfile (`minptt-ptt-live.lock`), a **15-minute cooldown**, and a rolling **2/hour, 5/24h** budget (`os.tmpdir()/minptt-ptt-live-cooldown.json`).

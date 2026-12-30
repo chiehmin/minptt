@@ -31,7 +31,7 @@ export function DemoBanner() {
     return subscribeDemoSnapshotMeta(setSnapshotMeta);
   }, []);
 
-  if (!isDemoMode() || dismissed) return null;
+  if (!isDemoMode() || import.meta.env.VITE_NATIVE_SMOKE === '1' || dismissed) return null;
 
   const channel = getDemoChannel();
   const isNightly = channel === 'nightly';

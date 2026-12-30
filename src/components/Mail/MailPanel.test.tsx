@@ -91,6 +91,7 @@ vi.mock('../../bbs/session', () => ({
 
 vi.mock('../../lib/demoMode', () => ({
   isDemoMode: () => false,
+  shouldUseDemoSnapshot: () => false,
   DEMO_APP_DOWNLOAD_URL: 'https://github.com/chiehmin/minptt/releases/latest',
   DEMO_READONLY_NOTICE: '線上試用版僅供瀏覽',
 }));

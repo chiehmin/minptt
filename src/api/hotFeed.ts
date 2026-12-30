@@ -12,7 +12,7 @@ import {
 } from '../../shared/hotRank';
 import { LruTtlCache } from '../../shared/ttlCache';
 import { isNativeApp } from '../native/pttNative';
-import { isDemoMode } from '../lib/demoMode';
+import { shouldUseDemoSnapshot } from '../lib/demoMode';
 import { getDemoHotArticles } from '../lib/demoSnapshot';
 import { readSwrCache, safeStorageGet, safeStorageRemove, safeStorageSet, writeSwrCache } from '../lib/safeStorage';
 import { fetchJson, isAbortError, throwIfAborted } from './http';
@@ -135,7 +135,7 @@ function getUnifiedSwrKey(over18: boolean): string {
  * Falls back cleanly to legacy v1 cache on first launch after upgrade.
  */
 export function getStaleHotArticles(over18 = true): HotArticlesResponse | null {
-  if (!isNativeApp() && isDemoMode()) return null;
+  if (shouldUseDemoSnapshot(isNativeApp())) return null;
   return (
     swrRead(getUnifiedSwrKey(over18)) ??
     swrRead(`${SWR_HOT_ARTICLES_LEGACY_PREFIX}all:over18=${over18 ? 1 : 0}`)
@@ -212,7 +212,7 @@ export async function fetchHotArticles(
   const gen = hotFeedGeneration;
   throwIfAborted(signal);
 
-  if (!isNativeApp() && isDemoMode()) {
+  if (shouldUseDemoSnapshot(isNativeApp())) {
     return getDemoHotArticles();
   }
 
@@ -402,7 +402,7 @@ export async function fetchMissingFavoriteHotBoards(
   const gen = hotFeedGeneration;
   throwIfAborted(signal);
   if (favorites.length === 0) return null;
-  if (!isNativeApp() && isDemoMode()) return null;
+  if (shouldUseDemoSnapshot(isNativeApp())) return null;
 
   let hotBoards = inputHotBoards;
   if (hotBoards.length === 0) {

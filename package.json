@@ -38,6 +38,12 @@
     "test:live:status": "node scripts/live-test-status.mjs",
     "test:watch": "vitest",
     "verify:ui": "node scripts/verify-ui-snapshot.mjs",
+    "verify:ios": "node scripts/verify-ios-sim.mjs",
+    "verify:ios:live": "node scripts/verify-ios-sim.mjs --live-http",
+    "verify:ios:live-bbs": "node scripts/verify-ios-sim.mjs --live-bbs",
+    "verify:android": "node scripts/verify-android-emu.mjs",
+    "verify:android:live": "node scripts/verify-android-emu.mjs --live-http",
+    "verify:android:live-bbs": "node scripts/verify-android-emu.mjs --live-bbs",
     "fixture:fetch": "node scripts/fetch-ui-fixture.mjs",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit"
   },

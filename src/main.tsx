@@ -35,3 +35,8 @@ if (isNativeApp()) {
     hideSplash();
   }
 }
+
+// Dead-code-eliminated in all normal/store/demo builds (VITE_NATIVE_SMOKE is only set by verify:ios / verify:android).
+if (import.meta.env.VITE_NATIVE_SMOKE === '1') {
+  void import('./lib/nativeSmoke').then((m) => m.runNativeSmokeSuite());
+}

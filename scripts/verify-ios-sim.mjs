@@ -1,0 +1,456 @@
+#!/usr/bin/env node
+// Automated, 100% offline iOS Simulator native verification for MinPtt.
+//
+// Compiles the real Xcode iOS app (`App.app`, Debug, iphonesimulator) with the
+// build-time-gated `VITE_NATIVE_SMOKE=1` demo bundle, boots an iOS Simulator
+// (default: iPhone 18 Pro; supports iPhone Duo / iPad Pro), installs & launches
+// the app, streams native console logs for the structured `PttNative` + WKWebView
+// smoke report, captures PNG screenshots, and restores `dist/` on exit.
+//
+// Zero external PTT requests, zero BBS logins.
+//
+// Usage:
+//   npm run verify:ios                                   # 100% offline, iPhone 18 Pro
+//   npm run verify:ios:live                              # real www.ptt.cc HTTPS + saveImage (0 BBS logins)
+//   npm run verify:ios:live-bbs -- --scope=readonly      # 1 guarded native BBS login (shared liveGuard)
+//   node scripts/verify-ios-sim.mjs --device "iPhone Duo"
+//   node scripts/verify-ios-sim.mjs --all-devices        # offline/live-http only (forbidden with --live-bbs)
+//   node scripts/verify-ios-sim.mjs --live-bbs --dry-run # 0 network calls; check cooldown/lock/creds
+//   node scripts/verify-ios-sim.mjs --skip-build --keep-booted
+
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import {
+  extractSmokeMarker,
+  prepareNativeSmokeBundle,
+  REPO_ROOT,
+  restoreNativeSmokeBundle,
+  slugifyDeviceName,
+} from './lib/native-smoke-bundle.mjs';
+import { prepareGuardedLiveBbsSession } from './lib/native-live-guard.mjs';
+
+const BUNDLE_ID = 'dev.cmwang.minptt';
+const DERIVED_DATA = '/tmp/minptt-ios-verify-build';
+const DEFAULT_DEVICES = ['iPhone 18 Pro', 'iPhone 17 Pro', 'iPhone 17'];
+const ALL_DEVICES = ['iPhone 18 Pro', 'iPhone Duo', 'iPad Pro 13-inch (M5)'];
+const RESULT_MARKER = 'MINPTT_NATIVE_SMOKE_RESULT:';
+const SHOT_MARKER = 'MINPTT_NATIVE_SMOKE_SHOT:';
+
+function parseArgs(argv) {
+  const opts = {
+    skipBuild: false,
+    keepBooted: false,
+    allDevices: false,
+    liveHttp: false,
+    liveBbs: false,
+    dryRun: false,
+    scope: 'readonly',
+    devices: [],
+    outDir: join(REPO_ROOT, 'artifacts/verify-ios'),
+  };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--skip-build') opts.skipBuild = true;
+    else if (a === '--keep-booted') opts.keepBooted = true;
+    else if (a === '--all-devices') opts.allDevices = true;
+    else if (a === '--live-http') opts.liveHttp = true;
+    else if (a === '--live-bbs') opts.liveBbs = true;
+    else if (a === '--dry-run') opts.dryRun = true;
+    else if (a.startsWith('--scope=')) opts.scope = a.slice('--scope='.length);
+    else if (a === '--scope' && i + 1 < argv.length) opts.scope = argv[++i];
+    else if (a === '--device' && i + 1 < argv.length) opts.devices.push(argv[++i]);
+    else if (a === '--out-dir' && i + 1 < argv.length) opts.outDir = resolve(argv[++i]);
+  }
+  return opts;
+}
+
+function getXcodeEnv() {
+  const devDir =
+    process.env.DEVELOPER_DIR && existsSync(process.env.DEVELOPER_DIR)
+      ? process.env.DEVELOPER_DIR
+      : existsSync('/Applications/Xcode.app/Contents/Developer')
+        ? '/Applications/Xcode.app/Contents/Developer'
+        : undefined;
+  return { ...process.env, ...(devDir ? { DEVELOPER_DIR: devDir } : {}) };
+}
+
+function runCmd(cmd, args, opts = {}) {
+  const res = spawnSync(cmd, args, {
+    cwd: opts.cwd ?? REPO_ROOT,
+    env: opts.env ?? getXcodeEnv(),
+    encoding: 'utf8',
+    stdio: opts.inherit ? 'inherit' : ['ignore', 'pipe', 'pipe'],
+  });
+  if (res.status !== 0 && !opts.allowFail) {
+    const detail = [res.stdout, res.stderr].filter(Boolean).join('\n').trim();
+    throw new Error(`Command failed (${cmd} ${args.join(' ')}):\n${detail}`);
+  }
+  return res;
+}
+
+function listAvailableIosDevices(xcodeEnv) {
+  const runtimesJson = JSON.parse(
+    execFileSync('xcrun', ['simctl', 'list', 'runtimes', '-j'], { env: xcodeEnv, encoding: 'utf8' }),
+  );
+  const runtimes = (runtimesJson.runtimes || [])
+    .filter((r) => r.isAvailable && /iOS/i.test(r.name || r.identifier))
+    .sort((a, b) =>
+      String(b.version || '').localeCompare(String(a.version || ''), undefined, { numeric: true }),
+    );
+  if (runtimes.length === 0) {
+    throw new Error('No available iOS Simulator runtime. Run `xcodebuild -downloadPlatform iOS`.');
+  }
+  const devicesJson = JSON.parse(
+    execFileSync('xcrun', ['simctl', 'list', 'devices', 'available', '-j'], {
+      env: xcodeEnv,
+      encoding: 'utf8',
+    }),
+  );
+  return { runtimes, devicesByRuntime: devicesJson.devices || {} };
+}
+
+function resolveSimulator(preferredNames, inventory) {
+  for (const rt of inventory.runtimes) {
+    const list = inventory.devicesByRuntime[rt.identifier] || [];
+    for (const name of preferredNames) {
+      const hit = list.find((d) => d.name === name && d.isAvailable);
+      if (hit) {
+        return { udid: hit.udid, name: hit.name, runtime: rt.name, state: hit.state };
+      }
+    }
+  }
+  return null;
+}
+
+function captureScreenshot(udid, outPath, xcodeEnv) {
+  const candidates = [[], ['--display=internal'], ['--display=primary'], ['--display=1']];
+  for (const extra of candidates) {
+    const res = runCmd('xcrun', ['simctl', 'io', udid, 'screenshot', ...extra, '--type=png', outPath], {
+      env: xcodeEnv,
+      allowFail: true,
+    });
+    if (res.status === 0 && existsSync(outPath)) return true;
+  }
+  // Multi-display simulators (e.g. iPhone Duo): inspect enumerate output for the first port/screen UUID.
+  const enumRes = runCmd('xcrun', ['simctl', 'io', udid, 'enumerate'], {
+    env: xcodeEnv,
+    allowFail: true,
+  });
+  const uuidMatch = (enumRes.stdout || '').match(
+    /[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}/i,
+  );
+  if (uuidMatch) {
+    const res = runCmd(
+      'xcrun',
+      ['simctl', 'io', udid, 'screenshot', `--display=${uuidMatch[0]}`, '--type=png', outPath],
+      { env: xcodeEnv, allowFail: true },
+    );
+    if (res.status === 0 && existsSync(outPath)) return true;
+  }
+  return false;
+}
+
+function stripAnsi(s) {
+  return s.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\r/g, '');
+}
+
+function runSmokeOnDevice(sim, appPath, outDir, xcodeEnv, { keepBooted, grantPhotos, timeoutMs, redact }) {
+  const deviceOutDir = join(outDir, slugifyDeviceName(sim.name));
+  mkdirSync(deviceOutDir, { recursive: true });
+  const wasBooted = sim.state === 'Booted';
+
+  console.log(`\n[verify:ios] Booting ${sim.name} (${sim.runtime}, ${sim.udid})...`);
+  if (!wasBooted) {
+    runCmd('xcrun', ['simctl', 'boot', sim.udid], { env: xcodeEnv, allowFail: true });
+  }
+  runCmd('xcrun', ['simctl', 'bootstatus', sim.udid, '-b'], { env: xcodeEnv });
+  runCmd('xcrun', ['simctl', 'ui', sim.udid, 'appearance', 'dark'], {
+    env: xcodeEnv,
+    allowFail: true,
+  });
+  runCmd('xcrun', ['simctl', 'terminate', sim.udid, BUNDLE_ID], { env: xcodeEnv, allowFail: true });
+  runCmd('xcrun', ['simctl', 'uninstall', sim.udid, BUNDLE_ID], { env: xcodeEnv, allowFail: true });
+  runCmd('xcrun', ['simctl', 'install', sim.udid, appPath], { env: xcodeEnv });
+  if (grantPhotos) {
+    runCmd('xcrun', ['simctl', 'privacy', sim.udid, 'grant', 'photos-add', BUNDLE_ID], {
+      env: xcodeEnv,
+      allowFail: true,
+    });
+  }
+
+  return new Promise((resolvePromise, rejectPromise) => {
+    const takenShots = new Set();
+    let buffer = '';
+    let result = null;
+    let settled = false;
+    const logLines = [];
+
+    const finish = (err, report) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        logStream.kill('SIGTERM');
+      } catch {
+        // ignore
+      }
+      try {
+        child.kill('SIGTERM');
+      } catch {
+        // ignore
+      }
+      runCmd('xcrun', ['simctl', 'terminate', sim.udid, BUNDLE_ID], {
+        env: xcodeEnv,
+        allowFail: true,
+      });
+      if (!wasBooted && !keepBooted) {
+        runCmd('xcrun', ['simctl', 'shutdown', sim.udid], { env: xcodeEnv, allowFail: true });
+      }
+      const safeLogs = logLines.map((l) => (redact ? redact(l) : l));
+      writeFileSync(join(deviceOutDir, 'console.log'), `${safeLogs.join('\n')}\n`, 'utf8');
+      if (err) rejectPromise(err);
+      else resolvePromise({ report, deviceOutDir, shots: Array.from(takenShots), logsText: safeLogs.join('\n') });
+    };
+
+    const handleLine = (rawLine) => {
+      const line = stripAnsi(rawLine);
+      if (!line.trim()) return;
+      logLines.push(line);
+
+      const shotName = extractSmokeMarker(line, SHOT_MARKER);
+      if (shotName && /^[a-z0-9_-]+$/i.test(shotName) && !takenShots.has(shotName)) {
+        takenShots.add(shotName);
+        if (shotName.includes('light')) {
+          runCmd('xcrun', ['simctl', 'ui', sim.udid, 'appearance', 'light'], {
+            env: xcodeEnv,
+            allowFail: true,
+          });
+        }
+        const shotPath = join(deviceOutDir, `${shotName}.png`);
+        const ok = captureScreenshot(sim.udid, shotPath, xcodeEnv);
+        console.log(`[verify:ios]   shot: ${shotName}.png${ok ? '' : ' (FAILED)'}`);
+      }
+
+      const resultJson = extractSmokeMarker(line, RESULT_MARKER);
+      if (resultJson && !result) {
+        try {
+          result = JSON.parse(resultJson);
+          writeFileSync(join(deviceOutDir, 'report.json'), `${JSON.stringify(result, null, 2)}\n`, 'utf8');
+          finish(null, result);
+        } catch (parseErr) {
+          finish(new Error(`Failed to parse smoke result JSON: ${parseErr.message}\nLine: ${line}`));
+        }
+      }
+    };
+
+    const onChunk = (chunk) => {
+      buffer += chunk.toString('utf8');
+      const parts = buffer.split('\n');
+      buffer = parts.pop() ?? '';
+      for (const part of parts) handleLine(part);
+    };
+
+    // Also attach unified log stream in case Capacitor logs via OSLog rather than PTY stdout.
+    const logStream = spawn(
+      'xcrun',
+      [
+        'simctl',
+        'spawn',
+        sim.udid,
+        'log',
+        'stream',
+        '--style',
+        'compact',
+        '--level',
+        'info',
+        '--predicate',
+        'process == "App" AND eventMessage CONTAINS "MINPTT_NATIVE_SMOKE_"',
+      ],
+      { env: xcodeEnv, stdio: ['ignore', 'pipe', 'ignore'] },
+    );
+    let logBuf = '';
+    logStream.stdout.on('data', (chunk) => {
+      logBuf += chunk.toString('utf8');
+      const parts = logBuf.split('\n');
+      logBuf = parts.pop() ?? '';
+      for (const part of parts) handleLine(part);
+    });
+
+    const child = spawn(
+      'xcrun',
+      ['simctl', 'launch', '--console-pty', '--terminate-running-process', sim.udid, BUNDLE_ID],
+      { env: xcodeEnv, stdio: ['ignore', 'pipe', 'pipe'] },
+    );
+    child.stdout.on('data', onChunk);
+    child.stderr.on('data', onChunk);
+    child.on('exit', (code, signal) => {
+      if (buffer) handleLine(buffer);
+      if (!result && !settled) {
+        captureScreenshot(sim.udid, join(deviceOutDir, 'failure.png'), xcodeEnv);
+        finish(
+          new Error(
+            `iOS app exited before emitting smoke result (code=${code}, signal=${signal}). See ${join(deviceOutDir, 'console.log')}`,
+          ),
+        );
+      }
+    });
+
+    const timer = setTimeout(() => {
+      captureScreenshot(sim.udid, join(deviceOutDir, 'timeout.png'), xcodeEnv);
+      finish(
+        new Error(
+          `Timed out after ${timeoutMs / 1000}s waiting for ${RESULT_MARKER}. See ${join(deviceOutDir, 'console.log')}`,
+        ),
+      );
+    }, timeoutMs);
+  });
+}
+
+async function main() {
+  if (process.platform !== 'darwin') {
+    throw new Error('iOS Simulator verification requires macOS with Xcode installed.');
+  }
+  const opts = parseArgs(process.argv.slice(2));
+  const xcodeEnv = getXcodeEnv();
+  const inventory = listAvailableIosDevices(xcodeEnv);
+
+  const requestedNames = opts.allDevices
+    ? ALL_DEVICES
+    : opts.devices.length > 0
+      ? opts.devices
+      : null;
+
+  const targets = [];
+  if (requestedNames) {
+    for (const name of requestedNames) {
+      const sim = resolveSimulator([name], inventory);
+      if (!sim) {
+        throw new Error(
+          `Requested iOS Simulator "${name}" is not available. Run \`xcrun simctl list devices available\`.`,
+        );
+      }
+      targets.push(sim);
+    }
+  } else {
+    const sim = resolveSimulator(DEFAULT_DEVICES, inventory);
+    if (!sim) {
+      throw new Error(
+        `None of the default simulators (${DEFAULT_DEVICES.join(', ')}) were found. Pass --device "<name>".`,
+      );
+    }
+    targets.push(sim);
+  }
+
+  const mode = opts.liveBbs ? 'live-bbs' : opts.liveHttp ? 'live-http' : 'offline';
+  if (mode === 'live-bbs' && opts.skipBuild) {
+    throw new Error('--skip-build cannot be combined with --live-bbs (needs fresh single-use handoff URL).');
+  }
+  let liveBbsGuard = null;
+  if (mode === 'live-bbs') {
+    liveBbsGuard = await prepareGuardedLiveBbsSession({
+      scope: opts.scope,
+      dryRun: opts.dryRun,
+      deviceCount: targets.length,
+    });
+    if (liveBbsGuard.dryRun) {
+      if (!liveBbsGuard.allowed || !liveBbsGuard.credsPresent) {
+        if (liveBbsGuard.reason) console.error(liveBbsGuard.reason);
+        process.exit(1);
+      }
+      console.log('[verify:ios] Dry-run OK (0 network calls).');
+      return;
+    }
+  }
+
+  let bundleHandle = null;
+  try {
+    if (!opts.skipBuild) {
+      console.log(`[verify:ios] Building ${mode} native smoke bundle & syncing iOS...`);
+      bundleHandle = prepareNativeSmokeBundle('ios', {
+        mode,
+        scope: opts.scope,
+        credsUrl: liveBbsGuard?.credsUrl || '',
+      });
+
+      console.log('[verify:ios] Compiling MinPtt for iOS Simulator (Debug, iphonesimulator)...');
+      runCmd(
+        'xcodebuild',
+        [
+          '-project',
+          'ios/App/App.xcodeproj',
+          '-scheme',
+          'App',
+          '-configuration',
+          'Debug',
+          '-sdk',
+          'iphonesimulator',
+          '-destination',
+          `id=${targets[0].udid}`,
+          '-derivedDataPath',
+          DERIVED_DATA,
+          'CODE_SIGN_IDENTITY=-',
+          'CODE_SIGNING_REQUIRED=NO',
+          'build',
+        ],
+        { env: xcodeEnv, inherit: true },
+      );
+    }
+
+    const appPath = join(DERIVED_DATA, 'Build/Products/Debug-iphonesimulator/App.app');
+    if (!existsSync(appPath)) {
+      throw new Error(`Compiled App.app not found at ${appPath} (re-run without --skip-build).`);
+    }
+
+    const timeoutMs = mode === 'live-bbs' ? 180_000 : mode === 'live-http' ? 120_000 : 90_000;
+    let totalFailed = 0;
+    for (const sim of targets) {
+      const { report, deviceOutDir, logsText } = await runSmokeOnDevice(
+        sim,
+        appPath,
+        opts.outDir,
+        xcodeEnv,
+        {
+          keepBooted: opts.keepBooted,
+          grantPhotos: mode !== 'offline',
+          timeoutMs,
+          redact: liveBbsGuard?.redact,
+        },
+      );
+      if (liveBbsGuard) {
+        const blocked =
+          liveBbsGuard.recordIfBlocked(report.bbsBlockedError) ||
+          liveBbsGuard.recordIfBlocked(logsText);
+        if (blocked) {
+          console.error(`[verify:ios] PTT BLOCK DETECTED (${blocked.kind}): ${blocked.message}`);
+          totalFailed += 1;
+        }
+      }
+      console.log(
+        `[verify:ios] ${sim.name} [${mode}${mode === 'live-bbs' ? `/${opts.scope}` : ''}]: ${report.passed}/${report.checks.length} passed (${report.viewport.width}×${report.viewport.height}@${report.viewport.dpr}x, rootFont=${report.rootFontSizePx}px)`,
+      );
+      for (const c of report.checks) {
+        const mark = c.ok ? 'PASS' : 'FAIL';
+        console.log(`  ${mark}  ${c.name} (${c.ms}ms)${c.detail ? ` — ${c.detail}` : ''}`);
+      }
+      if (report.failed > 0) {
+        totalFailed += report.failed;
+        console.error(`[verify:ios] ${sim.name} had ${report.failed} failure(s). Artifacts: ${deviceOutDir}`);
+      }
+    }
+
+    if (totalFailed > 0) {
+      process.exitCode = 1;
+    } else {
+      console.log(`\n[verify:ios] ALL PASSED. Artifacts: ${opts.outDir}`);
+    }
+  } finally {
+    liveBbsGuard?.cleanup();
+    restoreNativeSmokeBundle(bundleHandle);
+  }
+}
+
+main().catch((err) => {
+  console.error(`[verify:ios] ERROR: ${err.message}`);
+  process.exit(1);
+});

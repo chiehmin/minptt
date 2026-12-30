@@ -13,6 +13,8 @@ description: >-
 
 MinPtt's Vitest suite runs in `happy-dom`, which cannot catch CSS `@layer` cascade bugs, `divide-y` border flashes, safe-area clipping, `z-index` overlap, `ImageLightbox` GPU FLIP zoom, or real scroll-up `scrollHeight` jitter (Issue #54). Always pair `npm run test` with this deterministic real-browser check for UI or parser changes.
 
+> **Native changes (`ios/`, `android/`, `src/native/`, `capacitor.config.ts`, `connectNative`)**: desktop Chrome CDP cannot compile Swift/Java or exercise `PttNative` / Keychain / `AndroidKeyStore` / `WKWebView` / Android `WebView`. Also follow `.agents/skills/native-verify/SKILL.md` (`npm run verify:ios` and `npm run verify:android`).
+
 ## 1. Run Deterministic UI Verification
 
 ```bash

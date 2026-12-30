@@ -29,7 +29,7 @@ import {
 } from '../../shared/polling';
 import { mergeBbsTailPushes } from '../../shared/bbsTailPushes';
 import { cancelNativeHttpRequest, isNativeApp, PttNative } from '../native/pttNative';
-import { isDemoMode } from '../lib/demoMode';
+import { shouldUseDemoSnapshot } from '../lib/demoMode';
 import {
   getDemoArticleDetail,
   getDemoArticlePreviewDetail,
@@ -71,7 +71,7 @@ function swrWrite<T>(key: string, data: T): void {
 }
 
 export function getStaleHotBoards(): BoardInfo[] {
-  if (!isNativeApp() && isDemoMode()) return [];
+  if (shouldUseDemoSnapshot(isNativeApp())) return [];
   const stale = swrRead<BoardInfo[]>(SWR_HOT_BOARDS_KEY);
   return Array.isArray(stale) ? stale : [];
 }
@@ -574,7 +574,7 @@ let inflightHotBoards: Promise<BoardInfo[]> | null = null;
 
 export async function fetchHotBoards(refresh = false, signal?: AbortSignal): Promise<BoardInfo[]> {
   throwIfAborted(signal);
-  if (!isNativeApp() && isDemoMode()) {
+  if (shouldUseDemoSnapshot(isNativeApp())) {
     return getDemoHotBoards();
   }
 
@@ -623,7 +623,7 @@ export async function fetchBoardPage(params: {
   const { board, page = null, query = null, over18 = true, refresh = false, signal } = params;
   throwIfAborted(signal);
 
-  if (!isNativeApp() && isDemoMode()) {
+  if (shouldUseDemoSnapshot(isNativeApp())) {
     if (!isValidBoardName(board)) throw new Error('無效的看板名稱');
     return getDemoBoardPage({ board, page, query });
   }
@@ -686,7 +686,7 @@ export async function fetchArticleDetail(params: {
   const { board, articleId, over18 = true, refresh = false, expectedPushScore, signal } = params;
   throwIfAborted(signal);
 
-  if (!isNativeApp() && isDemoMode()) {
+  if (shouldUseDemoSnapshot(isNativeApp())) {
     if (!isValidBoardName(board)) throw new Error('無效的看板名稱');
     const cleanId = articleId.replace(/\.html$/i, '').trim();
     if (!isValidArticleId(cleanId)) throw new Error('無效的文章編號');
@@ -1127,7 +1127,7 @@ export async function pollArticlePushesOnce(params: {
   } = params;
   throwIfAborted(signal);
 
-  if (!isNativeApp() && isDemoMode()) {
+  if (shouldUseDemoSnapshot(isNativeApp())) {
     return { status: 'idle' };
   }
 
@@ -1281,7 +1281,7 @@ export async function fetchArticlePreviewDetail(params: {
 }): Promise<ArticleDetail> {
   const { board, articleId, over18 = true, signal } = params;
   throwIfAborted(signal);
-  if (!isNativeApp() && isDemoMode()) {
+  if (shouldUseDemoSnapshot(isNativeApp())) {
     if (!isValidBoardName(board)) throw new Error('無效的看板名稱');
     const cleanId = articleId.replace(/\.html$/i, '').trim();
     if (!isValidArticleId(cleanId)) throw new Error('無效的文章編號');

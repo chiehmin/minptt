@@ -521,6 +521,35 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     expect(sessionSrc).toContain('normalizeCustomWsUrl');
     expect(settingsSrc).toContain('normalizeCustomWsUrl');
 
+    // Native smoke harness is strictly gated behind build-time VITE_NATIVE_SMOKE === '1'
+    const mainSrc = readFileSync(join(root, 'src/main.tsx'), 'utf8');
+    expect(mainSrc).toContain("if (import.meta.env.VITE_NATIVE_SMOKE === '1')");
+    expect(mainSrc).toContain("import('./lib/nativeSmoke')");
+    expect(mainSrc).not.toMatch(/^import\s+.*nativeSmoke/m);
+    const demoModeSrc = readFileSync(join(root, 'src/lib/demoMode.ts'), 'utf8');
+    expect(demoModeSrc).toContain("import.meta.env.VITE_NATIVE_SMOKE === '1'");
+
+    // Release Android manifest keeps cleartext disabled; loopback-only config lives strictly under src/debug/
+    expect(manifest).not.toContain('usesCleartextTraffic');
+    expect(manifest).not.toContain('networkSecurityConfig');
+    const debugNetCfg = readFileSync(
+      join(root, 'android/app/src/debug/res/xml/network_security_config_debug.xml'),
+      'utf8',
+    );
+    expect(debugNetCfg).toContain('>127.0.0.1<');
+    expect(debugNetCfg).toContain('>localhost<');
+    expect(debugNetCfg).not.toContain('base-config');
+
+    // Native --live-bbs guard shares src/bbs/liveGuard.ts, blocks CI, and caps at 1 device per run
+    const liveGuardBridge = readFileSync(join(root, 'scripts/lib/native-live-guard.mjs'), 'utf8');
+    expect(liveGuardBridge).toContain("import('../../src/bbs/liveGuard.ts')");
+    expect(liveGuardBridge).toContain('if (process.env.CI)');
+    expect(liveGuardBridge).toContain('if (deviceCount !== 1)');
+    expect(liveGuardBridge).toContain('guard.acquireLiveRunLock()');
+    expect(liveGuardBridge).toContain('guard.checkLiveCooldown(');
+    expect(liveGuardBridge).toContain('guard.recordLiveRunStart()');
+    expect(liveGuardBridge).toContain('guard.recordLiveRunBlocked(');
+
     const iosVc = readFileSync(join(root, 'ios/App/App/AppBridgeViewController.swift'), 'utf8');
     expect(iosVc).toContain('if (!document.documentElement)');
     expect(iosVc).toContain('installDynamicTypeUserScript()');

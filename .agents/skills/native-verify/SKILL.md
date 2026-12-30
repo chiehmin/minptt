@@ -1,0 +1,99 @@
+---
+name: native-verify
+description: >-
+  Run MinPtt's automated native client verification inside real iOS Simulator
+  (`npm run verify:ios*`) and Android Emulator / USB device (`npm run verify:android*`),
+  compiling the actual Swift/Java Capacitor shells (`App.app` / `app-debug.apk`),
+  exercising `PttNative` bridge methods (Keychain/Keystore, URL/Origin allowlists,
+  SSRF guards, `saveImage` to Photos/MediaStore, device info, clipboard), verifying
+  real WKWebView / Android WebView rendering, and optionally running a single
+  anti-DDoS-guarded native BBS login (`--live-bbs`, sharing `src/bbs/liveGuard.ts`).
+  Use whenever modifying `ios/`, `android/`, `src/native/`, `capacitor.config.ts`,
+  native-specific CSS/hooks, `saveImage`, or `connectNative` in `src/bbs/session.ts`.
+---
+
+# MinPtt Native Simulator & Device Verification
+
+`npm run verify:ui` runs inside desktop Headless Chrome CDP and cannot compile Swift/Java, verify `PttNative` plugin registration (`SceneDelegate` / `MainActivity`), test Apple Keychain / `AndroidKeyStore`, test real `saveImage` (`PHPhotoLibrary` vs. Android `MediaStore`), catch `WKWebView` / Android `WebView` quirks, or test iPhone Duo / iOS Dynamic Type / Android `KEYCODE_BACK` / native `connectNative` WebSocket token correlation.
+
+## 1. Three Verification Modes
+
+| Mode | Commands | Network / PTT | When to Run |
+| :--- | :--- | :--- | :--- |
+| **Offline (default)** | `npm run verify:ios` / `npm run verify:android` | **0 network, 0 BBS logins** (bundled `demo-snapshot.json` + golden fixtures; `DemoBanner` hidden) | Mandatory after any `ios/`, `android/`, `src/native/`, `capacitor.config.ts`, `connectNative`, or native-only CSS/hook edit. |
+| **Live HTTPS (`--live-http`)** | `npm run verify:ios:live` / `npm run verify:android:live` | Stateless `www.ptt.cc` HTTPS + `cmwang.dev/minptt/apple-touch-icon.png` (`7.2 KB`), **0 BBS logins, 0 writes** | When changing `saveImage`, `httpGet`, TLS/cookies, `over18`, or wanting real non-Demo UI & image download verification. |
+| **Live BBS (`--live-bbs`)** | `npm run verify:ios:live-bbs -- --scope=readonly\|standard\|full` / `verify:android:live-bbs` | **Strictly 1 native BBS login** (shares `src/bbs/liveGuard.ts` 15m cooldown & `2/h`, `5/24h` budget) | **ONLY when explicitly requested by the user** after `npm run test:live:status` is `READY`. **NEVER** in CI, retry loops, or with `--all-devices`. |
+
+## 2. Common Commands
+
+```bash
+# Offline (default, deterministic)
+npm run verify:ios
+node scripts/verify-ios-sim.mjs --device "iPhone Duo"
+node scripts/verify-ios-sim.mjs --all-devices          # iPhone 18 Pro + iPhone Duo + iPad Pro 13"
+npm run verify:android
+node scripts/verify-android-emu.mjs --serial <adb-id> # run directly on a plugged-in real Android phone
+
+# Live HTTPS + real image download (0 BBS logins)
+npm run verify:ios:live
+npm run verify:android:live
+
+# Guarded Live BBS (explicit user request ONLY; default --scope=readonly)
+node scripts/verify-ios-sim.mjs --live-bbs --dry-run  # 0 network; inspect cooldown/lock/creds
+npm run verify:ios:live-bbs -- --scope=readonly       # 1 login, keepalive/favorites/mail read (0 writes)
+npm run verify:ios:live-bbs -- --scope=standard       # + 1 Test-board post/push/edit/delete
+npm run verify:ios:live-bbs -- --scope=full           # + 1 self-mail send/verify/delete
+npm run verify:android:live-bbs -- --scope=readonly   # same on Android Emulator or USB device (--serial)
+```
+
+## 3. What Gets Verified
+
+1. **All modes (offline + live)**:
+   - Real `xcodebuild -sdk iphonesimulator` (`App.app`, ad-hoc signed `CODE_SIGN_IDENTITY=-` so Keychain works) / `./gradlew assembleDebug` (`app-debug.apk`).
+   - `Capacitor.isNativePlatform() === true`, `data-platform`, iOS `data-native-keyboard="ios"` & root `fontSize`.
+   - `PttNative.getDeviceInfo()` (catches missing `SceneDelegate` / `MainActivity` plugin registration).
+   - `httpGet` allowlist (`evil.example`, `http://`, userinfo → `INVALID_URL`).
+   - `wsConnect` allowlist & `Origin` pinning (`evil.example`, `ws://`, wrong `Origin` → `INVALID_URL`).
+   - SSRF & scheme guards on `fetchLinkPreview`, `shortenUrl`, and `saveImage` (`127.0.0.1`, `169.254.169.254`, `[::1]`, raw userinfo, `ftp://`, `javascript:`, `file://`).
+   - Keychain / `AndroidKeyStore` round-trip (`saveCredentials` / `loadCredentials` / `listSavedAccounts` / `clearCredentials`) with throwaway `__minptt_smoke__` (always cleaned up in `finally`).
+   - `copyToClipboard` sanity check.
+   - Real WebView rendering & zero horizontal overflow across Hot Articles (Dark), Boards, NBA `[BOX ]` (`M.1798265140.A.C62`) auto 80-col Board Mode (`.ptt-board-mode`), and Settings (Light theme toggle + Bug Report `BottomSheet` open / `Escape` close + restore Dark & Hot root).
+   - Android additionally sends `adb shell input keyevent KEYCODE_BACK` at the root screen and asserts the app stays alive (double-back-to-exit).
+   - Zero uncaught `window.error` or `unhandledrejection`.
+   - Saves `report.json`, console/logcat logs, and PNG screenshots (`01-hot-dark.png`, `02-nba-board-mode.png`, `03-settings-light.png`, `04-bug-report-light.png`) under `artifacts/verify-ios/<device>/` or `artifacts/verify-android/<device>/`. **Always inspect changed screenshots with `read_file`.**
+2. **Additional in `--live-http` / `--live-bbs`**:
+   - Built with `VITE_DEMO_MODE=false` (authentic native UI; Bug Report preview asserts real iOS/iPadOS/Android platform, NOT Demo).
+   - Real `PttNative.httpGet('https://www.ptt.cc/bbs/hotboards.html')` → HTTP 200.
+   - Real `PttNative.saveImage('https://cmwang.dev/minptt/apple-touch-icon.png')` → `{ saved: true }` (iOS pre-grants `photos-add` via `simctl privacy` to test `PHPhotoLibrary`; Android verifies the PNG was written to `/sdcard/Pictures/MinPtt/` via `adb shell ls` and deletes it afterward).
+   - Real `PttNative.saveImage('https://cmwang.dev/minptt/')` → rejects with `UNSUPPORTED_CONTENT_TYPE`.
+3. **Additional in `--live-bbs`**:
+   - Single-use ephemeral `127.0.0.1:<port>` credential handoff (Android uses `adb reverse` + debug-only `android/app/src/debug/res/xml/network_security_config_debug.xml`); credentials are **never** baked into `dist/`, `App.app`, `APK`, logs, or `report.json`.
+   - Hard-caps native `PttNative.wsConnect` to **1** call and verifies a finite numeric `C1` `token` is returned.
+   - Runs `readonly` (login + `TELNET_NOP` + favorites + mailbox read), `standard` (+ 1 `Test` board post/push/editTitle/editBody/delete), or `full` (+ 1 self-mail send/verify/delete) with `1.2s` pacing between BBS ops.
+   - On ANY PTT DDoS/BOT, rate-limit, account-warning, or auth-failure marker: disconnects immediately, skips remaining steps & cleanup, and persists the exact lockout into `os.tmpdir()/minptt-ptt-live-cooldown.json`.
+
+## 4. Safety Invariants
+
+- **Zero leakage into release builds**: `src/main.tsx` dynamically imports `./lib/nativeSmoke` strictly behind `if (import.meta.env.VITE_NATIVE_SMOKE === '1')`. Never set `VITE_NATIVE_SMOKE*` in release scripts, `.github/workflows/`, or `.env*`. `android/app/src/main/AndroidManifest.xml` MUST stay free of `usesCleartextTraffic` / `networkSecurityConfig`.
+- **Single-device & anti-DDoS**: `--live-bbs` refuses `process.env.CI`, refuses `--all-devices` (`deviceCount !== 1`), refuses `--skip-build`, and shares the exact same `minptt-ptt-live.lock` and `minptt-ptt-live-cooldown.json` as `npm run test:live`.
+- **Real iOS device**: `xcrun simctl` targets iOS Simulators; for physical iPhones without local Xcode signing profiles, verify on the latest `TestFlight` Nightly using `docs/manual-qa.md`.
+
+## 5. Android One-Time Setup (macOS Apple Silicon, ~8–10 GB disk)
+
+Confirm free disk space (`df -h /`) and ask the user before installing (skip step 1 if `/opt/homebrew/opt/openjdk@21` is already installed):
+
+```bash
+brew install openjdk@21
+brew install --cask android-commandlinetools
+export JAVA_HOME="$(brew --prefix openjdk@21)/libexec/openjdk.jdk/Contents/Home"
+export ANDROID_HOME="$HOME/Library/Android/sdk"
+mkdir -p "$ANDROID_HOME"
+yes | sdkmanager --sdk_root="$ANDROID_HOME" --licenses
+sdkmanager --sdk_root="$ANDROID_HOME" \
+  "platform-tools" "emulator" "platforms;android-36" "build-tools;36.0.0" \
+  "system-images;android-35;google_apis;arm64-v8a"
+echo "no" | avdmanager create avd -n MinPtt_API_35 \
+  -k "system-images;android-35;google_apis;arm64-v8a" -d pixel_8 --force
+```
+
+`scripts/verify-android-emu.mjs` automatically detects `/opt/homebrew/opt/openjdk@21` and `~/Library/Android/sdk`.

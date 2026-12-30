@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import { formatRelativeAge } from '../../../shared/hotRank';
 import { useBackHandler } from '../../lib/backButton';
-import { isDemoMode } from '../../lib/demoMode';
+import { shouldUseDemoSnapshot } from '../../lib/demoMode';
 import { isNativeApp } from '../../native/pttNative';
 import { tryVibrate } from '../../lib/motion';
 import {
@@ -373,7 +373,7 @@ export function TrackedThreadsView({
   const pendingRestoreTopRef = useRef<number | null>(null);
   const prevOwnerKeyRef = useRef(ownerKey);
   const manualRefreshAbortRef = useRef<AbortController | null>(null);
-  const demoReadOnly = !isNativeApp() && isDemoMode();
+  const demoReadOnly = shouldUseDemoSnapshot(isNativeApp());
   const ghostGuard = useGhostClickGuard();
 
   const handleScrollRef = setScrollEl;

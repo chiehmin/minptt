@@ -1,0 +1,769 @@
+// Build-time-gated native client verification suite for iOS Simulator and
+// Android Emulator / USB device (`npm run verify:ios*` / `npm run verify:android*`).
+//
+// Imported dynamically from `src/main.tsx` ONLY when `VITE_NATIVE_SMOKE === '1'`
+// so Vite completely dead-code-eliminates this module (0 bytes) from every
+// normal, Demo, Play Store, and App Store build.
+//
+// Modes (set via `VITE_NATIVE_SMOKE_MODE`):
+//   - `offline`   (default): 0 external network requests, 0 BBS logins.
+//   - `live-http`: real www.ptt.cc HTTPS + real `saveImage` PNG download into
+//                  Photos/MediaStore, 0 BBS logins, 0 writes.
+//   - `live-bbs`:  all `live-http` checks PLUS strictly 1 guarded native BBS login
+//                  using a single-use 127.0.0.1 credential handoff (`--scope`
+//                  readonly | standard | full), 1.2s pacing, and immediate
+//                  circuit-breaker abort on any PTT DDoS/rate-limit/auth warning.
+
+import { Capacitor } from '@capacitor/core';
+import { getNativePlatform, isNativeApp, PttNative } from '../native/pttNative';
+import { detectPttLoginBlock } from '../bbs/prompts';
+
+export type NativeSmokeMode = 'offline' | 'live-http' | 'live-bbs';
+export type NativeBbsScope = 'readonly' | 'standard' | 'full';
+
+export interface NativeSmokeCheck {
+  name: string;
+  ok: boolean;
+  ms: number;
+  detail?: string;
+}
+
+export interface NativeSmokeReport {
+  mode: NativeSmokeMode;
+  scope?: NativeBbsScope;
+  platform: string;
+  isNative: boolean;
+  viewport: { width: number; height: number; dpr: number };
+  rootFontSizePx: number;
+  userAgent: string;
+  passed: number;
+  failed: number;
+  savedImageFilename?: string | null;
+  bbsBlockedError?: string | null;
+  checks: NativeSmokeCheck[];
+  uncaughtErrors: string[];
+  finishedAt: string;
+}
+
+const SMOKE_ACCOUNT = '__minptt_smoke__';
+const SMOKE_PASSWORD = 'smoke-test-password-0';
+const LIVE_TEST_IMAGE_URL = 'https://cmwang.dev/minptt/apple-touch-icon.png';
+const LIVE_TEST_HTML_URL = 'https://cmwang.dev/minptt/';
+const BBS_PACE_MS = 1_200;
+const TELNET_NOP = new Uint8Array([0xff, 0xf1]);
+
+const EXTRA_BLOCK_MARKERS = [
+  '帳號已被砍除',
+  '帳號已停權',
+  '已被停權',
+  '停權中',
+  '退註',
+  '禁止登入',
+  '拒絕連線',
+  '違規停權',
+  '帳號鎖定',
+  '異常登入',
+  '請重新認證',
+  '錯誤次數過多',
+  'IP 已被封鎖',
+  '已被封鎖',
+  '密碼不對',
+  '無此帳號',
+  '代號錯誤',
+];
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+async function waitUntil<T>(
+  predicate: () => T | null | undefined | false,
+  timeoutMs: number,
+  label: string,
+): Promise<T> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const val = predicate();
+    if (val) return val;
+    await delay(100);
+  }
+  throw new Error(`Timed out after ${timeoutMs}ms waiting for ${label}`);
+}
+
+function assert(cond: unknown, message: string): asserts cond {
+  if (!cond) throw new Error(message);
+}
+
+function getErrorCode(err: unknown): string {
+  if (err && typeof err === 'object' && 'code' in err) {
+    return String((err as { code?: unknown }).code ?? '');
+  }
+  return '';
+}
+
+function getErrorMessage(err: unknown): string {
+  if (err instanceof Error) return err.message;
+  if (err && typeof err === 'object' && 'message' in err) {
+    return String((err as { message?: unknown }).message ?? '');
+  }
+  return String(err);
+}
+
+function detectBlockMessage(text: string): string | null {
+  if (!text) return null;
+  const hit = detectPttLoginBlock(text);
+  if (hit) return hit.message;
+  for (const marker of EXTRA_BLOCK_MARKERS) {
+    if (text.includes(marker)) return marker;
+  }
+  return null;
+}
+
+async function expectReject(
+  fn: () => Promise<unknown>,
+  label: string,
+  expectedCodes?: readonly string[],
+): Promise<string> {
+  try {
+    await fn();
+  } catch (err) {
+    const code = getErrorCode(err);
+    const msg = getErrorMessage(err);
+    if (expectedCodes && expectedCodes.length > 0 && code && !expectedCodes.includes(code)) {
+      throw new Error(`${label}: expected code in [${expectedCodes.join(', ')}], got "${code}" (${msg})`);
+    }
+    return code || msg || 'rejected';
+  }
+  throw new Error(`${label}: expected rejection, but call resolved`);
+}
+
+function checkNoOverflow(label: string): string {
+  const sw = document.documentElement.scrollWidth;
+  const cw = document.documentElement.clientWidth;
+  const bsw = document.body.scrollWidth;
+  const bcw = document.body.clientWidth;
+  assert(
+    sw <= cw + 1 && bsw <= bcw + 1,
+    `[${label}] horizontal overflow: doc ${sw}/${cw}, body ${bsw}/${bcw}`,
+  );
+  return `${sw}/${cw}`;
+}
+
+function findNavButton(label: string): HTMLButtonElement | null {
+  const navs = Array.from(
+    document.querySelectorAll('[data-testid="mobile-bottom-nav"], [data-testid="desktop-nav-rail"]'),
+  );
+  for (const nav of navs) {
+    const buttons = Array.from(nav.querySelectorAll('button'));
+    const hit = buttons.find((b) => (b.textContent || '').includes(label));
+    if (hit) return hit;
+  }
+  return null;
+}
+
+async function requestScreenshot(name: string): Promise<void> {
+  await delay(350);
+  console.log(`MINPTT_NATIVE_SMOKE_SHOT:${name}`);
+  // Give the host simctl/adb driver time to capture before navigating away.
+  await delay(1_400);
+}
+
+function resolveMode(): NativeSmokeMode {
+  const raw = (import.meta.env.VITE_NATIVE_SMOKE_MODE || 'offline').trim();
+  if (raw === 'live-http' || raw === 'live-bbs') return raw;
+  return 'offline';
+}
+
+function resolveScope(): NativeBbsScope {
+  const raw = (import.meta.env.VITE_NATIVE_SMOKE_SCOPE || 'readonly').trim();
+  if (raw === 'standard' || raw === 'full') return raw;
+  return 'readonly';
+}
+
+function redactSecrets(input: string, secrets: readonly string[]): string {
+  let out = input;
+  for (const secret of secrets) {
+    if (secret && secret.length >= 2) {
+      const escaped = secret.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      out = out.replace(new RegExp(escaped, 'gi'), '[REDACTED]');
+    }
+  }
+  return out;
+}
+
+export async function runNativeSmokeSuite(): Promise<void> {
+  const mode = resolveMode();
+  const scope = resolveScope();
+  const isLiveHttp = mode === 'live-http' || mode === 'live-bbs';
+  const secretsToRedact: string[] = [];
+  let savedImageFilename: string | null = null;
+  let bbsBlockedError: string | null = null;
+
+  const uncaughtErrors: string[] = [];
+  const onError = (ev: ErrorEvent) => {
+    uncaughtErrors.push(`error: ${ev.message || String(ev.error)}`);
+  };
+  const onRejection = (ev: PromiseRejectionEvent) => {
+    uncaughtErrors.push(`unhandledrejection: ${getErrorMessage(ev.reason)}`);
+  };
+  window.addEventListener('error', onError);
+  window.addEventListener('unhandledrejection', onRejection);
+
+  const checks: NativeSmokeCheck[] = [];
+  const runCheck = async (name: string, fn: () => Promise<string | void> | string | void) => {
+    const start = Date.now();
+    try {
+      const detail = await fn();
+      checks.push({
+        name,
+        ok: true,
+        ms: Date.now() - start,
+        ...(detail ? { detail: redactSecrets(detail, secretsToRedact) } : {}),
+      });
+    } catch (err) {
+      checks.push({
+        name,
+        ok: false,
+        ms: Date.now() - start,
+        detail: redactSecrets(getErrorMessage(err), secretsToRedact),
+      });
+    }
+  };
+
+  try {
+    // Allow React root & Capacitor bridge to settle after initial mount.
+    await delay(500);
+
+    const platform = getNativePlatform();
+
+    await runCheck('capacitor-native-runtime', () => {
+      assert(Capacitor.isNativePlatform(), 'Capacitor.isNativePlatform() returned false');
+      assert(isNativeApp(), 'isNativeApp() returned false');
+      assert(platform === 'ios' || platform === 'android', `Unexpected platform: ${platform}`);
+      const attr = document.documentElement.getAttribute('data-platform');
+      assert(attr === platform, `Expected data-platform="${platform}", got "${attr}"`);
+      if (platform === 'ios') {
+        const kb = document.documentElement.getAttribute('data-native-keyboard');
+        assert(kb === 'ios', `Expected data-native-keyboard="ios", got "${kb}"`);
+        const fontPx = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
+        assert(fontPx >= 15 && fontPx <= 28, `Unexpected iOS root fontSize: ${fontPx}px`);
+        return `platform=${platform} rootFont=${fontPx}px mode=${mode}`;
+      }
+      return `platform=${platform} mode=${mode}`;
+    });
+
+    await runCheck('ptt-native-getDeviceInfo', async () => {
+      const info = await PttNative.getDeviceInfo();
+      assert(info && info.platform === platform, `Unexpected device info platform: ${JSON.stringify(info)}`);
+      assert(typeof info.model === 'string' && info.model.trim().length > 0, 'Empty device model');
+      return `${info.platform} / ${info.model}`;
+    });
+
+    await runCheck('ptt-native-httpGet-allowlist', async () => {
+      const c1 = await expectReject(
+        () => PttNative.httpGet({ url: 'https://evil.example/bbs/NBA/index.html' }),
+        'httpGet evil host',
+        ['INVALID_URL'],
+      );
+      const c2 = await expectReject(
+        () => PttNative.httpGet({ url: 'http://www.ptt.cc/bbs/NBA/index.html' }),
+        'httpGet plaintext',
+        ['INVALID_URL'],
+      );
+      const c3 = await expectReject(
+        () => PttNative.httpGet({ url: 'https://user:pass@www.ptt.cc/bbs/NBA/index.html' }),
+        'httpGet userinfo',
+        ['INVALID_URL'],
+      );
+      return `${c1}, ${c2}, ${c3}`;
+    });
+
+    await runCheck('ptt-native-wsConnect-allowlist-and-origin', async () => {
+      const c1 = await expectReject(
+        () => PttNative.wsConnect({ url: 'wss://evil.example/bbs', origin: 'https://term.ptt.cc' }),
+        'wsConnect evil host',
+        ['INVALID_URL'],
+      );
+      const c2 = await expectReject(
+        () => PttNative.wsConnect({ url: 'ws://ws.ptt.cc/bbs', origin: 'https://term.ptt.cc' }),
+        'wsConnect plaintext',
+        ['INVALID_URL'],
+      );
+      const c3 = await expectReject(
+        () => PttNative.wsConnect({ url: 'wss://ws.ptt.cc/bbs', origin: 'https://evil.example' }),
+        'wsConnect wrong origin',
+        ['INVALID_URL'],
+      );
+      return `${c1}, ${c2}, ${c3}`;
+    });
+
+    await runCheck('ptt-native-ssrf-and-saveImage-guards', async () => {
+      const targets = [
+        'http://127.0.0.1/',
+        'http://169.254.169.254/latest/meta-data/',
+        'http://[::1]/',
+        'https://user:pass@example.com/',
+      ];
+      for (const url of targets) {
+        await expectReject(() => PttNative.fetchLinkPreview({ url }), `fetchLinkPreview(${url})`);
+      }
+      await expectReject(
+        () => PttNative.shortenUrl({ url: 'http://127.0.0.1/secret' }),
+        'shortenUrl loopback',
+      );
+      const blockedImageUrls = [
+        'http://127.0.0.1/a.png',
+        'http://169.254.169.254/a.png',
+        'https://user:pass@example.com/a.png',
+        'ftp://example.com/a.png',
+        'javascript:alert(1)',
+        'file:///etc/passwd',
+      ];
+      if (PttNative.saveImage) {
+        for (const url of blockedImageUrls) {
+          await expectReject(
+            () => PttNative.saveImage!({ url, filename: 'a.png' }),
+            `saveImage(${url})`,
+          );
+        }
+      }
+      return `${targets.length + 1 + blockedImageUrls.length} SSRF/scheme vectors rejected`;
+    });
+
+    await runCheck('ptt-native-credential-vault-roundtrip', async () => {
+      try {
+        await PttNative.clearCredentials({ username: SMOKE_ACCOUNT }).catch(() => {});
+        await PttNative.saveCredentials({ username: SMOKE_ACCOUNT, password: SMOKE_PASSWORD });
+        const loaded = await PttNative.loadCredentials({ username: SMOKE_ACCOUNT });
+        assert(
+          loaded.username === SMOKE_ACCOUNT && loaded.password === SMOKE_PASSWORD,
+          `Vault mismatch: ${JSON.stringify({ u: loaded.username, hasPw: Boolean(loaded.password) })}`,
+        );
+        const list = await PttNative.listSavedAccounts();
+        assert(
+          list.accounts.includes(SMOKE_ACCOUNT),
+          `Saved account list missing smoke user: ${JSON.stringify(list.accounts)}`,
+        );
+        await PttNative.clearCredentials({ username: SMOKE_ACCOUNT });
+        const afterClear = await PttNative.loadCredentials({ username: SMOKE_ACCOUNT });
+        assert(afterClear.password === null, 'Credential remained after clearCredentials');
+        return 'save/load/list/clear OK';
+      } finally {
+        await PttNative.clearCredentials({ username: SMOKE_ACCOUNT }).catch(() => {});
+      }
+    });
+
+    await runCheck('ptt-native-clipboard', async () => {
+      if (!PttNative.copyToClipboard) return 'not exposed (skipped)';
+      const res = await PttNative.copyToClipboard({ text: 'minptt-smoke' });
+      assert(res && res.copied !== false, `copyToClipboard returned ${JSON.stringify(res)}`);
+      return 'copied OK';
+    });
+
+    if (isLiveHttp) {
+      await runCheck('live-http-ptt-hotboards', async () => {
+        const res = await PttNative.httpGet({ url: 'https://www.ptt.cc/bbs/hotboards.html' });
+        assert(res.status === 200, `Expected HTTP 200, got ${res.status}`);
+        assert(
+          res.body.includes('NBA') || res.body.includes('Gossiping'),
+          'hotboards.html missing expected board names',
+        );
+        return `status=200 bytes=${res.body.length}`;
+      });
+
+      await runCheck('live-http-saveImage-png', async () => {
+        assert(typeof PttNative.saveImage === 'function', 'PttNative.saveImage is not available');
+        const requested = `minptt-smoke-${Date.now().toString(36)}.png`;
+        const res = await PttNative.saveImage({ url: LIVE_TEST_IMAGE_URL, filename: requested });
+        assert(res && res.saved === true, `Expected saved=true, got ${JSON.stringify(res)}`);
+        const savedName = typeof res.filename === 'string' && res.filename ? res.filename : requested;
+        assert(savedName.toLowerCase().endsWith('.png'), `Unexpected saved filename: ${savedName}`);
+        savedImageFilename = savedName;
+        return `saved=${savedName}`;
+      });
+
+      await runCheck('live-http-saveImage-reject-html', async () => {
+        assert(typeof PttNative.saveImage === 'function', 'PttNative.saveImage is not available');
+        const code = await expectReject(
+          () => PttNative.saveImage!({ url: LIVE_TEST_HTML_URL, filename: 'bad.png' }),
+          'saveImage non-image HTML',
+          ['UNSUPPORTED_CONTENT_TYPE'],
+        );
+        return `rejected (${code})`;
+      });
+    }
+
+    await runCheck('ui-hot-articles-dark', async () => {
+      await waitUntil(
+        () => findNavButton('熱門') && findNavButton('看板') && findNavButton('設定'),
+        10_000,
+        '4-tab navigation',
+      );
+      await waitUntil(
+        () => document.querySelectorAll('[data-testid="article-list-scroll"] button').length > 0,
+        isLiveHttp ? 20_000 : 12_000,
+        isLiveHttp ? 'live hot articles' : 'hot articles rendered from bundled offline snapshot',
+      );
+      const overflow = checkNoOverflow('hot-dark');
+      await requestScreenshot('01-hot-dark');
+      return overflow;
+    });
+
+    await runCheck('ui-boards-tab', async () => {
+      const btn = findNavButton('看板');
+      assert(btn, 'Missing 看板 tab button');
+      btn.click();
+      await waitUntil(
+        () => (document.body.textContent || '').includes('最愛') && (document.body.textContent || '').includes('NBA'),
+        8_000,
+        'BoardsPanel content',
+      );
+      return checkNoOverflow('boards-dark');
+    });
+
+    await runCheck('ui-nba-auto-board-mode', async () => {
+      window.location.hash = '#/_hot/NBA/M.1798265140.A.C62';
+      await waitUntil(
+        () => {
+          const el = document.querySelector('.ptt-board-mode');
+          if (!el || el.getBoundingClientRect().height <= 100) return null;
+          if (!isLiveHttp) {
+            const h1 = document.querySelector('article h1');
+            if (!(h1?.textContent || '').includes('Nuggets')) return null;
+          }
+          return el;
+        },
+        isLiveHttp ? 20_000 : 12_000,
+        isLiveHttp ? 'NBA 80-col auto Board Mode (live HTTPS)' : 'NBA 80-col auto Board Mode (offline golden title)',
+      );
+      const overflow = checkNoOverflow('nba-board-mode');
+      await requestScreenshot('02-nba-board-mode');
+      return overflow;
+    });
+
+    await runCheck('ui-settings-light-and-bug-report-sheet', async () => {
+      const backBtn = document.querySelector(
+        'button[aria-label="返回列表"], button[aria-label="返回"]',
+      ) as HTMLButtonElement | null;
+      if (backBtn) backBtn.click();
+      await delay(250);
+      if (!findNavButton('設定')) {
+        window.location.hash = '#/_hot';
+      }
+      const settingsBtn = await waitUntil(() => findNavButton('設定'), 6_000, '設定 tab button');
+      settingsBtn.click();
+      await waitUntil(
+        () => Array.from(document.querySelectorAll('button')).some((b) => (b.textContent || '').includes('清爽淺色')),
+        10_000,
+        'SettingsPanel lazy load',
+      );
+      const lightBtn = Array.from(document.querySelectorAll('button')).find((b) =>
+        (b.textContent || '').includes('清爽淺色'),
+      ) as HTMLButtonElement;
+      lightBtn.click();
+      await waitUntil(
+        () => document.documentElement.dataset.theme === 'light',
+        4_000,
+        'light theme applied',
+      );
+      const overflowSettings = checkNoOverflow('settings-light');
+      await requestScreenshot('03-settings-light');
+
+      const reportBtn = document.querySelector(
+        '[data-testid="settings-bug-report-btn"]',
+      ) as HTMLButtonElement | null;
+      assert(reportBtn, 'Missing settings-bug-report-btn');
+      reportBtn.scrollIntoView({ block: 'center' });
+      reportBtn.click();
+      await waitUntil(
+        () =>
+          document.querySelector('[data-testid="bug-report-sheet"]') &&
+          document.documentElement.dataset.sheetOpen === 'true',
+        5_000,
+        'bug-report-sheet open',
+      );
+      const preview =
+        document.querySelector('[data-testid="bug-report-diagnostics-preview"]')?.textContent ?? '';
+      if (isLiveHttp) {
+        assert(!preview.includes('線上試用 Demo'), `Live build should not report Demo platform: ${preview}`);
+        assert(
+          preview.includes('iOS') || preview.includes('iPadOS') || preview.includes('Android'),
+          `Expected native platform in preview: ${preview}`,
+        );
+      } else {
+        assert(preview.includes('線上試用 Demo'), `Unexpected bug report preview: ${preview}`);
+      }
+      await requestScreenshot('04-bug-report-light');
+
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await waitUntil(
+        () =>
+          !document.querySelector('[data-testid="bug-report-sheet"]') &&
+          (document.documentElement.dataset.sheetOpen || '') === '',
+        4_000,
+        'bug-report-sheet Escape close',
+      );
+
+      const darkBtn = Array.from(document.querySelectorAll('button')).find((b) =>
+        (b.textContent || '').includes('深邃暗黑'),
+      ) as HTMLButtonElement | undefined;
+      darkBtn?.click();
+      findNavButton('熱門')?.click();
+      return overflowSettings;
+    });
+
+    if (mode === 'live-bbs') {
+      const credsUrl = (import.meta.env.VITE_NATIVE_SMOKE_CREDS_URL || '').trim();
+      const { pttBbsSession } = await import('../bbs/session');
+      const runToken = `ns${Date.now().toString(36).slice(-6)}`;
+      let username = '';
+      let password = '';
+      let createdAid: string | null = null;
+      let createdMailSubject: string | null = null;
+      let wsConnectCount = 0;
+      let wsConnectToken: number | null = null;
+
+      const tripIfBlocked = (errOrText: unknown): string | null => {
+        const msg = typeof errOrText === 'string' ? errOrText : getErrorMessage(errOrText);
+        const hit = detectBlockMessage(msg);
+        if (hit && !bbsBlockedError) {
+          bbsBlockedError = msg;
+          pttBbsSession.disconnect(false);
+        }
+        return bbsBlockedError;
+      };
+
+      const unsub = pttBbsSession.subscribe((snap) => {
+        if (snap.lastError) tripIfBlocked(snap.lastError);
+        if (snap.statusMessage) tripIfBlocked(snap.statusMessage);
+      });
+
+      const runBbsCheck = async (name: string, fn: () => Promise<string | void>) => {
+        if (bbsBlockedError) {
+          checks.push({ name, ok: false, ms: 0, detail: `SKIPPED (PTT block active)` });
+          return;
+        }
+        await runCheck(name, async () => {
+          try {
+            return await fn();
+          } catch (err) {
+            tripIfBlocked(err);
+            throw err;
+          }
+        });
+      };
+
+      try {
+        await runBbsCheck('live-bbs-fetch-onetime-creds', async () => {
+          assert(credsUrl.startsWith('http://127.0.0.1:'), 'Missing loopback credential handoff URL');
+          const res = await fetch(credsUrl, { cache: 'no-store' });
+          assert(res.ok, `Credential handoff failed with HTTP ${res.status}`);
+          const data = (await res.json()) as { username?: string; password?: string };
+          assert(data.username && data.password, 'Empty credential handoff payload');
+          username = data.username.trim();
+          password = data.password;
+          secretsToRedact.push(username, password);
+          return 'handoff OK (single-use)';
+        });
+
+        // Hard-cap native wsConnect to strictly 1 allowed call and assert numeric C1 token.
+        const origWsConnect = PttNative.wsConnect.bind(PttNative);
+        let wrapped = false;
+        try {
+          (PttNative as unknown as { wsConnect: typeof PttNative.wsConnect }).wsConnect = async (opts) => {
+            if (wsConnectCount >= 1) {
+              throw new Error('Anti-DDoS hard cap: native wsConnect attempted more than once');
+            }
+            wsConnectCount += 1;
+            const res = await origWsConnect(opts);
+            wsConnectToken = typeof res?.token === 'number' ? res.token : null;
+            return res;
+          };
+          wrapped = true;
+        } catch {
+          // Capacitor Proxy may disallow property assignment; single login() below still enforces 1 call.
+        }
+
+        try {
+          if (username && password && !bbsBlockedError) {
+            await runBbsCheck('live-bbs-login-single-session', async () => {
+              const pw = password;
+              password = '';
+              await pttBbsSession.login(username, pw, {
+                remember: false,
+                autoKeepDuplicate: true,
+              });
+              const snap = pttBbsSession.getSnapshot();
+              assert(snap.isAuthenticated, `Expected authenticated, got ${snap.status}`);
+              if (wrapped) {
+                assert(wsConnectCount === 1, `Expected wsConnectCount=1, got ${wsConnectCount}`);
+                assert(
+                  wsConnectToken !== null && Number.isFinite(wsConnectToken),
+                  `Expected finite numeric C1 wsConnect token, got ${String(wsConnectToken)}`,
+                );
+              }
+              return wrapped ? `authenticated (token=${wsConnectToken}, wsOpens=1)` : 'authenticated';
+            });
+
+            await runBbsCheck('live-bbs-readonly-keepalive-favorites-mail', async () => {
+              assert(pttBbsSession.getSnapshot().isAuthenticated, 'Not authenticated');
+              pttBbsSession.sendBytes(TELNET_NOP);
+              await delay(400);
+              assert(pttBbsSession.getSnapshot().isAuthenticated, 'Dropped after TELNET_NOP');
+
+              const favs = await pttBbsSession.fetchFavoriteTree({ force: true });
+              assert(Array.isArray(favs.boards), 'Invalid favorites tree');
+              await delay(BBS_PACE_MS);
+
+              const mails = await pttBbsSession.fetchMailList(1);
+              assert(Array.isArray(mails), 'Invalid mail list');
+              if (mails.length > 0) {
+                const newest = mails[0];
+                const detail = await pttBbsSession.fetchMailDetail(
+                  newest.index,
+                  { author: newest.author, title: newest.title, date: newest.date },
+                  true,
+                );
+                assert(detail.index === newest.index, 'Mail detail index mismatch');
+              }
+              return `favs=${favs.boards.length} mails=${mails.length}`;
+            });
+
+            if (scope === 'standard' || scope === 'full') {
+              await runBbsCheck('live-bbs-standard-test-board-crud', async () => {
+                await delay(BBS_PACE_MS);
+                const published = await pttBbsSession.postArticle({
+                  board: 'Test',
+                  category: '測試',
+                  title: `MinPtt Native ${runToken}`,
+                  body: `Native ${platform} live smoke (${runToken}).`,
+                });
+                assert(published.aid, 'postArticle returned no AID');
+                createdAid = published.aid;
+
+                await delay(BBS_PACE_MS);
+                const pushed = await pttBbsSession.pushArticle(
+                  'Test',
+                  createdAid,
+                  'arrow',
+                  `native push ${runToken}`,
+                );
+                assert(pushed >= 1, 'pushArticle returned 0');
+
+                await delay(BBS_PACE_MS);
+                await pttBbsSession.editArticleTitle({
+                  board: 'Test',
+                  aid: createdAid,
+                  title: `[測試] Native Edited ${runToken}`,
+                });
+
+                await delay(BBS_PACE_MS);
+                await pttBbsSession.editArticleBody({
+                  board: 'Test',
+                  aid: createdAid,
+                  body: `Edited on ${platform} (${runToken}).`,
+                });
+
+                await delay(BBS_PACE_MS);
+                await pttBbsSession.deleteArticle('Test', createdAid);
+                createdAid = null;
+                return `post/push/editTitle/editBody/delete OK (${runToken})`;
+              });
+            }
+
+            if (scope === 'full') {
+              await runBbsCheck('live-bbs-full-self-mail-crud', async () => {
+                await delay(BBS_PACE_MS);
+                const subject = `MinPtt NativeMail ${runToken}`;
+                createdMailSubject = subject;
+                await pttBbsSession.sendMail({
+                  to: username,
+                  subject,
+                  body: `Native ${platform} self-mail smoke (${runToken}).`,
+                });
+                await delay(2_500);
+                const mails = await pttBbsSession.fetchMailList(1);
+                const hit = mails.find((m) => m.title.includes(runToken));
+                assert(hit, `Self-mail containing ${runToken} not found in inbox`);
+                await delay(BBS_PACE_MS);
+                await pttBbsSession.deleteMail(hit.index, {
+                  author: hit.author,
+                  title: hit.title,
+                });
+                createdMailSubject = null;
+                return `sendMail/verify/deleteMail OK (${runToken})`;
+              });
+            }
+          }
+        } finally {
+          password = '';
+          if (!bbsBlockedError && pttBbsSession.getSnapshot().isAuthenticated) {
+            if (createdAid) {
+              await pttBbsSession.deleteArticle('Test', createdAid).catch(() => {});
+            }
+            if (createdMailSubject) {
+              const mails = await pttBbsSession.fetchMailList(1).catch(() => []);
+              const hit = mails.find((m) => m.title.includes(runToken));
+              if (hit) {
+                await pttBbsSession
+                  .deleteMail(hit.index, { author: hit.author, title: hit.title })
+                  .catch(() => {});
+              }
+            }
+          }
+          pttBbsSession.disconnect(false);
+          if (wrapped) {
+            try {
+              (PttNative as unknown as { wsConnect: typeof PttNative.wsConnect }).wsConnect = origWsConnect;
+            } catch {
+              // ignore
+            }
+          }
+        }
+      } finally {
+        unsub();
+      }
+    }
+
+    await runCheck('zero-uncaught-errors', () => {
+      assert(uncaughtErrors.length === 0, uncaughtErrors.join(' | '));
+      return '0 errors';
+    });
+  } finally {
+    window.removeEventListener('error', onError);
+    window.removeEventListener('unhandledrejection', onRejection);
+  }
+
+  const passed = checks.filter((c) => c.ok).length;
+  const failed = checks.length - passed;
+  const report: NativeSmokeReport = {
+    mode,
+    ...(mode === 'live-bbs' ? { scope } : {}),
+    platform: getNativePlatform(),
+    isNative: isNativeApp(),
+    viewport: {
+      width: window.innerWidth,
+      height: window.innerHeight,
+      dpr: window.devicePixelRatio || 1,
+    },
+    rootFontSizePx: Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 0,
+    userAgent: navigator.userAgent,
+    passed,
+    failed,
+    ...(savedImageFilename ? { savedImageFilename } : {}),
+    ...(bbsBlockedError ? { bbsBlockedError: redactSecrets(bbsBlockedError, secretsToRedact) } : {}),
+    checks,
+    uncaughtErrors: uncaughtErrors.map((e) => redactSecrets(e, secretsToRedact)),
+    finishedAt: new Date().toISOString(),
+  };
+
+  if (mode !== 'live-bbs') {
+    try {
+      window.localStorage.setItem('minptt_native_smoke_last', JSON.stringify(report));
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  console.log(`MINPTT_NATIVE_SMOKE_RESULT:${JSON.stringify(report)}`);
+}

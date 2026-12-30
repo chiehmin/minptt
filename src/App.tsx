@@ -4121,6 +4121,7 @@ function MinPttAppShell() {
                   onRatingChanged={handleArticleRatingChanged}
                   onSearchInBoard={handleSearchInBoard}
                   onSelectBoard={handleSelectBoard}
+                  onJumpToArticle={handleSelectBookmark}
                   onComposeReply={handleComposeReply}
                   onEditArticle={handleEditArticleFromReader}
                   onSendMailToUser={handleSendMailToUser}

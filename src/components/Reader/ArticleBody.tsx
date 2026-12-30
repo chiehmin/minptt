@@ -14,6 +14,7 @@ export function renderRichSegments(
   onOpenLightbox: (url: string) => void,
   compactImages = false,
   onJumpToFloor?: (floor: number) => void,
+  onOpenLink?: (url: string) => void,
 ) {
   return segments.map((seg, idx) => {
     if (seg.type === 'text') {
@@ -61,7 +62,8 @@ export function renderRichSegments(
           rel="noopener noreferrer"
           onClick={(e) => {
             e.preventDefault();
-            void openExternalUrl(safeUrl);
+            if (onOpenLink) onOpenLink(safeUrl);
+            else void openExternalUrl(safeUrl);
           }}
           className="break-all text-sky-400 underline decoration-sky-400/40 underline-offset-2 hover:text-sky-300"
         >
@@ -91,6 +93,7 @@ export function renderRichSegments(
 export function renderBoardModeSegments(
   segments: RichSegment[],
   onOpenLightbox: (url: string) => void,
+  onOpenLink?: (url: string) => void,
 ) {
   return segments.map((seg, idx) => {
     if (seg.type === 'text') {
@@ -176,7 +179,8 @@ export function renderBoardModeSegments(
           rel="noopener noreferrer"
           onClick={(e) => {
             e.preventDefault();
-            void openExternalUrl(safeUrl);
+            if (onOpenLink) onOpenLink(safeUrl);
+            else void openExternalUrl(safeUrl);
           }}
         >
           {renderBoardModeText(seg.label)}
@@ -197,6 +201,7 @@ export interface ArticleBodyProps {
   onToggleBoardZoom: () => void;
   onOpenLightbox: (url: string) => void;
   onJumpToFloor?: (floor: number) => void;
+  onOpenLink?: (url: string) => void;
 }
 
 export const ArticleBody = React.memo(function ArticleBody({
@@ -209,6 +214,7 @@ export const ArticleBody = React.memo(function ArticleBody({
   onToggleBoardZoom,
   onOpenLightbox,
   onJumpToFloor,
+  onOpenLink,
 }: ArticleBodyProps) {
   // Memoize 80-col Board Mode line rendering independently of `boardModeZoomed` so
   // toggling 1x zoom never re-runs `renderBoardModeText` across thousands of cells.
@@ -217,11 +223,11 @@ export const ArticleBody = React.memo(function ArticleBody({
     return lines.map((line, idx) => (
       <div key={idx} className="ptt-board-mode-line">
         {line.segments.length > 0
-          ? renderBoardModeSegments(line.segments, onOpenLightbox)
+          ? renderBoardModeSegments(line.segments, onOpenLightbox, onOpenLink)
           : '\u00A0'}
       </div>
     ));
-  }, [boardMode, lines, onOpenLightbox]);
+  }, [boardMode, lines, onOpenLightbox, onOpenLink]);
 
   const previewUrlsByLine = useMemo(
     () =>
@@ -299,7 +305,7 @@ export const ArticleBody = React.memo(function ArticleBody({
                 key={idx}
                 className="mt-0.5 text-xs leading-relaxed text-[var(--text-muted)]"
               >
-                {renderRichSegments(line.segments, autoLoadImages, onOpenLightbox, false, onJumpToFloor)}
+                {renderRichSegments(line.segments, autoLoadImages, onOpenLightbox, false, onJumpToFloor, onOpenLink)}
               </div>
             );
           }
@@ -309,7 +315,7 @@ export const ArticleBody = React.memo(function ArticleBody({
                 key={idx}
                 className="text-xs leading-relaxed text-[var(--text-muted)]"
               >
-                {renderRichSegments(line.segments, autoLoadImages, onOpenLightbox, false, onJumpToFloor)}
+                {renderRichSegments(line.segments, autoLoadImages, onOpenLightbox, false, onJumpToFloor, onOpenLink)}
               </div>
             );
           }
@@ -319,7 +325,7 @@ export const ArticleBody = React.memo(function ArticleBody({
                 key={idx}
                 className="border-l-2 border-emerald-500/40 pl-3 text-[0.94em] text-[var(--text-secondary)]"
               >
-                {renderRichSegments(line.segments, autoLoadImages, onOpenLightbox, false, onJumpToFloor)}
+                {renderRichSegments(line.segments, autoLoadImages, onOpenLightbox, false, onJumpToFloor, onOpenLink)}
               </div>
             );
           }
@@ -328,13 +334,14 @@ export const ArticleBody = React.memo(function ArticleBody({
             return (
               <React.Fragment key={idx}>
                 <div className="min-h-[1.3em]">
-                  {renderRichSegments(line.segments, autoLoadImages, onOpenLightbox, false, onJumpToFloor)}
+                  {renderRichSegments(line.segments, autoLoadImages, onOpenLightbox, false, onJumpToFloor, onOpenLink)}
                 </div>
                 {linePreviews.map((previewUrl) => (
                   <LinkPreviewCard
                     key={previewUrl}
                     url={previewUrl}
                     autoLoad={autoLoadImages}
+                    onOpenLink={onOpenLink}
                   />
                 ))}
               </React.Fragment>
@@ -342,7 +349,7 @@ export const ArticleBody = React.memo(function ArticleBody({
           }
           return (
             <div key={idx} className="min-h-[1.3em]">
-              {renderRichSegments(line.segments, autoLoadImages, onOpenLightbox, false, onJumpToFloor)}
+              {renderRichSegments(line.segments, autoLoadImages, onOpenLightbox, false, onJumpToFloor, onOpenLink)}
             </div>
           );
         })}

@@ -335,4 +335,111 @@ describe('ArticleReader push.inlineReplies', () => {
 
     view.unmount();
   });
+
+  it('opens other PTT article and board links in-app while keeping self-article and external links in openExternalUrl', () => {
+    const onJumpToArticle = vi.fn();
+    const onSelectBoard = vi.fn();
+    const selfUrl = 'https://www.ptt.cc/bbs/Gossiping/M.1735000001.A.111.html';
+    const otherArticleUrl = 'https://www.ptt.cc/bbs/NBA/M.1735000002.A.222.html';
+    const over18ArticleUrl =
+      'https://www.ptt.cc/ask/over18?from=%2Fbbs%2FC_Chat%2FM.1735000003.A.333.html';
+    const boardUrl = 'https://ptt.cc/bbs/MobileComm/index.html';
+    const externalUrl = 'https://github.com/chiehmin/minptt';
+
+    const base = createArticleWithInlineReplies();
+    const article = {
+      ...base,
+      board: 'Gossiping',
+      id: 'M.1735000001.A.111',
+      url: selfUrl,
+      lines: [
+        { segments: [{ type: 'link' as const, url: otherArticleUrl, label: otherArticleUrl }] },
+        { segments: [{ type: 'link' as const, url: boardUrl, label: boardUrl }] },
+        { isMeta: true, segments: [{ type: 'link' as const, url: selfUrl, label: selfUrl }] },
+      ],
+      pushes: [
+        {
+          ...base.pushes[0],
+          segments: [{ type: 'link' as const, url: over18ArticleUrl, label: over18ArticleUrl }],
+        },
+        {
+          ...base.pushes[1],
+          inlineReplies: [
+            { segments: [{ type: 'link' as const, url: externalUrl, label: externalUrl }] },
+          ],
+        },
+      ],
+    };
+
+    const view = renderNode(
+      <AppStoreProvider>
+        <ArticleReader
+          article={article}
+          loading={false}
+          error={null}
+          onRefresh={() => {}}
+          onSearchInBoard={() => {}}
+          onSelectBoard={onSelectBoard}
+          onJumpToArticle={onJumpToArticle}
+          onOpenLogin={() => {}}
+        />
+      </AppStoreProvider>,
+    );
+
+    const clickHref = (href: string) => {
+      const a = Array.from(view.container.querySelectorAll<HTMLAnchorElement>('a')).find(
+        (el) => el.getAttribute('href') === href,
+      );
+      expect(a, href).toBeTruthy();
+      act(() => {
+        a!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      });
+    };
+
+    clickHref(otherArticleUrl);
+    expect(onJumpToArticle).toHaveBeenNthCalledWith(1, 'NBA', 'M.1735000002.A.222');
+
+    clickHref(over18ArticleUrl);
+    expect(onJumpToArticle).toHaveBeenNthCalledWith(2, 'C_Chat', 'M.1735000003.A.333');
+
+    clickHref(boardUrl);
+    expect(onSelectBoard).toHaveBeenCalledTimes(1);
+    expect(onSelectBoard).toHaveBeenCalledWith('MobileComm');
+    expect(mocks.openExternalUrl).not.toHaveBeenCalled();
+
+    // Tapping the current article's own URL or an external URL falls back to browser
+    clickHref(selfUrl);
+    expect(mocks.openExternalUrl).toHaveBeenNthCalledWith(1, selfUrl);
+    clickHref(externalUrl);
+    expect(mocks.openExternalUrl).toHaveBeenNthCalledWith(2, externalUrl);
+    view.unmount();
+
+    // 80-col Board Mode also routes PTT article links in-app
+    onJumpToArticle.mockClear();
+    mocks.openExternalUrl.mockClear();
+    const boardView = renderNode(
+      <AppStoreProvider>
+        <ArticleReader
+          article={{ ...article, hasAnsiArt: true }}
+          loading={false}
+          error={null}
+          onRefresh={() => {}}
+          onSearchInBoard={() => {}}
+          onSelectBoard={onSelectBoard}
+          onJumpToArticle={onJumpToArticle}
+          onOpenLogin={() => {}}
+        />
+      </AppStoreProvider>,
+    );
+    const boardLink = Array.from(boardView.container.querySelectorAll<HTMLAnchorElement>('a')).find(
+      (el) => el.getAttribute('href') === otherArticleUrl,
+    );
+    expect(boardLink).toBeTruthy();
+    act(() => {
+      boardLink!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    });
+    expect(onJumpToArticle).toHaveBeenCalledWith('NBA', 'M.1735000002.A.222');
+    expect(mocks.openExternalUrl).not.toHaveBeenCalled();
+    boardView.unmount();
+  });
 });

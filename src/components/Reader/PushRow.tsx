@@ -142,6 +142,7 @@ export interface PushRowProps {
   onFilterIp?: (ip: string) => void;
   onLongPressTouchEnd: () => void;
   onOpenLightbox: (url: string) => void;
+  onOpenLink?: (url: string) => void;
   onJumpToFloor: (floor: number, fromFloor?: number, inInlineReply?: boolean) => void;
   onQuoteFloor: (floor: number) => void;
   floorPreviewTarget?: PushItem | null;
@@ -182,6 +183,7 @@ export const PushRow = React.memo(function PushRow({
   onFilterIp,
   onLongPressTouchEnd,
   onOpenLightbox,
+  onOpenLink,
   onJumpToFloor,
   onQuoteFloor,
   floorPreviewTarget = null,
@@ -383,6 +385,7 @@ export const PushRow = React.memo(function PushRow({
                 onOpenLightbox,
                 true,
                 handleFloorRefClick,
+                onOpenLink,
               )}
             </div>
           ) : (
@@ -622,6 +625,7 @@ export const PushRow = React.memo(function PushRow({
                             onOpenLightbox,
                             true,
                             handleFloorRefClick,
+                            onOpenLink,
                           )}
                         </div>
                       ),
@@ -634,6 +638,7 @@ export const PushRow = React.memo(function PushRow({
                     onOpenLightbox,
                     true,
                     handleFloorRefClick,
+                    onOpenLink,
                   )
                 )}
               </div>
@@ -758,6 +763,7 @@ export const PushRow = React.memo(function PushRow({
                     onOpenLightbox,
                     true,
                     handleInlineReplyFloorRefClick,
+                    onOpenLink,
                   )}
                 </div>
               );

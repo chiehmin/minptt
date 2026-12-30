@@ -62,7 +62,8 @@ import {
 import { trackedThreadsStore, useTrackedThread } from '../../lib/trackedThreadsStore';
 import { pttBbsSession } from '../../backend';
 import { isDemoMode } from '../../lib/demoMode';
-import { copyTextNative, shareArticleNative } from '../../native/pttNative';
+import { copyTextNative, openExternalUrl, shareArticleNative } from '../../native/pttNative';
+import { parsePttDeepLinkUrl } from '../../app/appRouting';
 import { useBackHandler } from '../../lib/backButton';
 import { triggerIconPop } from '../../lib/motion';
 import { formatPttArticleDate, parsePttAuthorDisplay } from '../../lib/formatArticleMeta';
@@ -177,6 +178,7 @@ interface ArticleReaderProps {
   onRatingChanged?: (board: string, articleId: string, myVote: 1 | -1 | 0) => void;
   onSearchInBoard: (query: string, board?: string) => void;
   onSelectBoard?: (board: string) => void;
+  onJumpToArticle?: (board: string, articleId: string) => void;
   onComposeReply?: (article: ArticleDetail) => void;
   onEditArticle?: (article: ArticleDetail) => void;
   onSendMailToUser?: (userId: string, subjectHint?: string) => void;
@@ -211,6 +213,7 @@ export const ArticleReader = React.memo(function ArticleReader({
   onRatingChanged,
   onSearchInBoard,
   onSelectBoard,
+  onJumpToArticle,
   onComposeReply,
   onEditArticle,
   onSendMailToUser,
@@ -2076,6 +2079,31 @@ export const ArticleReader = React.memo(function ArticleReader({
     );
     setLightboxIdx(idx >= 0 ? idx : 0);
   }, []);
+
+  const handleOpenArticleLink = useCallback(
+    (url: string) => {
+      const parsed = parsePttDeepLinkUrl(url);
+      if (parsed) {
+        if (parsed.article) {
+          const cur = articleRef.current;
+          const isSameCurrentArticle = Boolean(
+            cur &&
+              cur.board.toLowerCase() === parsed.article.board.toLowerCase() &&
+              cur.id.replace(/\.html$/i, '').toUpperCase() === parsed.article.id,
+          );
+          if (!isSameCurrentArticle && onJumpToArticle) {
+            onJumpToArticle(parsed.article.board, parsed.article.id);
+            return;
+          }
+        } else if (onSelectBoard) {
+          onSelectBoard(parsed.board);
+          return;
+        }
+      }
+      void openExternalUrl(url);
+    },
+    [onJumpToArticle, onSelectBoard],
+  );
 
   const handleToggleBoardMode = useCallback(() => {
     setBoardMode((v) => {
@@ -3953,6 +3981,7 @@ export const ArticleReader = React.memo(function ArticleReader({
                 onToggleBoardZoom={handleToggleBoardZoom}
                 onOpenLightbox={openLightboxByUrl}
                 onJumpToFloor={handleJumpToFloor}
+                onOpenLink={handleOpenArticleLink}
               />
 
               {/* Clean Push / Comment Section */}
@@ -4442,6 +4471,7 @@ export const ArticleReader = React.memo(function ArticleReader({
                             onFilterIp={handleToggleFilterIp}
                             onLongPressTouchEnd={handlePushLongPressTouchEnd}
                             onOpenLightbox={openLightboxByUrl}
+                            onOpenLink={handleOpenArticleLink}
                             onJumpToFloor={handlePreviewFloorRef}
                             onQuoteFloor={handleQuoteFloor}
                             floorPreviewTarget={

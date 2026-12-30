@@ -512,12 +512,14 @@ export interface LinkPreviewCardProps {
   url: string;
   autoLoad: boolean;
   compact?: boolean;
+  onOpenLink?: (url: string) => void;
 }
 
 export function LinkPreviewCard({
   url,
   autoLoad,
   compact = false,
+  onOpenLink,
 }: LinkPreviewCardProps) {
   const safeTargetUrl = safeHttpUrl(url);
   const eligible = Boolean(autoLoad && safeTargetUrl && isPreviewableUrl(url));
@@ -651,7 +653,8 @@ export function LinkPreviewCard({
       data-testid="link-preview-card"
       onClick={(e) => {
         e.preventDefault();
-        void openExternalUrl(safeTargetUrl);
+        if (onOpenLink) onOpenLink(safeTargetUrl);
+        else void openExternalUrl(safeTargetUrl);
       }}
       className={`my-2 flex w-full items-stretch ${
         compact ? 'max-w-md' : 'max-w-xl'

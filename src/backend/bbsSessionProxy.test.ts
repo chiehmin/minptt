@@ -35,6 +35,10 @@ const sessionLoadMocks = vi.hoisted(() => {
     setAllowOver18: vi.fn(),
     handleAppResume: vi.fn(async () => {}),
     disconnect: vi.fn(),
+    login: vi.fn(async () => {}),
+    loginSavedAccount: vi.fn(async () => {}),
+    switchAccount: vi.fn(async () => {}),
+    removeSavedAccount: vi.fn(async () => {}),
     reconnectNow: vi.fn(async () => true),
     refreshSavedAccounts: vi.fn(async () => ['alice']),
     getLastUsername: vi.fn(() => 'alice'),
@@ -110,6 +114,10 @@ describe('src/backend/bbsSessionProxy & bbsErrors (F1)', () => {
     sessionLoadMocks.session.setAllowOver18.mockClear();
     sessionLoadMocks.session.handleAppResume.mockClear();
     sessionLoadMocks.session.disconnect.mockClear();
+    sessionLoadMocks.session.login.mockClear();
+    sessionLoadMocks.session.loginSavedAccount.mockClear();
+    sessionLoadMocks.session.switchAccount.mockClear();
+    sessionLoadMocks.session.removeSavedAccount.mockClear();
     sessionLoadMocks.session.reconnectNow.mockClear();
     __resetBbsSessionProxyForTests();
   });
@@ -216,5 +224,66 @@ describe('src/backend/bbsSessionProxy & bbsErrors (F1)', () => {
     const anonErr = Object.assign(new Error('anon'), { name: 'AnonymousBoardRequiredError' });
     expect(isAnonymousRequiredError(anonErr)).toBe(true);
     expect(isAnonymousRequiredError(new Error('other'))).toBe(false);
+  });
+
+  it('cancels in-flight auth and removeSavedAccount calls when disconnect() runs during pending session import', async () => {
+    const loginPromise = pttBbsSession.login('alice', 'secret', { remember: true });
+    const reconnectPromise = pttBbsSession.reconnectNow();
+    const removePromise = pttBbsSession.removeSavedAccount('bob');
+
+    // User cancels while dynamic import('../bbs/session') is still resolving
+    pttBbsSession.disconnect(false);
+
+    await expect(loginPromise).rejects.toThrow('登入已取消');
+    await expect(reconnectPromise).resolves.toBe(false);
+    await expect(removePromise).rejects.toThrow('操作已取消');
+    expect(sessionLoadMocks.session.disconnect).toHaveBeenCalledWith(false);
+    expect(sessionLoadMocks.session.login).not.toHaveBeenCalled();
+    expect(sessionLoadMocks.session.reconnectNow).not.toHaveBeenCalled();
+    expect(sessionLoadMocks.session.removeSavedAccount).not.toHaveBeenCalled();
+  });
+
+  it('deactivates Keychain unconditionally on pre-load disconnect, keeps auto-login suppressed, and replays disconnect on later load', async () => {
+    nativeMocks.isNative = true;
+    // Empty localStorage (hadIdentity === false) before initial refreshSavedAccounts()
+    pttBbsSession.disconnect(false);
+    expect(nativeMocks.clearCredentials).toHaveBeenCalledWith({ deactivateOnly: true });
+
+    // Even if a subsequent listSavedAccounts still reports activeUsername (e.g. Keychain write failed),
+    // standby must remain logged_out and not re-persist saved user
+    nativeMocks.listSavedAccounts.mockResolvedValueOnce({
+      accounts: ['alice'],
+      activeUsername: 'alice',
+    });
+    await pttBbsSession.refreshSavedAccounts();
+    expect(pttBbsSession.getSnapshot().accountState).toBe('logged_out');
+    expect(storageMap.get('minptt_bbs_saved_user')).toBeUndefined();
+
+    // Later lazy load replays disconnect(false) so autoLoginSuppressed carries over
+    await loadBbsSession();
+    expect(sessionLoadMocks.session.disconnect).toHaveBeenCalledWith(false);
+  });
+
+  it('hydrates persisted autoLoginBlockedUntil from cooldown and guard storage in standby snapshot', () => {
+    nativeMocks.isNative = true;
+    const now = Date.now();
+    const cooldownUntil = now + 10 * 60_000;
+    const guardBackoffUntil = now + 12 * 60_000;
+    storageMap.set('minptt_bbs_saved_user', 'Alice');
+    storageMap.set(
+      'minptt_bbs_login_cooldown_v2',
+      JSON.stringify({ alice: { until: cooldownUntil, hardGuardUntil: now + 30_000, reason: 'rate limit' } }),
+    );
+    storageMap.set(
+      'minptt_bbs_autologin_guard_v1',
+      JSON.stringify({ alice: { attemptTimestamps: [], lastAutoAttemptAt: 0, consecutiveFailures: 2, backoffUntil: guardBackoffUntil } }),
+    );
+
+    const snap = pttBbsSession.getSnapshot();
+    expect(snap.autoLoginBlockedUntil).toBe(guardBackoffUntil);
+    expect(getLoadedBbsSession()).toBeNull();
+
+    pttBbsSession.disconnect(false);
+    expect(pttBbsSession.getSnapshot().autoLoginBlockedUntil).toBeNull();
   });
 });

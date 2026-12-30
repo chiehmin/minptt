@@ -13,12 +13,18 @@ const AUTO_LOGIN_GUARD_STORAGE_KEY = 'minptt_bbs_autologin_guard_v1';
 const STANDBY_STATUS_MESSAGE = '待命中 · 操作時自動連線';
 const DISCONNECTED_STATUS_MESSAGE = '尚未連線至 PTT';
 const MAX_SAVED_ACCOUNTS = 20;
+const MAX_PERSISTED_COOLDOWN_MS = 60 * 60_000;
+const AUTO_LOGIN_MIN_INTERVAL_MS = 3 * 60_000;
+const AUTO_LOGIN_WINDOW_MS = 15 * 60_000;
+const AUTO_LOGIN_MAX_PER_WINDOW = 3;
+const MAX_AUTO_LOGIN_BACKOFF_MS = 15 * 60_000;
 
 let loadedSession: PttBbsSession | null = null;
 let loadingPromise: Promise<PttBbsSession> | null = null;
 let unsubscribeLoaded: (() => void) | null = null;
 let pendingAllowOver18: boolean | null = null;
 let pendingDisconnectBeforeLoad: { clearSavedCredentials: boolean } | null = null;
+let standbyAutoLoginSuppressed = false;
 let standbySnapshot: BbsSnapshot | null = null;
 let standbyVersion = 0;
 let standbyAuthEpoch = 0;
@@ -63,6 +69,97 @@ function writeStorageItem(key: string, value: string | null): void {
   }
 }
 
+function normalizeUserKey(username: string | null | undefined): string | null {
+  const norm = username?.trim().replace(/,$/, '').toLowerCase() || '';
+  return norm || null;
+}
+
+/**
+ * Pure read-only mirror of `PttBbsSession.getAutoLoginBlockedUntil` so `LoginModal`
+ * and diagnostics display active cooldown countdowns before `bbs-core` is lazy-loaded.
+ */
+function readPersistedBlockedUntil(username: string | null | undefined, now = Date.now()): number | null {
+  const userKey = normalizeUserKey(username);
+  if (!userKey) return null;
+  let until = 0;
+
+  const rawCooldown = readStorageItem(LOGIN_COOLDOWN_STORAGE_KEY);
+  if (rawCooldown) {
+    try {
+      const parsed = JSON.parse(rawCooldown) as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        for (const [rawKey, rawEntry] of Object.entries(parsed as Record<string, unknown>)) {
+          if (normalizeUserKey(rawKey) !== userKey || !rawEntry || typeof rawEntry !== 'object') {
+            continue;
+          }
+          const rec = rawEntry as { until?: unknown };
+          if (typeof rec.until === 'number' && Number.isFinite(rec.until) && rec.until > now) {
+            until = Math.max(until, Math.min(rec.until, now + MAX_PERSISTED_COOLDOWN_MS));
+          }
+        }
+      }
+    } catch {
+      // Ignore malformed storage; PttBbsSession cleans it up when loaded
+    }
+  }
+
+  const rawGuard = readStorageItem(AUTO_LOGIN_GUARD_STORAGE_KEY);
+  if (rawGuard) {
+    try {
+      const parsed = JSON.parse(rawGuard) as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        for (const [rawKey, rawEntry] of Object.entries(parsed as Record<string, unknown>)) {
+          if (normalizeUserKey(rawKey) !== userKey || !rawEntry || typeof rawEntry !== 'object') {
+            continue;
+          }
+          const rec = rawEntry as {
+            attemptTimestamps?: unknown;
+            lastAutoAttemptAt?: unknown;
+            backoffUntil?: unknown;
+          };
+          if (
+            typeof rec.backoffUntil === 'number' &&
+            Number.isFinite(rec.backoffUntil) &&
+            rec.backoffUntil > now
+          ) {
+            until = Math.max(until, Math.min(rec.backoffUntil, now + MAX_AUTO_LOGIN_BACKOFF_MS));
+          }
+          if (
+            typeof rec.lastAutoAttemptAt === 'number' &&
+            Number.isFinite(rec.lastAutoAttemptAt) &&
+            rec.lastAutoAttemptAt > 0 &&
+            rec.lastAutoAttemptAt <= now &&
+            now - rec.lastAutoAttemptAt < AUTO_LOGIN_MIN_INTERVAL_MS
+          ) {
+            until = Math.max(until, rec.lastAutoAttemptAt + AUTO_LOGIN_MIN_INTERVAL_MS);
+          }
+          if (Array.isArray(rec.attemptTimestamps)) {
+            const recent = rec.attemptTimestamps
+              .filter(
+                (ts): ts is number =>
+                  typeof ts === 'number' &&
+                  Number.isFinite(ts) &&
+                  ts <= now &&
+                  now - ts < AUTO_LOGIN_WINDOW_MS,
+              )
+              .sort((a, b) => a - b);
+            if (recent.length >= AUTO_LOGIN_MAX_PER_WINDOW) {
+              until = Math.max(
+                until,
+                recent[recent.length - AUTO_LOGIN_MAX_PER_WINDOW] + AUTO_LOGIN_WINDOW_MS,
+              );
+            }
+          }
+        }
+      }
+    } catch {
+      // Ignore malformed storage
+    }
+  }
+
+  return until > now ? until : null;
+}
+
 function buildInitialStandbySnapshot(): BbsSnapshot {
   let savedUsername: string | null = null;
   let savedAccounts: string[] = [];
@@ -102,7 +199,7 @@ function buildInitialStandbySnapshot(): BbsSnapshot {
     statusMessage,
     lastError: null,
     hasSavedCredentials,
-    autoLoginBlockedUntil: null,
+    autoLoginBlockedUntil: readPersistedBlockedUntil(savedUsername),
     version: standbyVersion,
   };
 }
@@ -171,9 +268,15 @@ export function loadBbsSession(): Promise<PttBbsSession> {
   return promise;
 }
 
-async function loadForAuthAction(): Promise<PttBbsSession> {
+async function loadForAuthAction(): Promise<PttBbsSession | null> {
+  const epoch = standbyAuthEpoch;
   pendingDisconnectBeforeLoad = null;
-  return loadBbsSession();
+  standbyAutoLoginSuppressed = false;
+  const session = await loadBbsSession();
+  if (epoch !== standbyAuthEpoch) {
+    return null;
+  }
+  return session;
 }
 
 /**
@@ -242,7 +345,7 @@ export const pttBbsSession: BbsSessionFacade = {
     let nextHasSaved = snap.hasSavedCredentials;
     let nextStatusMessage = snap.statusMessage;
 
-    if (activeUser) {
+    if (activeUser && !standbyAutoLoginSuppressed) {
       if (!nextHasSaved || nextSavedUsername !== activeUser) {
         nextHasSaved = true;
         nextSavedUsername = activeUser;
@@ -258,6 +361,11 @@ export const pttBbsSession: BbsSessionFacade = {
       changed = true;
     }
 
+    const nextBlockedUntil = readPersistedBlockedUntil(nextSavedUsername);
+    if (nextBlockedUntil !== snap.autoLoginBlockedUntil) {
+      changed = true;
+    }
+
     if (changed) {
       standbyVersion += 1;
       standbySnapshot = {
@@ -268,6 +376,7 @@ export const pttBbsSession: BbsSessionFacade = {
         hasSavedCredentials: nextHasSaved,
         accountState: nextHasSaved ? 'offline_ready' : 'logged_out',
         statusMessage: nextStatusMessage,
+        autoLoginBlockedUntil: nextBlockedUntil,
         version: standbyVersion,
       };
       notifyListeners(standbySnapshot);
@@ -287,9 +396,14 @@ export const pttBbsSession: BbsSessionFacade = {
       return;
     }
     standbyAuthEpoch += 1;
-    if (loadingPromise) {
-      pendingDisconnectBeforeLoad = { clearSavedCredentials };
-    }
+    standbyAutoLoginSuppressed = true;
+    // Always queue disconnect replay so `autoLoginSuppressed` is carried over whenever
+    // `bbs-core` is lazily imported later (unless superseded by an explicit login action).
+    pendingDisconnectBeforeLoad = {
+      clearSavedCredentials: Boolean(
+        pendingDisconnectBeforeLoad?.clearSavedCredentials || clearSavedCredentials,
+      ),
+    };
     const snap = ensureStandbySnapshot();
     const hadIdentity =
       snap.hasSavedCredentials ||
@@ -306,10 +420,12 @@ export const pttBbsSession: BbsSessionFacade = {
       if (isNativeApp()) {
         PttNative.clearCredentials().catch(() => {});
       }
-    } else if (isNativeApp() && hadIdentity) {
+    } else if (isNativeApp()) {
+      // Match PttBbsSession.disconnect: deactivate unconditionally even before initial
+      // `refreshSavedAccounts()` finishes hydrating `savedUsername` from Keychain/Keystore.
       PttNative.clearCredentials({ deactivateOnly: true }).catch(() => {});
     }
-    if (hadIdentity) {
+    if (hadIdentity || snap.autoLoginBlockedUntil !== null) {
       standbyVersion += 1;
       standbySnapshot = {
         ...snap,
@@ -320,6 +436,7 @@ export const pttBbsSession: BbsSessionFacade = {
         accountState: 'logged_out',
         statusMessage: DISCONNECTED_STATUS_MESSAGE,
         lastError: null,
+        autoLoginBlockedUntil: null,
         version: standbyVersion,
       };
       notifyListeners(standbySnapshot);
@@ -347,31 +464,48 @@ export const pttBbsSession: BbsSessionFacade = {
   },
 
   async login(...args) {
-    return (await loadForAuthAction()).login(...args);
+    const session = await loadForAuthAction();
+    if (!session) throw new Error('登入已取消');
+    return session.login(...args);
   },
 
   async reconnectNow(...args) {
-    return (await loadForAuthAction()).reconnectNow(...args);
+    const session = await loadForAuthAction();
+    if (!session) return false;
+    return session.reconnectNow(...args);
   },
 
   async respondKickDuplicate(...args) {
-    return (await loadBbsSession()).respondKickDuplicate(...args);
+    const epoch = standbyAuthEpoch;
+    const session = await loadBbsSession();
+    if (epoch !== standbyAuthEpoch) throw new Error('登入已取消');
+    return session.respondKickDuplicate(...args);
   },
 
   async submit2faCode(...args) {
-    return (await loadBbsSession()).submit2faCode(...args);
+    const epoch = standbyAuthEpoch;
+    const session = await loadBbsSession();
+    if (epoch !== standbyAuthEpoch) throw new Error('登入已取消');
+    return session.submit2faCode(...args);
   },
 
   async loginSavedAccount(...args) {
-    return (await loadForAuthAction()).loginSavedAccount(...args);
+    const session = await loadForAuthAction();
+    if (!session) throw new Error('登入已取消');
+    return session.loginSavedAccount(...args);
   },
 
   async switchAccount(...args) {
-    return (await loadForAuthAction()).switchAccount(...args);
+    const session = await loadForAuthAction();
+    if (!session) throw new Error('登入已取消');
+    return session.switchAccount(...args);
   },
 
   async removeSavedAccount(...args) {
-    return (await loadBbsSession()).removeSavedAccount(...args);
+    const epoch = standbyAuthEpoch;
+    const session = await loadBbsSession();
+    if (epoch !== standbyAuthEpoch) throw new Error('操作已取消');
+    return session.removeSavedAccount(...args);
   },
 
   async fetchFavoriteTree(...args) {
@@ -466,6 +600,7 @@ export function __resetBbsSessionProxyForTests(): void {
   loadingPromise = null;
   pendingAllowOver18 = null;
   pendingDisconnectBeforeLoad = null;
+  standbyAutoLoginSuppressed = false;
   standbySnapshot = null;
   standbyVersion = 0;
   standbyAuthEpoch = 0;

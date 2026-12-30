@@ -9,10 +9,8 @@ import React, {
 } from 'react';
 import {
   AlertCircle,
-  ArrowUpToLine,
   Bookmark,
   Check,
-  CheckCheck,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -27,21 +25,17 @@ import {
   Plus,
   RefreshCw,
   Search,
-  SeparatorHorizontal,
   Star,
-  Trash2,
   X,
 } from 'lucide-react';
 import type {
   BoardClassEntry,
   BoardInfo,
-  BoardPageResponse,
   FavoriteBoardItem,
   FavoriteFolderItem,
   FavoriteTreeNode,
 } from '../../../shared/types';
 import { isValidBoardName, parseArticleJumpTarget } from '../../../shared/aid';
-import { formatRelativeAge } from '../../../shared/hotRank';
 import { PTT_ROOT_CLASS_ID } from '../../../shared/pttParserCore';
 import { isAbortError } from '../../api/http';
 import { fetchBoardClass, fetchBoardPage } from '../../api/pttApi';
@@ -56,9 +50,6 @@ import {
   useAppSettings,
   useAppStoreActions,
   useFavoriteSyncState,
-  type BookmarkedArticle,
-  type FontSizeScale,
-  type ReadingHistoryEntry,
 } from '../../store/useAppStore';
 import { useBbsSessionSelector } from '../../hooks/useBbsSession';
 import { resolveBbsAccountState } from '../../lib/bbsAccountState';
@@ -71,7 +62,6 @@ import {
 } from '../../hooks/useHorizontalSwipe';
 import { useSheetSwipeDismiss } from '../../hooks/useSheetSwipeDismiss';
 import { PullToRefreshIndicator } from '../Layout/PullToRefreshIndicator';
-import { BottomSheet } from '../UI/BottomSheet';
 import { BoardClassBrowser, type BoardClassBreadcrumb } from './BoardClassBrowser';
 import { BoardUnreadIndicator } from './BoardUnreadIndicator';
 import {
@@ -83,280 +73,37 @@ import {
   BOARD_PREFETCH_START_DELAY_MS,
   prefetchBoardsUnread,
 } from '../../lib/boardUnreadPrefetch';
+import {
+  BOARD_FONT_SCALE_CLASSES,
+  BOARD_TABS,
+  collectActiveFavoriteBoards,
+  computeTargetIndex,
+  computeTargetSlotTop,
+  countFavoriteFolderBoards,
+  extractCanonicalBoardName,
+  extractLiveBoardSubtitle,
+  FAV_AUTOSCROLL_EDGE_PX,
+  FAV_DRAG_COMMIT_THRESHOLD_PX,
+  FAV_HOLD_CANCEL_MOVE_PX,
+  FAV_LONG_PRESS_DELAY_MS,
+  folderHasUnreadBoard,
+  getBoardFontScaleClasses,
+  getHotnessColor,
+  getTouchPoint,
+  LIVE_PROBE_DEBOUNCE_MS,
+  measureFavoriteRows,
+  type ActiveDragSession,
+  type ActiveDragVisualState,
+  type BoardFontScaleConfig,
+  type BoardTab,
+  type LiveBoardProbe,
+  type PendingHoldSession,
+} from './boardsPanelUtils';
+import { BookmarkItemRow, HistoryItemRow, HotBoardRow } from './BoardsListRows';
+import { BoardActionSheet, FavoriteSeparatorActionSheet } from './BoardsActionSheets';
 
-export type BoardTab = 'favorites' | 'hot' | 'cls' | 'bookmarks' | 'history';
-
-export interface BoardFontScaleConfig {
-  /** Board name (Favorites / Hot / Search) and primary article title (Bookmarks / History) */
-  boardName: string;
-  /** Board description / subtitle and secondary metadata (Bookmarks / History) */
-  subtitle: string;
-  /** Online count badge (`nuserRaw`) and board category pill (`className`) */
-  badge: string;
-  /** Hot-board rank number column (`1`, `2`, ...) */
-  rank: string;
-  /** Board row vertical padding & min-height scaled to avoid clipping at larger sizes */
-  rowPadding: string;
-  /** Bookmark / history row vertical padding & min-height */
-  itemPadding: string;
-  /** Left indent aligning Hot tab subtitle under the board name */
-  hotSubtitleIndent: string;
-}
-
-const SCALED_BOARD_FONT_CLASSES: BoardFontScaleConfig = {
-  boardName: 'text-[length:calc(0.9375rem*var(--list-font-scale,1))] leading-snug',
-  subtitle: 'text-[length:calc(0.8125rem*var(--list-font-scale,1))] leading-snug',
-  badge: 'text-[length:calc(0.75rem*var(--list-font-scale,1))] leading-tight',
-  rank: 'w-5 text-[length:calc(0.75rem*var(--list-font-scale,1))] leading-tight',
-  rowPadding: 'py-2 min-h-[3.5rem]',
-  itemPadding: 'py-2.5 min-h-[3.75rem]',
-  hotSubtitleIndent: 'pl-6',
-};
-
-export const BOARD_FONT_SCALE_CLASSES: Record<FontSizeScale, BoardFontScaleConfig> = {
-  sm: SCALED_BOARD_FONT_CLASSES,
-  md: SCALED_BOARD_FONT_CLASSES,
-  lg: SCALED_BOARD_FONT_CLASSES,
-  xl: SCALED_BOARD_FONT_CLASSES,
-};
-
-export function getBoardFontScaleClasses(fontSize: FontSizeScale): BoardFontScaleConfig {
-  return BOARD_FONT_SCALE_CLASSES[fontSize] ?? BOARD_FONT_SCALE_CLASSES.md;
-}
-
-export const FAV_LONG_PRESS_DELAY_MS = 320;
-export const FAV_HOLD_CANCEL_MOVE_PX = 8;
-export const FAV_DRAG_COMMIT_THRESHOLD_PX = 10;
-export const FAV_AUTOSCROLL_EDGE_PX = 56;
-const DEFAULT_FAV_ROW_STRIDE_PX = 56;
-const DEFAULT_FAV_ROW_HEIGHT_PX = 54;
-
-interface MeasuredRowSlot {
-  top: number;
-  localTop: number;
-  height: number;
-  midY: number;
-}
-
-interface ActiveDragVisualState {
-  board: string;
-  fromIndex: number;
-  toIndex: number;
-  translateY: number;
-  draggedHeight: number;
-  draggedStride: number;
-  targetSlotTop: number;
-  hasMovedForDrag: boolean;
-}
-
-interface ActiveDragSession {
-  board: string;
-  fromIndex: number;
-  toIndex: number;
-  fromBatchHandle: boolean;
-  channel: 'touch' | 'pointer' | 'mouse';
-  pointerId: number | null;
-  touchId: number | null;
-  startClientX: number;
-  startClientY: number;
-  lastClientY: number;
-  startScrollTop: number;
-  rows: MeasuredRowSlot[];
-  draggedHeight: number;
-  draggedStride: number;
-  fromMidY: number;
-  minDy: number;
-  maxDy: number;
-  maxAbsDragDy: number;
-}
-
-interface PendingHoldSession {
-  board: string;
-  index: number;
-  channel: 'touch' | 'pointer' | 'mouse';
-  pointerId: number | null;
-  touchId: number | null;
-  startClientX: number;
-  startClientY: number;
-  timer: ReturnType<typeof setTimeout>;
-}
-
-function getTouchPoint(
-  e: TouchEvent,
-  expectedId: number | null,
-): { x: number; y: number } | null {
-  const lists = [e.touches, e.changedTouches];
-  for (const list of lists) {
-    if (!list || list.length === 0) continue;
-    if (expectedId !== null) {
-      for (let i = 0; i < list.length; i++) {
-        if (list[i].identifier === expectedId) {
-          return { x: list[i].clientX, y: list[i].clientY };
-        }
-      }
-    }
-    return { x: list[0].clientX, y: list[0].clientY };
-  }
-  return null;
-}
-
-function measureFavoriteRows(
-  favs: readonly string[],
-  rowMap: Map<string, HTMLDivElement>,
-  scrollEl: HTMLDivElement | null,
-  listEl: HTMLDivElement | null,
-): { rows: MeasuredRowSlot[]; stride: number } {
-  const scrollTop = scrollEl?.scrollTop ?? 0;
-  const scrollRectTop = scrollEl?.getBoundingClientRect().top ?? 0;
-  const listRectTop = listEl?.getBoundingClientRect().top ?? scrollRectTop;
-
-  const rawRects = favs.map((name) => {
-    const el = rowMap.get(name.toLowerCase());
-    return el ? el.getBoundingClientRect() : null;
-  });
-
-  const hasMeasuredLayout = rawRects.some((r) => r !== null && r.height > 0);
-  if (!hasMeasuredLayout) {
-    const rows: MeasuredRowSlot[] = favs.map((_, i) => {
-      const localTop = i * DEFAULT_FAV_ROW_STRIDE_PX;
-      return {
-        top: localTop,
-        localTop,
-        height: DEFAULT_FAV_ROW_HEIGHT_PX,
-        midY: localTop + DEFAULT_FAV_ROW_HEIGHT_PX / 2,
-      };
-    });
-    return { rows, stride: DEFAULT_FAV_ROW_STRIDE_PX };
-  }
-
-  let measuredStride = 0;
-  for (let i = 1; i < rawRects.length; i++) {
-    const prev = rawRects[i - 1];
-    const cur = rawRects[i];
-    if (prev && cur && prev.height > 0 && cur.height > 0) {
-      const diff = cur.top - prev.top;
-      // Only treat as adjacent-row stride when no folder sits between prev and cur
-      if (diff >= prev.height && diff <= prev.height + 12) {
-        measuredStride = diff;
-        break;
-      }
-    }
-  }
-
-  const firstMeasuredHeight = rawRects.find((r) => r !== null && r.height > 0)?.height ?? 0;
-  const fallbackStride =
-    measuredStride > 0
-      ? measuredStride
-      : firstMeasuredHeight > 0
-        ? firstMeasuredHeight + 2
-        : DEFAULT_FAV_ROW_STRIDE_PX;
-
-  const rows: MeasuredRowSlot[] = rawRects.map((rect, i) => {
-    if (rect && rect.height > 0) {
-      const top = rect.top - scrollRectTop + scrollTop;
-      const localTop = rect.top - listRectTop;
-      return {
-        top,
-        localTop,
-        height: rect.height,
-        midY: top + rect.height / 2,
-      };
-    }
-    const localTop = i * fallbackStride;
-    return {
-      top: localTop,
-      localTop,
-      height: DEFAULT_FAV_ROW_HEIGHT_PX,
-      midY: localTop + DEFAULT_FAV_ROW_HEIGHT_PX / 2,
-    };
-  });
-
-  const stride = fallbackStride;
-
-  return { rows, stride };
-}
-
-function computeTargetIndex(
-  rows: readonly MeasuredRowSlot[],
-  fromIndex: number,
-  fromMidY: number,
-  contentDy: number,
-): number {
-  const currentMidY = fromMidY + contentDy;
-  let target = fromIndex;
-  if (contentDy > 0) {
-    for (let i = fromIndex + 1; i < rows.length; i++) {
-      if (currentMidY >= rows[i].midY) {
-        target = i;
-      } else {
-        break;
-      }
-    }
-  } else if (contentDy < 0) {
-    for (let i = fromIndex - 1; i >= 0; i--) {
-      if (currentMidY <= rows[i].midY) {
-        target = i;
-      } else {
-        break;
-      }
-    }
-  }
-  return target;
-}
-
-function computeTargetSlotTop(
-  rows: readonly MeasuredRowSlot[],
-  fromIndex: number,
-  toIndex: number,
-  draggedHeight: number,
-): number {
-  const target = rows[toIndex];
-  if (!target) return 0;
-  if (toIndex > fromIndex) {
-    return target.localTop + target.height - draggedHeight;
-  }
-  return target.localTop;
-}
-
-const BOARD_TABS: readonly BoardTab[] = ['favorites', 'hot', 'cls', 'bookmarks', 'history'];
-
-type LiveBoardProbe =
-  | { status: 'checking'; query: string }
-  | { status: 'found'; query: string; board: string; subtitle: string; className?: string }
-  | { status: 'not_found'; query: string }
-  | { status: 'error'; query: string };
-
-const LIVE_PROBE_DEBOUNCE_MS = 350;
-
-function extractCanonicalBoardName(res: BoardPageResponse, fallback: string): string {
-  const items = [...res.articles, ...res.pinnedArticles];
-  for (const item of items) {
-    if (!item.url) continue;
-    const match = /\/bbs\/([A-Za-z0-9_.-]{1,32})\//i.exec(item.url);
-    if (match?.[1]) return match[1];
-  }
-  return res.board || fallback;
-}
-
-function extractLiveBoardSubtitle(res: BoardPageResponse, canonicalBoard: string): {
-  subtitle: string;
-  className?: string;
-} {
-  const dirInfo = getDirectoryBoard(canonicalBoard);
-  if (dirInfo?.title) {
-    return { subtitle: dirInfo.title, className: dirInfo.className || undefined };
-  }
-  if (res.requiresOver18) {
-    return { subtitle: 'PTT 全站驗證看板（18+ 分級看板）' };
-  }
-  const latest =
-    res.articles.find((a) => !a.isDeleted && a.title) ??
-    res.pinnedArticles.find((a) => !a.isDeleted && a.title);
-  if (latest) {
-    return { subtitle: `最新：${latest.cleanTitle || latest.title}` };
-  }
-  return { subtitle: 'PTT 全站驗證看板' };
-}
+export { BOARD_FONT_SCALE_CLASSES, FAV_LONG_PRESS_DELAY_MS, getBoardFontScaleClasses };
+export type { BoardFontScaleConfig, BoardTab };
 
 interface BoardsPanelProps {
   hotBoards: BoardInfo[];
@@ -378,268 +125,6 @@ interface BoardsPanelProps {
   onRefreshHot: () => void | Promise<void>;
   onRefreshFavorites?: (opts?: { force?: boolean }) => void | Promise<void>;
 }
-
-function countFavoriteFolderBoards(folder: FavoriteFolderItem): number {
-  let count = 0;
-  for (const item of folder.items) {
-    if (item.kind === 'board') {
-      count += 1;
-    } else if (item.kind === 'folder') {
-      count += countFavoriteFolderBoards(item);
-    }
-  }
-  return count;
-}
-
-function collectActiveFavoriteBoards(
-  tree: readonly FavoriteTreeNode[] | null,
-  flatFavorites: readonly string[],
-  expandedFolders: Readonly<Record<string, boolean>>,
-): string[] {
-  if (!tree) return [...flatFavorites];
-  const out: string[] = [];
-  const walk = (nodes: readonly FavoriteTreeNode[], parentKey: string | null) => {
-    const titleOrdinals = new Map<string, number>();
-    for (const node of nodes) {
-      if (node.kind === 'board') {
-        out.push(node.board);
-      } else if (node.kind === 'folder') {
-        const ord = titleOrdinals.get(node.title) ?? 0;
-        titleOrdinals.set(node.title, ord + 1);
-        const key = parentKey ? `${parentKey}/${node.title}#${ord}` : `${node.title}#${ord}`;
-        if (expandedFolders[key]) {
-          walk(node.items, key);
-        }
-      }
-    }
-  };
-  walk(tree, null);
-  return out;
-}
-
-function folderHasUnreadBoard(
-  folder: FavoriteFolderItem,
-  checkUnread: (board: string) => boolean,
-): boolean {
-  for (const item of folder.items) {
-    if (item.kind === 'board') {
-      if (checkUnread(item.board)) return true;
-    } else if (item.kind === 'folder') {
-      if (folderHasUnreadBoard(item, checkUnread)) return true;
-    }
-  }
-  return false;
-}
-
-function getHotnessColor(nuser: number, raw: string): string {
-  if (raw === '爆' || nuser >= 5000) return 'text-fuchsia-400 bg-fuchsia-500/15';
-  if (nuser >= 1000) return 'text-rose-400 bg-rose-500/15';
-  if (nuser >= 300 || raw === 'HOT') return 'text-amber-400 bg-amber-500/15';
-  return 'text-[var(--text-secondary)] bg-[var(--bg-elevated)]';
-}
-
-interface HotBoardRowProps {
-  board: BoardInfo;
-  rank: number;
-  active: boolean;
-  fav: boolean;
-  isUltraDensity: boolean;
-  boardRowPadding: string;
-  fontScale: BoardFontScaleConfig;
-  onSelectBoard: (board: string) => void;
-  onToggleFavorite: (board: string) => void;
-}
-
-const HotBoardRow = React.memo(function HotBoardRow({
-  board,
-  rank,
-  active,
-  fav,
-  isUltraDensity,
-  boardRowPadding,
-  fontScale,
-  onSelectBoard,
-  onToggleFavorite,
-}: HotBoardRowProps) {
-  return (
-    <div
-      data-hot-board={board.name}
-      className={`group no-touch-callout flex select-none items-center justify-between gap-2 rounded-xl px-2.5 transition ${boardRowPadding} ${
-        active
-          ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
-          : 'active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]'
-      }`}
-    >
-      <button
-        type="button"
-        onClick={() => onSelectBoard(board.name)}
-        className="no-touch-callout min-w-0 flex-1 select-none text-left"
-      >
-        <div className="flex min-w-0 items-center gap-1.5">
-          <span
-            className={`font-mono-num shrink-0 text-right text-[var(--text-muted)] ${fontScale.rank}`}
-          >
-            {rank}
-          </span>
-          <span
-            className={`min-w-0 flex-1 truncate font-semibold ${fontScale.boardName} ${
-              active ? 'text-[var(--accent-strong)]' : 'text-[var(--text-primary)]'
-            }`}
-          >
-            {board.name}
-          </span>
-        </div>
-        <p
-          className={`${isUltraDensity ? 'mt-0' : 'mt-0.5'} flex min-w-0 items-center gap-1.5 truncate text-[var(--text-secondary)] ${fontScale.hotSubtitleIndent} ${fontScale.subtitle}`}
-        >
-          {board.className && (
-            <span
-              className={`shrink-0 whitespace-nowrap rounded bg-[var(--bg-elevated)] px-1.5 py-[0.0625rem] text-[var(--text-muted)] ${fontScale.badge}`}
-            >
-              {board.className}
-            </span>
-          )}
-          <span className="min-w-0 truncate">{board.title}</span>
-        </p>
-      </button>
-
-      <div className="ml-1.5 flex shrink-0 items-center gap-1.5">
-        <span
-          className={`font-mono-num shrink-0 whitespace-nowrap rounded-md px-1.5 py-0.5 font-semibold ${fontScale.badge} ${getHotnessColor(
-            board.nuser,
-            board.nuserRaw,
-          )}`}
-        >
-          {board.nuserRaw || '-'}
-        </span>
-        <button
-          type="button"
-          onClick={(e) => {
-            if (!fav) triggerIconPop(e.currentTarget);
-            onToggleFavorite(board.name);
-          }}
-          title={fav ? '取消最愛' : '加入最愛'}
-          aria-label={fav ? `取消最愛 ${board.name}` : `加入最愛 ${board.name}`}
-          className={`flex h-10 w-10 items-center justify-center rounded-lg transition active:scale-95 md:h-8 md:w-8 ${
-            fav
-              ? 'text-amber-400 hover:bg-amber-500/10'
-              : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
-          }`}
-        >
-          <Star className={`h-4 w-4 ${fav ? 'fill-current' : ''}`} />
-        </button>
-      </div>
-    </div>
-  );
-});
-
-interface BookmarkItemRowProps {
-  bookmark: BookmarkedArticle;
-  isUltraDensity: boolean;
-  boardItemPadding: string;
-  fontScale: BoardFontScaleConfig;
-  onSelectBookmark: (board: string, id: string) => void;
-  onToggleBookmark: (item: BookmarkedArticle) => void;
-}
-
-const BookmarkItemRow = React.memo(function BookmarkItemRow({
-  bookmark: bm,
-  isUltraDensity,
-  boardItemPadding,
-  fontScale,
-  onSelectBookmark,
-  onToggleBookmark,
-}: BookmarkItemRowProps) {
-  return (
-    <div
-      data-bookmark-item={`${bm.board}:${bm.id}`}
-      className={`no-touch-callout flex select-none items-start justify-between gap-2 rounded-xl px-3 transition hover:bg-[var(--bg-hover)] ${boardItemPadding}`}
-    >
-      <button
-        type="button"
-        onClick={() => onSelectBookmark(bm.board, bm.id)}
-        className="no-touch-callout min-w-0 flex-1 select-none text-left"
-      >
-        <div
-          className={`flex min-w-0 items-center gap-1.5 text-[var(--accent-strong)] ${fontScale.subtitle}`}
-        >
-          <span className="shrink-0 font-semibold">{bm.board}</span>
-          <span className="truncate text-[var(--text-muted)]">· {bm.author}</span>
-          <span className="shrink-0 text-[var(--text-muted)]">· {bm.date}</span>
-        </div>
-        <p
-          className={`${isUltraDensity ? 'mt-0 truncate' : 'mt-0.5 line-clamp-2'} font-medium text-[var(--text-primary)] ${fontScale.boardName}`}
-        >
-          {bm.title}
-        </p>
-      </button>
-      <button
-        type="button"
-        onClick={() => onToggleBookmark(bm)}
-        title="移除收藏"
-        aria-label="移除收藏"
-        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[var(--text-muted)] transition active:scale-95 hover:bg-rose-500/10 hover:text-rose-400 md:h-8 md:w-8"
-      >
-        <Trash2 className="h-4 w-4" />
-      </button>
-    </div>
-  );
-});
-
-interface HistoryItemRowProps {
-  item: ReadingHistoryEntry;
-  isUltraDensity: boolean;
-  boardItemPadding: string;
-  fontScale: BoardFontScaleConfig;
-  onSelectBookmark: (board: string, id: string) => void;
-  onRemoveHistoryItem: (board: string, id: string) => void;
-}
-
-const HistoryItemRow = React.memo(function HistoryItemRow({
-  item,
-  isUltraDensity,
-  boardItemPadding,
-  fontScale,
-  onSelectBookmark,
-  onRemoveHistoryItem,
-}: HistoryItemRowProps) {
-  return (
-    <div
-      data-history-item={`${item.board}:${item.id}`}
-      className={`no-touch-callout flex select-none items-start justify-between gap-2 rounded-xl px-3 transition hover:bg-[var(--bg-hover)] ${boardItemPadding}`}
-    >
-      <button
-        type="button"
-        onClick={() => onSelectBookmark(item.board, item.id)}
-        className="no-touch-callout min-w-0 flex-1 select-none text-left"
-      >
-        <div
-          className={`flex min-w-0 items-center gap-1.5 text-[var(--accent-strong)] ${fontScale.subtitle}`}
-        >
-          <span className="shrink-0 font-semibold">{item.board}</span>
-          <span className="truncate text-[var(--text-muted)]">· {item.author}</span>
-          <span className="font-mono-num shrink-0 text-[var(--text-muted)]">
-            · {formatRelativeAge(Math.floor(item.visitedAt / 1000))}
-          </span>
-        </div>
-        <p
-          className={`${isUltraDensity ? 'mt-0 truncate' : 'mt-0.5 line-clamp-2'} font-medium text-[var(--text-primary)] ${fontScale.boardName}`}
-        >
-          {item.title}
-        </p>
-      </button>
-      <button
-        type="button"
-        onClick={() => onRemoveHistoryItem(item.board, item.id)}
-        title="移除此筆紀錄"
-        aria-label="移除此筆紀錄"
-        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[var(--text-muted)] transition active:scale-95 hover:bg-rose-500/10 hover:text-rose-400 md:h-8 md:w-8"
-      >
-        <Trash2 className="h-4 w-4" />
-      </button>
-    </div>
-  );
-});
 
 export const BoardsPanel = React.memo(function BoardsPanel({
   hotBoards,
@@ -3503,230 +2988,40 @@ export const BoardsPanel = React.memo(function BoardsPanel({
       </div>
 
       {/* Long-Press / Right-Click Favorite Board Action Bottom Sheet */}
-      {actionSheetBoard && (() => {
-        const targetLower = actionSheetBoard.toLowerCase();
-        const reorderableIdx = reorderableFavorites.findIndex(
-          (b) => b.toLowerCase() === targetLower,
-        );
-        const boardIdx = favorites.findIndex((b) => b.toLowerCase() === targetLower);
-        if (favoriteTree ? reorderableIdx < 0 : boardIdx < 0) return null;
-        const boardName =
-          favoriteTree && reorderableIdx >= 0
-            ? reorderableFavorites[reorderableIdx]
-            : favorites[boardIdx];
-        const info = hotMap.get(boardName.toLowerCase()) ?? getDirectoryBoard(boardName);
-        const displayName = info?.name || boardName;
-        const subtitle = info?.title || '自訂最愛看板';
-        const showMoveToTop = favoriteTree ? reorderableIdx > 0 : boardIdx > 0;
-        const showBatchReorder = reorderableFavorites.length > 1 || hasFavoriteSeparators;
-        const actionBoardMeta = boardLatestMeta[boardName.toLowerCase()];
-        const actionBoardLatest = actionBoardMeta?.latest ?? null;
-        const showMarkAllRead = Boolean(
-          showBoardUnread && actionBoardLatest && hasBoardUnread(boardName, actionBoardLatest),
-        );
-
-        return (
-          <BottomSheet
-            ariaLabel="看板快捷選單"
-            testId="board-action-sheet"
-            onClose={closeActionSheet}
-            swipe={boardActionSwipe}
-          >
-              {/* Header */}
-              <div
-                {...boardActionSwipe.handleProps}
-                className="no-touch-callout flex shrink-0 cursor-grab select-none items-start justify-between gap-2 border-b border-[var(--border-subtle)] pb-3 active:cursor-grabbing"
-              >
-                <div className="no-touch-callout min-w-0 flex-1 select-none">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <h2
-                      className={`no-touch-callout min-w-0 truncate select-none font-bold text-[var(--text-primary)] ${fontScale.boardName}`}
-                    >
-                      {displayName}
-                    </h2>
-                    {info?.className && (
-                      <span
-                        className={`shrink-0 whitespace-nowrap rounded bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[var(--text-muted)] ${fontScale.badge}`}
-                      >
-                        {info.className}
-                      </span>
-                    )}
-                  </div>
-                  <p
-                    className={`no-touch-callout mt-0.5 truncate select-none text-[var(--text-secondary)] ${fontScale.subtitle}`}
-                  >
-                    {subtitle}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={closeActionSheet}
-                  aria-label="關閉看板選單"
-                  className="no-touch-callout flex h-10 w-10 shrink-0 select-none items-center justify-center rounded-xl text-[var(--text-muted)] transition active:scale-95 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-
-              {/* Actions */}
-              <div
-                ref={boardActionSwipe.scrollRef}
-                className="no-touch-callout mt-2.5 flex-1 select-none space-y-1 overflow-y-auto overscroll-contain pb-3 sm:pb-0"
-              >
-                {showMarkAllRead && actionBoardLatest && (
-                  <button
-                    type="button"
-                    data-testid="fav-action-mark-all-read"
-                    onClick={() => {
-                      markBoardReadUpTo(boardName, actionBoardLatest.id);
-                      closeActionSheet();
-                    }}
-                    className="no-touch-callout flex min-h-[2.75rem] w-full select-none items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]"
-                  >
-                    <CheckCheck className="h-4 w-4 shrink-0 text-[var(--accent-strong)]" />
-                    標記此板全部已讀
-                  </button>
-                )}
-
-                {showMoveToTop && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      moveFavoriteToTop(boardName);
-                      closeActionSheet();
-                    }}
-                    className="no-touch-callout flex min-h-[2.75rem] w-full select-none items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]"
-                  >
-                    <ArrowUpToLine className="h-4 w-4 shrink-0 text-[var(--accent-strong)]" />
-                    移至最愛頂端
-                  </button>
-                )}
-
-                {showBatchReorder && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      closeActionSheet();
-                      setBatchReorderMode(true);
-                    }}
-                    className="no-touch-callout flex min-h-[2.75rem] w-full select-none items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]"
-                  >
-                    <GripVertical className="h-4 w-4 shrink-0 text-[var(--text-secondary)]" />
-                    批次拖曳排序
-                  </button>
-                )}
-
-                {canManageSeparators && (
-                  <div className="no-touch-callout flex min-h-[2.75rem] select-none items-center justify-between gap-2 rounded-xl px-3 py-1.5 text-sm font-medium text-[var(--text-primary)]">
-                    <span className="flex min-w-0 items-center gap-3">
-                      <SeparatorHorizontal className="h-4 w-4 shrink-0 text-[var(--text-secondary)]" />
-                      <span className="truncate">新增分隔線</span>
-                    </span>
-                    <div className="inline-flex shrink-0 items-center rounded-lg bg-[var(--bg-segment-track)] p-0.5 ring-1 ring-[var(--border-subtle)]/80">
-                      <button
-                        type="button"
-                        disabled={separatorBusy}
-                        data-testid="fav-action-add-sep-before"
-                        onClick={() => {
-                          closeActionSheet();
-                          void addFavoriteSeparator(boardName, 'before');
-                        }}
-                        className="inline-flex min-h-[1.875rem] items-center rounded-md px-2.5 py-1 text-xs font-semibold text-[var(--text-primary)] transition hover:bg-[var(--bg-segment-active)] active:scale-95 active:bg-[var(--bg-segment-active)] disabled:opacity-50"
-                      >
-                        在上方
-                      </button>
-                      <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-[var(--border-subtle)]" />
-                      <button
-                        type="button"
-                        disabled={separatorBusy}
-                        data-testid="fav-action-add-sep-after"
-                        onClick={() => {
-                          closeActionSheet();
-                          void addFavoriteSeparator(boardName, 'after');
-                        }}
-                        className="inline-flex min-h-[1.875rem] items-center rounded-md px-2.5 py-1 text-xs font-semibold text-[var(--text-primary)] transition hover:bg-[var(--bg-segment-active)] active:scale-95 active:bg-[var(--bg-segment-active)] disabled:opacity-50"
-                      >
-                        在下方
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                <div
-                  className={
-                    showMarkAllRead || showMoveToTop || showBatchReorder || canManageSeparators
-                      ? 'mt-1.5 border-t border-[var(--border-subtle)] pt-1.5'
-                      : ''
-                  }
-                >
-                  <button
-                    type="button"
-                    onClick={() => {
-                      toggleFavorite(boardName);
-                      closeActionSheet();
-                    }}
-                    className="no-touch-callout flex min-h-[2.75rem] w-full select-none items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-rose-400 transition active:bg-rose-500/15 hover:bg-rose-500/10"
-                  >
-                    <Trash2 className="h-4 w-4 shrink-0" />
-                    移出我的最愛
-                  </button>
-                </div>
-              </div>
-          </BottomSheet>
-        );
-      })()}
+      {actionSheetBoard && (
+        <BoardActionSheet
+          actionSheetBoard={actionSheetBoard}
+          favorites={favorites}
+          reorderableFavorites={reorderableFavorites}
+          favoriteTree={favoriteTree}
+          hotMap={hotMap}
+          boardLatestMeta={boardLatestMeta}
+          showBoardUnread={showBoardUnread}
+          hasFavoriteSeparators={hasFavoriteSeparators}
+          canManageSeparators={canManageSeparators}
+          separatorBusy={separatorBusy}
+          fontScale={fontScale}
+          boardActionSwipe={boardActionSwipe}
+          hasBoardUnread={hasBoardUnread}
+          markBoardReadUpTo={markBoardReadUpTo}
+          moveFavoriteToTop={moveFavoriteToTop}
+          setBatchReorderMode={setBatchReorderMode}
+          addFavoriteSeparator={addFavoriteSeparator}
+          toggleFavorite={toggleFavorite}
+          closeActionSheet={closeActionSheet}
+        />
+      )}
 
       {/* Long-Press / Right-Click Favorite Separator Action Bottom Sheet */}
       {actionSheetSeparator !== null && canManageSeparators && (
-        <BottomSheet
-          ariaLabel="分隔線選單"
-          testId="favorite-separator-action-sheet"
-          onClose={closeSeparatorSheet}
-          swipe={separatorActionSwipe}
-        >
-            <div
-              {...separatorActionSwipe.handleProps}
-              className="no-touch-callout flex shrink-0 cursor-grab items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-3 active:cursor-grabbing"
-            >
-              <div className="flex min-w-0 items-center gap-2.5">
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--bg-elevated)] text-[var(--text-secondary)]">
-                  <SeparatorHorizontal className="h-4 w-4" />
-                </span>
-                <div className="min-w-0">
-                  <h2 className={`truncate font-bold text-[var(--text-primary)] ${fontScale.boardName}`}>
-                    分隔線
-                  </h2>
-                  <p className={`truncate text-[var(--text-muted)] ${fontScale.subtitle}`}>
-                    會同步至 PTT 我的最愛
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={closeSeparatorSheet}
-                aria-label="關閉分隔線選單"
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-[var(--text-muted)] transition active:scale-95 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div ref={separatorActionSwipe.scrollRef} className="mt-2.5 pb-3 sm:pb-0">
-              <button
-                type="button"
-                disabled={separatorBusy}
-                data-testid="fav-separator-sheet-remove"
-                onClick={() => {
-                  const ordinal = actionSheetSeparator;
-                  closeSeparatorSheet();
-                  void removeFavoriteSeparator(ordinal);
-                }}
-                className="no-touch-callout flex min-h-[2.75rem] w-full select-none items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-rose-400 transition active:bg-rose-500/15 hover:bg-rose-500/10 disabled:opacity-50"
-              >
-                <Trash2 className="h-4 w-4 shrink-0" />
-                移除分隔線
-              </button>
-            </div>
-        </BottomSheet>
+        <FavoriteSeparatorActionSheet
+          actionSheetSeparator={actionSheetSeparator}
+          separatorBusy={separatorBusy}
+          fontScale={fontScale}
+          separatorActionSwipe={separatorActionSwipe}
+          removeFavoriteSeparator={removeFavoriteSeparator}
+          closeSeparatorSheet={closeSeparatorSheet}
+        />
       )}
     </div>
   );

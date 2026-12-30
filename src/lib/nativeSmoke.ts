@@ -17,6 +17,11 @@
 import { Capacitor } from '@capacitor/core';
 import { getNativePlatform, isNativeApp, PttNative } from '../native/pttNative';
 import { detectPttLoginBlock } from '../bbs/prompts';
+import {
+  clearCorsImageBlobCacheForTests,
+  fetchCorsImageBlob,
+  isNonHttpOrigin,
+} from './corsImageBlob';
 
 export type NativeSmokeMode = 'offline' | 'live-http' | 'live-bbs';
 export type NativeBbsScope = 'readonly' | 'standard' | 'full';
@@ -425,6 +430,37 @@ export async function runNativeSmokeSuite(): Promise<void> {
           'hotboards.html missing expected board names',
         );
         return `status=200 bytes=${res.body.length}`;
+      });
+
+      await runCheck('live-http-verb-image-load', async () => {
+        const verbUrl = 'https://i.verb.tw/ixV4ZPIK.jpg';
+        const probeImg = (src: string, policy?: ReferrerPolicy): Promise<{ ok: boolean; w: number; h: number }> =>
+          new Promise((resolve) => {
+            const img = new Image();
+            const timer = setTimeout(() => resolve({ ok: false, w: 0, h: 0 }), 12_000);
+            if (policy) img.referrerPolicy = policy;
+            img.onload = () => {
+              clearTimeout(timer);
+              resolve({ ok: img.naturalWidth > 0, w: img.naturalWidth, h: img.naturalHeight });
+            };
+            img.onerror = () => {
+              clearTimeout(timer);
+              resolve({ ok: false, w: 0, h: 0 });
+            };
+            img.src = src;
+          });
+
+        clearCorsImageBlobCacheForTests();
+        const direct = await probeImg(verbUrl, 'strict-origin-when-cross-origin');
+        if (isNonHttpOrigin() || !direct.ok) {
+          const blobUrl = await fetchCorsImageBlob(verbUrl);
+          assert(blobUrl && blobUrl.startsWith('blob:'), `CORS blob fetch failed (direct.ok=${direct.ok}, proto=${window.location.protocol})`);
+          const viaBlob = await probeImg(blobUrl);
+          clearCorsImageBlobCacheForTests();
+          assert(viaBlob.ok, `Blob image failed to decode (direct.ok=${direct.ok})`);
+          return `proto=${window.location.protocol} direct=${direct.ok ? 'ok' : 'blocked'} blob=${viaBlob.w}x${viaBlob.h}`;
+        }
+        return `proto=${window.location.protocol} direct=${direct.w}x${direct.h}`;
       });
 
       await runCheck('live-http-saveImage-png', async () => {

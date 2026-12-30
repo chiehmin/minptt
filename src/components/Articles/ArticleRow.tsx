@@ -3,6 +3,7 @@ import { Bookmark } from 'lucide-react';
 import type { ArticleSummary, HotArticleItem } from '../../../shared/types';
 import { formatRelativeAge } from '../../../shared/hotRank';
 import { getImageReferrerPolicy } from '../../../shared/pttParserCore';
+import { useResolvedImageSrc } from '../../lib/corsImageBlob';
 import type { FontSizeScale, ListDensity } from '../../store/useAppStore';
 import { LIST_TITLE_FONT_CLASS } from '../../lib/pushColorClasses';
 import {
@@ -73,6 +74,10 @@ export const ArticleRow = React.memo(function ArticleRow({
       setThumbLoaded(false);
     }
   }, [thumbUrl]);
+
+  const { src: displayThumbSrc, triggerCorsFallback } = useResolvedImageSrc(thumbUrl, {
+    onCorsError: () => onThumbError(thumbKey),
+  });
 
   return (
     <button
@@ -280,17 +285,22 @@ export const ArticleRow = React.memo(function ArticleRow({
               : 'opacity-0'
           }`}
         >
-          <img
-            ref={thumbImgRef}
-            src={thumbUrl}
-            alt=""
-            draggable={false}
-            decoding="async"
-            referrerPolicy={getImageReferrerPolicy(thumbUrl)}
-            onLoad={() => setThumbLoaded(true)}
-            onError={() => onThumbError(thumbKey)}
-            className="no-touch-callout h-full w-full select-none object-cover"
-          />
+          {displayThumbSrc && (
+            <img
+              ref={thumbImgRef}
+              src={displayThumbSrc}
+              alt=""
+              draggable={false}
+              decoding="async"
+              referrerPolicy={getImageReferrerPolicy(thumbUrl)}
+              onLoad={() => setThumbLoaded(true)}
+              onError={() => {
+                if (triggerCorsFallback()) return;
+                onThumbError(thumbKey);
+              }}
+              className="no-touch-callout h-full w-full select-none object-cover"
+            />
+          )}
         </div>
       )}
     </button>

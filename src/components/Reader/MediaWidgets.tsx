@@ -98,6 +98,7 @@ function recordResolvedImage(
 export function clearMediaWidgetCachesForTests(): void {
   imageAspectCache.clear();
   resolvedImageUrlCache.clear();
+  clearCorsImageBlobCacheForTests();
 }
 
 export interface ScrollAnchorContextValue {
@@ -178,6 +179,10 @@ function useAboveViewportScrollAnchor(anchorKey: string) {
  * allows only `http:` or `https:` URLs so crafted schemes (`javascript:`, `data:`, etc.)
  * can never be rendered into raw anchor/image attributes.
  */
+import {
+  clearCorsImageBlobCacheForTests,
+  useResolvedImageSrc,
+} from '../../lib/corsImageBlob';
 import { safeHttpUrl } from '../../lib/safeUrl';
 export { safeHttpUrl };
 
@@ -273,6 +278,21 @@ export function AutoImage({
     [cacheKey, url, originalUrl],
   );
   const activeImgUrl = !failed && candidateIdx < candidates.length ? candidates[candidateIdx] : undefined;
+  const handleAutoImageError = useCallback(() => {
+    if (activeImgUrl && resolvedImageUrlCache.get(cacheKey) === activeImgUrl) {
+      resolvedImageUrlCache.delete(cacheKey);
+    }
+    if (candidateIdx + 1 < candidates.length) {
+      setLoaded(false);
+      setCandidateIdx((prev) => prev + 1);
+    } else {
+      setFailed(true);
+    }
+  }, [activeImgUrl, cacheKey, candidateIdx, candidates.length, setLoaded, setCandidateIdx, setFailed]);
+  const { src: displayImgSrc, triggerCorsFallback } = useResolvedImageSrc(activeImgUrl, {
+    enabled: expanded && !failed,
+    onCorsError: handleAutoImageError,
+  });
   const safeOriginalUrl = safeHttpUrl(originalUrl);
   const cachedAspect =
     (activeImgUrl ? imageAspectCache.get(activeImgUrl) : undefined) ??
@@ -284,13 +304,14 @@ export function AutoImage({
       !failed &&
       !loaded &&
       activeImgUrl &&
+      displayImgSrc &&
       imgRef.current?.complete &&
       imgRef.current.naturalWidth > 0
     ) {
       recordResolvedImage(cacheKey, activeImgUrl, imgRef.current);
       setLoaded(true);
     }
-  }, [expanded, failed, loaded, activeImgUrl, cacheKey, setLoaded]);
+  }, [expanded, failed, loaded, activeImgUrl, displayImgSrc, cacheKey, setLoaded]);
 
   useLayoutEffect(() => {
     compensateHeightChange();
@@ -368,39 +389,34 @@ export function AutoImage({
             載入圖片中…
           </div>
         )}
-        <img
-          ref={imgRef}
-          src={activeImgUrl}
-          alt=""
-          loading="lazy"
-          referrerPolicy={getImageReferrerPolicy(activeImgUrl)}
-          onLoad={(e) => {
-            recordResolvedImage(cacheKey, activeImgUrl, e.currentTarget);
-            if (loaded) {
-              compensateHeightChange();
-            } else {
-              setLoaded(true);
-            }
-          }}
-          onError={() => {
-            if (resolvedImageUrlCache.get(cacheKey) === activeImgUrl) {
-              resolvedImageUrlCache.delete(cacheKey);
-            }
-            if (candidateIdx + 1 < candidates.length) {
-              setLoaded(false);
-              setCandidateIdx((prev) => prev + 1);
-            } else {
-              setFailed(true);
-            }
-          }}
-          className={`block h-auto object-contain transition-opacity duration-200 group-hover:brightness-105 ${
-            loaded ? 'opacity-100' : 'opacity-0'
-          } ${
-            compact
-              ? 'max-h-[min(55dvh,24rem)] max-w-full'
-              : 'max-h-[min(75dvh,44rem)] max-w-full'
-          }`}
-        />
+        {displayImgSrc && (
+          <img
+            ref={imgRef}
+            src={displayImgSrc}
+            alt=""
+            loading="lazy"
+            referrerPolicy={getImageReferrerPolicy(activeImgUrl)}
+            onLoad={(e) => {
+              recordResolvedImage(cacheKey, activeImgUrl, e.currentTarget);
+              if (loaded) {
+                compensateHeightChange();
+              } else {
+                setLoaded(true);
+              }
+            }}
+            onError={() => {
+              if (triggerCorsFallback()) return;
+              handleAutoImageError();
+            }}
+            className={`block h-auto object-contain transition-opacity duration-200 group-hover:brightness-105 ${
+              loaded ? 'opacity-100' : 'opacity-0'
+            } ${
+              compact
+                ? 'max-h-[min(55dvh,24rem)] max-w-full'
+                : 'max-h-[min(75dvh,44rem)] max-w-full'
+            }`}
+          />
+        )}
       </button>
     </div>
   );
@@ -621,6 +637,17 @@ export function LinkPreviewCard({
   const activeImgIdx = imgFallback.src === previewImgKey ? imgFallback.idx : 0;
   const activeImgUrl =
     activeImgIdx < imgCandidates.length ? imgCandidates[activeImgIdx] : undefined;
+  const advancePreviewImg = useCallback(() => {
+    setImgFallback({
+      src: previewImgKey,
+      idx: activeImgIdx + 1,
+    });
+  }, [previewImgKey, activeImgIdx]);
+  const { src: displayPreviewImgSrc, triggerCorsFallback: triggerPreviewCorsFallback } =
+    useResolvedImageSrc(activeImgUrl, {
+      enabled: Boolean(eligible && preview && activeImgUrl),
+      onCorsError: advancePreviewImg,
+    });
   const showImage = Boolean(activeImgUrl);
 
   useLayoutEffect(() => {
@@ -686,26 +713,26 @@ export function LinkPreviewCard({
             compact ? 'w-20 min-h-[5rem]' : 'w-24 min-h-[5.5rem] sm:w-28'
           } shrink-0 overflow-hidden border-l border-[var(--border-subtle)]/70 bg-[var(--bg-surface)]`}
         >
-          <img
-            src={activeImgUrl}
-            alt=""
-            loading="lazy"
-            referrerPolicy={getImageReferrerPolicy(activeImgUrl)}
-            onLoad={() => {
-              if (loadedImgUrl === activeImgUrl) {
-                compensateHeightChange();
-              } else {
-                setLoadedImgUrl(activeImgUrl);
-              }
-            }}
-            onError={() =>
-              setImgFallback({
-                src: previewImgKey,
-                idx: activeImgIdx + 1,
-              })
-            }
-            className="absolute inset-0 h-full w-full object-cover"
-          />
+          {displayPreviewImgSrc && (
+            <img
+              src={displayPreviewImgSrc}
+              alt=""
+              loading="lazy"
+              referrerPolicy={getImageReferrerPolicy(activeImgUrl)}
+              onLoad={() => {
+                if (loadedImgUrl === activeImgUrl) {
+                  compensateHeightChange();
+                } else {
+                  setLoadedImgUrl(activeImgUrl);
+                }
+              }}
+              onError={() => {
+                if (triggerPreviewCorsFallback()) return;
+                advancePreviewImg();
+              }}
+              className="absolute inset-0 h-full w-full object-cover"
+            />
+          )}
         </div>
       )}
     </a>
@@ -722,6 +749,14 @@ function LightboxThumbImage({ url, originalUrl }: { url: string; originalUrl: st
   const idx = idxState.key === cacheKey ? idxState.idx : 0;
 
   const activeUrl = idx < candidates.length ? candidates[idx] : undefined;
+  const advanceThumb = useCallback(() => {
+    if (activeUrl && resolvedImageUrlCache.get(cacheKey) === activeUrl) {
+      resolvedImageUrlCache.delete(cacheKey);
+    }
+    setIdxState((prev) => ({ key: cacheKey, idx: (prev.key === cacheKey ? prev.idx : 0) + 1 }));
+  }, [activeUrl, cacheKey]);
+  const { src: displayThumbSrc, triggerCorsFallback: triggerThumbCorsFallback } =
+    useResolvedImageSrc(activeUrl, { onCorsError: advanceThumb });
   if (!activeUrl) {
     return (
       <div className="flex h-full w-full items-center justify-center bg-white/10 text-slate-400">
@@ -729,19 +764,20 @@ function LightboxThumbImage({ url, originalUrl }: { url: string; originalUrl: st
       </div>
     );
   }
+  if (!displayThumbSrc) {
+    return <div className="h-full w-full animate-pulse bg-white/10" />;
+  }
 
   return (
     <img
-      src={activeUrl}
+      src={displayThumbSrc}
       alt=""
       loading="lazy"
       decoding="async"
       referrerPolicy={getImageReferrerPolicy(activeUrl)}
       onError={() => {
-        if (resolvedImageUrlCache.get(cacheKey) === activeUrl) {
-          resolvedImageUrlCache.delete(cacheKey);
-        }
-        setIdxState((prev) => ({ key: cacheKey, idx: (prev.key === cacheKey ? prev.idx : 0) + 1 }));
+        if (triggerThumbCorsFallback()) return;
+        advanceThumb();
       }}
       className="h-full w-full object-cover"
     />
@@ -954,6 +990,22 @@ export function ImageLightbox({
       : undefined;
   imgFailedRef.current = imgFailed || !activeCurrentUrlForLoad;
   imgLoadedRef.current = imgLoaded;
+  const { src: displayCurrentSrc, triggerCorsFallback: triggerCurrentCorsFallback } =
+    useResolvedImageSrc(activeCurrentUrlForLoad, {
+      enabled: Boolean(current && activeCurrentUrlForLoad),
+      onCorsError: () => {
+        if (currentCacheKey && resolvedImageUrlCache.get(currentCacheKey) === activeCurrentUrlForLoad) {
+          resolvedImageUrlCache.delete(currentCacheKey);
+        }
+        if (candidateIdx + 1 < currentCandidates.length) {
+          setImgLoaded(false);
+          setCandidateIdx((prev) => prev + 1);
+        } else {
+          resetZoom();
+          setImgFailed(true);
+        }
+      },
+    });
 
   const computeFittedBaseWidth = useCallback((img: HTMLImageElement): number | null => {
     const stage = stageElRef.current;
@@ -2099,11 +2151,11 @@ export function ImageLightbox({
                 </a>
               )}
             </div>
-          ) : (
+          ) : displayCurrentSrc ? (
               <img
                 key={activeCurrentUrl}
                 ref={imgRef}
-                src={activeCurrentUrl}
+                src={displayCurrentSrc}
                 alt=""
                 draggable={false}
                 referrerPolicy={getImageReferrerPolicy(activeCurrentUrl)}
@@ -2123,6 +2175,7 @@ export function ImageLightbox({
                   setImgLoaded(true);
                 }}
                 onError={() => {
+                  if (triggerCurrentCorsFallback()) return;
                   if (currentCacheKey && resolvedImageUrlCache.get(currentCacheKey) === activeCurrentUrl) {
                     resolvedImageUrlCache.delete(currentCacheKey);
                   }
@@ -2169,7 +2222,7 @@ export function ImageLightbox({
                     : 'max-h-[82dvh] max-w-full cursor-default object-contain'
                 }`}
               />
-          )}
+          ) : null}
         </div>
 
         {media.length > 1 && (

@@ -53,7 +53,7 @@ public class PttNativePlugin: CAPPlugin, CAPBridgedPlugin {
     var billingTransactionTask: Task<Void, Never>?
     var billingPurchaseInFlight = false
     var cachedTipProducts: [String: Product] = [:]
-    var finishingTipTransactionIds: Set<UInt64> = []
+    var finishingTipTransactionTasks: [UInt64: Task<Void, Never>] = [:]
 
     static let pttWsOrigin = "https://term.ptt.cc"
     static let maxHttpRedirects = 5
@@ -303,7 +303,10 @@ public class PttNativePlugin: CAPPlugin, CAPBridgedPlugin {
         billingTransactionTask?.cancel()
         billingTransactionTask = nil
         cachedTipProducts.removeAll()
-        finishingTipTransactionIds.removeAll()
+        for task in finishingTipTransactionTasks.values {
+            task.cancel()
+        }
+        finishingTipTransactionTasks.removeAll()
         billingLock.unlock()
     }
 }

@@ -28,15 +28,22 @@ extension PttNativePlugin {
         return true
     }
 
-    private func claimTransactionFinish(_ transactionId: UInt64) -> Bool {
+    private func finishTipTransaction(_ transaction: Transaction) async {
+        let txId = transaction.id
         billingLock.lock()
-        defer { billingLock.unlock() }
-        return finishingTipTransactionIds.insert(transactionId).inserted
-    }
-
-    private func releaseTransactionFinish(_ transactionId: UInt64) {
+        if let existing = finishingTipTransactionTasks[txId] {
+            billingLock.unlock()
+            await existing.value
+            return
+        }
+        let task = Task<Void, Never> {
+            await transaction.finish()
+        }
+        finishingTipTransactionTasks[txId] = task
+        billingLock.unlock()
+        await task.value
         billingLock.lock()
-        finishingTipTransactionIds.remove(transactionId)
+        finishingTipTransactionTasks.removeValue(forKey: txId)
         billingLock.unlock()
     }
 
@@ -57,9 +64,7 @@ extension PttNativePlugin {
     private func finishVerifiedTipTransactionIfNeeded(_ verification: VerificationResult<Transaction>) async {
         guard case .verified(let transaction) = verification else { return }
         guard Self.isValidTipProductId(transaction.productID) else { return }
-        guard claimTransactionFinish(transaction.id) else { return }
-        defer { releaseTransactionFinish(transaction.id) }
-        await transaction.finish()
+        await finishTipTransaction(transaction)
     }
 
     func startBillingTransactionObserverIfNeeded() {
@@ -69,9 +74,17 @@ extension PttNativePlugin {
             return
         }
         let task = Task.detached(priority: .utility) { [weak self] in
-            for await verification in Transaction.updates {
-                if Task.isCancelled { break }
-                await self?.finishVerifiedTipTransactionIfNeeded(verification)
+            await withTaskGroup(of: Void.self) { group in
+                group.addTask { [weak self] in
+                    for await verification in Transaction.updates {
+                        if Task.isCancelled { break }
+                        await self?.finishVerifiedTipTransactionIfNeeded(verification)
+                    }
+                }
+                group.addTask { [weak self] in
+                    await self?.drainUnfinishedTipTransactions()
+                }
+                await group.waitForAll()
             }
         }
         billingTransactionTask = task
@@ -214,10 +227,7 @@ extension PttNativePlugin {
                 case .success(let verification):
                     switch verification {
                     case .verified(let transaction):
-                        if self.claimTransactionFinish(transaction.id) {
-                            defer { self.releaseTransactionFinish(transaction.id) }
-                            await transaction.finish()
-                        }
+                        await self.finishTipTransaction(transaction)
                         call.resolve([
                             "status": "purchased",
                             "productId": productId,
@@ -240,6 +250,21 @@ extension PttNativePlugin {
                     call.reject("Unknown purchase result", "PURCHASE_FAILED")
                 }
             } catch {
+                if let purchaseError = error as? Product.PurchaseError {
+                    switch purchaseError {
+                    case .productUnavailable:
+                        call.reject("Tip product not found", "PRODUCT_NOT_FOUND")
+                        return
+                    case .purchaseNotAllowed:
+                        call.reject("In-app purchases are not allowed on this device", "BILLING_UNAVAILABLE")
+                        return
+                    case .invalidQuantity:
+                        call.reject("Invalid tip purchase quantity", "INVALID_ARGUMENT")
+                        return
+                    default:
+                        break
+                    }
+                }
                 if let skError = error as? StoreKitError {
                     switch skError {
                     case .userCancelled:

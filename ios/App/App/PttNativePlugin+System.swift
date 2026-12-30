@@ -22,11 +22,11 @@ extension PttNativePlugin {
             return
         }
         let performPresent = { [weak presenter] in
-            guard let presenter = presenter else {
+            guard let presenter = presenter, presenter.viewIfLoaded?.window != nil else {
                 call.reject("No active view controller")
                 return
             }
-            if presenter.presentedViewController != nil {
+            if presenter.isBeingDismissed || presenter.presentedViewController != nil {
                 call.reject("Another view controller is already being presented", "PRESENTATION_BUSY")
                 return
             }

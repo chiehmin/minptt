@@ -40,6 +40,7 @@ public class PttNativePlugin extends Plugin {
     public void load() {
         super.load();
         webSocketManager.closeSocketInternal(false);
+        billingManager.onLoad();
     }
 
     @Override
@@ -103,8 +104,9 @@ public class PttNativePlugin extends Plugin {
         synchronized (listenerLock) {
             safeListeners.clear();
         }
-        // Close orphaned BBS WebSocket on WebView reload (Bridge.reset()).
+        // Close orphaned BBS WebSocket and detach pending billing call on WebView reload (Bridge.reset()).
         webSocketManager.closeSocketInternal(false);
+        billingManager.detachPendingCallOnReset();
     }
 
     @Override

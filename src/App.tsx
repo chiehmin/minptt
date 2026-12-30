@@ -2110,7 +2110,7 @@ function MinPttAppShell() {
         if (seq !== boardReqSeqRef.current || controller.signal.aborted || isAbortError(err)) {
           return;
         }
-        if (!opts.silent && !hasSwrCachedBoard) {
+        if (!opts.silent && (!hasSwrCachedBoard || opts.refresh)) {
           setBoardError(err instanceof Error ? err.message : '無法載入文章列表');
         }
       } finally {

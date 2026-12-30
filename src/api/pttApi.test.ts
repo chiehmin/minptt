@@ -1701,3 +1701,66 @@ describe('Web Demo mode static snapshot routing (zero proxy, zero /api)', () => 
     expect(mockNativeState.httpGet).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('transient www.ptt.cc 5xx HTML GET retry (#63)', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    mockNativeState.isNative = false;
+    mockNativeState.httpGet.mockReset();
+    clearPttApiCacheForTests();
+  });
+
+  it('retries native fetchArticleDetail once on 500 -> 200 and does not retry 404', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    mockNativeState.isNative = true;
+    mockNativeState.httpGet
+      .mockResolvedValueOnce({ status: 500, body: 'Internal Server Error', url: 'https://www.ptt.cc/bbs/Test/M.1798303652.A.D8E.html' })
+      .mockResolvedValueOnce({ status: 200, body: SAMPLE_ARTICLE_HTML, url: 'https://www.ptt.cc/bbs/Test/M.1798303652.A.D8E.html' });
+
+    const okPromise = fetchArticleDetail({ board: 'Test', articleId: 'M.1798303652.A.D8E' });
+    await vi.advanceTimersByTimeAsync(300);
+    const detail = await okPromise;
+    expect(detail.title).toContain('快取測試');
+    expect(mockNativeState.httpGet).toHaveBeenCalledTimes(2);
+
+    mockNativeState.httpGet.mockReset();
+    mockNativeState.httpGet.mockResolvedValueOnce({ status: 404, body: 'Not Found', url: 'https://www.ptt.cc/bbs/Test/M.1798303652.A.404.html' });
+    await expect(
+      fetchArticleDetail({ board: 'Test', articleId: 'M.1798303652.A.404' }),
+    ).rejects.toThrow('文章不存在或已被刪除');
+    expect(mockNativeState.httpGet).toHaveBeenCalledTimes(1);
+  });
+
+  it('fails native fetchHotBoards after 500 -> 500 and aborts fetchBoardPage during retry delay', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    mockNativeState.isNative = true;
+    mockNativeState.httpGet
+      .mockResolvedValueOnce({ status: 500, body: 'err1', url: 'https://www.ptt.cc/bbs/hotboards.html' })
+      .mockResolvedValueOnce({ status: 502, body: 'err2', url: 'https://www.ptt.cc/bbs/hotboards.html' });
+
+    const failPromise = fetchHotBoards(true).catch((e) => e);
+    await vi.advanceTimersByTimeAsync(300);
+    const err = await failPromise;
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error & { status?: number }).status).toBe(502);
+    expect(mockNativeState.httpGet).toHaveBeenCalledTimes(2);
+
+    mockNativeState.httpGet.mockReset();
+    mockNativeState.httpGet.mockResolvedValueOnce({ status: 503, body: 'busy', url: 'https://www.ptt.cc/bbs/NBA/index.html' });
+    const ac = new AbortController();
+    const boardPromise = fetchBoardPage({
+      board: 'NBA',
+      refresh: true,
+      signal: ac.signal,
+    }).catch((e) => e);
+    await vi.advanceTimersByTimeAsync(50);
+    ac.abort();
+    const abortErr = await boardPromise;
+    expect((abortErr as { name?: string })?.name).toBe('AbortError');
+    await vi.advanceTimersByTimeAsync(500);
+    expect(mockNativeState.httpGet).toHaveBeenCalledTimes(1);
+  });
+});

@@ -1,5 +1,6 @@
 import { createAbortError, isAbortError } from '../shared/abort.js';
 import { isValidArticleId, isValidBoardName } from '../shared/aid.js';
+import { withTransientHttpRetry } from '../shared/httpRetry.js';
 import { LruTtlCache } from '../shared/ttlCache.js';
 import {
   getBoardHotSearchQuery,
@@ -274,6 +275,7 @@ async function fetchPttHtml(
     truncateOnLimit?: boolean;
     headers?: Record<string, string>;
     signal?: AbortSignal;
+    retryOnTransient5xx?: boolean;
   } = {},
 ): Promise<{ status: number; html: string; lastModified: string | null; etag: string | null }> {
   const {
@@ -285,83 +287,87 @@ async function fetchPttHtml(
     truncateOnLimit = false,
     headers: extraHeaders,
     signal: externalSignal,
+    retryOnTransient5xx = false,
   } = opts;
-  const headers: Record<string, string> = {
-    'User-Agent': USER_AGENT,
-    Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
-    'Accept-Language': 'zh-TW,zh;q=0.9,en;q=0.8',
-    ...extraHeaders,
-  };
-  if (over18) {
-    headers.Cookie = 'over18=1';
-  }
-  if (noCache) {
-    headers['Cache-Control'] = 'no-cache';
-    headers.Pragma = 'no-cache';
-  }
-
-  const targetPath = cacheBust ? appendCacheBuster(path) : path;
-  let currentUrl = `${PTT_BASE}${targetPath}`;
-  const controller = new AbortController();
-  const onExternalAbort = () => controller.abort();
-  if (externalSignal) {
-    if (externalSignal.aborted) {
-      controller.abort();
-    } else {
-      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+  const runOnce = async () => {
+    const headers: Record<string, string> = {
+      'User-Agent': USER_AGENT,
+      Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
+      'Accept-Language': 'zh-TW,zh;q=0.9,en;q=0.8',
+      ...extraHeaders,
+    };
+    if (over18) {
+      headers.Cookie = 'over18=1';
     }
-  }
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    let res = await fetch(currentUrl, {
-      headers,
-      redirect: 'manual',
-      signal: controller.signal,
-      ...(noStore ? { cache: 'no-store' as const } : {}),
-    });
+    if (noCache) {
+      headers['Cache-Control'] = 'no-cache';
+      headers.Pragma = 'no-cache';
+    }
 
-    let redirects = 0;
-    while (isRedirectStatus(res.status)) {
-      const location = res.headers.get('location');
-      if (!location) break;
-      if (++redirects > MAX_REDIRECTS) {
-        await res.body?.cancel().catch(() => {});
-        throw new Error('PTT 重新導向次數過多');
+    const targetPath = cacheBust ? appendCacheBuster(path) : path;
+    let currentUrl = `${PTT_BASE}${targetPath}`;
+    const controller = new AbortController();
+    const onExternalAbort = () => controller.abort();
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        controller.abort();
+      } else {
+        externalSignal.addEventListener('abort', onExternalAbort, { once: true });
       }
-      let nextUrl: string;
-      try {
-        nextUrl = new URL(location, currentUrl).toString();
-      } catch {
-        await res.body?.cancel().catch(() => {});
-        throw new Error('PTT 重新導向網址無效');
-      }
-      if (!isAllowedPttUrl(nextUrl)) {
-        await res.body?.cancel().catch(() => {});
-        throw new Error('已封鎖導向至非 PTT 網域的重新導向');
-      }
-      await res.body?.cancel().catch(() => {});
-      currentUrl = nextUrl;
-      res = await fetch(currentUrl, {
+    }
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      let res = await fetch(currentUrl, {
         headers,
         redirect: 'manual',
         signal: controller.signal,
         ...(noStore ? { cache: 'no-store' as const } : {}),
       });
-    }
 
-    const html = await readBoundedResponseText(res, controller, maxBytes, truncateOnLimit);
-    return {
-      status: res.status,
-      html,
-      lastModified: res.headers.get('last-modified'),
-      etag: res.headers.get('etag'),
-    };
-  } finally {
-    clearTimeout(timer);
-    if (externalSignal) {
-      externalSignal.removeEventListener('abort', onExternalAbort);
+      let redirects = 0;
+      while (isRedirectStatus(res.status)) {
+        const location = res.headers.get('location');
+        if (!location) break;
+        if (++redirects > MAX_REDIRECTS) {
+          await res.body?.cancel().catch(() => {});
+          throw new Error('PTT 重新導向次數過多');
+        }
+        let nextUrl: string;
+        try {
+          nextUrl = new URL(location, currentUrl).toString();
+        } catch {
+          await res.body?.cancel().catch(() => {});
+          throw new Error('PTT 重新導向網址無效');
+        }
+        if (!isAllowedPttUrl(nextUrl)) {
+          await res.body?.cancel().catch(() => {});
+          throw new Error('已封鎖導向至非 PTT 網域的重新導向');
+        }
+        await res.body?.cancel().catch(() => {});
+        currentUrl = nextUrl;
+        res = await fetch(currentUrl, {
+          headers,
+          redirect: 'manual',
+          signal: controller.signal,
+          ...(noStore ? { cache: 'no-store' as const } : {}),
+        });
+      }
+
+      const html = await readBoundedResponseText(res, controller, maxBytes, truncateOnLimit);
+      return {
+        status: res.status,
+        html,
+        lastModified: res.headers.get('last-modified'),
+        etag: res.headers.get('etag'),
+      };
+    } finally {
+      clearTimeout(timer);
+      if (externalSignal) {
+        externalSignal.removeEventListener('abort', onExternalAbort);
+      }
     }
-  }
+  };
+  return retryOnTransient5xx ? withTransientHttpRetry(runOnce, { signal: externalSignal }) : runOnce();
 }
 
 async function fetchPollingDeltaPayload(
@@ -517,7 +523,10 @@ export async function getHotBoards(refresh = false): Promise<BoardInfo[]> {
     const cached = cacheGet<BoardInfo[]>(cacheKey);
     if (cached) return cached;
   }
-  const { status, html } = await fetchPttHtml('/bbs/hotboards.html', true, { noCache: refresh });
+  const { status, html } = await fetchPttHtml('/bbs/hotboards.html', true, {
+    noCache: refresh,
+    retryOnTransient5xx: true,
+  });
   if (status >= 400) {
     throw new Error(`PTT 回傳錯誤狀態碼 (${status})`);
   }
@@ -557,7 +566,10 @@ export async function getBoardArticles(options: {
     if (cached) return cached;
   }
 
-  const { status, html } = await fetchPttHtml(path, over18, { noCache: refresh });
+  const { status, html } = await fetchPttHtml(path, over18, {
+    noCache: refresh,
+    retryOnTransient5xx: true,
+  });
   if (status === 404) {
     cache.delete(cacheKey);
     throw new Error(`找不到看板「${board}」或該頁不存在`);
@@ -601,7 +613,10 @@ export async function getArticleDetail(options: {
   }
 
   const startGen = getServerPollingSessionGen(sessionKey);
-  const { status, html } = await fetchPttHtml(path, over18, { noCache: refresh });
+  const { status, html } = await fetchPttHtml(path, over18, {
+    noCache: refresh,
+    retryOnTransient5xx: true,
+  });
   if (status === 404) {
     evictServerArticleCacheAndSession(board, cleanId);
     throw new Error('文章不存在或已被刪除');

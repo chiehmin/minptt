@@ -6,6 +6,7 @@ import type {
   PushItem,
 } from '../../shared/types';
 import { isValidArticleId, isValidBoardName } from '../../shared/aid';
+import { withTransientHttpRetry } from '../../shared/httpRetry';
 import { LruTtlCache } from '../../shared/ttlCache';
 import {
   appendCacheBuster,
@@ -445,6 +446,7 @@ async function nativeFetchHtml(
     headers?: Record<string, string>;
     timeoutMs?: number;
     signal?: AbortSignal;
+    retryOnTransient5xx?: boolean;
   } = {},
 ): Promise<{ status: number; body: string; lastModified: string | null; etag: string | null }> {
   const {
@@ -454,54 +456,58 @@ async function nativeFetchHtml(
     headers: extraHeaders,
     timeoutMs = 12_000,
     signal,
+    retryOnTransient5xx = false,
   } = opts;
-  throwIfAborted(signal);
-  const headers: Record<string, string> = {
-    'User-Agent': NATIVE_UA,
-    Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
-    'Accept-Language': 'zh-TW,zh;q=0.9,en;q=0.8',
-    ...extraHeaders,
-  };
-  if (over18) {
-    headers.Cookie = 'over18=1';
-  }
-  if (noCache) {
-    headers['Cache-Control'] = 'no-cache';
-    headers.Pragma = 'no-cache';
-  }
-  const targetPath = cacheBust ? appendCacheBuster(path) : path;
-  const requestId = `http-${++nextNativeHttpRequestId}`;
-  let onAbort: (() => void) | null = null;
-  if (signal) {
-    onAbort = () => {
-      cancelNativeHttpRequest(requestId);
+  const runOnce = async () => {
+    throwIfAborted(signal);
+    const headers: Record<string, string> = {
+      'User-Agent': NATIVE_UA,
+      Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
+      'Accept-Language': 'zh-TW,zh;q=0.9,en;q=0.8',
+      ...extraHeaders,
     };
-    signal.addEventListener('abort', onAbort, { once: true });
-  }
-  let res: Awaited<ReturnType<typeof PttNative.httpGet>>;
-  try {
-    res = await raceWithSignal(
-      PttNative.httpGet({
-        url: `${PTT_BASE}${targetPath}`,
-        headers,
-        timeoutMs,
-        requestId,
-        ...(maxBytes ? { maxBytes } : {}),
-      }),
-      signal,
-    );
-  } finally {
-    if (signal && onAbort) {
-      signal.removeEventListener('abort', onAbort);
+    if (over18) {
+      headers.Cookie = 'over18=1';
     }
-  }
-  throwIfAborted(signal);
-  return {
-    status: res.status,
-    body: res.body,
-    lastModified: res.lastModified ?? null,
-    etag: res.etag ?? null,
+    if (noCache) {
+      headers['Cache-Control'] = 'no-cache';
+      headers.Pragma = 'no-cache';
+    }
+    const targetPath = cacheBust ? appendCacheBuster(path) : path;
+    const requestId = `http-${++nextNativeHttpRequestId}`;
+    let onAbort: (() => void) | null = null;
+    if (signal) {
+      onAbort = () => {
+        cancelNativeHttpRequest(requestId);
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+    let res: Awaited<ReturnType<typeof PttNative.httpGet>>;
+    try {
+      res = await raceWithSignal(
+        PttNative.httpGet({
+          url: `${PTT_BASE}${targetPath}`,
+          headers,
+          timeoutMs,
+          requestId,
+          ...(maxBytes ? { maxBytes } : {}),
+        }),
+        signal,
+      );
+    } finally {
+      if (signal && onAbort) {
+        signal.removeEventListener('abort', onAbort);
+      }
+    }
+    throwIfAborted(signal);
+    return {
+      status: res.status,
+      body: res.body,
+      lastModified: res.lastModified ?? null,
+      etag: res.etag ?? null,
+    };
   };
+  return retryOnTransient5xx ? withTransientHttpRetry(runOnce, { signal }) : runOnce();
 }
 
 async function fetchNativePollingDeltaPayload(
@@ -671,8 +677,13 @@ export async function fetchHotBoards(refresh = false, signal?: AbortSignal): Pro
       const { status, body } = await nativeFetchHtml('/bbs/hotboards.html', true, {
         noCache: refresh,
         signal: refresh ? signal : undefined,
+        retryOnTransient5xx: true,
       });
-      if (status >= 400) throw new Error(`PTT 回傳錯誤狀態碼 (${status})`);
+      if (status >= 400) {
+        const err = new Error(`PTT 回傳錯誤狀態碼 (${status})`) as Error & { status?: number };
+        err.status = status;
+        throw err;
+      }
       const boards = parseHotBoardsDom(body);
       cacheSet(key, boards, 30_000);
       if (boards.length > 0) swrWrite(SWR_HOT_BOARDS_KEY, boards);
@@ -745,6 +756,7 @@ export async function fetchBoardPage(params: {
       const { status, body } = await nativeFetchHtml(path, over18, {
         noCache: refresh,
         signal: reqSignal,
+        retryOnTransient5xx: true,
       });
       if (status === 404) {
         nativeCache.delete(key);
@@ -844,12 +856,22 @@ export async function fetchArticleDetail(params: {
       }
     }
     const startGen = getNativePollingSessionGen(sessionKey);
-    const { status, body } = await nativeFetchHtml(path, over18, { noCache: refresh, signal });
+    const { status, body } = await nativeFetchHtml(path, over18, {
+      noCache: refresh,
+      signal,
+      retryOnTransient5xx: true,
+    });
     if (status === 404) {
       invalidateArticleCache(board, cleanId, { evictHotFeed: true });
-      throw new Error('文章不存在或已被刪除');
+      const err = new Error('文章不存在或已被刪除') as Error & { status?: number };
+      err.status = 404;
+      throw err;
     }
-    if (status >= 400) throw new Error(`PTT 回傳錯誤狀態碼 (${status})`);
+    if (status >= 400) {
+      const err = new Error(`PTT 回傳錯誤狀態碼 (${status})`) as Error & { status?: number };
+      err.status = status;
+      throw err;
+    }
 
     const preParsed = parseArticleDom(body, board, cleanId, over18);
     if (preParsed.requiresOver18) {

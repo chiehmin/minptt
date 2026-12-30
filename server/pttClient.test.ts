@@ -495,4 +495,41 @@ describe('server/pttClient polling coalescing, cursor, shrink-guard & caching (#
     await getArticlePreviewDetail({ board: 'Test', articleId: id });
     expect(fetchCount).toBe(2);
   });
+
+  it('retries getBoardArticles once on transient 500 -> 200 and stops on 500 -> 500 (#63)', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    try {
+      const boardHtml = `
+        <div class="r-list-container action-bar-margin bbs-screen">
+          <div class="r-ent">
+            <div class="nrec"><span class="hl f2">5</span></div>
+            <div class="title"><a href="/bbs/Test/M.1798303652.A.D8E.html">[測試] OK</a></div>
+            <div class="meta"><div class="author">alice</div><div class="date">12/30</div></div>
+          </div>
+        </div>
+      `;
+      const fetchSpy = vi
+        .spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(new Response('err', { status: 500 }))
+        .mockResolvedValueOnce(new Response(boardHtml, { status: 200 }))
+        .mockResolvedValueOnce(new Response('err', { status: 500 }))
+        .mockResolvedValueOnce(new Response('err', { status: 500 }));
+
+      const okPromise = getBoardArticles({ board: 'Test', refresh: true });
+      await vi.advanceTimersByTimeAsync(300);
+      const page = await okPromise;
+      expect(page.articles).toHaveLength(1);
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+
+      const failPromise = getBoardArticles({ board: 'Test', refresh: true }).catch((e) => e);
+      await vi.advanceTimersByTimeAsync(300);
+      const err = await failPromise;
+      expect(err).toBeInstanceOf(Error);
+      expect((err as Error).message).toContain('500');
+      expect(fetchSpy).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

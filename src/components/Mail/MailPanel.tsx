@@ -570,6 +570,8 @@ export function MailPanel({
     inboxReqSeqRef.current++;
     olderReqSeqRef.current++;
     detailReqSeqRef.current++;
+    trackedManualAbortRef.current?.abort();
+    trackedManualAbortRef.current = null;
     mailsCountRef.current = 0;
     inboxScrollTopRef.current = 0;
     draftOwnerRef.current = null;
@@ -700,8 +702,9 @@ export function MailPanel({
       try {
         if (snapState === 'offline_ready') {
           const ok = await pttBbsSession.reconnectNow();
+          if (seq !== inboxReqSeqRef.current) return;
           if (!ok) {
-            if (seq === inboxReqSeqRef.current && !preserveError) {
+            if (!preserveError) {
               const latest = pttBbsSession.getSnapshot();
               setListError(latest.lastError || '自動重連失敗，請稍後再試');
             }

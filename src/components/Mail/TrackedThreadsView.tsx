@@ -191,6 +191,9 @@ const TrackedThreadRow = React.memo(function TrackedThreadRow({
       onTouchCancel={handleTouchEnd}
       onContextMenu={(e) => {
         e.preventDefault();
+        if (firedRef.current || Date.now() < suppressUntilRef.current || isGhostClickSuppressed()) {
+          return;
+        }
         onOpenActions(thread, 'contextmenu');
       }}
       onClick={() => {
@@ -369,6 +372,8 @@ export function TrackedThreadsView({
   const [actionThreadKey, setActionThreadKey] = useState<string | null>(null);
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
   const savedScrollTopRef = useRef(0);
+  const pendingRestoreTopRef = useRef<number | null>(null);
+  const prevOwnerKeyRef = useRef(ownerKey);
   const manualRefreshAbortRef = useRef<AbortController | null>(null);
   const demoReadOnly = !isNativeApp() && isDemoMode();
   const ghostGuard = useGhostClickGuard();
@@ -407,13 +412,34 @@ export function TrackedThreadsView({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isVisible, actionThread, closeActions]);
 
-  // Restore scrollTop after returning from `display: none` (WebKit resets scrollTop to 0 when hidden).
+  // Reset scroll/refresh state on owner switch and restore scrollTop after returning from `display: none`.
   useLayoutEffect(() => {
+    if (prevOwnerKeyRef.current !== ownerKey) {
+      prevOwnerKeyRef.current = ownerKey;
+      manualRefreshAbortRef.current?.abort();
+      manualRefreshAbortRef.current = null;
+      savedScrollTopRef.current = 0;
+      pendingRestoreTopRef.current = null;
+      setActionThreadKey(null);
+      if (scrollEl) {
+        scrollEl.scrollTop = 0;
+      }
+      return;
+    }
     if ((!isVisible && !isPeeking) || !scrollEl) return;
     if (savedScrollTopRef.current > 0) {
-      scrollEl.scrollTop = savedScrollTopRef.current;
+      const target = savedScrollTopRef.current;
+      pendingRestoreTopRef.current = target;
+      scrollEl.scrollTop = target;
+      const rafId = requestAnimationFrame(() => {
+        if (pendingRestoreTopRef.current === target) {
+          pendingRestoreTopRef.current = null;
+        }
+      });
+      return () => cancelAnimationFrame(rafId);
     }
-  }, [isVisible, isPeeking, scrollEl]);
+    pendingRestoreTopRef.current = null;
+  }, [ownerKey, isVisible, isPeeking, scrollEl]);
 
   useEffect(() => {
     return () => {
@@ -531,9 +557,20 @@ export function TrackedThreadsView({
         ref={handleScrollRef}
         data-testid="tracked-threads-scroll"
         onScroll={(e) => {
-          if (isVisible) {
-            savedScrollTopRef.current = e.currentTarget.scrollTop;
+          if (!isVisible) return;
+          const st = e.currentTarget.scrollTop;
+          if (
+            st === 0 &&
+            pendingRestoreTopRef.current !== null &&
+            pendingRestoreTopRef.current > 0
+          ) {
+            e.currentTarget.scrollTop = pendingRestoreTopRef.current;
+            return;
           }
+          if (st > 0) {
+            pendingRestoreTopRef.current = null;
+          }
+          savedScrollTopRef.current = st;
         }}
         className="no-touch-callout min-h-0 flex-1 select-none overflow-x-hidden overflow-y-auto overscroll-y-contain"
       >

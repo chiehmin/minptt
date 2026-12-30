@@ -301,4 +301,10 @@ describe('isDirectImageContentType & buildDirectImageLinkPreview', () => {
     expect(buildDirectImageLinkPreview('http://127.0.0.1/internal.jpg')).toBeNull();
     expect(buildDirectImageLinkPreview('javascript:alert(1)')).toBeNull();
   });
+
+  it('ignores Object.prototype keys during named HTML entity decoding', () => {
+    expect(decodeHtmlEntities('&constructor; &toString; &__proto__; &amp;')).toBe(
+      '&constructor; &toString; &__proto__; &',
+    );
+  });
 });

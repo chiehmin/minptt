@@ -1236,6 +1236,7 @@ describe('Web Demo mode static snapshot routing (zero proxy, zero /api)', () => 
     expect(match('/api/boards/Test/articles/M.1798303652.A.D8E/poll?long=1&waitMs=22000')).toBe(false);
     expect(match('/api/boards/Test/articles/M.1798303652.A.D8E/poll/')).toBe(false);
     expect(match('/api/boards/Test/articles?over18=1&refresh=1')).toBe(false);
+    expect(match('/api/boards/Test/articles/M.1798303652.A.D8E?preview=1&maxBytes=49152')).toBe(false);
     expect(match('/api/boards/Test/articles?over18=1&refresh=1&_t=1700000000')).toBe(false);
     expect(match('/api/boards/Test/articles/M.1798303652.A.D8E?_t=1700000000')).toBe(false);
     expect(match('/api/boards/hot?refresh=1&_t=1700000000')).toBe(false);

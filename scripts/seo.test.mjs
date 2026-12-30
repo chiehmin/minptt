@@ -305,6 +305,13 @@ describe('Build-time multilingual SEO generators (scripts/build-site.mjs)', () =
   it('builds a well-formed sitemap.xml with stamped lastmod and no nightly URLs', () => {
     assertWellFormedSitemap(buildSitemapXml({ lastmod: '2026-12-27' }));
   });
+
+  it('redirects 404.html only to fixed same-origin paths without slicing untrusted pathname prefixes', () => {
+    const buildSiteSrc = readFileSync(join(root, 'scripts/build-site.mjs'), 'utf8');
+    expect(buildSiteSrc).toContain("location.replace('/minptt/demo/nightly/' + location.hash)");
+    expect(buildSiteSrc).toContain("location.replace('/minptt/demo/' + location.hash)");
+    expect(buildSiteSrc).not.toContain('p.slice(0,');
+  });
 });
 
 describe('Built _site/ SEO artifacts (post `npm run build:site`)', () => {

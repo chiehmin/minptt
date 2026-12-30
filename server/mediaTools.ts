@@ -15,9 +15,63 @@ const SHORTEN_TIMEOUT_MS = 6_000;
 const UPLOAD_TIMEOUT_MS = 20_000;
 const MAX_SHORTEN_CACHE_ENTRIES = 500;
 const SHORTEN_CACHE_TTL_MS = 6 * 60 * 60_000; // 6 hours
+const MAX_UPSTREAM_RESPONSE_BYTES = 64 * 1024;
 const MAX_BASE64_CHARS = Math.ceil((MAX_IMAGE_UPLOAD_BYTES * 4) / 3) + 64;
 
 const BASE64_PATTERN = /^[A-Za-z0-9+/]*={0,2}$/;
+
+async function readBoundedText(
+  res: Response,
+  maxBytes = MAX_UPSTREAM_RESPONSE_BYTES,
+): Promise<string | null> {
+  const contentLength = Number(res.headers.get('content-length') || '');
+  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+    await res.body?.cancel().catch(() => {});
+    return null;
+  }
+  if (!res.body) {
+    const text = await res.text();
+    return Buffer.byteLength(text, 'utf8') > maxBytes ? null : text;
+  }
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      if (total + value.byteLength > maxBytes) {
+        await reader.cancel().catch(() => {});
+        return null;
+      }
+      chunks.push(value);
+      total += value.byteLength;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder('utf-8').decode(merged);
+}
+
+async function readBoundedJson<T>(
+  res: Response,
+  maxBytes = MAX_UPSTREAM_RESPONSE_BYTES,
+): Promise<T | null> {
+  const text = await readBoundedText(res, maxBytes);
+  if (text === null) return null;
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    return null;
+  }
+}
 
 function isAllowedProviderUrl(rawUrl: string, allowedHosts: readonly string[]): boolean {
   if (!isSafeHttpsUrl(rawUrl)) return false;
@@ -132,7 +186,7 @@ async function shortenViaIsGd(
       await res.body?.cancel().catch(() => {});
       return null;
     }
-    const data = (await res.json().catch(() => null)) as { shorturl?: unknown } | null;
+    const data = await readBoundedJson<{ shorturl?: unknown }>(res);
     const shortUrl = typeof data?.shorturl === 'string' ? data.shorturl.trim() : '';
     if (!isAllowedProviderUrl(shortUrl, ['is.gd'])) return null;
     return { shortUrl, provider: 'is.gd' };
@@ -161,7 +215,9 @@ async function shortenViaTinyUrl(
       await res.body?.cancel().catch(() => {});
       return null;
     }
-    const shortUrl = (await res.text()).trim();
+    const rawText = await readBoundedText(res);
+    if (rawText === null) return null;
+    const shortUrl = rawText.trim();
     if (!isAllowedProviderUrl(shortUrl, ['tinyurl.com'])) return null;
     return { shortUrl, provider: 'tinyurl.com' };
   } catch {
@@ -273,10 +329,10 @@ async function uploadViaFreeimage(
       await res.body?.cancel().catch(() => {});
       return null;
     }
-    const data = (await res.json().catch(() => null)) as {
+    const data = await readBoundedJson<{
       status_code?: unknown;
       image?: { url?: unknown };
-    } | null;
+    }>(res);
     if (data?.status_code !== 200) return null;
     const url = typeof data?.image?.url === 'string' ? data.image.url.trim() : '';
     if (!isAllowedProviderUrl(url, ['iili.io', 'freeimage.host'])) return null;
@@ -312,7 +368,9 @@ async function uploadViaCatbox(
       await res.body?.cancel().catch(() => {});
       return null;
     }
-    const url = (await res.text()).trim();
+    const rawText = await readBoundedText(res);
+    if (rawText === null) return null;
+    const url = rawText.trim();
     if (!isAllowedProviderUrl(url, ['catbox.moe'])) return null;
     return { url, provider: 'catbox.moe' };
   } catch {

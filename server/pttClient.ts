@@ -72,6 +72,27 @@ function cacheGet<T>(key: string): T | null {
   return value === undefined ? null : (value as T);
 }
 
+function decodeTruncatedUtf8(bytes: Uint8Array): string {
+  let end = bytes.byteLength;
+  if (end > 0) {
+    let cont = 0;
+    while (cont < 3 && end - 1 - cont > 0 && (bytes[end - 1 - cont] & 0xc0) === 0x80) {
+      cont++;
+    }
+    const leadIdx = end - 1 - cont;
+    const lead = bytes[leadIdx];
+    let expected = 1;
+    if ((lead & 0x80) === 0) expected = 1;
+    else if ((lead & 0xe0) === 0xc0) expected = 2;
+    else if ((lead & 0xf0) === 0xe0) expected = 3;
+    else if ((lead & 0xf8) === 0xf0) expected = 4;
+    if (cont + 1 < expected) {
+      end = leadIdx;
+    }
+  }
+  return new TextDecoder('utf-8').decode(end === bytes.byteLength ? bytes : bytes.subarray(0, end));
+}
+
 async function readBoundedResponseText(
   res: Response,
   controller: AbortController,
@@ -90,7 +111,7 @@ async function readBoundedResponseText(
     const buf = Buffer.from(text, 'utf8');
     if (buf.byteLength > maxBytes) {
       if (truncateOnLimit) {
-        return new TextDecoder('utf-8').decode(buf.subarray(0, maxBytes));
+        return decodeTruncatedUtf8(buf.subarray(0, maxBytes));
       }
       throw new Error('PTT 回應超過安全大小限制');
     }
@@ -135,7 +156,7 @@ async function readBoundedResponseText(
     merged.set(chunk, offset);
     offset += chunk.byteLength;
   }
-  return new TextDecoder('utf-8').decode(merged);
+  return truncateOnLimit ? decodeTruncatedUtf8(merged) : new TextDecoder('utf-8').decode(merged);
 }
 
 interface ServerArticlePollingSession {
@@ -147,7 +168,6 @@ interface ServerArticlePollingSession {
   etag: string | null;
   authorId: string;
   hydratedDetail: ArticleDetail | null;
-  hasAheadBbsTail: boolean;
   pendingRefetch: boolean;
   replacedAfterRefetch: boolean;
   updatedAt: number;
@@ -159,10 +179,21 @@ const serverPollingSessions = new LruTtlCache<string, ServerArticlePollingSessio
   maxEntries: MAX_SERVER_POLLING_SESSIONS,
   defaultTtlMs: SERVER_POLLING_SESSION_IDLE_TTL_MS,
 });
+let nextServerPollingGen = 1;
+let serverPollingEpoch = 0;
+const serverPollingSessionGen = new LruTtlCache<string, number>({ maxEntries: 512 });
 const inFlightServerPolls = new Map<
   string,
   CoalescedPollEntry<ServerArticlePollingSession, ServerPollArticleResult>
 >();
+
+function getServerPollingSessionGen(key: string): number {
+  return serverPollingSessionGen.get(key) ?? serverPollingEpoch;
+}
+
+function bumpServerPollingSessionGen(key: string): void {
+  serverPollingSessionGen.set(key, nextServerPollingGen++);
+}
 
 function getBoardCacheKey(board: string, suffix: string, over18: boolean): string {
   return `board:/bbs/${encodeURIComponent(board.trim().toLowerCase())}/${suffix}:over18=${over18 ? 1 : 0}`;
@@ -192,17 +223,20 @@ function touchServerPollingSession(key: string, session: ServerArticlePollingSes
 }
 
 function setServerPollingSession(key: string, session: ServerArticlePollingSession): void {
+  bumpServerPollingSessionGen(key);
   serverPollingSessions.set(key, session, SERVER_POLLING_SESSION_IDLE_TTL_MS);
 }
 
+function deleteServerPollingSession(key: string): void {
+  bumpServerPollingSessionGen(key);
+  serverPollingSessions.delete(key);
+}
+
 function clearInFlightServerPollsForSession(sessionKey: string): void {
-  for (const suffix of ['0', '1']) {
-    const key = `${sessionKey}:${suffix}`;
-    const entry = inFlightServerPolls.get(key);
-    if (entry) {
-      inFlightServerPolls.delete(key);
-      entry.controller.abort();
-    }
+  const entry = inFlightServerPolls.get(sessionKey);
+  if (entry) {
+    inFlightServerPolls.delete(sessionKey);
+    entry.controller.abort();
   }
 }
 
@@ -211,7 +245,7 @@ function evictServerArticleCacheAndSession(board: string, cleanId: string): void
   cache.delete(getArticleCacheKey(board, cleanId, false));
   for (const over18 of [true, false]) {
     const sessionKey = getPollingSessionKey(board, cleanId, over18);
-    serverPollingSessions.delete(sessionKey);
+    deleteServerPollingSession(sessionKey);
     clearInFlightServerPollsForSession(sessionKey);
   }
 }
@@ -219,6 +253,8 @@ function evictServerArticleCacheAndSession(board: string, cleanId: string): void
 export function clearServerPttCacheForTests(): void {
   cache.clear();
   serverPollingSessions.clear();
+  serverPollingSessionGen.clear();
+  serverPollingEpoch = nextServerPollingGen++;
   inFlightServerPolls.clear();
 }
 
@@ -573,6 +609,7 @@ export async function getArticleDetail(options: {
     }
   }
 
+  const startGen = getServerPollingSessionGen(sessionKey);
   const { status, html } = await fetchPttHtml(path, over18, { noCache: refresh });
   if (status === 404) {
     evictServerArticleCacheAndSession(board, cleanId);
@@ -582,7 +619,6 @@ export async function getArticleDetail(options: {
     throw new Error(`PTT 回傳錯誤狀態碼 (${status})`);
   }
 
-  const prevSession = getServerPollingSession(sessionKey);
   const preParsed = parseArticle(html, board, cleanId, over18);
   const needsInlineHydration =
     refresh || isArticleLikelyStale(preParsed, expectedPushScore);
@@ -620,6 +656,11 @@ export async function getArticleDetail(options: {
       }
     }
 
+    if (getServerPollingSessionGen(sessionKey) !== startGen) {
+      return detail;
+    }
+
+    const prevSession = getServerPollingSession(sessionKey);
     const isNestArticle =
       detail.commentMode === 'nest' || prevSession?.hydratedDetail?.commentMode === 'nest';
     const hasConfirmedShrinkOrRewrite =
@@ -665,7 +706,6 @@ export async function getArticleDetail(options: {
         etag: effectiveEtag,
         authorId: detail.authorId,
         hydratedDetail: detail,
-        hasAheadBbsTail: false,
         pendingRefetch: false,
         replacedAfterRefetch: Boolean(
           hasConfirmedShrinkOrRewrite ||
@@ -678,6 +718,9 @@ export async function getArticleDetail(options: {
       if (prevSession) {
         clearInFlightServerPollsForSession(sessionKey);
       }
+    } else if (prevSession) {
+      deleteServerPollingSession(sessionKey);
+      clearInFlightServerPollsForSession(sessionKey);
     }
     cache.set(cacheKey, detail, 15_000);
   }
@@ -747,7 +790,6 @@ function markServerSessionPendingRefetch(
   lp: LongPollPayload,
 ): void {
   session.hydratedDetail = null;
-  session.hasAheadBbsTail = false;
   session.pendingRefetch = true;
   if (lpRes.lastModified) {
     session.lastModified = lpRes.lastModified;
@@ -1014,7 +1056,7 @@ export async function pollArticlePushes(options: {
   }
 
   const clampedTimeout = Math.max(1_000, Math.min(timeoutMs, 28_000));
-  const flightKey = `${sessionKey}:${over18 ? 1 : 0}`;
+  const flightKey = sessionKey;
   const existing = inFlightServerPolls.get(flightKey);
   let entry: CoalescedPollEntry<ServerArticlePollingSession, ServerPollArticleResult>;
   if (existing && existing.session === session) {

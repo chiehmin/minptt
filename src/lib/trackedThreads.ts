@@ -22,6 +22,8 @@ export interface TrackedThread {
   source: TrackedThreadSource;
   lastSeenFloor: number;
   latestKnownFloor: number;
+  /** Actual `ArticleDetail.pushes.length` observed (may be `< latestKnownFloor` on Nest articles with deleted floors). */
+  latestKnownPushCount?: number;
   unreadCount: number;
   /** Sorted unique positive floor numbers authored by the current owner. */
   myFloors: number[];
@@ -404,6 +406,7 @@ export function applyDetailToTrackedThread(
       date,
       lastSeenFloor: seen,
       latestKnownFloor: known,
+      latestKnownPushCount: detail.pushes.length,
       unreadCount,
       myFloors,
       hasReplyToMe,
@@ -436,6 +439,7 @@ export function applyDetailToTrackedThread(
     author,
     date,
     latestKnownFloor,
+    latestKnownPushCount: detail.pushes.length,
     unreadCount,
     myFloors,
     hasReplyToMe: mentions.hasReplyToMe,
@@ -477,6 +481,7 @@ export function applyDeltaToTrackedThread(
     return {
       ...thread,
       latestKnownFloor,
+      latestKnownPushCount: totalPushes,
       unreadCount: 0,
       myFloors: mergedMyFloors,
       hasReplyToMe: false,
@@ -508,6 +513,7 @@ export function applyDeltaToTrackedThread(
   return {
     ...thread,
     latestKnownFloor,
+    latestKnownPushCount: totalPushes,
     unreadCount,
     myFloors: mergedMyFloors,
     hasReplyToMe: thread.hasReplyToMe || mentions.hasReplyToMe,
@@ -544,6 +550,12 @@ function sanitizeTrackedThread(raw: unknown, now: number): TrackedThread | null 
       ? Math.floor(r.latestKnownFloor)
       : lastSeenFloor;
   const latestKnownFloor = Math.max(lastSeenFloor, rawLatest);
+  const latestKnownPushCount =
+    typeof r.latestKnownPushCount === 'number' &&
+    Number.isFinite(r.latestKnownPushCount) &&
+    r.latestKnownPushCount >= 0
+      ? Math.floor(r.latestKnownPushCount)
+      : undefined;
   const unreadCount = Math.max(0, latestKnownFloor - lastSeenFloor);
   const myFloors = Array.isArray(r.myFloors)
     ? normalizeMyFloors(r.myFloors.filter((v): v is number => typeof v === 'number'))
@@ -584,6 +596,7 @@ function sanitizeTrackedThread(raw: unknown, now: number): TrackedThread | null 
     source,
     lastSeenFloor,
     latestKnownFloor,
+    ...(latestKnownPushCount !== undefined ? { latestKnownPushCount } : {}),
     unreadCount,
     myFloors,
     hasReplyToMe: unreadCount > 0 && Boolean(r.hasReplyToMe || firstReplyFloor !== null),

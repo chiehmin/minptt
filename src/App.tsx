@@ -1257,6 +1257,7 @@ function MinPttAppShell() {
   );
   const hotMetaRef = useRef(hotMeta);
   hotMetaRef.current = hotMeta;
+  const [hotFeedResetEpoch, setHotFeedResetEpoch] = useState(0);
   const [activeQuery, setActiveQuery] = useState<string>('');
   const [articles, setArticles] = useState<ArticleSummary[]>(() => initialStaleHot?.articles ?? []);
   const [pinnedArticles, setPinnedArticles] = useState<ArticleSummary[]>([]);
@@ -2134,7 +2135,7 @@ function MinPttAppShell() {
     return () => {
       controller.abort();
     };
-  }, [selectedBoard, activeQuery, loadBoard]);
+  }, [selectedBoard, activeQuery, loadBoard, hotFeedResetEpoch]);
 
   // Fall back to 全站 cleanly if the user's favorites list becomes empty
   useEffect(() => {
@@ -2338,7 +2339,18 @@ function MinPttAppShell() {
         entries: existing ? [...existing.entries, ...normalizedEntries] : [...normalizedEntries],
         updatedAt: now,
       };
+      for (const [k, rec] of recentlyPushedRef.current) {
+        if (now - rec.updatedAt > RECENTLY_PUSHED_TTL_MS) {
+          recentlyPushedRef.current.delete(k);
+        }
+      }
+      recentlyPushedRef.current.delete(key);
       recentlyPushedRef.current.set(key, nextRecord);
+      while (recentlyPushedRef.current.size > 100) {
+        const oldest = recentlyPushedRef.current.keys().next().value;
+        if (oldest === undefined) break;
+        recentlyPushedRef.current.delete(oldest);
+      }
 
       const reconciledSnap = cleanSnap
         ? applyRecentlyPushedArticle(cleanSnap, nextRecord, now)
@@ -2829,7 +2841,13 @@ function MinPttAppShell() {
                 typeof pttBbsSession.fetchArticleTailPushes === 'function' &&
                 Date.now() - lastAutoSync >= BBS_AUTO_TAIL_SYNC_COOLDOWN_MS
               ) {
+                bbsAutoTailSyncAtRef.current.delete(artKey);
                 bbsAutoTailSyncAtRef.current.set(artKey, Date.now());
+                while (bbsAutoTailSyncAtRef.current.size > 200) {
+                  const oldest = bbsAutoTailSyncAtRef.current.keys().next().value;
+                  if (oldest === undefined) break;
+                  bbsAutoTailSyncAtRef.current.delete(oldest);
+                }
                 void handleBbsTailSync(merged.board, merged.id, merged).catch(() => {});
               }
             })
@@ -3379,14 +3397,26 @@ function MinPttAppShell() {
       const { category, cleanTitle, isReply } = extractTitleParts(info.title);
 
       const editKey = `${boardLower}:${info.articleId}`;
+      const editNow = Date.now();
       const prevEntry = getFreshRecentlyEdited(info.board, info.articleId);
+      for (const [k, entry] of recentlyEditedRef.current) {
+        if (editNow - entry.editedAt > RECENTLY_EDITED_TTL_MS) {
+          recentlyEditedRef.current.delete(k);
+        }
+      }
+      recentlyEditedRef.current.delete(editKey);
       recentlyEditedRef.current.set(editKey, {
         ...(prevEntry?.title !== undefined ? { title: prevEntry.title } : {}),
         ...(prevEntry?.body !== undefined ? { body: prevEntry.body } : {}),
         ...(info.titleChanged ? { title: info.title } : {}),
         ...(info.bodyChanged && info.body !== undefined ? { body: info.body } : {}),
-        editedAt: Date.now(),
+        editedAt: editNow,
       });
+      while (recentlyEditedRef.current.size > 100) {
+        const oldest = recentlyEditedRef.current.keys().next().value;
+        if (oldest === undefined) break;
+        recentlyEditedRef.current.delete(oldest);
+      }
 
       if (info.titleChanged) {
         rememberArticleMeta(info.board, info.articleId, { title: info.title });
@@ -3810,6 +3840,29 @@ function MinPttAppShell() {
     [syncPttFavorites, showGlobalToast],
   );
 
+  const resetAccountFeedState = useCallback((opts?: { reloadHot?: boolean }) => {
+    clearHotFeedSwrCache();
+    boardsScrollTopByTabRef.current = {};
+    favSupplementSeqRef.current += 1;
+    pendingFavCoverageCheckRef.current = false;
+    if (selectedBoardRef.current === HOT_ARTICLES_BOARD) {
+      boardAbortRef.current?.abort();
+      boardAbortRef.current = null;
+      boardReqSeqRef.current += 1;
+      articlesRef.current = [];
+      hotMetaRef.current = null;
+      pendingHotUpdateRef.current = null;
+      setPendingHotUpdate(null);
+      setHotMeta(null);
+      setArticles([]);
+      setLoadingBoard(false);
+      if (opts?.reloadHot && !activeQueryRef.current && !deferInitialHotFetchRef.current) {
+        pendingOver18BoardRefreshRef.current = true;
+        setHotFeedResetEpoch((n) => n + 1);
+      }
+    }
+  }, []);
+
   // Auto-sync PTT favorites once per authenticated session (both manual login & silent auto-login),
   // and cleanly reset/fallback strictly on explicit logged_out (NEVER during reconnecting/offline_ready).
   useEffect(() => {
@@ -3825,8 +3878,7 @@ function MinPttAppShell() {
       );
       if (switchedAccount) {
         clearPttFavorites();
-        clearHotFeedSwrCache();
-        boardsScrollTopByTabRef.current = {};
+        resetAccountFeedState({ reloadHot: true });
       }
 
       const memCached = pttBbsSession.getCachedFavorites();
@@ -3856,14 +3908,14 @@ function MinPttAppShell() {
     if (bbs.accountState === 'logged_out' && wasSignedInRef.current) {
       wasSignedInRef.current = false;
       clearPttFavorites();
-      clearHotFeedSwrCache();
-      boardsScrollTopByTabRef.current = {};
+      resetAccountFeedState({ reloadHot: true });
     }
   }, [
     bbs.isAuthenticated,
     bbs.username,
     bbs.accountState,
     clearPttFavorites,
+    resetAccountFeedState,
     syncPttFavorites,
     refreshFavorites,
   ]);
@@ -3934,8 +3986,7 @@ function MinPttAppShell() {
         const hadOwner = Boolean(pttFavoritesOwnerRef.current);
         clearPttFavorites();
         if (hadOwner) {
-          clearHotFeedSwrCache();
-          boardsScrollTopByTabRef.current = {};
+          resetAccountFeedState({ reloadHot: true });
         }
       }
       return;
@@ -3951,8 +4002,7 @@ function MinPttAppShell() {
           const hadOwner = Boolean(pttFavoritesOwnerRef.current);
           clearPttFavorites();
           if (hadOwner) {
-            clearHotFeedSwrCache();
-            boardsScrollTopByTabRef.current = {};
+            resetAccountFeedState({ reloadHot: true });
           }
         }
       })

@@ -339,8 +339,8 @@ export function decodeHtmlEntities(input: string): string {
         return match;
       }
       if (named !== undefined) {
-        const replacement = NAMED_HTML_ENTITIES[named.toLowerCase()];
-        if (replacement !== undefined) return replacement;
+        const key = named.toLowerCase();
+        if (Object.hasOwn(NAMED_HTML_ENTITIES, key)) return NAMED_HTML_ENTITIES[key];
       }
       return match;
     },

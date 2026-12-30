@@ -724,17 +724,18 @@ export async function buildSite() {
   writeFileSync(join(out, 'sitemap.xml'), buildSitemapXml(), 'utf8');
   writeFileSync(join(out, 'robots.txt'), buildRobotsTxt(), 'utf8');
 
-  // Unknown paths: route /demo/nightly/* to Nightly Demo, /demo/* to Stable Demo, else landing page
+  // Unknown paths: route /demo/nightly/* to Nightly Demo, /demo/* to Stable Demo, else landing page.
+  // Always redirect to fixed same-origin paths so crafted `//host/...` paths can never open-redirect.
   writeFileSync(
     join(out, '404.html'),
     `<!doctype html><meta charset="utf-8"><meta name="robots" content="noindex"><title>MinPtt</title><script>
 var p = location.pathname;
-var n = p.indexOf('/demo/nightly/');
-if (n >= 0) {
-  location.replace(p.slice(0, n + 14) + location.hash);
+if (p.indexOf('/demo/nightly/') >= 0) {
+  location.replace('/minptt/demo/nightly/' + location.hash);
+} else if (p.indexOf('/demo/') >= 0) {
+  location.replace('/minptt/demo/' + location.hash);
 } else {
-  var i = p.indexOf('/demo/');
-  location.replace(i >= 0 ? p.slice(0, i + 6) + location.hash : '/minptt/');
+  location.replace('/minptt/');
 }
 </script>
 `,

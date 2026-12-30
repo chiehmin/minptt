@@ -1566,6 +1566,16 @@ export function ArticleList({
   const reversedAnchorDirtyRef = useRef(false);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const scrollPosMapRef = useRef<Map<string, number>>(new Map());
+  const setScrollPos = useCallback((key: string, top: number) => {
+    const map = scrollPosMapRef.current;
+    map.delete(key);
+    map.set(key, top);
+    while (map.size > 100) {
+      const oldest = map.keys().next().value;
+      if (oldest === undefined) break;
+      map.delete(oldest);
+    }
+  }, []);
   const localToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const actionSheetArticleRef = useRef<ArticleSummary | null>(null);
   actionSheetArticleRef.current = actionSheetArticle;
@@ -1678,7 +1688,7 @@ export function ArticleList({
     pendingPullUpAnchorRef.current = null;
     pendingAutoFillAnchorRef.current = null;
     if (feedScrollElRef.current) {
-      scrollPosMapRef.current.set(scrollKeyRef.current, feedScrollElRef.current.scrollTop);
+      setScrollPos(scrollKeyRef.current, feedScrollElRef.current.scrollTop);
     }
     onSelectArticleRef.current(art);
   }, []);
@@ -1921,7 +1931,7 @@ export function ArticleList({
   useEffect(() => {
     if (scrollToTopSignal > 0 && feedScrollEl) {
       const targetTop = isReversedBoardList ? feedScrollEl.scrollHeight : 0;
-      scrollPosMapRef.current.set(scrollKeyRef.current, targetTop);
+      setScrollPos(scrollKeyRef.current, targetTop);
       onScrollTopChange?.(targetTop);
       if (typeof feedScrollEl.scrollTo === 'function') {
         feedScrollEl.scrollTo({ top: targetTop, behavior: 'smooth' });
@@ -2396,7 +2406,7 @@ export function ArticleList({
         lastId !== prev.lastId;
       if (activeAnchor.seenLoading || articlesChanged) {
         feedScrollEl.scrollTop = feedScrollEl.scrollHeight;
-        scrollPosMapRef.current.set(scrollKey, feedScrollEl.scrollTop);
+        setScrollPos(scrollKey, feedScrollEl.scrollTop);
         pendingPullUpAnchorRef.current = null;
         pendingAutoFillAnchorRef.current = null;
         pendingPrependScrollHeightRef.current = null;
@@ -2424,7 +2434,7 @@ export function ArticleList({
     ) {
       if (pendingAutoFillAnchorRef.current?.scrollKey === scrollKey) {
         feedScrollEl.scrollTop = feedScrollEl.scrollHeight;
-        scrollPosMapRef.current.set(scrollKey, feedScrollEl.scrollTop);
+        setScrollPos(scrollKey, feedScrollEl.scrollTop);
         pendingAutoFillAnchorRef.current = null;
       } else {
         const anchor = reversedAnchorRef.current;
@@ -2436,7 +2446,7 @@ export function ArticleList({
           const nextScrollTop = Math.max(0, Math.round(feedScrollEl.scrollTop + delta));
           if (delta !== 0 || !prev.wasVisible) {
             feedScrollEl.scrollTop = nextScrollTop;
-            scrollPosMapRef.current.set(scrollKey, feedScrollEl.scrollTop);
+            setScrollPos(scrollKey, feedScrollEl.scrollTop);
           }
         } else {
           const baseScrollHeight = pendingPrependScrollHeightRef.current ?? prev.scrollHeight;
@@ -2447,7 +2457,7 @@ export function ArticleList({
           const nextScrollTop = delta > 0 ? baseScrollTop + delta : baseScrollTop;
           if (delta > 0 || !prev.wasVisible) {
             feedScrollEl.scrollTop = nextScrollTop;
-            scrollPosMapRef.current.set(scrollKey, feedScrollEl.scrollTop);
+            setScrollPos(scrollKey, feedScrollEl.scrollTop);
           }
         }
       }
@@ -2477,7 +2487,7 @@ export function ArticleList({
       reversedInitialSettledKeyRef.current = scrollKey;
     } else if (prev && prev.scrollKey === scrollKey && prev.selectedCategory !== selectedCategory) {
       feedScrollEl.scrollTop = feedScrollEl.scrollHeight;
-      scrollPosMapRef.current.set(scrollKey, feedScrollEl.scrollTop);
+      setScrollPos(scrollKey, feedScrollEl.scrollTop);
     } else if (prev && !prev.wasVisible) {
       const saved = scrollPosMapRef.current.get(scrollKey);
       if (saved !== undefined) {
@@ -3155,7 +3165,7 @@ export function ArticleList({
               isVisible &&
               (!isReversedBoardList || reversedInitialSettledKeyRef.current === scrollKey)
             ) {
-              scrollPosMapRef.current.set(scrollKey, st);
+              setScrollPos(scrollKey, st);
               if (isReversedBoardList) {
                 if (st <= 280 || reversedAnchorRafRef.current === null) {
                   if (reversedAnchorRafRef.current !== null) {

@@ -39,6 +39,7 @@ const hotFeedCache = new LruTtlCache<string, HotArticlesResponse>({
   defaultTtlMs: HOT_ARTICLES_TTL_MS,
 });
 const hotFeedCacheKeys = new Set<string>();
+let hotFeedGeneration = 0;
 
 function cacheGet(key: string): HotArticlesResponse | null {
   const value = hotFeedCache.get(key);
@@ -73,11 +74,13 @@ function getHotFeedSwrKeys(): string[] {
 }
 
 export function clearHotFeedCacheForTests(): void {
+  hotFeedGeneration += 1;
   hotFeedCache.clear();
   hotFeedCacheKeys.clear();
 }
 
 export function clearHotFeedSwrCache(): void {
+  hotFeedGeneration += 1;
   hotFeedCache.clear();
   hotFeedCacheKeys.clear();
   if (typeof window === 'undefined') return;
@@ -245,6 +248,7 @@ export async function fetchHotArticles(
     signal,
   } = params;
 
+  const gen = hotFeedGeneration;
   throwIfAborted(signal);
 
   if (!isNativeApp() && isDemoMode()) {
@@ -365,9 +369,11 @@ export async function fetchHotArticles(
       failedBoards,
       updatedAt: Date.now(),
     };
-    cacheSet(cacheKey, result, HOT_ARTICLES_TTL_MS);
-    if (result.articles.length > 0) {
-      swrWrite(getUnifiedSwrKey(over18), result);
+    if (gen === hotFeedGeneration) {
+      cacheSet(cacheKey, result, HOT_ARTICLES_TTL_MS);
+      if (result.articles.length > 0) {
+        swrWrite(getUnifiedSwrKey(over18), result);
+      }
     }
     return result;
   }
@@ -393,9 +399,11 @@ export async function fetchHotArticles(
     refresh,
     signal,
   );
-  cacheSet(cacheKey, result, HOT_ARTICLES_TTL_MS);
-  if (result.articles.length > 0) {
-    swrWrite(getUnifiedSwrKey(over18), result);
+  if (gen === hotFeedGeneration) {
+    cacheSet(cacheKey, result, HOT_ARTICLES_TTL_MS);
+    if (result.articles.length > 0) {
+      swrWrite(getUnifiedSwrKey(over18), result);
+    }
   }
   return result;
 }
@@ -430,6 +438,7 @@ export async function fetchMissingFavoriteHotBoards(
     signal,
   } = params;
 
+  const gen = hotFeedGeneration;
   throwIfAborted(signal);
   if (favorites.length === 0) return null;
   if (!isNativeApp() && isDemoMode()) return null;
@@ -531,9 +540,11 @@ export async function fetchMissingFavoriteHotBoards(
 
   const favSig = buildFavoriteSignature(favorites, hotBoards);
   const cacheKey = `hot-feed:${isNative ? 'native' : 'web'}:unified:over18=${over18 ? 1 : 0}:fav=${favSig}`;
-  cacheSet(cacheKey, merged, HOT_ARTICLES_TTL_MS);
-  if (merged.articles.length > 0) {
-    swrWrite(getUnifiedSwrKey(over18), merged);
+  if (gen === hotFeedGeneration) {
+    cacheSet(cacheKey, merged, HOT_ARTICLES_TTL_MS);
+    if (merged.articles.length > 0) {
+      swrWrite(getUnifiedSwrKey(over18), merged);
+    }
   }
   return merged;
 }

@@ -598,13 +598,17 @@ const LAST_READ_FLOORS_STORAGE_KEY = 'minptt_read_floors_v1';
 export const MAX_BLOCKED_AUTHORS = 500;
 export const MAX_BLOCKED_KEYWORDS = 200;
 
+const FORBIDDEN_MAP_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 function normalizeFloorMap(raw: unknown, into: Record<string, number>): void {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
   for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
     if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0) continue;
     const sep = k.indexOf(':');
     const key = sep > 0 ? `${k.slice(0, sep).toLowerCase()}:${k.slice(sep + 1)}` : k;
-    into[key] = Math.max(into[key] ?? 0, v);
+    if (FORBIDDEN_MAP_KEYS.has(key)) continue;
+    const prev = Object.hasOwn(into, key) ? into[key] : 0;
+    into[key] = Math.max(prev, v);
   }
 }
 
@@ -763,7 +767,9 @@ function isCoveredByReadWatermark(
   board: string,
   id: string,
 ): boolean {
-  const wm = watermarks[board.toLowerCase()];
+  const boardLower = board.toLowerCase();
+  if (FORBIDDEN_MAP_KEYS.has(boardLower) || !Object.hasOwn(watermarks, boardLower)) return false;
+  const wm = watermarks[boardLower];
   if (!wm) return false;
   const cleanId = normalizeArticleId(id);
   if (!cleanId) return false;
@@ -780,7 +786,7 @@ function sanitizeBoardReadWatermarks(raw: unknown): Record<string, BoardReadWate
   const entries: Array<[string, BoardReadWatermark]> = [];
   for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
     const boardLower = k.trim().toLowerCase();
-    if (!boardLower || !v || typeof v !== 'object') continue;
+    if (!boardLower || FORBIDDEN_MAP_KEYS.has(boardLower) || !v || typeof v !== 'object') continue;
     const rec = v as { ts?: unknown; id?: unknown };
     const cleanId = typeof rec.id === 'string' ? normalizeArticleId(rec.id) : '';
     const parsedTs = cleanId ? parseArticleTimestamp(cleanId) : null;
@@ -929,37 +935,41 @@ function loadState(): PersistedState {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) {
       if (!sidecarFloors) return DEFAULT_STATE;
-      const onlyFloors: Record<string, number> = {};
+      const onlyFloors = Object.create(null) as Record<string, number>;
       normalizeFloorMap(sidecarFloors, onlyFloors);
       const entries = Object.entries(onlyFloors);
       return {
         ...DEFAULT_STATE,
-        lastReadFloors: entries.length > 350 ? Object.fromEntries(entries.slice(-240)) : onlyFloors,
+        lastReadFloors: Object.fromEntries(entries.length > 350 ? entries.slice(-240) : entries),
       };
     }
     const parsed = JSON.parse(raw) as Partial<PersistedState> | null;
     if (!parsed || typeof parsed !== 'object') return DEFAULT_STATE;
 
     // Normalize legacy mixed-case readIds keys to lowercase board keys
-    const normalizedReadIds: Record<string, number> = {};
+    const normalizedReadIds = Object.create(null) as Record<string, number>;
     if (parsed.readIds && typeof parsed.readIds === 'object' && !Array.isArray(parsed.readIds)) {
       for (const [k, v] of Object.entries(parsed.readIds)) {
         if (typeof v !== 'number' || !Number.isFinite(v)) continue;
         const sep = k.indexOf(':');
         const key = sep > 0 ? `${k.slice(0, sep).toLowerCase()}:${k.slice(sep + 1)}` : k;
-        normalizedReadIds[key] = Math.max(normalizedReadIds[key] ?? 0, v);
+        if (FORBIDDEN_MAP_KEYS.has(key)) continue;
+        const prev = Object.hasOwn(normalizedReadIds, key) ? normalizedReadIds[key] : 0;
+        normalizedReadIds[key] = Math.max(prev, v);
       }
     }
     const readEntries = Object.entries(normalizedReadIds);
-    const cappedReadIds =
-      readEntries.length > 600 ? Object.fromEntries(readEntries.slice(-400)) : normalizedReadIds;
+    const cappedReadIds = Object.fromEntries(
+      readEntries.length > 600 ? readEntries.slice(-400) : readEntries,
+    );
 
-    const normalizedFloors: Record<string, number> = {};
+    const normalizedFloors = Object.create(null) as Record<string, number>;
     normalizeFloorMap(parsed.lastReadFloors, normalizedFloors);
     normalizeFloorMap(sidecarFloors, normalizedFloors);
     const floorEntries = Object.entries(normalizedFloors);
-    const cappedFloors =
-      floorEntries.length > 350 ? Object.fromEntries(floorEntries.slice(-240)) : normalizedFloors;
+    const cappedFloors = Object.fromEntries(
+      floorEntries.length > 350 ? floorEntries.slice(-240) : floorEntries,
+    );
 
     const rawPttOwner =
       typeof parsed.pttFavoritesOwner === 'string' && parsed.pttFavoritesOwner.trim().length > 0
@@ -2683,7 +2693,7 @@ export function AppStoreProvider({
       const boardLower = board.trim().toLowerCase();
       const cleanId = normalizeArticleId(id);
       const ts = parseArticleTimestamp(cleanId);
-      if (!boardLower || !cleanId || ts === null) return null;
+      if (!boardLower || FORBIDDEN_MAP_KEYS.has(boardLower) || !cleanId || ts === null) return null;
 
       const prefix = `${boardLower}:`;
       const removedReadIds: Record<string, number> = {};
@@ -2694,7 +2704,9 @@ export function AppStoreProvider({
       }
       const snapshot: BoardReadUndoSnapshot = {
         board: boardLower,
-        prevWatermark: boardReadWatermarksRef.current[boardLower] ?? null,
+        prevWatermark: Object.hasOwn(boardReadWatermarksRef.current, boardLower)
+          ? boardReadWatermarksRef.current[boardLower]
+          : null,
         removedReadIds,
       };
       const nextWatermark: BoardReadWatermark = { ts, id: cleanId };

@@ -718,7 +718,8 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
       'utf8',
     );
     expect(playWorkflow).toContain('branches: [main]');
-    expect(playWorkflow).toContain('cancel-in-progress: true');
+    expect(playWorkflow).toContain('cancel-in-progress: false');
+    expect(playWorkflow).not.toContain('cancel-in-progress: true');
     expect(playWorkflow).toContain('playstore-nightly-noop-{0}');
     expect(playWorkflow).toContain("vars.AUTO_PLAYSTORE_NIGHTLY == 'true'");
     expect(playWorkflow).toContain('github.event.workflow_run.head_repository.full_name == github.repository');

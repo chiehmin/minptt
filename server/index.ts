@@ -26,7 +26,36 @@ export const MAX_UPLOAD_BODY_BYTES = 15 * 1024 * 1024;
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
 const TOOLS_RATE_WINDOW_MS = 60_000;
 const TOOLS_MAX_REQUESTS_PER_IP = 60;
+const LINK_PREVIEW_MAX_REQUESTS_PER_IP = 120;
 const MAX_RATE_TRACKED_IPS = 1_000;
+
+function createIpRateLimiter(maxRequests: number, windowMs: number): (ip: string) => boolean {
+  const hitsByIp = new Map<string, number[]>();
+  return (ip: string): boolean => {
+    const now = Date.now();
+    const cutoff = now - windowMs;
+    const prev = hitsByIp.get(ip);
+    const recent = prev ? prev.filter((ts) => ts > cutoff) : [];
+    if (recent.length >= maxRequests) {
+      hitsByIp.set(ip, recent);
+      return true;
+    }
+    recent.push(now);
+    hitsByIp.delete(ip);
+    hitsByIp.set(ip, recent);
+    while (hitsByIp.size > MAX_RATE_TRACKED_IPS) {
+      const oldest = hitsByIp.keys().next().value;
+      if (oldest === undefined) break;
+      hitsByIp.delete(oldest);
+    }
+    return false;
+  };
+}
+
+function getClientIp(env: unknown): string {
+  const typed = env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined;
+  return typed?.incoming?.socket?.remoteAddress || 'local';
+}
 
 export function createApp(options?: { corsOrigin?: string }): Hono {
   const app = new Hono();
@@ -62,26 +91,11 @@ export function createApp(options?: { corsOrigin?: string }): Hono {
     return null;
   };
 
-  const toolHitsByIp = new Map<string, number[]>();
-  const isToolsRateLimited = (ip: string): boolean => {
-    const now = Date.now();
-    const cutoff = now - TOOLS_RATE_WINDOW_MS;
-    const prev = toolHitsByIp.get(ip);
-    const recent = prev ? prev.filter((ts) => ts > cutoff) : [];
-    if (recent.length >= TOOLS_MAX_REQUESTS_PER_IP) {
-      toolHitsByIp.set(ip, recent);
-      return true;
-    }
-    recent.push(now);
-    toolHitsByIp.delete(ip);
-    toolHitsByIp.set(ip, recent);
-    while (toolHitsByIp.size > MAX_RATE_TRACKED_IPS) {
-      const oldest = toolHitsByIp.keys().next().value;
-      if (oldest === undefined) break;
-      toolHitsByIp.delete(oldest);
-    }
-    return false;
-  };
+  const isToolsRateLimited = createIpRateLimiter(TOOLS_MAX_REQUESTS_PER_IP, TOOLS_RATE_WINDOW_MS);
+  const isLinkPreviewRateLimited = createIpRateLimiter(
+    LINK_PREVIEW_MAX_REQUESTS_PER_IP,
+    TOOLS_RATE_WINDOW_MS,
+  );
 
   app.use(
     '/api/*',
@@ -102,9 +116,7 @@ export function createApp(options?: { corsOrigin?: string }): Hono {
       if (origin && !isAllowedOrigin(origin, c.req.header('host'))) {
         return c.json({ error: '禁止跨來源存取' }, 403);
       }
-      const env = c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined;
-      const clientIp = env?.incoming?.socket?.remoteAddress || 'local';
-      if (isToolsRateLimited(clientIp)) {
+      if (isToolsRateLimited(getClientIp(c.env))) {
         return c.json({ error: '請求過於頻繁，請稍後再試' }, 429);
       }
     }
@@ -248,6 +260,13 @@ export function createApp(options?: { corsOrigin?: string }): Hono {
   });
 
   app.get('/api/link-preview', async (c) => {
+    const origin = c.req.header('origin');
+    if (origin && !isAllowedOrigin(origin, c.req.header('host'))) {
+      return c.json({ error: '禁止跨來源存取' }, 403);
+    }
+    if (isLinkPreviewRateLimited(getClientIp(c.env))) {
+      return c.json({ error: '請求過於頻繁，請稍後再試' }, 429);
+    }
     const rawUrl = c.req.query('url')?.trim() ?? '';
     if (!rawUrl || !isPreviewableUrl(rawUrl)) {
       return c.json({ error: '無效或不支援的網址' }, 400);

@@ -19,9 +19,10 @@ const POSITIVE_TTL_MS = 30 * 60_000;
 const NEGATIVE_TTL_MS = 5 * 60_000;
 const MAX_REDIRECT_HOPS = 4;
 const REQUEST_TIMEOUT_MS = 4500;
+const MAX_SERVER_INFLIGHT = 64;
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
-const NULL_BODY_STATUSES = new Set([204, 304]);
+const NULL_BODY_STATUSES = new Set([204, 205, 304]);
 
 interface ResolvedAddress {
   address: string;
@@ -156,8 +157,9 @@ async function assertSafePublicHost(
  * Performs a single non-redirecting HTTP/HTTPS GET pinned directly to a pre-validated
  * public IP address (preventing DNS-rebinding TOCTOU) while preserving the original
  * `Host` header and TLS SNI `servername`, with zero external dependencies.
+ * Exported for unit tests targeting raw upstream status/stream edge cases.
  */
-function fetchPinnedResponse(
+export function fetchPinnedResponse(
   url: URL,
   pinned: ResolvedAddress,
   timeoutMs: number,
@@ -224,20 +226,45 @@ function fetchPinnedResponse(
           }
         }
 
+        if (status < 200 || status > 599) {
+          clearTimeout(timer);
+          incoming.resume();
+          incoming.destroy();
+          req.destroy();
+          reject(new Error(`Invalid HTTP status: ${status}`));
+          return;
+        }
+
         if (NULL_BODY_STATUSES.has(status) || REDIRECT_STATUSES.has(status)) {
           clearTimeout(timer);
           incoming.resume();
           incoming.destroy();
-          resolve(new Response(null, { status, headers }));
+          try {
+            resolve(new Response(null, { status, headers }));
+          } catch (err) {
+            req.destroy();
+            reject(err);
+          }
           return;
         }
 
+        let closed = false;
         const stream = new ReadableStream<Uint8Array>({
           start(controller) {
             incoming.on('data', (chunk: Buffer) => {
-              controller.enqueue(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength));
+              if (closed) return;
+              try {
+                controller.enqueue(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength));
+              } catch {
+                closed = true;
+                clearTimeout(timer);
+                incoming.destroy();
+                req.destroy();
+              }
             });
             incoming.once('end', () => {
+              if (closed) return;
+              closed = true;
               clearTimeout(timer);
               try {
                 controller.close();
@@ -246,6 +273,8 @@ function fetchPinnedResponse(
               }
             });
             incoming.once('error', (err) => {
+              if (closed) return;
+              closed = true;
               clearTimeout(timer);
               try {
                 controller.error(err);
@@ -255,12 +284,22 @@ function fetchPinnedResponse(
             });
           },
           cancel() {
+            closed = true;
             clearTimeout(timer);
             incoming.destroy();
+            req.destroy();
           },
         });
 
-        resolve(new Response(stream, { status, headers }));
+        try {
+          resolve(new Response(stream, { status, headers }));
+        } catch (err) {
+          closed = true;
+          clearTimeout(timer);
+          incoming.destroy();
+          req.destroy();
+          reject(err);
+        }
       },
     );
 
@@ -378,17 +417,33 @@ async function fetchAndParseUncached(
       return null;
     }
 
-    let res: Response;
-    try {
-      res = fetchFn
-        ? await fetchFn(currentUrl.toString(), {
-            method: 'GET',
-            headers: PREVIEW_HEADERS,
-            redirect: 'manual',
-            signal: AbortSignal.timeout(remainingBeforeFetch),
-          })
-        : await fetchPinnedResponse(currentUrl, resolved[0], remainingBeforeFetch);
-    } catch {
+    let res: Response | null = null;
+    if (fetchFn) {
+      try {
+        res = await fetchFn(currentUrl.toString(), {
+          method: 'GET',
+          headers: PREVIEW_HEADERS,
+          redirect: 'manual',
+          signal: AbortSignal.timeout(remainingBeforeFetch),
+        });
+      } catch {
+        return null;
+      }
+    } else {
+      for (const pinned of resolved) {
+        const remainingForAddr = deadline - nowFn();
+        if (remainingForAddr <= 0) {
+          return null;
+        }
+        try {
+          res = await fetchPinnedResponse(currentUrl, pinned, remainingForAddr);
+          break;
+        } catch {
+          // Try next validated resolved address within the remaining timeout budget
+        }
+      }
+    }
+    if (!res) {
       return null;
     }
 
@@ -460,6 +515,9 @@ export async function fetchServerLinkPreview(
     const existing = serverInflight.get(normalizedUrl);
     if (existing) {
       return existing;
+    }
+    if (serverInflight.size >= MAX_SERVER_INFLIGHT) {
+      return null;
     }
   }
 

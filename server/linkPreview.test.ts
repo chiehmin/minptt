@@ -1,6 +1,9 @@
+import http from 'node:http';
+import net from 'node:net';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   clearServerLinkPreviewCache,
+  fetchPinnedResponse,
   fetchServerLinkPreview,
   isHtmlContentType,
 } from './linkPreview.js';
@@ -395,5 +398,66 @@ describe('server/linkPreview', () => {
     });
     expect(res).toBeNull();
     expect(fetchFn).toHaveBeenCalledTimes(1);
+  });
+
+  it('handles 205 Reset Content, rejects out-of-range status codes, and tolerates stream data after cancel', async () => {
+    const httpServer = http.createServer((req, res) => {
+      if (req.url === '/reset') {
+        res.writeHead(205);
+        res.end();
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'text/html' });
+      res.write('<html><head><title>Stream</title></head>');
+      const timer = setInterval(() => {
+        if (res.destroyed) {
+          clearInterval(timer);
+          return;
+        }
+        res.write('x'.repeat(1024));
+      }, 5);
+      req.on('close', () => clearInterval(timer));
+    });
+    await new Promise<void>((resolve) => httpServer.listen(0, '127.0.0.1', resolve));
+    const httpPort = (httpServer.address() as net.AddressInfo).port;
+
+    const rawServer = net.createServer((socket) => {
+      socket.once('data', () => {
+        socket.end('HTTP/1.1 600 Invalid\r\nContent-Length: 0\r\nConnection: close\r\n\r\n');
+      });
+    });
+    await new Promise<void>((resolve) => rawServer.listen(0, '127.0.0.1', resolve));
+    const rawPort = (rawServer.address() as net.AddressInfo).port;
+
+    try {
+      const resetRes = await fetchPinnedResponse(
+        new URL(`http://127.0.0.1:${httpPort}/reset`),
+        { address: '127.0.0.1', family: 4 },
+        2000,
+      );
+      expect(resetRes.status).toBe(205);
+      expect(resetRes.body).toBeNull();
+
+      const streamRes = await fetchPinnedResponse(
+        new URL(`http://127.0.0.1:${httpPort}/stream`),
+        { address: '127.0.0.1', family: 4 },
+        2000,
+      );
+      const reader = streamRes.body!.getReader();
+      await reader.read();
+      await reader.cancel();
+      await new Promise((r) => setTimeout(r, 30));
+
+      await expect(
+        fetchPinnedResponse(
+          new URL(`http://127.0.0.1:${rawPort}/bad`),
+          { address: '127.0.0.1', family: 4 },
+          2000,
+        ),
+      ).rejects.toThrow(/Invalid HTTP status: 600/);
+    } finally {
+      await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+      await new Promise<void>((resolve) => rawServer.close(() => resolve()));
+    }
   });
 });

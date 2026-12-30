@@ -276,4 +276,45 @@ describe('src/api/linkPreview', () => {
     expect(fetchSpy).toHaveBeenCalledTimes(3);
     expect(getCachedLinkPreview(queuedUrl)).toBeUndefined();
   });
+
+  it('strips URL hash fragments from cache keys, rejects non-http(s) server preview URLs, and requires 2xx on native', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          preview: {
+            url: 'https://example.com/post',
+            title: 'Post',
+            image: 'javascript:alert(1)',
+            domain: 'example.com',
+          },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+    );
+    const first = await fetchLinkPreview('https://example.com/post#a');
+    expect(first?.title).toBe('Post');
+    expect(first?.image).toBeUndefined();
+    const second = await fetchLinkPreview('https://example.com/post#b');
+    expect(second?.title).toBe('Post');
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    fetchSpy.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          preview: { url: 'javascript:alert(1)', title: 'Bad', domain: 'example.com' },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+    );
+    expect(await fetchLinkPreview('https://example.com/bad-url')).toBeNull();
+
+    mockState.nativeApp = true;
+    mockState.fetchLinkPreviewNative.mockResolvedValueOnce({
+      status: 301,
+      url: 'https://example.com/redirected',
+      contentType: 'text/html',
+      body: '<html><head><title>Moved</title></head></html>',
+    });
+    expect(await fetchLinkPreview('https://example.com/redir')).toBeNull();
+  });
 });

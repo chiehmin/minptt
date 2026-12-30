@@ -66,7 +66,7 @@ import type {
 import { getBig5ByteLength, splitPushText } from '../../../shared/aid';
 import { findMatchingRealPushIndex } from '../../../shared/bbsTailPushes';
 import { isPreviewableUrl } from '../../../shared/linkPreview';
-import { getImageFallbackCandidates } from '../../../shared/pttParserCore';
+import { getImageFallbackCandidates, isSameUserId } from '../../../shared/pttParserCore';
 import { extractShortenableUrls, replaceUrlsInText } from '../../../shared/mediaTools';
 import {
   getUtf8ByteLength,
@@ -2225,6 +2225,12 @@ const QuickPushBar = React.memo(
     // (article switches remount QuickPushBar via `key={articleKey}`).
     useEffect(() => {
       if (prevDraftKeyRef.current === draftKey) return;
+      mediaAbortRef.current?.abort();
+      mediaAbortRef.current = null;
+      shortenAbortRef.current?.abort();
+      shortenAbortRef.current = null;
+      setUploadingImage(false);
+      setShorteningUrls(false);
       if (!pushingRef.current) {
         writePushDraft(prevDraftKeyRef.current, pushTextRef.current);
         updatePushText(readPushDraft(draftKey));
@@ -2370,6 +2376,7 @@ const QuickPushBar = React.memo(
       async (file: File) => {
         if (pushingRef.current || pushing || uploadingImage || demoMode) return;
         const targetArticleKey = articleKey;
+        const targetDraftKey = draftKey;
         const controller = new AbortController();
         mediaAbortRef.current?.abort();
         mediaAbortRef.current = controller;
@@ -2380,7 +2387,8 @@ const QuickPushBar = React.memo(
             !mountedRef.current ||
             pushingRef.current ||
             controller.signal.aborted ||
-            activeArticleKeyRef.current !== targetArticleKey
+            activeArticleKeyRef.current !== targetArticleKey ||
+            activeDraftKeyRef.current !== targetDraftKey
           ) {
             return;
           }
@@ -2391,6 +2399,7 @@ const QuickPushBar = React.memo(
             !mountedRef.current ||
             controller.signal.aborted ||
             activeArticleKeyRef.current !== targetArticleKey ||
+            activeDraftKeyRef.current !== targetDraftKey ||
             isAbortError(err)
           ) {
             return;
@@ -2407,13 +2416,14 @@ const QuickPushBar = React.memo(
           if (
             mountedRef.current &&
             !controller.signal.aborted &&
-            activeArticleKeyRef.current === targetArticleKey
+            activeArticleKeyRef.current === targetArticleKey &&
+            activeDraftKeyRef.current === targetDraftKey
           ) {
             setUploadingImage(false);
           }
         }
       },
-      [articleKey, demoMode, insertUrlIntoPushText, pushing, showPushFeedback, uploadingImage],
+      [articleKey, demoMode, draftKey, insertUrlIntoPushText, pushing, showPushFeedback, uploadingImage],
     );
 
     const handleImageFileChange = useCallback(
@@ -2456,6 +2466,7 @@ const QuickPushBar = React.memo(
         return;
       }
       const targetArticleKey = articleKey;
+      const targetDraftKey = draftKey;
       const controller = new AbortController();
       shortenAbortRef.current?.abort();
       shortenAbortRef.current = controller;
@@ -2466,7 +2477,8 @@ const QuickPushBar = React.memo(
           !mountedRef.current ||
           pushingRef.current ||
           controller.signal.aborted ||
-          activeArticleKeyRef.current !== targetArticleKey
+          activeArticleKeyRef.current !== targetArticleKey ||
+          activeDraftKeyRef.current !== targetDraftKey
         ) {
           return;
         }
@@ -2511,6 +2523,7 @@ const QuickPushBar = React.memo(
           !mountedRef.current ||
           controller.signal.aborted ||
           activeArticleKeyRef.current !== targetArticleKey ||
+          activeDraftKeyRef.current !== targetDraftKey ||
           isAbortError(err)
         ) {
           return;
@@ -2527,12 +2540,13 @@ const QuickPushBar = React.memo(
         if (
           mountedRef.current &&
           !controller.signal.aborted &&
-          activeArticleKeyRef.current === targetArticleKey
+          activeArticleKeyRef.current === targetArticleKey &&
+          activeDraftKeyRef.current === targetDraftKey
         ) {
           setShorteningUrls(false);
         }
       }
-    }, [articleKey, demoMode, pushing, shorteningUrls, showPushFeedback, updatePushText]);
+    }, [articleKey, demoMode, draftKey, pushing, shorteningUrls, showPushFeedback, updatePushText]);
 
     const handleCancelRemainingPush = useCallback(() => {
       pushAbortRef.current?.abort();
@@ -4960,7 +4974,7 @@ export function ArticleReader({
       );
       scrollEl?.scrollTo({ top: 0 });
     }
-    if (article.pushes.length > 0) {
+    if (isVisible && article.pushes.length > 0) {
       let maxFloor = article.pushes.length;
       for (const p of article.pushes) {
         if (p.floor > maxFloor) maxFloor = p.floor;
@@ -5192,7 +5206,7 @@ export function ArticleReader({
     let boo = 0;
     let arrow = 0;
     for (const p of mergedPushes) {
-      if (p.userId === pushUserSheet.userId) {
+      if (isSameUserId(p.userId, pushUserSheet.userId)) {
         total++;
         if (p.tag === '推') push++;
         else if (p.tag === '噓') boo++;

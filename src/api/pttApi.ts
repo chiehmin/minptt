@@ -113,10 +113,21 @@ const nativePollingSessions = new LruTtlCache<string, NativeArticlePollingSessio
   maxEntries: MAX_NATIVE_POLLING_SESSIONS,
   defaultTtlMs: NATIVE_POLLING_SESSION_IDLE_TTL_MS,
 });
+let nextNativePollingGen = 1;
+let nativePollingEpoch = 0;
+const nativePollingSessionGen = new LruTtlCache<string, number>({ maxEntries: 512 });
 const inFlightNativePolls = new Map<
   string,
   CoalescedPollEntry<NativeArticlePollingSession, PollArticlePushesResult>
 >();
+
+function getNativePollingSessionGen(key: string): number {
+  return nativePollingSessionGen.get(key) ?? nativePollingEpoch;
+}
+
+function bumpNativePollingSessionGen(key: string): void {
+  nativePollingSessionGen.set(key, nextNativePollingGen++);
+}
 
 function getNativeBoardCacheKey(board: string, suffix: string, over18: boolean): string {
   return `native:board:/bbs/${encodeURIComponent(board.trim().toLowerCase())}/${suffix}:over18=${over18 ? 1 : 0}`;
@@ -146,17 +157,20 @@ function touchNativePollingSession(key: string, session: NativeArticlePollingSes
 }
 
 function setNativePollingSession(key: string, session: NativeArticlePollingSession): void {
+  bumpNativePollingSessionGen(key);
   nativePollingSessions.set(key, session, NATIVE_POLLING_SESSION_IDLE_TTL_MS);
 }
 
+function deleteNativePollingSession(key: string): void {
+  bumpNativePollingSessionGen(key);
+  nativePollingSessions.delete(key);
+}
+
 function clearInFlightNativePollsForSession(sessionKey: string): void {
-  for (const suffix of ['0', '1']) {
-    const key = `${sessionKey}:${suffix}`;
-    const entry = inFlightNativePolls.get(key);
-    if (entry) {
-      inFlightNativePolls.delete(key);
-      entry.controller.abort();
-    }
+  const entry = inFlightNativePolls.get(sessionKey);
+  if (entry) {
+    inFlightNativePolls.delete(sessionKey);
+    entry.controller.abort();
   }
 }
 
@@ -185,7 +199,7 @@ function evictNativeArticleEntry(board: string, cleanId: string, evictHotFeed: b
 
   for (const over18 of [true, false]) {
     const sessionKey = getNativePollingKey(trimmedBoard, normalizedId, over18);
-    nativePollingSessions.delete(sessionKey);
+    deleteNativePollingSession(sessionKey);
     clearInFlightNativePollsForSession(sessionKey);
   }
 
@@ -215,6 +229,11 @@ export function clearPttApiCacheForTests(): void {
   nativeCache.clear();
   nativeCacheKeys.clear();
   nativePollingSessions.clear();
+  nativePollingSessionGen.clear();
+  nativePollingEpoch = nextNativePollingGen++;
+  for (const entry of inFlightNativePolls.values()) {
+    entry.controller.abort();
+  }
   inFlightNativePolls.clear();
   inflightHotBoards = null;
 }
@@ -724,6 +743,7 @@ export async function fetchArticleDetail(params: {
         return cached;
       }
     }
+    const startGen = getNativePollingSessionGen(sessionKey);
     const { status, body } = await nativeFetchHtml(path, over18, { noCache: refresh, signal });
     if (status === 404) {
       invalidateArticleCache(board, cleanId, { evictHotFeed: true });
@@ -731,7 +751,6 @@ export async function fetchArticleDetail(params: {
     }
     if (status >= 400) throw new Error(`PTT 回傳錯誤狀態碼 (${status})`);
 
-    const prevSession = getNativePollingSession(sessionKey);
     const preParsed = parseArticleDom(body, board, cleanId, over18);
     if (preParsed.requiresOver18) {
       return preParsed;
@@ -775,6 +794,11 @@ export async function fetchArticleDetail(params: {
       }
     }
 
+    if (getNativePollingSessionGen(sessionKey) !== startGen) {
+      return detail;
+    }
+
+    const prevSession = getNativePollingSession(sessionKey);
     const isNestArticle =
       detail.commentMode === 'nest' || prevSession?.hydratedDetail?.commentMode === 'nest';
     const hasConfirmedShrinkOrRewrite =
@@ -839,6 +863,9 @@ export async function fetchArticleDetail(params: {
       if (prevSession) {
         clearInFlightNativePollsForSession(sessionKey);
       }
+    } else if (prevSession) {
+      deleteNativePollingSession(sessionKey);
+      clearInFlightNativePollsForSession(sessionKey);
     }
 
     cacheSet(key, detail, 15_000);
@@ -1183,7 +1210,7 @@ export async function pollArticlePushesOnce(params: {
       }
     }
 
-    const flightKey = `${sessionKey}:${over18 ? 1 : 0}`;
+    const flightKey = sessionKey;
     const existing = inFlightNativePolls.get(flightKey);
     let entry: CoalescedPollEntry<NativeArticlePollingSession, PollArticlePushesResult>;
     if (existing && existing.session === session) {

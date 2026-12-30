@@ -859,4 +859,97 @@ describe('trackedThreadsStore lifecycle & throttled HTTPS checker', () => {
     expect(trackedThreadsStore.getSnapshot('constructor').threads).toHaveLength(1);
     expect(trackedThreadsStore.getSnapshot('toString').threads).toEqual([]);
   });
+
+  it('passes latestKnownPushCount (not max floor) when polling Nest articles with deleted floor gaps', async () => {
+    const now = 1_800_000_000_000;
+    trackedThreadsStore.upsert('alice', {
+      board: 'Test',
+      articleId: 'M.400.A.001',
+      title: 'Nest gap',
+      author: 'op',
+      source: 'manual',
+      now,
+    });
+    // Floors 1, 2, 4, 5 (3F deleted): 4 pushes, maxFloor = 5
+    const detail = makeDetail('Test', 'M.400.A.001', [
+      makePush({ floor: 1, userId: 'u1' }),
+      makePush({ floor: 2, userId: 'u2' }),
+      makePush({ floor: 4, userId: 'u4' }),
+      makePush({ floor: 5, userId: 'u5' }),
+    ]);
+    trackedThreadsStore.syncOpenedArticle('alice', detail, now + 100);
+    const saved = trackedThreadsStore.getThread('alice', 'Test', 'M.400.A.001')!;
+    expect(saved.latestKnownFloor).toBe(5);
+    expect(saved.latestKnownPushCount).toBe(4);
+
+    const pollMock = vi.fn(async () => ({ status: 'idle' as const }));
+    const fetchMock = vi.fn(async () => detail);
+    await trackedThreadsStore.checkForUpdates('alice', {
+      over18Confirmed: true,
+      force: true,
+      now: now + 200,
+      deps: {
+        fetchDetail: fetchMock,
+        pollOnce: pollMock,
+        hasPollingSession: () => true,
+        isNative: () => true,
+        isDemo: () => false,
+      },
+    });
+    expect(pollMock).toHaveBeenCalledWith(expect.objectContaining({ sincePushCount: 4 }));
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('does not coalesce concurrent checks with different over18Confirmed flags', async () => {
+    const now = 1_800_000_000_000;
+    trackedThreadsStore.upsert('alice', {
+      board: 'Gossiping',
+      articleId: 'M.401.A.001',
+      title: 'Over18 switch',
+      author: 'op',
+      source: 'manual',
+      now,
+    });
+    let firstAborted = false;
+    const firstFetch = vi.fn(
+      ({ signal }: { signal?: AbortSignal }) =>
+        new Promise<ArticleDetail>((_resolve, reject) => {
+          signal?.addEventListener('abort', () => {
+            firstAborted = true;
+            const err = new Error('Aborted');
+            err.name = 'AbortError';
+            reject(err);
+          });
+        }),
+    );
+    const secondFetch = vi.fn(async () =>
+      makeDetail('Gossiping', 'M.401.A.001', [makePush({ floor: 1, userId: 'bob' })]),
+    );
+    const p1 = trackedThreadsStore.checkForUpdates('alice', {
+      over18Confirmed: false,
+      now: now + 100,
+      deps: {
+        fetchDetail: firstFetch,
+        pollOnce: vi.fn(async () => ({ status: 'idle' as const })),
+        hasPollingSession: () => false,
+        isNative: () => true,
+        isDemo: () => false,
+      },
+    });
+    const p2 = trackedThreadsStore.checkForUpdates('alice', {
+      over18Confirmed: true,
+      now: now + 150,
+      deps: {
+        fetchDetail: secondFetch,
+        pollOnce: vi.fn(async () => ({ status: 'idle' as const })),
+        hasPollingSession: () => false,
+        isNative: () => true,
+        isDemo: () => false,
+      },
+    });
+    expect(firstAborted).toBe(true);
+    const [, r2] = await Promise.all([p1, p2]);
+    expect(r2.checkedCount).toBe(1);
+    expect(secondFetch).toHaveBeenCalledWith(expect.objectContaining({ over18: true }));
+  });
 });

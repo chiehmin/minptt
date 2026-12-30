@@ -96,6 +96,9 @@ function fetchThumbnailDeduped(
       signal: controller.signal,
     })
       .then((detail) => {
+        if (controller.signal.aborted || inFlightFetches.get(flightKey) !== created) {
+          return undefined;
+        }
         if (detail.requiresOver18) return undefined;
         const thumb = extractBestThumbnail(detail);
         setCachedThumbnail(board, articleId, thumb, over18);

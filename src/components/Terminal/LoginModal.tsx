@@ -349,34 +349,47 @@ export function LoginModal({ open, onClose, initialMode = 'default' }: LoginModa
 
   const handleKickDuplicate = async (kick: boolean) => {
     if (submittingKick !== null || isBusy) return;
+    const attemptSeq = ++loginAttemptSeqRef.current;
     setLocalError(null);
     setSubmittingKick(kick ? 'kick' : 'keep');
     try {
       await pttBbsSession.respondKickDuplicate(kick);
     } catch (err) {
-      setLocalError(err instanceof Error ? err.message : '處理重複登入失敗');
+      if (loginAttemptSeqRef.current === attemptSeq) {
+        setLocalError(err instanceof Error ? err.message : '處理重複登入失敗');
+      }
     } finally {
-      setSubmittingKick(null);
+      if (loginAttemptSeqRef.current === attemptSeq) {
+        setSubmittingKick(null);
+      }
     }
   };
 
   const handleSubmit2fa = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!twoFaCode.trim() || submitting2fa || isBusy) return;
+    const attemptSeq = ++loginAttemptSeqRef.current;
     setLocalError(null);
     setSubmitting2fa(true);
     try {
       await pttBbsSession.submit2faCode(twoFaCode);
-      setTwoFaCode('');
+      if (loginAttemptSeqRef.current === attemptSeq) {
+        setTwoFaCode('');
+      }
     } catch (err) {
-      setLocalError(err instanceof Error ? err.message : '驗證碼失敗');
+      if (loginAttemptSeqRef.current === attemptSeq) {
+        setLocalError(err instanceof Error ? err.message : '驗證碼失敗');
+      }
     } finally {
-      setSubmitting2fa(false);
+      if (loginAttemptSeqRef.current === attemptSeq) {
+        setSubmitting2fa(false);
+      }
     }
   };
 
   const handleReconnectNow = async () => {
     if (reconnectingManual || isBusy) return;
+    const attemptSeq = ++loginAttemptSeqRef.current;
     setConfirmingRemoveUser(null);
     setLocalError(null);
     submittedAuthRef.current = true;
@@ -386,14 +399,19 @@ export function LoginModal({ open, onClose, initialMode = 'default' }: LoginModa
     setReconnectingManual(true);
     try {
       const ok = await pttBbsSession.reconnectNow();
+      if (loginAttemptSeqRef.current !== attemptSeq) return;
       if (!ok) {
         const latest = pttBbsSession.getSnapshot();
         if (latest.lastError) setLocalError(latest.lastError);
       }
     } catch (err) {
-      setLocalError(err instanceof Error ? err.message : '重新連線失敗');
+      if (loginAttemptSeqRef.current === attemptSeq) {
+        setLocalError(err instanceof Error ? err.message : '重新連線失敗');
+      }
     } finally {
-      setReconnectingManual(false);
+      if (loginAttemptSeqRef.current === attemptSeq) {
+        setReconnectingManual(false);
+      }
     }
   };
 
@@ -413,6 +431,7 @@ export function LoginModal({ open, onClose, initialMode = 'default' }: LoginModa
 
   const handleQuickLogin = async (acc: string, mode: 'login' | 'switch') => {
     if (quickLoginUser !== null || removingUser !== null || isBusy) return;
+    const attemptSeq = ++loginAttemptSeqRef.current;
     setConfirmingRemoveUser(null);
     setLocalError(null);
     submittedAuthRef.current = true;
@@ -427,29 +446,38 @@ export function LoginModal({ open, onClose, initialMode = 'default' }: LoginModa
         await pttBbsSession.loginSavedAccount(acc);
       }
     } catch (err) {
-      const msg =
-        err instanceof Error && err.message
-          ? err.message
-          : mode === 'switch'
-            ? '切換帳號失敗'
-            : '登入失敗';
-      setLocalError(mode === 'switch' ? `切換至 ${acc} 失敗：${msg}` : `登入 ${acc} 失敗：${msg}`);
+      if (loginAttemptSeqRef.current === attemptSeq) {
+        const msg =
+          err instanceof Error && err.message
+            ? err.message
+            : mode === 'switch'
+              ? '切換帳號失敗'
+              : '登入失敗';
+        setLocalError(mode === 'switch' ? `切換至 ${acc} 失敗：${msg}` : `登入 ${acc} 失敗：${msg}`);
+      }
     } finally {
-      setQuickLoginUser(null);
+      if (loginAttemptSeqRef.current === attemptSeq) {
+        setQuickLoginUser(null);
+      }
     }
   };
 
   const handleRemoveSavedAccount = async (acc: string) => {
     if (quickLoginUser !== null || removingUser !== null || isBusy) return;
+    const attemptSeq = ++loginAttemptSeqRef.current;
     setConfirmingRemoveUser(null);
     setLocalError(null);
     setRemovingUser(acc);
     try {
       await pttBbsSession.removeSavedAccount(acc);
     } catch (err) {
-      setLocalError(err instanceof Error ? err.message : '移除帳號失敗');
+      if (loginAttemptSeqRef.current === attemptSeq) {
+        setLocalError(err instanceof Error ? err.message : '移除帳號失敗');
+      }
     } finally {
-      setRemovingUser(null);
+      if (loginAttemptSeqRef.current === attemptSeq) {
+        setRemovingUser(null);
+      }
     }
   };
 

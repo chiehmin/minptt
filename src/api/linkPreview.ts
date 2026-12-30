@@ -42,7 +42,9 @@ const waitQueue: WaitQueueEntry[] = [];
 
 function normalizeCacheKey(rawUrl: string): string | null {
   try {
-    return new URL(rawUrl.trim()).toString();
+    const parsed = new URL(rawUrl.trim());
+    parsed.hash = '';
+    return parsed.toString();
   } catch {
     return null;
   }
@@ -114,19 +116,29 @@ function releaseSlot(): void {
   }
 }
 
+function isSafeHttpUrl(candidate: string): boolean {
+  try {
+    const parsed = new URL(candidate);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
 function sanitizeServerPreview(raw: unknown): LinkPreviewData | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
   const url = typeof obj.url === 'string' ? obj.url.trim() : '';
   const domain = typeof obj.domain === 'string' ? obj.domain.trim() : '';
-  if (!url || !domain) return null;
+  if (!url || !domain || !isSafeHttpUrl(url)) return null;
 
   const title = typeof obj.title === 'string' && obj.title.trim() ? obj.title.trim() : undefined;
   const description =
     typeof obj.description === 'string' && obj.description.trim()
       ? obj.description.trim()
       : undefined;
-  const image = typeof obj.image === 'string' && obj.image.trim() ? obj.image.trim() : undefined;
+  const rawImage = typeof obj.image === 'string' ? obj.image.trim() : '';
+  const image = rawImage && isSafeHttpUrl(rawImage) ? rawImage : undefined;
   const siteName =
     typeof obj.siteName === 'string' && obj.siteName.trim() ? obj.siteName.trim() : undefined;
 
@@ -163,12 +175,12 @@ async function performPreviewRequest(
       if (signal.aborted) {
         throw createAbortError();
       }
-      if (!res || typeof res.status !== 'number' || res.status < 200 || res.status >= 400) {
+      if (!res || typeof res.status !== 'number' || res.status < 200 || res.status >= 300) {
         return null;
       }
       const finalUrl = res.url || normalizedUrl;
       if (isDirectImageContentType(res.contentType)) {
-        return res.status < 300 ? buildDirectImageLinkPreview(finalUrl) : null;
+        return buildDirectImageLinkPreview(finalUrl);
       }
       if (typeof res.body !== 'string' || !res.body) {
         return null;

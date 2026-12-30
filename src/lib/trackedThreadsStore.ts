@@ -51,6 +51,7 @@ export interface TrackedThreadsSnapshot {
 interface InFlightCheckEntry {
   promise: Promise<CheckTrackedResult>;
   force: boolean;
+  over18Confirmed: boolean;
   controller: AbortController;
 }
 
@@ -243,6 +244,9 @@ class TrackedThreadsStore {
       source: prev ? mergeTrackedSource(prev.source, input.source) : input.source,
       lastSeenFloor,
       latestKnownFloor,
+      ...(prev?.latestKnownPushCount !== undefined
+        ? { latestKnownPushCount: prev.latestKnownPushCount }
+        : {}),
       unreadCount,
       myFloors,
       hasReplyToMe: unreadCount > 0 ? Boolean(prev?.hasReplyToMe) : false,
@@ -346,6 +350,7 @@ class TrackedThreadsStore {
     if (
       prev.lastSeenFloor === next.lastSeenFloor &&
       prev.latestKnownFloor === next.latestKnownFloor &&
+      prev.latestKnownPushCount === next.latestKnownPushCount &&
       prev.unreadCount === next.unreadCount &&
       prev.title === next.title &&
       prev.author === next.author &&
@@ -483,7 +488,11 @@ class TrackedThreadsStore {
     }
     const force = Boolean(opts.force);
     const existing = this.inFlightByOwner.get(ownerKey);
-    if (existing && (!force || existing.force)) {
+    if (
+      existing &&
+      (!force || existing.force) &&
+      existing.over18Confirmed === opts.over18Confirmed
+    ) {
       return existing.promise;
     }
 
@@ -521,8 +530,11 @@ class TrackedThreadsStore {
       return { checkedCount: 0, updatedCount: 0, skippedByCooldown: !force };
     }
 
-    if (existing && force && !existing.force) {
-      // Upgrade an in-flight background auto-check to an immediate manual forced refresh.
+    if (
+      existing &&
+      ((force && !existing.force) || existing.over18Confirmed !== opts.over18Confirmed)
+    ) {
+      // Upgrade an in-flight background auto-check or replace a check with mismatched over18 mode.
       existing.controller.abort();
     }
 
@@ -542,6 +554,7 @@ class TrackedThreadsStore {
     const entry: InFlightCheckEntry = {
       promise: Promise.resolve({ checkedCount: 0, updatedCount: 0, skippedByCooldown: false }),
       force,
+      over18Confirmed: opts.over18Confirmed,
       controller,
     };
     this.inFlightByOwner.set(ownerKey, entry);
@@ -602,12 +615,14 @@ class TrackedThreadsStore {
             if (hadPollingSession) {
               const latestSnapshot = this.getThread(ownerKey, target.board, target.articleId);
               if (!latestSnapshot || latestSnapshot.deleted) continue;
+              const knownPushCount =
+                latestSnapshot.latestKnownPushCount ?? latestSnapshot.latestKnownFloor;
               const pollRes = await deps.pollOnce({
                 board: target.board,
                 articleId: target.articleId,
                 over18: opts.over18Confirmed,
                 longPoll: false,
-                sincePushCount: latestSnapshot.latestKnownFloor,
+                sincePushCount: knownPushCount,
                 signal,
               });
               if (pollRes && pollRes.status === 'refetch') {
@@ -620,9 +635,8 @@ class TrackedThreadsStore {
                 checkedCount++;
                 handledByPoll = true;
                 const deltaPushes = pollRes.pushes ?? [];
-                const totalPushes =
-                  pollRes.totalPushes ?? latestSnapshot.latestKnownFloor + deltaPushes.length;
-                if (deltaPushes.length > 0 || totalPushes > latestSnapshot.latestKnownFloor) {
+                const totalPushes = pollRes.totalPushes ?? knownPushCount + deltaPushes.length;
+                if (deltaPushes.length > 0 || totalPushes > knownPushCount) {
                   updatedCount++;
                 }
                 updateOne(key, (cur) =>

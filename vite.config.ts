@@ -60,6 +60,7 @@ export const boardApiRuntimeCachePattern = ({
   url.pathname.startsWith('/api/boards/') &&
   !/\/poll\/?$/i.test(url.pathname) &&
   url.searchParams.get('refresh') !== '1' &&
+  url.searchParams.get('preview') !== '1' &&
   !url.searchParams.has('_t');
 
 export default defineConfig({
@@ -126,6 +127,9 @@ export default defineConfig({
                   options: {
                     cacheName: 'minptt-api-cache',
                     networkTimeoutSeconds: 6,
+                    cacheableResponse: {
+                      statuses: [200],
+                    },
                     expiration: {
                       maxEntries: 60,
                       maxAgeSeconds: 60 * 10,

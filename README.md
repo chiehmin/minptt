@@ -6,7 +6,7 @@
 
 **把純淨與流暢還給 PTT 閱讀——開源、零廣告的跨平台 PTT App。**
 
-**[官方網站](https://cmwang.dev/minptt/)** · **[免安裝線上試用](https://cmwang.dev/minptt/demo/)** · **[下載與安裝](#下載與安裝)** · **[Wiki 文件](https://github.com/chiehmin/minptt/wiki)** · **[回報問題](https://github.com/chiehmin/minptt/issues)**
+**[官方網站](https://cmwang.dev/minptt/)** · **[免安裝線上試用](https://cmwang.dev/minptt/demo/)** · **[下載與安裝](#下載與安裝)** · **[Wiki 文件](https://github.com/chiehmin/minptt/wiki)** · **[回報問題](https://github.com/chiehmin/minptt/issues/new/choose)**
 
 [![GitHub Stars](https://img.shields.io/github/stars/chiehmin/minptt?style=flat-square&logo=github&color=fbbf24&label=Stars)](https://github.com/chiehmin/minptt/stargazers)
 [![Latest Release](https://img.shields.io/github/v/release/chiehmin/minptt?style=flat-square&label=Release&color=10b981)](https://github.com/chiehmin/minptt/releases/latest)

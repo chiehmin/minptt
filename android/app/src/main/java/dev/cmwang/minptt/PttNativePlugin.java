@@ -97,6 +97,16 @@ public class PttNativePlugin extends Plugin {
     }
 
     @PluginMethod
+    public void getAppLinkStatus(PluginCall call) {
+        systemHelper.getAppLinkStatus(call);
+    }
+
+    @PluginMethod
+    public void openAppLinkSettings(PluginCall call) {
+        systemHelper.openAppLinkSettings(call);
+    }
+
+    @PluginMethod
     public void copyToClipboard(PluginCall call) {
         systemHelper.copyToClipboard(call);
     }

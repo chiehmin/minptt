@@ -9,20 +9,25 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.content.pm.verify.domain.DomainVerificationManager;
+import android.content.pm.verify.domain.DomainVerificationUserState;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
+import android.provider.Settings;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.browser.customtabs.CustomTabColorSchemeParams;
 import androidx.browser.customtabs.CustomTabsClient;
 import androidx.browser.customtabs.CustomTabsIntent;
+import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PluginCall;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 final class PttNativeSystemHelper {
 
@@ -138,6 +143,96 @@ final class PttNativeSystemHelper {
                 } catch (Exception inner) {
                     call.reject("無法開啟連結: " + inner.getMessage(), inner);
                 }
+            }
+        });
+    }
+
+    public void getAppLinkStatus(PluginCall call) {
+        JSObject fallback = new JSObject();
+        fallback.put("supported", false);
+        fallback.put("linkHandlingAllowed", true);
+        fallback.put("enabled", false);
+        fallback.put("allEnabled", false);
+        fallback.put("enabledDomains", new JSArray());
+
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            call.resolve(fallback);
+            return;
+        }
+        Context ctx = plugin.getContext();
+        if (ctx == null) {
+            call.resolve(fallback);
+            return;
+        }
+        try {
+            DomainVerificationManager manager = ctx.getSystemService(DomainVerificationManager.class);
+            if (manager == null) {
+                call.resolve(fallback);
+                return;
+            }
+            DomainVerificationUserState userState = manager.getDomainVerificationUserState(ctx.getPackageName());
+            if (userState == null) {
+                call.resolve(fallback);
+                return;
+            }
+            boolean allowed = userState.isLinkHandlingAllowed();
+            Map<String, Integer> hostMap = userState.getHostToStateMap();
+            String[] targets = new String[] { "www.ptt.cc", "ptt.cc" };
+            JSArray enabledDomains = new JSArray();
+            boolean wwwEnabled = false;
+            boolean pttEnabled = false;
+            for (String host : targets) {
+                Integer state = hostMap.get(host);
+                boolean active =
+                    state != null &&
+                    (state == DomainVerificationUserState.DOMAIN_STATE_SELECTED ||
+                        state == DomainVerificationUserState.DOMAIN_STATE_VERIFIED);
+                if (active) {
+                    enabledDomains.put(host);
+                    if ("www.ptt.cc".equals(host)) wwwEnabled = true;
+                    if ("ptt.cc".equals(host)) pttEnabled = true;
+                }
+            }
+            JSObject out = new JSObject();
+            out.put("supported", true);
+            out.put("linkHandlingAllowed", allowed);
+            out.put("enabled", allowed && wwwEnabled);
+            out.put("allEnabled", allowed && wwwEnabled && pttEnabled);
+            out.put("enabledDomains", enabledDomains);
+            call.resolve(out);
+        } catch (Exception ex) {
+            call.resolve(fallback);
+        }
+    }
+
+    public void openAppLinkSettings(PluginCall call) {
+        Activity activity = plugin.getActivity();
+        if (activity == null) {
+            call.reject("No active activity");
+            return;
+        }
+        activity.runOnUiThread(() -> {
+            Uri packageUri = Uri.fromParts("package", activity.getPackageName(), null);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                try {
+                    Intent intent = new Intent(Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS, packageUri);
+                    activity.startActivity(intent);
+                    JSObject out = new JSObject();
+                    out.put("target", "open_by_default");
+                    call.resolve(out);
+                    return;
+                } catch (Exception ignored) {
+                    // Fall through to App Info details on OEM ROMs lacking the dedicated screen
+                }
+            }
+            try {
+                Intent fallback = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri);
+                activity.startActivity(fallback);
+                JSObject out = new JSObject();
+                out.put("target", "app_details");
+                call.resolve(out);
+            } catch (Exception ex) {
+                call.reject("無法開啟系統設定: " + ex.getMessage(), ex);
             }
         });
     }

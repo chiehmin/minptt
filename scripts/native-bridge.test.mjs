@@ -470,6 +470,20 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     expect(systemHelper).toContain('resolveExternalBrowserPackages');
     expect(systemHelper).toContain('customTabsIntent.intent.setPackage');
     expect(systemHelper).toContain('NO_BROWSER');
+    expect(systemHelper).toContain('DomainVerificationManager');
+    expect(systemHelper).toContain('ACTION_APP_OPEN_BY_DEFAULT_SETTINGS');
+    expect(systemHelper).toContain('ACTION_APPLICATION_DETAILS_SETTINGS');
+
+    const androidEntry = readAndroidPlugin('PttNativePlugin.java');
+    expect(androidEntry).toContain('public void getAppLinkStatus(PluginCall call)');
+    expect(androidEntry).toContain('public void openAppLinkSettings(PluginCall call)');
+
+    const settingsPanel = readFileSync(
+      join(root, 'src/components/Settings/SettingsPanel.tsx'),
+      'utf8',
+    );
+    expect(settingsPanel).toContain('settings-android-app-links');
+    expect(settingsPanel).toContain('openAndroidAppLinkSettings');
 
     const app = readFileSync(join(root, 'src/App.tsx'), 'utf8');
     expect(app).toContain("CapApp.addListener('appUrlOpen'");

@@ -40,8 +40,17 @@ import { readIosLayoutTraits } from '../../lib/iosLayoutTraits';
 import { normalizeCustomWsUrl } from '../../lib/safeUrl';
 import { collectBugReportDiagnostics, formatDiagnosticsText } from '../../lib/bugReport';
 import { useSheetSwipeDismiss } from '../../hooks/useSheetSwipeDismiss';
+import { App as CapApp } from '@capacitor/app';
 import { pttBbsSession } from '../../backend';
-import { copyTextNative, isNativeApp, openExternalUrl } from '../../native/pttNative';
+import {
+  copyTextNative,
+  getAndroidAppLinkStatus,
+  getNativePlatform,
+  isNativeApp,
+  openAndroidAppLinkSettings,
+  openExternalUrl,
+  type AppLinkStatus,
+} from '../../native/pttNative';
 import {
   CAN_USE_DEMO_SNAPSHOT,
   DEMO_SITE_URL,
@@ -150,6 +159,43 @@ export const SettingsPanel = React.memo(function SettingsPanel({
   const [confirmingRemoveAccount, setConfirmingRemoveAccount] = useState<string | null>(null);
   const [confirmingClearHistory, setConfirmingClearHistory] = useState(false);
   const [accountActionError, setAccountActionError] = useState<string | null>(null);
+  const showAndroidAppLinksRow =
+    isNativeApp() && getNativePlatform() === 'android' && !isDemoMode();
+  const [appLinkStatus, setAppLinkStatus] = useState<AppLinkStatus | null>(null);
+  const [appLinkError, setAppLinkError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!showAndroidAppLinksRow) return;
+    let active = true;
+    const refresh = () => {
+      void getAndroidAppLinkStatus().then((status) => {
+        if (active && status) {
+          setAppLinkStatus(status);
+        }
+      });
+    };
+    refresh();
+    let handle: { remove: () => Promise<void> } | null = null;
+    if (typeof CapApp.addListener === 'function') {
+      CapApp.addListener('appStateChange', ({ isActive }) => {
+        if (isActive && active) {
+          refresh();
+        }
+      })
+        .then((h) => {
+          if (!active) {
+            void h.remove().catch(() => {});
+          } else {
+            handle = h;
+          }
+        })
+        .catch(() => {});
+    }
+    return () => {
+      active = false;
+      handle?.remove().catch(() => {});
+    };
+  }, [showAndroidAppLinksRow]);
 
   useEffect(() => {
     return () => {
@@ -788,6 +834,69 @@ export const SettingsPanel = React.memo(function SettingsPanel({
               })}
             </div>
           </div>
+
+          {showAndroidAppLinksRow && (
+            <div
+              data-testid="settings-android-app-links"
+              className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-3"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[0.8125rem] font-semibold leading-snug">
+                      預設開啟 PTT 網頁連結
+                    </span>
+                    {appLinkStatus?.supported && (
+                      <span
+                        data-testid="settings-android-app-links-status"
+                        className={`inline-flex items-center rounded-full px-2 py-0.5 text-[0.625rem] font-semibold ${
+                          appLinkStatus.enabled
+                            ? 'bg-[var(--accent-soft)] text-[var(--accent-strong)]'
+                            : 'bg-[var(--bg-hover)] text-[var(--text-muted)]'
+                        }`}
+                      >
+                        {appLinkStatus.enabled ? '已啟用' : '未啟用'}
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-0.5 text-[0.6875rem] leading-relaxed text-[var(--text-muted)]">
+                    {appLinkStatus?.supported
+                      ? appLinkStatus.enabled
+                        ? '從外部 App 點擊 www.ptt.cc 連結時會直接以 MinPtt 開啟。'
+                        : '點「前往設定」後，開啟「開啟支援的連結」→「新增連結」，勾選 www.ptt.cc（與 ptt.cc）即可從外部直接跳進 MinPtt。'
+                      : '在系統設定中開啟「預設開啟 → 支援的連結」，即可從外部直接以 MinPtt 開啟 PTT 網頁連結。'}
+                  </div>
+                  {appLinkError && (
+                    <div
+                      data-testid="settings-android-app-links-error"
+                      className="mt-1 text-[0.6875rem] text-rose-400"
+                    >
+                      {appLinkError}
+                    </div>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  data-testid="settings-android-app-links-btn"
+                  onClick={async () => {
+                    setAppLinkError(null);
+                    const opened = await openAndroidAppLinkSettings();
+                    if (!opened) {
+                      setAppLinkError(
+                        '無法開啟系統設定，請手動至「設定 → 應用程式 → MinPtt → 預設開啟」調整。',
+                      );
+                    }
+                  }}
+                  className="inline-flex min-h-[2.125rem] shrink-0 items-center gap-1 rounded-lg bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] ring-1 ring-[var(--border-subtle)] transition hover:bg-[var(--bg-hover)] active:scale-95"
+                >
+                  <span>
+                    {appLinkStatus?.supported && appLinkStatus.enabled ? '管理' : '前往設定'}
+                  </span>
+                  <ExternalLink className="h-3 w-3 opacity-75" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          )}
         </section>
 
         {/* Thread Push Tracking Settings (Issue #61) */}

@@ -263,6 +263,21 @@ export async function runNativeSmokeSuite(): Promise<void> {
       return `${info.platform} / ${info.model}`;
     });
 
+    if (platform === 'android') {
+      await runCheck('ptt-native-app-link-status', async () => {
+        assert(typeof PttNative.getAppLinkStatus === 'function', 'Missing getAppLinkStatus bridge');
+        const status = await PttNative.getAppLinkStatus();
+        assert(
+          typeof status?.supported === 'boolean' &&
+            typeof status?.enabled === 'boolean' &&
+            typeof status?.linkHandlingAllowed === 'boolean' &&
+            Array.isArray(status?.enabledDomains),
+          `Unexpected app link status: ${JSON.stringify(status)}`,
+        );
+        return `supported=${status.supported} allowed=${status.linkHandlingAllowed} enabled=${status.enabled} domains=${status.enabledDomains.join(',') || 'none'}`;
+      });
+    }
+
     await runCheck('ptt-native-httpGet-allowlist', async () => {
       const c1 = await expectReject(
         () => PttNative.httpGet({ url: 'https://evil.example/bbs/NBA/index.html' }),

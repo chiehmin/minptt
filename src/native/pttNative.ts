@@ -96,6 +96,14 @@ export interface NativeDeviceInfo {
   manufacturer?: string;
 }
 
+export interface AppLinkStatus {
+  supported: boolean;
+  linkHandlingAllowed: boolean;
+  enabled: boolean;
+  allEnabled: boolean;
+  enabledDomains: string[];
+}
+
 export interface PttNativePluginInterface {
   httpGet(options: PttHttpGetOptions): Promise<PttHttpResponse>;
   cancelHttpRequest(options: { requestId: string }): Promise<void>;
@@ -108,6 +116,8 @@ export interface PttNativePluginInterface {
   clearCredentials(options?: { username?: string; deactivateOnly?: boolean }): Promise<void>;
   listSavedAccounts(): Promise<PttSavedAccountsList>;
   openBrowser(options: { url: string }): Promise<void>;
+  getAppLinkStatus?(): Promise<AppLinkStatus>;
+  openAppLinkSettings?(): Promise<{ target?: 'open_by_default' | 'app_details' }>;
   share(options: { title?: string; text?: string; url?: string }): Promise<void>;
   copyToClipboard?(options: { text: string }): Promise<{ copied?: boolean }>;
   saveImage?(options: { url: string; filename?: string }): Promise<{ saved?: boolean; filename?: string }>;
@@ -206,6 +216,57 @@ export async function openExternalUrl(url: string): Promise<void> {
     }
   }
   window.open(url, '_blank', 'noopener,noreferrer');
+}
+
+/**
+ * Query whether MinPtt is enabled to open `www.ptt.cc` web links on Android 12+ (API 31+).
+ * Returns null on iOS, Web, or when the bridge call fails.
+ */
+export async function getAndroidAppLinkStatus(): Promise<AppLinkStatus | null> {
+  if (
+    !isNativeApp() ||
+    getNativePlatform() !== 'android' ||
+    typeof PttNative.getAppLinkStatus !== 'function'
+  ) {
+    return null;
+  }
+  try {
+    const res = await PttNative.getAppLinkStatus();
+    if (!res || typeof res.supported !== 'boolean') return null;
+    return {
+      supported: res.supported,
+      linkHandlingAllowed: Boolean(res.linkHandlingAllowed),
+      enabled: Boolean(res.enabled),
+      allEnabled: Boolean(res.allEnabled),
+      enabledDomains: Array.isArray(res.enabledDomains)
+        ? res.enabledDomains.filter((d): d is string => typeof d === 'string')
+        : [],
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Open Android's "Open by default" settings page for MinPtt (falling back to App Info).
+ * Returns the opened screen kind, or null on non-Android platforms / failure.
+ */
+export async function openAndroidAppLinkSettings(): Promise<
+  'open_by_default' | 'app_details' | null
+> {
+  if (
+    !isNativeApp() ||
+    getNativePlatform() !== 'android' ||
+    typeof PttNative.openAppLinkSettings !== 'function'
+  ) {
+    return null;
+  }
+  try {
+    const res = await PttNative.openAppLinkSettings();
+    return res?.target === 'open_by_default' ? 'open_by_default' : 'app_details';
+  } catch {
+    return null;
+  }
 }
 
 /**

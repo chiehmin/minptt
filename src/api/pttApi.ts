@@ -639,7 +639,10 @@ export async function fetchBoardPage(params: {
           markBoardOver18Skipped(board);
         }
       } else {
-        cacheSet(key, data, 10_000);
+        const isRecommendFirstPage = Boolean(
+          trimmedQuery && /^recommend:\d+$/i.test(trimmedQuery) && !(page && page > 0),
+        );
+        cacheSet(key, data, isRecommendFirstPage ? 30_000 : 10_000);
         if (isFirstIndexPage) {
           recordBoardPageSnapshot(board, over18, data);
         }

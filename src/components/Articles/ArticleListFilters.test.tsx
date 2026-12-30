@@ -74,6 +74,7 @@ vi.mock('../../native/pttNative', async () => {
 
 import { AppStoreProvider } from '../../store/useAppStore';
 import { ArticleList } from './ArticleList';
+import { parseRecommendThreshold, withRecommendQuery } from './articleListUtils';
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -998,5 +999,82 @@ describe('ArticleList filters, search presets, #AID/URL jump, Escape, Over-18 & 
     expect(hr1.querySelector('span[aria-hidden="true"]')?.textContent?.trim()).toBe('·');
     expect(hr1.querySelector('[data-testid="article-row-date"]')?.textContent).toBe('12/29');
     hotView.unmount();
+  });
+
+  it('renders high-contrast sky Re badge on reply rows with softer opacity when read', () => {
+    const base = makeDefaultProps().articles[0];
+    window.localStorage.setItem(
+      'minptt_state_v1',
+      JSON.stringify({ readIds: { 'gossiping:M.2.A.2': Date.now() } }),
+    );
+    const view = renderWithStore(
+      <ArticleList
+        {...makeDefaultProps({
+          articles: [
+            { ...base, id: 'M.1.A.1', title: 'Re: [問卦] 未讀回覆', isReply: true },
+            { ...base, id: 'M.2.A.2', title: 'Re: [問卦] 已讀回覆', isReply: true },
+          ],
+        })}
+      />,
+    );
+    const unreadBadge = view.container.querySelector(
+      '[data-article-key="Gossiping:M.1.A.1"] [data-testid="article-row-re-badge"]',
+    )!;
+    const readBadge = view.container.querySelector(
+      '[data-article-key="Gossiping:M.2.A.2"] [data-testid="article-row-re-badge"]',
+    )!;
+    expect(unreadBadge.textContent?.trim()).toBe('Re');
+    expect(unreadBadge.className).toContain('text-sky-300');
+    expect(unreadBadge.className).toContain('bg-sky-500/15');
+    expect(unreadBadge.className).toContain('border-sky-500/35');
+    expect(unreadBadge.className).not.toContain('opacity-75');
+    expect(readBadge.className).toContain('opacity-75');
+    view.unmount();
+  });
+
+  it('routes 爆 and N推+ strip chips through server-side recommend: search without popping open the search bar', () => {
+    expect(withRecommendQuery('', 100)).toBe('recommend:100');
+    expect(withRecommendQuery('新聞', 30)).toBe('recommend:30 新聞');
+    expect(withRecommendQuery('recommend:30 新聞', 100)).toBe('recommend:100 新聞');
+    expect(withRecommendQuery('recommend:100 新聞', null)).toBe('新聞');
+    expect(withRecommendQuery('author:foo', 50)).toBe('recommend:50 author:foo');
+    expect(withRecommendQuery('thread:[問卦] 標題', 100)).toBeNull();
+    expect(parseRecommendThreshold('recommend:100')).toBe(100);
+    expect(parseRecommendThreshold('recommend:100 新聞')).toBeNull();
+
+    const onSearch = vi.fn();
+    const props = makeDefaultProps({ onSearch, activeQuery: '' });
+    const view = renderWithStore(<ArticleList {...props} />);
+    const getBoom = () =>
+      Array.from(view.container.querySelectorAll('[data-testid="board-category-strip"] button')).find(
+        (b) => b.textContent?.trim() === '爆',
+      ) as HTMLButtonElement;
+    const getThreshold = () =>
+      view.container.querySelector<HTMLButtonElement>('[data-testid="board-push-threshold-pill"]')!;
+
+    // 1. Clicking 爆 issues recommend:100 without auto-opening the search input
+    act(() => getBoom().click());
+    expect(onSearch).toHaveBeenLastCalledWith('recommend:100');
+    view.rerender(<ArticleList {...props} activeQuery="recommend:100" articles={[]} />);
+    expect(view.container.querySelector('input[placeholder*="搜尋標題"]')).toBeNull();
+    // Strip stays visible even when 0 results return, with a 1-tap reset button
+    expect(view.container.querySelector('[data-testid="board-category-strip"]')).not.toBeNull();
+    expect(view.container.textContent).toContain('找不到符合「爆文 (100+)」的文章');
+
+    // 2. Clicking 爆 again toggles off back to ''
+    act(() => getBoom().click());
+    expect(onSearch).toHaveBeenLastCalledWith('');
+
+    // 3. Clicking 30推+ issues recommend:30
+    act(() => getThreshold().click());
+    expect(onSearch).toHaveBeenLastCalledWith('recommend:30');
+
+    // 4. Inside a thread: query, clicking 爆 filters locally without calling onSearch
+    onSearch.mockClear();
+    view.rerender(<ArticleList {...props} activeQuery="thread:[問卦] 測試" />);
+    act(() => getBoom().click());
+    expect(onSearch).not.toHaveBeenCalled();
+
+    view.unmount();
   });
 });

@@ -5,7 +5,7 @@ import { formatRelativeAge } from '../../../shared/hotRank';
 import { getImageReferrerPolicy } from '../../../shared/pttParserCore';
 import { useNearViewportForCorsBlob, useResolvedImageSrc } from '../../lib/corsImageBlob';
 import type { FontSizeScale, ListDensity } from '../../store/useAppStore';
-import { LIST_TITLE_FONT_CLASS } from '../../lib/pushColorClasses';
+import { ARTICLE_RE_BADGE_CLASS, LIST_TITLE_FONT_CLASS } from '../../lib/pushColorClasses';
 import {
   canStackCategoryInGutter,
   getArticleFontScale,
@@ -179,9 +179,10 @@ export const ArticleRow = React.memo(function ArticleRow({
         >
           {art.isReply && (
             <span
-              className={`mr-1 inline-block rounded bg-[var(--bg-elevated)] px-1 align-middle font-semibold text-[var(--text-muted)] ${
-                isUltra ? 'py-0' : 'py-0.5'
-              } ${fontScale.reBadge}`}
+              data-testid="article-row-re-badge"
+              className={`mr-1 ${ARTICLE_RE_BADGE_CLASS} ${
+                isUltra ? 'px-1 py-0' : 'px-1.5 py-0.5'
+              } ${read && !selected ? 'opacity-75' : ''} ${fontScale.reBadge}`}
             >
               Re
             </span>

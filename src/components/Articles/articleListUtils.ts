@@ -139,7 +139,7 @@ export const SCALED_ARTICLE_FONT_CLASSES: ArticleFontScaleConfig = {
   pushBadgeCjkUltra: 'text-[length:calc(0.71875rem*var(--list-font-scale,1))]',
   stackedCategory: 'text-[length:calc(0.6875rem*var(--list-font-scale,1))]',
   stackedCategoryUltra: 'text-[length:calc(0.625rem*var(--list-font-scale,1))]',
-  reBadge: 'text-[length:calc(0.625rem*var(--list-font-scale,1))]',
+  reBadge: 'text-[length:calc(0.65625rem*var(--list-font-scale,1))]',
   categoryBadge: 'text-[length:calc(0.6875rem*var(--list-font-scale,1))]',
   meta: LIST_META_FONT_CLASS,
   boardBadge: 'text-[length:calc(0.6875rem*var(--list-font-scale,1))]',
@@ -178,6 +178,36 @@ export function canStackCategoryInGutter(category: string | null): category is s
     if (cols > 4) return false;
   }
   return cols > 0;
+}
+
+const RECOMMEND_TOKEN_RE = /(?:^|\s)recommend:-?\d+(?=\s|$)/gi;
+const EXACT_RECOMMEND_RE = /^recommend:(\d+)$/i;
+
+export function isThreadSearchQuery(query: string): boolean {
+  return /^thread:/i.test(query.trim());
+}
+
+/**
+ * Sets, replaces, or strips a `recommend:<threshold>` token for server-side PTT Web search.
+ * Returns `null` for `thread:` queries because `www.ptt.cc` treats text after `thread:`
+ * literally and returns 0 results when combined with `recommend:`.
+ */
+export function withRecommendQuery(activeQuery: string, threshold: number | null): string | null {
+  const trimmed = activeQuery.trim();
+  if (trimmed && isThreadSearchQuery(trimmed)) {
+    return null;
+  }
+  const base = trimmed.replace(RECOMMEND_TOKEN_RE, ' ').replace(/\s+/g, ' ').trim();
+  if (threshold === null) return base;
+  const token = `recommend:${Math.round(threshold)}`;
+  return base ? `${token} ${base}` : token;
+}
+
+export function parseRecommendThreshold(query: string): number | null {
+  const match = EXACT_RECOMMEND_RE.exec(query.trim());
+  if (!match) return null;
+  const n = Number.parseInt(match[1], 10);
+  return Number.isFinite(n) ? n : null;
 }
 
 export function getPushCountStyle(pushRaw: string, score: number): string {

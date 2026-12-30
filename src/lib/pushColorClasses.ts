@@ -27,6 +27,10 @@ export const PUSH_OP_BADGE_CLASS =
 export const PUSH_SELF_BADGE_CLASS =
   'shrink-0 rounded bg-sky-500/15 px-1.5 py-0.5 text-[0.625rem] font-bold text-sky-300';
 
+/** High-contrast sky badge for reply (`Re:`) article titles across Dark, OLED, and Light themes. */
+export const ARTICLE_RE_BADGE_CLASS =
+  'inline-block rounded border border-sky-500/35 bg-sky-500/15 align-middle font-bold leading-tight text-sky-300';
+
 const SAME_IP_BADGE_TONES = [
   'bg-amber-500/15 text-amber-300',
   'bg-fuchsia-500/15 text-fuchsia-300',

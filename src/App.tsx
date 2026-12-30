@@ -990,6 +990,7 @@ function MinPttAppShell() {
           setArticles([]);
           setPinnedArticles([]);
           setPrevPage(null);
+          setLoadingBoard(true);
         }
         setHotMeta(null);
       }

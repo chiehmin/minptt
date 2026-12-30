@@ -62,8 +62,10 @@ import {
   LONG_PRESS_MOVE_THRESHOLD_PX,
   MAX_THUMB_CACHE_ENTRIES,
   mergeBoundedRecord,
+  parseRecommendThreshold,
   PULL_UP_OVERLAY_HEIGHT_PX,
   resolveDeletableArticleAid,
+  withRecommendQuery,
   type HotFeedMeta,
   type ReversedArticleAnchor,
 } from './articleListUtils';
@@ -185,10 +187,23 @@ export const ArticleList = React.memo(function ArticleList({
     settings,
     updateSettings,
   } = useAppStore();
-  const [searchOpen, setSearchOpen] = useState(Boolean(activeQuery));
+  const boardLower = board.trim().toLowerCase();
+  const pushThreshold = isHotFeed
+    ? DEFAULT_BOARD_PUSH_THRESHOLD
+    : (settings.boardPushThresholds?.[boardLower] ?? DEFAULT_BOARD_PUSH_THRESHOLD);
+  const exactRecommendThreshold = isHotFeed ? null : parseRecommendThreshold(activeQuery);
+  const initialSelectedCategory =
+    exactRecommendThreshold === 100
+      ? '__boom__'
+      : exactRecommendThreshold !== null && exactRecommendThreshold === pushThreshold
+        ? '__hot30__'
+        : '__all__';
+  const [searchOpen, setSearchOpen] = useState(
+    Boolean(activeQuery) && initialSelectedCategory === '__all__',
+  );
   const [searchInput, setSearchInput] = useState(activeQuery);
   const [localHotFilter, setLocalHotFilter] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState<string>('__all__');
+  const [selectedCategory, setSelectedCategory] = useState<string>(initialSelectedCategory);
   const [hotTimeWindow, setHotTimeWindow] = useState<HotTimeWindow>('24h');
   const [expandedHotGroups, setExpandedHotGroups] = useState<Record<string, boolean>>({});
   const [showPinned, setShowPinned] = useState(false);
@@ -201,6 +216,9 @@ export const ArticleList = React.memo(function ArticleList({
   const [ptrRefreshing, setPtrRefreshing] = useState(false);
   const [pullUpRefreshing, setPullUpRefreshing] = useState(false);
   const [reversedManualFallback, setReversedManualFallback] = useState(false);
+  const chipRecommendQueryRef = useRef<string | null>(null);
+  const suppressAutoOpenSearchForQueryRef = useRef<string | null>(null);
+  const prevActiveQueryRef = useRef(activeQuery.trim());
 
   const [rootEl, setRootEl] = useState<HTMLDivElement | null>(null);
   const rootElRef = useRef<HTMLDivElement | null>(null);
@@ -732,15 +750,51 @@ export const ArticleList = React.memo(function ArticleList({
     });
   }, [pinnedArticles, blockedAuthors, blockedKeywords, hiddenArticleKeys]);
 
-  // Keep local input synced if external search (like "同標題串") triggered
+  // Keep local input & push-count chip synced with external/server searches (without
+  // popping open the search bar when the user simply tapped a 爆 / N推+ filter chip).
   React.useEffect(() => {
-    setSearchInput(activeQuery);
-    if (activeQuery) setSearchOpen(true);
-  }, [activeQuery]);
+    const trimmed = activeQuery.trim();
+    const prevTrimmed = prevActiveQueryRef.current;
+    prevActiveQueryRef.current = trimmed;
+    if (trimmed !== prevTrimmed) {
+      setSearchInput(activeQuery);
+      const suppressed = suppressAutoOpenSearchForQueryRef.current === trimmed;
+      if (suppressed) {
+        suppressAutoOpenSearchForQueryRef.current = null;
+      }
+      if (trimmed && !suppressed) {
+        setSearchOpen(true);
+      }
+      if (
+        !isHotFeed &&
+        !trimmed &&
+        (chipRecommendQueryRef.current === prevTrimmed || parseRecommendThreshold(prevTrimmed) !== null)
+      ) {
+        chipRecommendQueryRef.current = null;
+        setSelectedCategory((prev) =>
+          prev === '__boom__' || prev === '__hot30__' ? '__all__' : prev,
+        );
+      }
+    }
+    if (!isHotFeed && trimmed) {
+      const rec = parseRecommendThreshold(trimmed);
+      if (rec === 100) {
+        setSelectedCategory('__boom__');
+      } else if (rec !== null && rec === pushThreshold) {
+        setSelectedCategory('__hot30__');
+      }
+    }
+  }, [activeQuery, pushThreshold, isHotFeed]);
 
   // Reset filters & transient UI state when switching board or hot scope
   React.useEffect(() => {
-    setSelectedCategory('__all__');
+    chipRecommendQueryRef.current = null;
+    suppressAutoOpenSearchForQueryRef.current = null;
+    const trimmed = activeQueryRef.current.trim();
+    const rec = board === HOT_ARTICLES_BOARD ? null : parseRecommendThreshold(trimmed);
+    const nextCat =
+      rec === 100 ? '__boom__' : rec !== null && rec === pushThreshold ? '__hot30__' : '__all__';
+    setSelectedCategory(nextCat);
     setLocalHotFilter('');
     setExpandedHotGroups({});
     setShowPinned(false);
@@ -748,10 +802,11 @@ export const ArticleList = React.memo(function ArticleList({
     setReportTarget(null);
     setPushThresholdSheetOpen(false);
     dismissScopedToast();
-    if (board === HOT_ARTICLES_BOARD || !activeQueryRef.current) {
+    if (board === HOT_ARTICLES_BOARD || !trimmed || nextCat !== '__all__') {
       setSearchOpen(false);
-      setSearchInput('');
+      if (!trimmed) setSearchInput('');
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only reset when board/hotMode changes
   }, [board, hotMode, dismissScopedToast]);
 
   const favoriteBoardSet = useMemo(
@@ -825,10 +880,54 @@ export const ArticleList = React.memo(function ArticleList({
     return articles.some((a) => favoriteBoardSet.has(a.board.toLowerCase()));
   }, [isHotFeed, hotTimeWindow, timeFilteredArticles, favoriteBoardSet, articles]);
 
-  const boardLower = board.trim().toLowerCase();
-  const pushThreshold = isHotFeed
-    ? DEFAULT_BOARD_PUSH_THRESHOLD
-    : (settings.boardPushThresholds?.[boardLower] ?? DEFAULT_BOARD_PUSH_THRESHOLD);
+  const applyChipRecommendQuery = useCallback(
+    (threshold: number) => {
+      const trimmed = activeQueryRef.current.trim();
+      const nextQuery = withRecommendQuery(trimmed, threshold);
+      if (nextQuery !== null && nextQuery !== trimmed) {
+        chipRecommendQueryRef.current = nextQuery;
+        suppressAutoOpenSearchForQueryRef.current = nextQuery;
+        onSearch(nextQuery);
+      }
+    },
+    [onSearch],
+  );
+
+  const clearChipRecommendQuery = useCallback(
+    (includeExactMatch: boolean) => {
+      const trimmed = activeQueryRef.current.trim();
+      const isTracked =
+        chipRecommendQueryRef.current !== null && chipRecommendQueryRef.current === trimmed;
+      const rec = parseRecommendThreshold(trimmed);
+      const isExact = rec !== null && (rec === 100 || rec === pushThreshold);
+      if (!isTracked && !(includeExactMatch && isExact)) return;
+      chipRecommendQueryRef.current = null;
+      const stripped = withRecommendQuery(trimmed, null);
+      if (stripped !== null && stripped !== trimmed) {
+        suppressAutoOpenSearchForQueryRef.current = stripped;
+        onSearch(stripped);
+      }
+    },
+    [pushThreshold, onSearch],
+  );
+
+  const handleSelectAllCategory = useCallback(() => {
+    setSelectedCategory('__all__');
+    clearChipRecommendQuery(true);
+  }, [clearChipRecommendQuery]);
+
+  const handleToggleRecommendChip = useCallback(
+    (kind: '__boom__' | '__hot30__', threshold: number) => {
+      if (selectedCategory === kind) {
+        setSelectedCategory('__all__');
+        clearChipRecommendQuery(true);
+      } else {
+        setSelectedCategory(kind);
+        applyChipRecommendQuery(threshold);
+      }
+    },
+    [selectedCategory, clearChipRecommendQuery, applyChipRecommendQuery],
+  );
 
   const handleSavePushThreshold = useCallback(
     (nextThreshold: number, activateFilter = true) => {
@@ -846,10 +945,20 @@ export const ArticleList = React.memo(function ArticleList({
       updateSettings({ boardPushThresholds: nextMap });
       if (activateFilter) {
         setSelectedCategory('__hot30__');
+        applyChipRecommendQuery(clamped);
+      } else if (selectedCategory === '__hot30__') {
+        applyChipRecommendQuery(clamped);
       }
       setPushThresholdSheetOpen(false);
     },
-    [isHotFeed, boardLower, settings.boardPushThresholds, updateSettings],
+    [
+      isHotFeed,
+      boardLower,
+      settings.boardPushThresholds,
+      updateSettings,
+      selectedCategory,
+      applyChipRecommendQuery,
+    ],
   );
 
   const { visibleArticles, hiddenCount } = useMemo(() => {
@@ -1384,7 +1493,13 @@ export const ArticleList = React.memo(function ArticleList({
       return;
     }
     if (isHotFeed) return;
-    onSearch(searchInput.trim());
+    chipRecommendQueryRef.current = null;
+    suppressAutoOpenSearchForQueryRef.current = null;
+    const next = searchInput.trim();
+    if (!next && (selectedCategory === '__boom__' || selectedCategory === '__hot30__')) {
+      setSelectedCategory('__all__');
+    }
+    onSearch(next);
   };
 
   const handleClearSearch = useCallback(() => {
@@ -1393,7 +1508,12 @@ export const ArticleList = React.memo(function ArticleList({
       setSearchOpen(false);
       return;
     }
+    chipRecommendQueryRef.current = null;
+    suppressAutoOpenSearchForQueryRef.current = null;
     setSearchInput('');
+    setSelectedCategory((prev) =>
+      prev === '__boom__' || prev === '__hot30__' ? '__all__' : prev,
+    );
     if (activeQueryRef.current) {
       onSearch('');
     }
@@ -1485,7 +1605,14 @@ export const ArticleList = React.memo(function ArticleList({
                 >
                   {isHotFeed && <Flame className="h-4 w-4 shrink-0 text-rose-400" />}
                   <span className="truncate">{isHotFeed ? '熱門文章' : board}</span>
-                  {!isHotFeed && activeQuery && (
+                  {!isHotFeed &&
+                    activeQuery &&
+                    !(
+                      !searchOpen &&
+                      exactRecommendThreshold !== null &&
+                      ((selectedCategory === '__boom__' && exactRecommendThreshold === 100) ||
+                        (selectedCategory === '__hot30__' && exactRecommendThreshold === pushThreshold))
+                    ) && (
                     <span className="max-w-[140px] truncate rounded-md bg-[var(--accent-soft)] px-1.5 py-0.5 text-[0.625rem] font-medium text-[var(--accent-strong)]">
                       搜: {activeQuery}
                     </span>
@@ -1747,6 +1874,8 @@ export const ArticleList = React.memo(function ArticleList({
                     key={preset.label}
                     type="button"
                     onClick={() => {
+                      chipRecommendQueryRef.current = null;
+                      suppressAutoOpenSearchForQueryRef.current = null;
                       setSearchInput(preset.q);
                       if (!preset.q.endsWith(':')) {
                         onSearch(preset.q);
@@ -1763,14 +1892,16 @@ export const ArticleList = React.memo(function ArticleList({
         )}
 
         {/* Instant Category & Popularity Filter Chips (Regular Board) */}
-        {!isHotFeed && !requiresOver18 && articles.length > 0 && (
+        {!isHotFeed &&
+          !requiresOver18 &&
+          (articles.length > 0 || Boolean(activeQuery) || selectedCategory !== '__all__') && (
           <div
             data-testid="board-category-strip"
             className="no-scrollbar flex items-center gap-1.5 overflow-x-auto px-3 py-2 text-[0.6875rem]"
           >
             <button
               type="button"
-              onClick={() => setSelectedCategory('__all__')}
+              onClick={handleSelectAllCategory}
               className={`inline-flex min-h-[2.125rem] shrink-0 items-center rounded-full px-3 py-1.5 font-medium transition ${
                 selectedCategory === '__all__'
                   ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
@@ -1781,7 +1912,8 @@ export const ArticleList = React.memo(function ArticleList({
             </button>
             <button
               type="button"
-              onClick={() => setSelectedCategory('__boom__')}
+              aria-pressed={selectedCategory === '__boom__'}
+              onClick={() => handleToggleRecommendChip('__boom__', 100)}
               className={`inline-flex min-h-[2.125rem] shrink-0 items-center gap-0.5 rounded-full px-3 py-1.5 font-medium transition ${
                 selectedCategory === '__boom__'
                   ? 'bg-rose-600 text-white'
@@ -1802,9 +1934,7 @@ export const ArticleList = React.memo(function ArticleList({
                 type="button"
                 data-testid="board-push-threshold-pill"
                 aria-pressed={selectedCategory === '__hot30__'}
-                onClick={() =>
-                  setSelectedCategory(selectedCategory === '__hot30__' ? '__all__' : '__hot30__')
-                }
+                onClick={() => handleToggleRecommendChip('__hot30__', pushThreshold)}
                 onContextMenu={(e) => {
                   e.preventDefault();
                   setPushThresholdSheetOpen(true);
@@ -1835,7 +1965,10 @@ export const ArticleList = React.memo(function ArticleList({
               <button
                 key={cat}
                 type="button"
-                onClick={() => setSelectedCategory(cat === selectedCategory ? '__all__' : cat)}
+                onClick={() => {
+                  setSelectedCategory(cat === selectedCategory ? '__all__' : cat);
+                  clearChipRecommendQuery(false);
+                }}
                 className={`inline-flex min-h-[2.125rem] shrink-0 items-center rounded-full px-3 py-1.5 font-medium transition ${
                   selectedCategory === cat
                     ? 'bg-[var(--text-primary)] text-[var(--bg-app)]'
@@ -2288,9 +2421,39 @@ export const ArticleList = React.memo(function ArticleList({
           <div className="px-4 py-12 text-center text-xs text-[var(--text-muted)]">
             {isHotFeed
               ? '目前沒有可顯示的熱門文章，下拉重新整理再試一次。'
-              : activeQuery
-                ? `找不到符合「${activeQuery}」的文章`
-                : '目前沒有可顯示的文章'}
+              : activeQuery ? (
+                  <div className="space-y-3">
+                    <p>
+                      找不到符合「
+                      {exactRecommendThreshold === 100
+                        ? '爆文 (100+)'
+                        : exactRecommendThreshold !== null && exactRecommendThreshold === pushThreshold
+                          ? `${pushThreshold}推+`
+                          : activeQuery}
+                      」的文章
+                    </p>
+                    <button
+                      type="button"
+                      data-testid="article-list-empty-reset"
+                      onClick={
+                        !searchOpen &&
+                        exactRecommendThreshold !== null &&
+                        (exactRecommendThreshold === 100 || exactRecommendThreshold === pushThreshold)
+                          ? handleSelectAllCategory
+                          : handleClearSearch
+                      }
+                      className="rounded-full bg-[var(--bg-elevated)] px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)]"
+                    >
+                      {!searchOpen &&
+                      exactRecommendThreshold !== null &&
+                      (exactRecommendThreshold === 100 || exactRecommendThreshold === pushThreshold)
+                        ? '切回全部'
+                        : '清除搜尋'}
+                    </button>
+                  </div>
+                ) : (
+                  '目前沒有可顯示的文章'
+                )}
           </div>
         )}
 

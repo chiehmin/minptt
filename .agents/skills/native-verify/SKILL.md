@@ -90,9 +90,12 @@ export ANDROID_HOME="$HOME/Library/Android/sdk"
 mkdir -p "$ANDROID_HOME"
 yes | sdkmanager --sdk_root="$ANDROID_HOME" --licenses
 sdkmanager --sdk_root="$ANDROID_HOME" \
-  "platform-tools" "emulator" "platforms;android-36" "build-tools;36.0.0" \
+  "platform-tools" "emulator" "platforms;android-36" "build-tools;35.0.0" \
   "system-images;android-35;google_apis;arm64-v8a"
-echo "no" | avdmanager create avd -n MinPtt_API_35 \
+# Copy (do not symlink) Homebrew cmdline-tools so avdmanager resolves ANDROID_HOME cleanly:
+mkdir -p "$ANDROID_HOME/cmdline-tools"
+cp -R /opt/homebrew/share/android-commandlinetools/cmdline-tools/latest "$ANDROID_HOME/cmdline-tools/latest"
+echo "no" | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n MinPtt_API_35 \
   -k "system-images;android-35;google_apis;arm64-v8a" -d pixel_8 --force
 ```
 

@@ -100,9 +100,11 @@ One-time setup (macOS Apple Silicon, ~8-11 GB disk space):
      mkdir -p "$ANDROID_HOME"
   4. yes | sdkmanager --sdk_root="$ANDROID_HOME" --licenses
      sdkmanager --sdk_root="$ANDROID_HOME" \\
-       "platform-tools" "emulator" "platforms;android-36" "build-tools;36.0.0" \\
+       "platform-tools" "emulator" "platforms;android-36" "build-tools;35.0.0" \\
        "system-images;android-35;google_apis;arm64-v8a"
-  5. echo "no" | avdmanager create avd -n MinPtt_API_35 \\
+  5. mkdir -p "$ANDROID_HOME/cmdline-tools"
+     cp -R /opt/homebrew/share/android-commandlinetools/cmdline-tools/latest "$ANDROID_HOME/cmdline-tools/latest"
+     echo "no" | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n MinPtt_API_35 \\
        -k "system-images;android-35;google_apis;arm64-v8a" -d pixel_8 --force
 
 See .agents/skills/native-verify/SKILL.md for full details.

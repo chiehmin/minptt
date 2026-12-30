@@ -112,13 +112,29 @@ jobs:
             exit 1
           fi
           SHORT_SHA="${TARGET_SHA:0:7}"
+          SKIP_UPLOAD="false"
+          TAG_EXACT_MATCH="$(gh api "repos/${REPO}/git/ref/tags/v${NIGHTLY_BASE_VERSION}" --jq "type == \"object\" and .ref == \"refs/tags/v${NIGHTLY_BASE_VERSION}\"" 2>/dev/null || echo "false")"
+          if [ "${TAG_EXACT_MATCH}" = "true" ]; then
+            SKIP_UPLOAD="true"
+            echo "::notice::Tag v${NIGHTLY_BASE_VERSION} already exists; skipping superseded nightly Play Internal upload."
+          elif [ "${EVENT_NAME}" = "workflow_run" ]; then
+            # Paginate `/tags` (dereferences annotated tags so `.commit.sha` matches commit SHA)
+            # and drain stdin via awk to avoid SIGPIPE under `set -o pipefail`.
+            RELEASE_TAG_AT_SHA="$(gh api --paginate "repos/${REPO}/tags?per_page=100" --jq ".[] | select((.name | startswith(\"v\")) and .commit.sha == \"${TARGET_SHA}\") | .name" 2>/dev/null | awk 'NR==1 { print }' || true)"
+            if [ -n "${RELEASE_TAG_AT_SHA}" ]; then
+              SKIP_UPLOAD="true"
+              echo "::notice::Commit ${SHORT_SHA} already carries release tag ${RELEASE_TAG_AT_SHA}; skipping redundant nightly Play Internal upload."
+            fi
+          fi
           echo "run_id=${RUN_ID}" >> "$GITHUB_OUTPUT"
           echo "run_number=${RUN_NUMBER}" >> "$GITHUB_OUTPUT"
           echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
           echo "release_name=${NIGHTLY_BASE_VERSION}-nightly+${RUN_NUMBER} (${SHORT_SHA})" >> "$GITHUB_OUTPUT"
-          echo "Resolved upstream run #${RUN_NUMBER} (id=${RUN_ID}, sha=${SHORT_SHA})"
+          echo "skip_upload=${SKIP_UPLOAD}" >> "$GITHUB_OUTPUT"
+          echo "Resolved upstream run #${RUN_NUMBER} (id=${RUN_ID}, sha=${SHORT_SHA}, skip=${SKIP_UPLOAD})"
 
       - name: Download signed Play Store AAB artifact from upstream run
+        if: steps.upstream.outputs.skip_upload != 'true'
         uses: actions/download-artifact@v8
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
@@ -127,6 +143,7 @@ jobs:
           path: artifacts-aab
 
       - name: Locate Play Store AAB
+        if: steps.upstream.outputs.skip_upload != 'true'
         id: bundle
         run: |
           AAB_PATH="$(find artifacts-aab -maxdepth 2 -name '*.aab' | head -n 1)"
@@ -138,7 +155,7 @@ jobs:
           echo "aab_path=${AAB_PATH}" >> "$GITHUB_OUTPUT"
 
       - name: Upload AAB to Google Play Internal testing track
-        if: github.event_name != 'workflow_dispatch' || inputs.upload == true
+        if: steps.upstream.outputs.skip_upload != 'true' && (github.event_name != 'workflow_dispatch' || inputs.upload == true)
         env:
           GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
           AAB_PATH: ${{ steps.bundle.outputs.aab_path }}
@@ -161,7 +178,8 @@ jobs:
           RELEASE_NAME: ${{ steps.upstream.outputs.release_name }}
           SHORT_SHA: ${{ steps.upstream.outputs.short_sha }}
           RUN_ID: ${{ steps.upstream.outputs.run_id }}
-          UPLOADED: ${{ (github.event_name != 'workflow_dispatch' || inputs.upload == true) && 'true' || 'false' }}
+          SKIPPED: ${{ steps.upstream.outputs.skip_upload == 'true' }}
+          UPLOADED: ${{ steps.upstream.outputs.skip_upload != 'true' && (github.event_name != 'workflow_dispatch' || inputs.upload == true) && 'true' || 'false' }}
         run: |
           {
             echo "### Nightly Google Play Internal Testing Upload"
@@ -169,5 +187,6 @@ jobs:
             echo "- **Bundle:** \`${AAB_PATH}\`"
             echo "- **Commit:** \`${SHORT_SHA}\`"
             echo "- **Upstream Run:** #${RUN_ID}"
+            echo "- **Skipped (tag exists):** \`${SKIPPED}\`"
             echo "- **Uploaded to internal track:** \`${UPLOADED}\`"
           } >> "$GITHUB_STEP_SUMMARY"

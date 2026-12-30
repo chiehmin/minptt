@@ -281,6 +281,10 @@ final class PttNativeBillingManager implements PurchasesUpdatedListener {
     }
 
     private void withConnectedClient(@NonNull ConnectCallback callback) {
+        withConnectedClient(callback, false);
+    }
+
+    private void withConnectedClient(@NonNull ConnectCallback callback, boolean allowReplaceDuringActiveFlow) {
         BillingClient clientToStart = null;
         BillingClient readyClient = null;
         BillingClient staleClientToClose = null;
@@ -296,12 +300,25 @@ final class PttNativeBillingManager implements PurchasesUpdatedListener {
                     if (state == BillingClient.ConnectionState.CLOSED) {
                         billingClient = null;
                     } else if (!connecting && state == BillingClient.ConnectionState.CONNECTING) {
-                        // A timed-out or internally reconnecting client rejects duplicate startConnection()
-                        // calls with DEVELOPER_ERROR; replace it with a fresh client.
-                        staleClientToClose = billingClient;
-                        billingClient = null;
-                        connectGeneration++;
-                        cancelConnectTimeoutLocked();
+                        // Never tear down a CONNECTING client that owns an in-flight consumeAsync
+                        // or active billing sheet (Play Billing 9.x auto-reconnection enters
+                        // CONNECTING while servicing consumeAsync, and endConnection() would
+                        // unregister the BroadcastReceiver and shutdownNow() the executor).
+                        if (!consumingTokens.isEmpty()
+                            || (billingFlowActive && !allowReplaceDuringActiveFlow)) {
+                            failImmediately = true;
+                        } else {
+                            staleClientToClose = billingClient;
+                            billingClient = null;
+                            connectGeneration++;
+                            cancelConnectTimeoutLocked();
+                        }
+                    } else if (!connecting
+                        && state != BillingClient.ConnectionState.CONNECTED
+                        && !consumingTokens.isEmpty()) {
+                        // Never start a fresh connection / timeout cycle on a DISCONNECTED client
+                        // while an in-flight consumeAsync is still active on that client.
+                        failImmediately = true;
                     }
                 }
                 if (billingClient == null) {
@@ -410,12 +427,14 @@ final class PttNativeBillingManager implements PurchasesUpdatedListener {
             cancelConnectTimeoutLocked();
             if (timedOut && billingClient != null) {
                 connectGeneration++;
-                int state = billingClient.getConnectionState();
-                if (state != BillingClient.ConnectionState.CONNECTED) {
-                    if (state != BillingClient.ConnectionState.CLOSED) {
-                        clientToClose = billingClient;
+                if (consumingTokens.isEmpty()) {
+                    int state = billingClient.getConnectionState();
+                    if (state != BillingClient.ConnectionState.CONNECTED) {
+                        if (state != BillingClient.ConnectionState.CLOSED) {
+                            clientToClose = billingClient;
+                        }
+                        billingClient = null;
                     }
-                    billingClient = null;
                 }
             }
             if (destroyed) {
@@ -669,12 +688,15 @@ final class PttNativeBillingManager implements PurchasesUpdatedListener {
         PluginCall activeCall = null;
         String activeProduct = null;
         boolean flowActive = false;
+        boolean hasActiveConsume = false;
         synchronized (lock) {
             if (destroyed) return;
             if (billingFlowActive && pendingPurchaseCall != null && pendingPurchaseProductId != null) {
                 flowActive = true;
                 activeCall = pendingPurchaseCall;
                 activeProduct = pendingPurchaseProductId;
+            } else if (!consumingTokens.isEmpty()) {
+                hasActiveConsume = true;
             } else if (billingClient != null
                 && billingClient.getConnectionState() == BillingClient.ConnectionState.CONNECTED) {
                 connectedClient = billingClient;
@@ -684,6 +706,11 @@ final class PttNativeBillingManager implements PurchasesUpdatedListener {
             // Let onPurchasesUpdated or runResumeFallback resolve and consume the active purchase
             // before reconciling any other unconsumed tips.
             scheduleResumeFallback(activeCall, activeProduct);
+            return;
+        }
+        if (hasActiveConsume) {
+            // An in-flight consumeAsync already owns reconciliation on completion (or keeps
+            // KEY_PENDING_TIP_RECONCILE = true on failure); avoid probing/replacing the client.
             return;
         }
         if (connectedClient != null) {
@@ -770,7 +797,7 @@ final class PttNativeBillingManager implements PurchasesUpdatedListener {
                     active.reject("Purchase failed", "PURCHASE_FAILED");
                 }
             }
-        });
+        }, true);
     }
 
     void detachPendingCallOnReset() {

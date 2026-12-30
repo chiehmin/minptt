@@ -21,6 +21,15 @@ export const IPHONE_SCREENSHOT_WIDTH = 828;
 export const IPHONE_SCREENSHOT_HEIGHT = 1620;
 export const CAMERA_USAGE_DESCRIPTION =
   '允許 MinPtt 使用相機拍攝照片，以便插入文章或推文。';
+export const PHOTO_LIBRARY_USAGE_DESCRIPTION =
+  '允許 MinPtt 存取您的照片圖庫，以便選擇圖片插入文章或推文。';
+export const PHOTO_LIBRARY_ADD_USAGE_DESCRIPTION =
+  '允許 MinPtt 將圖片儲存至您的照片圖庫。';
+export const IOS_PRIVACY_DESCRIPTIONS = {
+  NSCameraUsageDescription: CAMERA_USAGE_DESCRIPTION,
+  NSPhotoLibraryUsageDescription: PHOTO_LIBRARY_USAGE_DESCRIPTION,
+  NSPhotoLibraryAddUsageDescription: PHOTO_LIBRARY_ADD_USAGE_DESCRIPTION,
+};
 
 /**
  * Formats a date/ISO timestamp as strict RFC 3339 without fractional seconds
@@ -298,9 +307,7 @@ export function buildAltStoreSource(releases, repo = DEFAULT_REPO) {
     versions,
     appPermissions: {
       entitlements: [],
-      privacy: {
-        NSCameraUsageDescription: CAMERA_USAGE_DESCRIPTION,
-      },
+      privacy: { ...IOS_PRIVACY_DESCRIPTIONS },
     },
   };
 
@@ -436,9 +443,7 @@ export function buildNightlyAltStoreSource({
         versions: [versionEntry],
         appPermissions: {
           entitlements: [],
-          privacy: {
-            NSCameraUsageDescription: CAMERA_USAGE_DESCRIPTION,
-          },
+          privacy: { ...IOS_PRIVACY_DESCRIPTIONS },
         },
       },
     ],

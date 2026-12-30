@@ -877,6 +877,9 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     expect(mobileWorkflow).toContain('playstore-draft:');
     expect(mobileWorkflow).toContain('--allow-production-draft');
     expect(mobileWorkflow).toContain('--status "draft"');
+    expect(mobileWorkflow).toContain('GITHUB_RUN_ATTEMPT');
+    expect(mobileWorkflow).toContain('6000000 + 10#${GITHUB_RUN_NUMBER} * 10');
+    expect(mobileWorkflow).not.toContain('if [ "${{ steps.sign.outputs.signing_mode }}"');
 
     // Automated nightly TestFlight workflow contract (gated to trusted main pushes + repo variable)
     const tfWorkflow = readFileSync(
@@ -963,6 +966,8 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     expect(playWorkflow).toContain('GOOGLE_PLAY_SERVICE_ACCOUNT_JSON');
     expect(playWorkflow).toContain('--json databaseId,headSha,number');
     expect(playWorkflow).not.toContain('runNumber');
+    expect(playWorkflow).toContain('skip_upload=');
+    expect(playWorkflow).toContain('--paginate "repos/${REPO}/tags?per_page=100"');
 
     // Unified nightly version train contract across all 4 workflows
     expect(mobileWorkflow).toContain('node scripts/resolve-nightly-version.mjs');
@@ -1432,9 +1437,16 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     expect(androidBilling).toContain('clearPendingTipReconciliationIfClean(');
     expect(androidBilling).toContain('BillingClient.ConnectionState.CONNECTING');
     expect(androidBilling).toContain('client != billingClient');
+    expect(androidBilling).toContain('!consumingTokens.isEmpty()');
+    expect(androidBilling).toContain('hasActiveConsume = true');
+    expect(androidBilling).toContain('if (hasActiveConsume)');
+    expect(androidBilling).toContain('if (consumingTokens.isEmpty())');
+    expect(androidBilling).toContain('allowReplaceDuringActiveFlow');
     const onResumeIdx = androidBilling.indexOf('void onResume()');
-    const onResumeSlice = androidBilling.slice(onResumeIdx, onResumeIdx + 1200);
+    const onResumeEnd = androidBilling.indexOf('private void scheduleResumeFallback', onResumeIdx);
+    const onResumeSlice = androidBilling.slice(onResumeIdx, onResumeEnd);
     expect(onResumeSlice.indexOf('scheduleResumeFallback(')).toBeGreaterThan(-1);
+    expect(onResumeSlice.indexOf('reconcileUnconsumedTipPurchases(')).toBeGreaterThan(-1);
     expect(onResumeSlice.indexOf('scheduleResumeFallback(')).toBeLessThan(
       onResumeSlice.indexOf('reconcileUnconsumedTipPurchases('),
     );

@@ -8,7 +8,7 @@ import {
   buildNightlyAltStoreSource,
   buildNightlyAltStoreSourceFromReleases,
   BUNDLE_ID,
-  CAMERA_USAGE_DESCRIPTION,
+  IOS_PRIVACY_DESCRIPTIONS,
   fetchAllGitHubReleases,
   formatAltStoreIsoDate,
   generateAltStoreSourceFile,
@@ -71,9 +71,7 @@ describe('generate-altstore-source', () => {
     expect(manifest.apps[0].versions).toHaveLength(1);
     expect(manifest.apps[0].versions[0].buildVersion).toBeUndefined();
     expect(manifest.apps[0].versions[0].downloadURL).toContain('minptt-0.1.0-ios-unsigned.ipa');
-    expect(manifest.apps[0].appPermissions.privacy).toEqual({
-      NSCameraUsageDescription: CAMERA_USAGE_DESCRIPTION,
-    });
+    expect(manifest.apps[0].appPermissions.privacy).toEqual(IOS_PRIVACY_DESCRIPTIONS);
   });
 
   it('builds build-pinned Nightly AltStore manifest from nightly pre-release', () => {
@@ -104,9 +102,7 @@ describe('generate-altstore-source', () => {
       'minptt-nightly-12-ios-unsigned.ipa?build=12&sha=9f8e7d6',
     );
     expect(nightly.apps[0].versionDate).toBe('2026-12-26T14:10:00Z');
-    expect(nightly.apps[0].appPermissions.privacy).toEqual({
-      NSCameraUsageDescription: CAMERA_USAGE_DESCRIPTION,
-    });
+    expect(nightly.apps[0].appPermissions.privacy).toEqual(IOS_PRIVACY_DESCRIPTIONS);
   });
 
   it('defaults to the single cutting-edge nightly IPA asset with build/sha cache-buster', () => {
@@ -147,9 +143,14 @@ describe('generate-altstore-source', () => {
     expect(m.apps[0].size).toBe(4500000);
     expect(m.news[0].imageURL).toBe(`${SITE_BASE_URL}/og-image.png`);
     expect(m.news[0].imageURL).not.toContain('desktop_3pane');
-    expect(m.apps[0].appPermissions.privacy).toEqual({
-      NSCameraUsageDescription: CAMERA_USAGE_DESCRIPTION,
-    });
+    expect(m.apps[0].appPermissions.privacy).toEqual(IOS_PRIVACY_DESCRIPTIONS);
+
+    // Verify AltStore privacy permissions match ios/App/App/Info.plist verbatim
+    const infoPlist = readFileSync(join(root, 'ios/App/App/Info.plist'), 'utf8');
+    for (const [key, desc] of Object.entries(IOS_PRIVACY_DESCRIPTIONS)) {
+      expect(infoPlist).toContain(`<key>${key}</key>`);
+      expect(infoPlist).toContain(`<string>${desc}</string>`);
+    }
   });
 
   it('declares iPhone screenshot dimensions matching the actual PNG assets (828x1620)', () => {

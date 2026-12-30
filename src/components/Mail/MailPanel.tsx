@@ -1,8 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowLeft,
   Bell,
-  Check,
   CheckCheck,
   CheckSquare,
   Download,
@@ -11,10 +9,7 @@ import {
   MailOpen,
   PenSquare,
   RefreshCw,
-  Reply,
-  Send,
   Trash2,
-  User,
   X,
 } from 'lucide-react';
 import type { MailDetail, MailSummary } from '../../../shared/types';
@@ -22,7 +17,6 @@ import { pttBbsSession } from '../../backend';
 import { useBbsSessionSelector } from '../../hooks/useBbsSession';
 import { ToastHost, useScopedToast } from '../UI/ToastHost';
 import { resolveBbsAccountState } from '../../lib/bbsAccountState';
-import { openExternalUrl } from '../../native/pttNative';
 import {
   DEMO_APP_DOWNLOAD_URL,
   DEMO_READONLY_NOTICE,
@@ -30,7 +24,6 @@ import {
 } from '../../lib/demoMode';
 import { useBackHandler } from '../../lib/backButton';
 import { clearCssAnimation, prefersReducedMotion, replayCssAnimation } from '../../lib/motion';
-import { formatPttArticleDate, parsePttAuthorDisplay } from '../../lib/formatArticleMeta';
 import {
   SWIPE_BACK_SCRIM_MAX_OPACITY,
   usePullToRefresh,
@@ -39,23 +32,25 @@ import {
   type SwipeBackPhase,
 } from '../../hooks/useMobileGestures';
 import { useSheetSwipeDismiss } from '../../hooks/useSheetSwipeDismiss';
-import {
-  DEFAULT_LONG_PRESS_DELAY_MS,
-  DEFAULT_LONG_PRESS_GHOST_CLICK_MS,
-  DEFAULT_LONG_PRESS_MOVE_THRESHOLD_PX,
-  useLongPress,
-} from '../../hooks/useLongPress';
+import { DEFAULT_LONG_PRESS_GHOST_CLICK_MS } from '../../hooks/useLongPress';
 import { useGhostClickGuard } from '../../hooks/useGhostClickGuard';
-import { BottomSheet } from '../UI/BottomSheet';
-import { LIST_TITLE_FONT_CLASS } from '../../lib/pushColorClasses';
 import { PullToRefreshIndicator } from '../Layout/PullToRefreshIndicator';
-import { safeHttpUrl } from '../../lib/safeUrl';
 import { isNativeApp } from '../../native/pttNative';
 import { useHorizontalSwipe, useTabSlideAnimation } from '../../hooks/useHorizontalSwipe';
 import { resolveTrackedOwnerKey } from '../../lib/trackedThreads';
 import { trackedThreadsStore, useTrackedThreads } from '../../lib/trackedThreadsStore';
-import { stripTrailingUrlPunctuation, URL_CANDIDATE_RE } from '../../../shared/mediaTools';
 import { TrackedThreadsView, type OpenTrackedArticleHandler } from './TrackedThreadsView';
+import {
+  clearMailDraft,
+  isNonEmptyMailDraft,
+  readMailDraft,
+  writeMailDraft,
+} from './mailPanelUtils';
+import { MAIL_LONG_PRESS_DELAY_MS, MailListRow } from './MailListRow';
+import { MailReaderView } from './MailReaderView';
+import { MailComposeSheet } from './MailComposeSheet';
+
+export { MAIL_LONG_PRESS_DELAY_MS };
 
 export type MailSubTab = 'inbox' | 'tracked';
 
@@ -80,235 +75,9 @@ interface MailPanelProps {
   onOpenTrackedArticle?: OpenTrackedArticleHandler;
 }
 
-const URL_SPLIT_RE = new RegExp(`(${URL_CANDIDATE_RE.source})`, 'gi');
 const MAIL_STALE_MS = 60_000;
 const MAIL_PAGE_SIZE = 20;
-const MAIL_DRAFT_KEY_PREFIX = 'minptt_mail_draft_';
-export const MAIL_LONG_PRESS_DELAY_MS = DEFAULT_LONG_PRESS_DELAY_MS;
-const MAIL_LONG_PRESS_MOVE_THRESHOLD_PX = DEFAULT_LONG_PRESS_MOVE_THRESHOLD_PX;
 const MAIL_LONG_PRESS_GHOST_CLICK_MS = DEFAULT_LONG_PRESS_GHOST_CLICK_MS;
-
-interface MailDraft {
-  to: string;
-  subject: string;
-  body: string;
-}
-
-function getMailDraftKey(owner: string): string {
-  return `${MAIL_DRAFT_KEY_PREFIX}${owner}`;
-}
-
-function isNonEmptyMailDraft(draft: MailDraft | null | undefined): draft is MailDraft {
-  return Boolean(draft && (draft.to.trim() || draft.subject.trim() || draft.body.trim()));
-}
-
-function readMailDraft(owner: string): MailDraft | null {
-  try {
-    const raw = window.localStorage.getItem(getMailDraftKey(owner));
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<MailDraft> | null;
-    if (!parsed || typeof parsed !== 'object') return null;
-    const draft: MailDraft = {
-      to: typeof parsed.to === 'string' ? parsed.to : '',
-      subject: typeof parsed.subject === 'string' ? parsed.subject : '',
-      body: typeof parsed.body === 'string' ? parsed.body : '',
-    };
-    return isNonEmptyMailDraft(draft) ? draft : null;
-  } catch {
-    return null;
-  }
-}
-
-function writeMailDraft(owner: string, draft: MailDraft): void {
-  try {
-    if (!isNonEmptyMailDraft(draft)) {
-      window.localStorage.removeItem(getMailDraftKey(owner));
-      return;
-    }
-    window.localStorage.setItem(getMailDraftKey(owner), JSON.stringify(draft));
-  } catch {
-    // ignore storage quota / private-mode errors
-  }
-}
-
-function clearMailDraft(owner: string): void {
-  try {
-    window.localStorage.removeItem(getMailDraftKey(owner));
-  } catch {
-    // ignore storage errors
-  }
-}
-
-interface MailListRowProps {
-  mail: MailSummary;
-  selectionMode: boolean;
-  isSelected: boolean;
-  disabled: boolean;
-  onOpen: (mail: MailSummary) => void;
-  onToggleSelect: (index: number) => void;
-  onEnterSelect: (index: number) => void;
-  onLongPressTouchEnd: () => void;
-  isGhostClickSuppressed: () => boolean;
-}
-
-const MailListRow = React.memo(function MailListRow({
-  mail,
-  selectionMode,
-  isSelected,
-  disabled,
-  onOpen,
-  onToggleSelect,
-  onEnterSelect,
-  onLongPressTouchEnd,
-  isGhostClickSuppressed,
-}: MailListRowProps) {
-  const {
-    onTouchStart: handleTouchStart,
-    onTouchMove: handleTouchMove,
-    onTouchEnd: handleTouchEndOrCancel,
-    onContextMenu: handleContextMenu,
-    consumeSuppressedClick,
-  } = useLongPress({
-    disabled,
-    touchDisabled: selectionMode,
-    delayMs: MAIL_LONG_PRESS_DELAY_MS,
-    moveThresholdPx: MAIL_LONG_PRESS_MOVE_THRESHOLD_PX,
-    ghostClickMs: MAIL_LONG_PRESS_GHOST_CLICK_MS,
-    resetSuppressOnTouchStart: true,
-    onOpen: () => {
-      if (selectionMode) {
-        onToggleSelect(mail.index);
-      } else {
-        onEnterSelect(mail.index);
-      }
-    },
-    onLongPressTouchEnd,
-  });
-
-  const handleClick = useCallback(
-    (e: React.MouseEvent) => {
-      if (consumeSuppressedClick() || disabled || isGhostClickSuppressed()) {
-        e.preventDefault();
-        e.stopPropagation();
-        return;
-      }
-      if (selectionMode) {
-        onToggleSelect(mail.index);
-      } else {
-        onOpen(mail);
-      }
-    },
-    [consumeSuppressedClick, disabled, isGhostClickSuppressed, selectionMode, onToggleSelect, onOpen, mail],
-  );
-
-  return (
-    <button
-      type="button"
-      data-testid={`mail-row-${mail.index}`}
-      data-selected={selectionMode && isSelected ? 'true' : undefined}
-      aria-pressed={selectionMode ? isSelected : undefined}
-      disabled={disabled}
-      onTouchStart={handleTouchStart}
-      onTouchMove={handleTouchMove}
-      onTouchEnd={handleTouchEndOrCancel}
-      onTouchCancel={handleTouchEndOrCancel}
-      onContextMenu={handleContextMenu}
-      onClick={handleClick}
-      className={`no-touch-callout flex w-full select-none items-start gap-3 px-4 py-3 text-left transition-[background-color,opacity] active:bg-[var(--bg-active)] disabled:opacity-60 ${
-        selectionMode && isSelected
-          ? 'bg-[var(--accent-soft)]/55 hover:bg-[var(--accent-soft)]/70'
-          : 'hover:bg-[var(--bg-hover)]'
-      }`}
-    >
-      {selectionMode ? (
-        <span
-          aria-hidden="true"
-          className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition ${
-            isSelected
-              ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]'
-              : 'border-[var(--border-strong)] bg-[var(--bg-surface)]'
-          }`}
-        >
-          {isSelected && <Check className="h-3.5 w-3.5 stroke-[2.5]" />}
-        </span>
-      ) : (
-        <div className="mt-1.5 flex w-2.5 shrink-0 justify-center">
-          {mail.isUnread && (
-            <span className="h-2 w-2 rounded-full bg-[var(--accent-strong)]" />
-          )}
-        </div>
-      )}
-      <div className="min-w-0 flex-1">
-        <div
-          className={`truncate ${LIST_TITLE_FONT_CLASS} leading-snug ${
-            mail.isUnread
-              ? 'font-bold text-[var(--text-primary)]'
-              : 'font-medium text-[var(--text-secondary)]'
-          }`}
-        >
-          {mail.title}
-        </div>
-        <div className="mt-1 flex items-center gap-2 text-[0.6875rem] text-[var(--text-muted)]">
-          <span className="truncate font-medium text-[var(--text-secondary)]">
-            {mail.author}
-          </span>
-          <span className="font-mono-num shrink-0">{mail.date}</span>
-          {mail.isReplied && (
-            <span className="rounded bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[0.625rem] text-sky-400">
-              已回
-            </span>
-          )}
-          {mail.isMarked && (
-            <span
-              title="已標記保護 (m)"
-              className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[0.625rem] font-semibold text-amber-400"
-            >
-              m
-            </span>
-          )}
-          <span className="font-mono-num ml-auto opacity-60">#{mail.index}</span>
-        </div>
-      </div>
-    </button>
-  );
-});
-
-function renderMailLine(line: string) {
-  if (!line.trim()) return <div className="h-3" />;
-  const parts = line.split(URL_SPLIT_RE);
-  return (
-    <div className="min-h-[1.35em] break-words">
-      {parts.map((part, i) => {
-        if (/^https?:\/\//i.test(part)) {
-          const clean = stripTrailingUrlPunctuation(part);
-          const trail = part.slice(clean.length);
-          const safeUrl = safeHttpUrl(clean);
-          if (!safeUrl) {
-            return <React.Fragment key={i}>{part}</React.Fragment>;
-          }
-          return (
-            <React.Fragment key={i}>
-              <a
-                href={safeUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={(e) => {
-                  e.preventDefault();
-                  void openExternalUrl(safeUrl);
-                }}
-                className="break-all text-sky-400 underline-offset-2 hover:underline"
-              >
-                {clean}
-              </a>
-              {trail}
-            </React.Fragment>
-          );
-        }
-        return <React.Fragment key={i}>{part}</React.Fragment>;
-      })}
-    </div>
-  );
-}
 
 export const MailPanel = React.memo(function MailPanel({
   onOpenLogin,
@@ -1420,165 +1189,23 @@ export const MailPanel = React.memo(function MailPanel({
 
       {/* Reader View when a mail is open */}
       {selectedMail && (
-        <div
-          ref={setReaderEl}
-          className={
-            isPeekingInbox
-              ? `swipe-back-surface-active ${isMailPushing ? 'minptt-page-push-in ' : ''}absolute inset-0 z-20 flex min-h-0 flex-col overflow-hidden bg-[var(--bg-app)]`
-              : 'relative flex min-h-0 flex-1 h-full flex-col overflow-hidden bg-[var(--bg-app)]'
-          }
-        >
-          <div className="flex min-h-0 flex-1 h-full flex-col bg-[var(--bg-app)]">
-            {/* Mail Reader Header */}
-            <div className="pt-safe shrink-0 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 px-2.5 backdrop-blur-md">
-              <div className="mx-auto flex w-full max-w-4xl items-center justify-between gap-2 py-2">
-                <div className="flex min-w-0 items-center gap-1.5">
-                <button
-                  type="button"
-                  disabled={deleting}
-                  onClick={handleCloseReader}
-                  aria-label="返回收件匣"
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[var(--text-primary)] transition active:scale-95 hover:bg-[var(--bg-hover)] disabled:opacity-40"
-                >
-                  <ArrowLeft className="h-4.5 w-4.5" />
-                </button>
-                <span className="truncate text-sm font-bold">信件內容</span>
-              </div>
-
-              <div className="flex shrink-0 items-center gap-1">
-                <button
-                  type="button"
-                  disabled={deleting}
-                  onClick={handleReplyCurrent}
-                  className="inline-flex h-9 items-center gap-1 rounded-xl bg-[var(--accent-soft)] px-3 text-xs font-semibold text-[var(--accent-strong)] transition active:scale-95 disabled:opacity-45"
-                >
-                  <Reply className="h-3.5 w-3.5" />
-                  回覆
-                </button>
-                {confirmDelete && !deleting && (
-                  <button
-                    type="button"
-                    onClick={() => setConfirmDelete(false)}
-                    className="inline-flex h-9 items-center rounded-xl bg-[var(--bg-elevated)] px-2.5 text-xs font-medium text-[var(--text-secondary)] transition active:scale-95 hover:text-[var(--text-primary)]"
-                  >
-                    取消
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={handleDeleteCurrent}
-                  disabled={deleting}
-                  aria-label={confirmDelete ? '確認刪除此封信件' : '刪除信件'}
-                  title={confirmDelete ? '確認刪除' : '刪除信件'}
-                  className={`inline-flex h-9 items-center gap-1 rounded-xl px-2.5 text-xs font-semibold transition active:scale-95 ${
-                    confirmDelete || deleting
-                      ? 'bg-rose-600 text-white'
-                      : 'text-[var(--text-secondary)] hover:bg-rose-500/12 hover:text-rose-400'
-                  }`}
-                >
-                  {deleting ? (
-                    <>
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      <span>{!isAuthenticated ? '等待自動重連…' : '刪除中…'}</span>
-                    </>
-                  ) : (
-                    <>
-                      <Trash2 className="h-3.5 w-3.5" />
-                      {confirmDelete && <span>確認刪除</span>}
-                    </>
-                  )}
-                </button>
-              </div>
-              </div>
-            </div>
-
-            {/* Mail Reader Body */}
-            <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain px-4 py-5 sm:px-6">
-              {loadingDetail ? (
-                <div className="mx-auto max-w-2xl space-y-3">
-                  <div
-                    role="status"
-                    data-testid="mail-detail-loading-status"
-                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium ${
-                      !isAuthenticated
-                        ? 'border-amber-500/25 bg-amber-500/10 text-amber-300'
-                        : 'border-emerald-500/25 bg-emerald-500/10 text-emerald-400'
-                    }`}
-                  >
-                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
-                    <span>{!isAuthenticated ? '等待自動重連並讀取信件…' : '讀取信件內容中…'}</span>
-                  </div>
-                  <div aria-hidden="true" className="minptt-skeleton-fade space-y-3 select-none">
-                    <div className="minptt-skeleton h-6 w-[76%] rounded-lg" />
-                    <div className="minptt-skeleton h-4 w-[44%] rounded" />
-                    <div className="mt-5 space-y-2.5">
-                      {(['92%', '100%', '84%', '62%', '96%', '78%', '52%'] as const).map(
-                        (width, i) => (
-                          <div
-                            key={i}
-                            style={{ width }}
-                            className="minptt-skeleton h-[0.875rem] rounded-md"
-                          />
-                        ),
-                      )}
-                    </div>
-                  </div>
-                </div>
-              ) : detailError ? (
-                <div className="mx-auto max-w-md rounded-2xl border border-rose-500/30 bg-rose-500/10 p-5 text-center text-xs text-rose-300">
-                  <p>{detailError}</p>
-                  <button
-                    type="button"
-                    onClick={() => handleOpenMail(selectedMail)}
-                    className="mt-3 min-h-[2.25rem] rounded-lg bg-rose-500/20 px-4 py-1.5 font-semibold"
-                  >
-                    重試
-                  </button>
-                </div>
-              ) : mailDetail ? (
-                <article className="mx-auto max-w-2xl pb-8">
-                  <header className="border-b border-[var(--border-subtle)] pb-4">
-                    <h1 className="text-lg font-bold leading-snug text-[var(--text-primary)]">
-                      {mailDetail.title}
-                    </h1>
-                    {(() => {
-                      const authorMeta = parsePttAuthorDisplay(mailDetail.author);
-                      const dateMeta = formatPttArticleDate(mailDetail.date);
-                      return (
-                        <div className="mt-2.5 flex items-center justify-between gap-2.5 text-xs text-[var(--text-secondary)]">
-                          <span className="inline-flex min-w-0 items-center gap-1.5">
-                            <User className="h-3.5 w-3.5 shrink-0 text-[var(--accent-strong)]" />
-                            <span className="max-w-[11rem] shrink-0 truncate font-semibold text-[var(--text-primary)] sm:max-w-none">
-                              {authorMeta.id}
-                            </span>
-                            {authorMeta.nickname && (
-                              <span className="min-w-0 truncate text-[var(--text-muted)]">
-                                {authorMeta.nickname}
-                              </span>
-                            )}
-                          </span>
-                          {dateMeta.short && (
-                            <time
-                              title={dateMeta.full}
-                              className="shrink-0 whitespace-nowrap text-[0.6875rem] tabular-nums text-[var(--text-muted)]"
-                            >
-                              {dateMeta.short}
-                            </time>
-                          )}
-                        </div>
-                      );
-                    })()}
-                  </header>
-                  <div className="mt-4 space-y-0.5 text-[length:calc(0.9375rem*var(--article-font-scale,1))] leading-relaxed text-[var(--text-primary)]">
-                    {mailDetail.lines.map((line, i) => (
-                      <React.Fragment key={i}>{renderMailLine(line)}</React.Fragment>
-                    ))}
-                  </div>
-                </article>
-              ) : null}
-            </div>
-          </div>
-        </div>
+        <MailReaderView
+          selectedMail={selectedMail}
+          mailDetail={mailDetail}
+          loadingDetail={loadingDetail}
+          detailError={detailError}
+          isPeekingInbox={isPeekingInbox}
+          isMailPushing={isMailPushing}
+          deleting={deleting}
+          confirmDelete={confirmDelete}
+          isAuthenticated={isAuthenticated}
+          setReaderEl={setReaderEl}
+          setConfirmDelete={setConfirmDelete}
+          handleCloseReader={handleCloseReader}
+          handleReplyCurrent={handleReplyCurrent}
+          handleDeleteCurrent={handleDeleteCurrent}
+          handleOpenMail={handleOpenMail}
+        />
       )}
 
       {isPeekingInbox && (
@@ -2169,192 +1796,33 @@ export const MailPanel = React.memo(function MailPanel({
 
       {/* Compose / Reply Modal */}
       {composeOpen && (
-        <BottomSheet
-          ariaLabel="撰寫站內信"
-          onClose={requestCloseCompose}
-          swipe={composeSwipe}
-          flush
-          maxWidthClass="sm:max-w-lg"
-          maxHeightClass="max-h-[min(90dvh,100%)]"
-          backdropClassName="bg-black/70 backdrop-blur-sm"
-        >
-
-            <div
-              {...composeSwipe.handleProps}
-              className="flex shrink-0 cursor-grab items-center justify-between border-b border-[var(--border-subtle)] px-4 pt-0.5 pb-3 select-none active:cursor-grabbing sm:py-3"
-            >
-              <div className="min-w-0">
-                <h2 className="text-sm font-bold text-[var(--text-primary)]">撰寫站內信</h2>
-                {isSignedIn && (
-                  <p className="truncate text-[0.6875rem] text-[var(--text-muted)]">
-                    {isReconnecting
-                      ? `以 ${displayUsername || 'PTT 帳號'} 身份寄送（自動重連中）`
-                      : isOfflineReady
-                        ? `以 ${displayUsername || 'PTT 帳號'} 身份寄送（送出時將自動重連）`
-                        : displayUsername
-                          ? `以 ${displayUsername} 身份寄送`
-                          : ''}
-                  </p>
-                )}
-              </div>
-              <button
-                type="button"
-                disabled={sending}
-                onClick={requestCloseCompose}
-                aria-label="關閉撰寫站內信"
-                className="flex h-10 w-10 items-center justify-center rounded-xl text-[var(--text-muted)] transition active:scale-95 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-40"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            {pendingPrefill && (
-              <div
-                role="alertdialog"
-                aria-label="確認覆蓋站內信草稿"
-                data-testid="mail-prefill-confirm-bar"
-                className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-300"
-              >
-                <span className="font-medium">
-                  {pendingPrefill.to.trim()
-                    ? `尚有未寄出的草稿，要改為寄給 ${pendingPrefill.to.trim()} 嗎？`
-                    : '尚有未寄出的草稿，要以新的信件內容覆蓋嗎？'}
-                </span>
-                <div className="flex shrink-0 items-center gap-1.5">
-                  <button
-                    type="button"
-                    data-testid="mail-prefill-keep"
-                    onClick={() => setPendingPrefill(null)}
-                    className="min-h-[2.125rem] rounded-lg bg-[var(--bg-elevated)] px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)]"
-                  >
-                    保留草稿
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="mail-prefill-overwrite"
-                    onClick={handleConfirmOverwriteDraft}
-                    className="min-h-[2.125rem] rounded-lg bg-[var(--accent)] px-2.5 py-1 text-xs font-bold text-[var(--accent-fg)] transition active:scale-95"
-                  >
-                    覆蓋草稿
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {confirmDiscardMail && (
-              <div
-                role="alertdialog"
-                aria-label="放棄信件草稿確認"
-                className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-300"
-              >
-                <span className="font-medium">尚有未寄出的信件內容，確定要放棄嗎？</span>
-                <div className="flex shrink-0 items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setConfirmDiscardMail(false)}
-                    className="min-h-[2.125rem] rounded-lg bg-[var(--bg-elevated)] px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)]"
-                  >
-                    繼續編輯
-                  </button>
-                  <button
-                    type="button"
-                    onClick={forceCloseCompose}
-                    className="min-h-[2.125rem] rounded-lg bg-[var(--bg-elevated)] px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)]"
-                  >
-                    保留並離開
-                  </button>
-                  <button
-                    type="button"
-                    onClick={discardAndCloseCompose}
-                    className="min-h-[2.125rem] rounded-lg bg-rose-600 px-2.5 py-1 text-xs font-bold text-white transition active:scale-95"
-                  >
-                    放棄草稿
-                  </button>
-                </div>
-              </div>
-            )}
-
-            <form
-              ref={composeSwipe.scrollRef}
-              onSubmit={handleSendMail}
-              className="flex flex-1 flex-col gap-3 overflow-y-auto overscroll-contain p-4"
-            >
-              <div>
-                <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                  收件人 PTT ID
-                </label>
-                <input
-                  type="text"
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  value={composeTo}
-                  onChange={(e) => handleComposeToChange(e.target.value)}
-                  placeholder="輸入對方 ID"
-                  disabled={sending}
-                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-app)] px-3 py-2 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                  主旨
-                </label>
-                <input
-                  type="text"
-                  value={composeSubject}
-                  onChange={(e) => handleComposeSubjectChange(e.target.value)}
-                  placeholder="輸入信件標題"
-                  disabled={sending}
-                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-app)] px-3 py-2 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
-                />
-              </div>
-
-              <div className="flex flex-1 flex-col">
-                <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
-                  內容
-                </label>
-                <textarea
-                  rows={6}
-                  value={composeBody}
-                  onChange={(e) => handleComposeBodyChange(e.target.value)}
-                  placeholder="輸入站內信內文..."
-                  disabled={sending}
-                  className="w-full flex-1 resize-none rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-app)] px-3 py-2.5 text-sm leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
-                />
-              </div>
-
-              {composeError && (
-                <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
-                  {composeError}
-                </div>
-              )}
-
-              <div className="flex items-center justify-between gap-3 pt-1">
-                <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[var(--text-secondary)]">
-                  <input
-                    type="checkbox"
-                    checked={saveCopy}
-                    disabled={sending}
-                    onChange={(e) => setSaveCopy(e.target.checked)}
-                    className="h-4 w-4 accent-emerald-500 disabled:opacity-50"
-                  />
-                  自存底稿
-                </label>
-                <button
-                  type="submit"
-                  disabled={sending || !composeTo.trim() || !composeSubject.trim()}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent)] px-4 py-2 text-xs font-bold text-[var(--accent-fg)] transition active:scale-95 hover:brightness-110 disabled:opacity-45"
-                >
-                  {sending ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Send className="h-3.5 w-3.5" />
-                  )}
-                  {sending ? (!isAuthenticated ? '等待自動重連…' : '寄送中…') : '送出信件'}
-                </button>
-              </div>
-            </form>
-        </BottomSheet>
+        <MailComposeSheet
+          composeSwipe={composeSwipe}
+          isSignedIn={isSignedIn}
+          isAuthenticated={isAuthenticated}
+          isReconnecting={isReconnecting}
+          isOfflineReady={isOfflineReady}
+          displayUsername={displayUsername}
+          sending={sending}
+          pendingPrefill={pendingPrefill}
+          confirmDiscardMail={confirmDiscardMail}
+          composeTo={composeTo}
+          composeSubject={composeSubject}
+          composeBody={composeBody}
+          composeError={composeError}
+          saveCopy={saveCopy}
+          requestCloseCompose={requestCloseCompose}
+          setPendingPrefill={setPendingPrefill}
+          handleConfirmOverwriteDraft={handleConfirmOverwriteDraft}
+          setConfirmDiscardMail={setConfirmDiscardMail}
+          forceCloseCompose={forceCloseCompose}
+          discardAndCloseCompose={discardAndCloseCompose}
+          handleSendMail={handleSendMail}
+          handleComposeToChange={handleComposeToChange}
+          handleComposeSubjectChange={handleComposeSubjectChange}
+          handleComposeBodyChange={handleComposeBodyChange}
+          setSaveCopy={setSaveCopy}
+        />
       )}
     </div>
   );

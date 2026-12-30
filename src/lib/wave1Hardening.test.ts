@@ -59,8 +59,10 @@ describe('Wave 1 hardening helpers & boundary guards', () => {
     expect(safeHttpUrl('   ')).toBeUndefined();
 
     const mailSrc = readFileSync(join(REPO_ROOT, 'src/components/Mail/MailPanel.tsx'), 'utf8');
-    expect(mailSrc).toContain("from '../../lib/safeUrl'");
+    const mailRowSrc = readFileSync(join(REPO_ROOT, 'src/components/Mail/MailListRow.tsx'), 'utf8');
+    expect(mailRowSrc).toContain("from '../../lib/safeUrl'");
     expect(mailSrc).not.toMatch(/from\s+['"][^'"]*MediaWidgets['"]/);
+    expect(mailRowSrc).not.toMatch(/from\s+['"][^'"]*MediaWidgets['"]/);
   });
 
   it('keeps DemoBanner nightly fuchsia utilities mapped in light theme and avoids bare fixed inset-0 on Reader modals', () => {
@@ -93,7 +95,9 @@ describe('Wave 1 hardening helpers & boundary guards', () => {
   it('avoids duplicate inline accountState fallback copies outside bbsAccountState.ts', () => {
     const files = [
       'src/App.tsx',
+      'src/app/useFavoriteBbsSync.ts',
       'src/components/Articles/ArticleList.tsx',
+      'src/components/Articles/ArticleListSheets.tsx',
       'src/components/Boards/BoardsPanel.tsx',
       'src/components/Composer/PostComposerModal.tsx',
       'src/components/Mail/MailPanel.tsx',
@@ -101,6 +105,7 @@ describe('Wave 1 hardening helpers & boundary guards', () => {
       'src/components/Reader/QuickPushBar.tsx',
       'src/components/Reader/ReaderSheets.tsx',
       'src/components/Settings/SettingsPanel.tsx',
+      'src/components/Settings/SettingsAccountSection.tsx',
       'src/components/Terminal/LoginModal.tsx',
     ];
     for (const rel of files) {

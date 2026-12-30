@@ -17,6 +17,12 @@
 		50B271D11FEDC1A000F3C39B /* public in Resources */ = {isa = PBXBuildFile; fileRef = 50B271D01FEDC1A000F3C39B /* public */; };
 		9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9582B6822FE993A50072D4E8 /* SceneDelegate.swift */; };
 		A1B2C3D42FE9940100112233 /* PttNativePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42FE9940200112233 /* PttNativePlugin.swift */; };
+		A1B2C3D42FE9940700112233 /* PttNativePlugin+UrlGuards.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42FE9940800112233 /* PttNativePlugin+UrlGuards.swift */; };
+		A1B2C3D42FE9940900112233 /* PttNativePlugin+Http.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42FE9940A00112233 /* PttNativePlugin+Http.swift */; };
+		A1B2C3D42FE9940B00112233 /* PttNativePlugin+Media.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42FE9940C00112233 /* PttNativePlugin+Media.swift */; };
+		A1B2C3D42FE9940D00112233 /* PttNativePlugin+Vault.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42FE9940E00112233 /* PttNativePlugin+Vault.swift */; };
+		A1B2C3D42FE9940F00112233 /* PttNativePlugin+WebSocket.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42FE9941000112233 /* PttNativePlugin+WebSocket.swift */; };
+		A1B2C3D42FE9941100112233 /* PttNativePlugin+System.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42FE9941200112233 /* PttNativePlugin+System.swift */; };
 		A1B2C3D42FE9940300112233 /* AppBridgeViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42FE9940400112233 /* AppBridgeViewController.swift */; };
 		A1B2C3D42FE9940500112233 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42FE9940600112233 /* PrivacyInfo.xcprivacy */; };
 /* End PBXBuildFile section */
@@ -34,6 +40,12 @@
 		9582B6822FE993A50072D4E8 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
 		958DCC722DB07C7200EA8C5F /* debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = debug.xcconfig; path = ../debug.xcconfig; sourceTree = SOURCE_ROOT; };
 		A1B2C3D42FE9940200112233 /* PttNativePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PttNativePlugin.swift; sourceTree = "<group>"; };
+		A1B2C3D42FE9940800112233 /* PttNativePlugin+UrlGuards.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PttNativePlugin+UrlGuards.swift"; sourceTree = "<group>"; };
+		A1B2C3D42FE9940A00112233 /* PttNativePlugin+Http.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PttNativePlugin+Http.swift"; sourceTree = "<group>"; };
+		A1B2C3D42FE9940C00112233 /* PttNativePlugin+Media.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PttNativePlugin+Media.swift"; sourceTree = "<group>"; };
+		A1B2C3D42FE9940E00112233 /* PttNativePlugin+Vault.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PttNativePlugin+Vault.swift"; sourceTree = "<group>"; };
+		A1B2C3D42FE9941000112233 /* PttNativePlugin+WebSocket.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PttNativePlugin+WebSocket.swift"; sourceTree = "<group>"; };
+		A1B2C3D42FE9941200112233 /* PttNativePlugin+System.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PttNativePlugin+System.swift"; sourceTree = "<group>"; };
 		A1B2C3D42FE9940400112233 /* AppBridgeViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppBridgeViewController.swift; sourceTree = "<group>"; };
 		A1B2C3D42FE9940600112233 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -72,6 +84,12 @@
 			children = (
 				9582B6822FE993A50072D4E8 /* SceneDelegate.swift */,
 				A1B2C3D42FE9940200112233 /* PttNativePlugin.swift */,
+				A1B2C3D42FE9940800112233 /* PttNativePlugin+UrlGuards.swift */,
+				A1B2C3D42FE9940A00112233 /* PttNativePlugin+Http.swift */,
+				A1B2C3D42FE9940C00112233 /* PttNativePlugin+Media.swift */,
+				A1B2C3D42FE9940E00112233 /* PttNativePlugin+Vault.swift */,
+				A1B2C3D42FE9941000112233 /* PttNativePlugin+WebSocket.swift */,
+				A1B2C3D42FE9941200112233 /* PttNativePlugin+System.swift */,
 				A1B2C3D42FE9940400112233 /* AppBridgeViewController.swift */,
 				50379B222058CBB4000EE86E /* capacitor.config.json */,
 				504EC3071FED79650016851F /* AppDelegate.swift */,
@@ -172,6 +190,12 @@
 				504EC3081FED79650016851F /* AppDelegate.swift in Sources */,
 				9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */,
 				A1B2C3D42FE9940100112233 /* PttNativePlugin.swift in Sources */,
+				A1B2C3D42FE9940700112233 /* PttNativePlugin+UrlGuards.swift in Sources */,
+				A1B2C3D42FE9940900112233 /* PttNativePlugin+Http.swift in Sources */,
+				A1B2C3D42FE9940B00112233 /* PttNativePlugin+Media.swift in Sources */,
+				A1B2C3D42FE9940D00112233 /* PttNativePlugin+Vault.swift in Sources */,
+				A1B2C3D42FE9940F00112233 /* PttNativePlugin+WebSocket.swift in Sources */,
+				A1B2C3D42FE9941100112233 /* PttNativePlugin+System.swift in Sources */,
 				A1B2C3D42FE9940300112233 /* AppBridgeViewController.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

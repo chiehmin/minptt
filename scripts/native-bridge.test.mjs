@@ -8,6 +8,41 @@ import { isValidSnapshotData } from './generate-demo-snapshot.mjs';
 import { resolveNightlyBaseVersion } from './resolve-nightly-version.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const IOS_APP_DIR = join(root, 'ios/App/App');
+const ANDROID_PLUGIN_DIR = join(root, 'android/app/src/main/java/dev/cmwang/minptt');
+
+function readIosPlugin(filename) {
+  return readFileSync(join(IOS_APP_DIR, filename), 'utf8');
+}
+
+function readIosPluginAll() {
+  return readdirSync(IOS_APP_DIR)
+    .filter((f) => /^PttNativePlugin.*\.swift$/.test(f))
+    .sort()
+    .map((f) => readFileSync(join(IOS_APP_DIR, f), 'utf8'))
+    .join('\n');
+}
+
+function readAndroidPlugin(filename) {
+  return readFileSync(join(ANDROID_PLUGIN_DIR, filename), 'utf8');
+}
+
+function readAndroidPluginAll() {
+  return readdirSync(ANDROID_PLUGIN_DIR)
+    .filter((f) => /^PttNative.*\.java$/.test(f))
+    .sort()
+    .map((f) => readFileSync(join(ANDROID_PLUGIN_DIR, f), 'utf8'))
+    .join('\n');
+}
+
+function sliceBetween(src, startMarker, endMarker, label) {
+  const start = src.indexOf(startMarker);
+  expect(start, `${label}: missing start marker ${startMarker}`).toBeGreaterThan(-1);
+  if (endMarker === null) return src.slice(start);
+  const end = src.indexOf(endMarker, start + startMarker.length);
+  expect(end, `${label}: missing end marker ${endMarker}`).toBeGreaterThan(start);
+  return src.slice(start, end);
+}
 
 const TEXT_EXTENSIONS = new Set([
   '.ts',
@@ -104,9 +139,10 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
   });
 
   it('iOS PttNativePlugin conforms to CAPBridgedPlugin with full native method parity', () => {
-    const plugin = readFileSync(join(root, 'ios/App/App/PttNativePlugin.swift'), 'utf8');
-    expect(plugin).toContain('CAPBridgedPlugin');
-    expect(plugin).toContain('jsName = "PttNative"');
+    const iosCore = readIosPlugin('PttNativePlugin.swift');
+    expect(iosCore).toContain('CAPBridgedPlugin');
+    expect(iosCore).toContain('jsName = "PttNative"');
+    const plugin = readIosPluginAll();
     for (const method of [
       'httpGet',
       'cancelHttpRequest',
@@ -149,14 +185,17 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
   });
 
   it('enforces #21 Keychain/Keystore reliability, reinstall sentinel, and Android backup/D2D exclusion contracts', () => {
-    const iosPlugin = readFileSync(join(root, 'ios/App/App/PttNativePlugin.swift'), 'utf8');
+    const iosPlugin = readIosPluginAll();
+    const iosVault = readIosPlugin('PttNativePlugin+Vault.swift');
     // deleteKeychainVaultLocked returns OSStatus and callers check errSecSuccess / errSecItemNotFound
-    expect(iosPlugin).toContain('private func deleteKeychainVaultLocked() -> OSStatus');
-    expect(iosPlugin).toContain('status == errSecSuccess || status == errSecItemNotFound');
+    expect(iosVault).toContain('private func deleteKeychainVaultLocked() -> OSStatus');
+    expect(iosVault).toContain('status == errSecSuccess || status == errSecItemNotFound');
     // writeCredentialVaultLocked only calls SecItemAdd on errSecItemNotFound and never calls SecItemDelete on update error
-    const iosWriteVault = iosPlugin.slice(
-      iosPlugin.indexOf('private func writeCredentialVaultLocked('),
-      iosPlugin.indexOf('@objc public func saveCredentials('),
+    const iosWriteVault = sliceBetween(
+      iosVault,
+      'private func writeCredentialVaultLocked(',
+      '@objc public func saveCredentials(',
+      'iosWriteVault',
     );
     expect(iosWriteVault).toContain('guard updateStatus == errSecItemNotFound else');
     expect(iosWriteVault).toContain('return updateStatus');
@@ -165,21 +204,21 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     // Upgrade-safe first-launch UserDefaults sentinel checks Library/WebKit/WebsiteData
     expect(iosPlugin).toContain('override public func load()');
     expect(iosPlugin).toContain('ensureFreshInstallKeychainCleanupLocked()');
-    expect(iosPlugin).toContain('UserDefaults.standard');
-    expect(iosPlugin).toContain('WebKit/WebsiteData');
-    expect(iosPlugin).toContain('fileExists(atPath: websiteDataUrl.path, isDirectory: &isDir)');
+    expect(iosVault).toContain('UserDefaults.standard');
+    expect(iosVault).toContain('WebKit/WebsiteData');
+    expect(iosVault).toContain('fileExists(atPath: websiteDataUrl.path, isDirectory: &isDir)');
 
-    const androidPlugin = readFileSync(
-      join(root, 'android/app/src/main/java/dev/cmwang/minptt/PttNativePlugin.java'),
-      'utf8',
-    );
+    const androidPlugin = readAndroidPluginAll();
+    const androidVault = readAndroidPlugin('PttNativeCredentialVault.java');
     // deleteSecretKeyLocked deletes KEY_ALIAS and is invoked on key invalidation / unrecoverable errors
-    expect(androidPlugin).toContain('private void deleteSecretKeyLocked()');
-    expect(androidPlugin).toContain('ks.deleteEntry(KEY_ALIAS)');
-    expect(androidPlugin).toContain('UnrecoverableKeyException');
-    const androidReadVault = androidPlugin.slice(
-      androidPlugin.indexOf('private CredentialVault readCredentialVaultLocked('),
-      androidPlugin.indexOf('private void writeCredentialVaultLocked('),
+    expect(androidVault).toContain('private void deleteSecretKeyLocked()');
+    expect(androidVault).toContain('ks.deleteEntry(KEY_ALIAS)');
+    expect(androidVault).toContain('UnrecoverableKeyException');
+    const androidReadVault = sliceBetween(
+      androidVault,
+      'private CredentialVault readCredentialVaultLocked(',
+      'private void writeCredentialVaultLocked(',
+      'androidReadVault',
     );
     expect(androidReadVault).toContain('KeyPermanentlyInvalidatedException');
     expect(androidReadVault).toContain('InvalidKeyException');
@@ -187,16 +226,18 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     expect(androidReadVault).toContain('deleteSecretKeyLocked();');
     expect(androidReadVault).not.toContain('.apply()');
     // writeCredentialVaultLocked retries once on key invalidation and uses checked .commit()
-    const androidWriteVault = androidPlugin.slice(
-      androidPlugin.indexOf('private void writeCredentialVaultLocked('),
-      androidPlugin.indexOf('public void saveCredentials('),
+    const androidWriteVault = sliceBetween(
+      androidVault,
+      'private void writeCredentialVaultLocked(',
+      'public void saveCredentials(',
+      'androidWriteVault',
     );
     expect(androidWriteVault).toContain('deleteSecretKeyLocked();');
     expect(androidWriteVault).toContain('if (attempt > 0) throw ex;');
     expect(androidWriteVault).toContain('.commit();');
     expect(androidWriteVault).toContain('if (!committed)');
     expect(androidWriteVault).not.toContain('.apply()');
-    // No SharedPreferences .apply() left anywhere in PttNativePlugin.java
+    // No SharedPreferences .apply() left anywhere in Android PttNative*.java
     expect(androidPlugin).not.toContain('.apply()');
 
     // Android manifest + API < 31 fullBackupContent + API 31+ dataExtractionRules exclude cloud & D2D transfer
@@ -246,11 +287,14 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     expect(pttNativeTs).toContain('cancelHttpRequest(options: { requestId: string }): Promise<void>');
     expect(pttNativeTs).toContain('export function cancelNativeHttpRequest(requestId: string): void');
 
-    const iosPlugin = readFileSync(join(root, 'ios/App/App/PttNativePlugin.swift'), 'utf8');
+    const iosPlugin = readIosPluginAll();
+    const iosHttp = readIosPlugin('PttNativePlugin+Http.swift');
+    const iosWs = readIosPlugin('PttNativePlugin+WebSocket.swift');
     expect(iosPlugin).toContain('name: "cancelHttpRequest"');
-    expect(iosPlugin).toContain('@objc public func cancelHttpRequest(');
+    expect(iosHttp).toContain('@objc public func cancelHttpRequest(');
     expect(iosPlugin).toContain('var activeHttpTasks: [String: URLSessionDataTask]');
-    expect(iosPlugin).toContain('private let linkPreviewSession: URLSession');
+    expect(iosPlugin).toContain('let linkPreviewSession: URLSession');
+    expect(iosPlugin).not.toContain('public let linkPreviewSession: URLSession');
     expect(iosPlugin).toContain('class MediaToolsSessionDelegate: NSObject, URLSessionDataDelegate');
     expect(iosPlugin).toContain('maxHttpRedirects = 5');
     expect(iosPlugin).toContain('decodeTruncatedUtf8(');
@@ -258,25 +302,28 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     expect(iosPlugin).toContain('task.taskIdentifier');
     expect(iosPlugin).not.toContain('finishTasksAndInvalidate()');
     // UTF-8 branch in fetchLinkPreview no longer falls back to .isoLatin1 on non-Latin1 responses
-    const iosPreviewDelegate = iosPlugin.slice(
-      iosPlugin.indexOf('class LinkPreviewSessionDelegate:'),
-      iosPlugin.indexOf('class MediaToolsSessionDelegate:'),
+    const iosPreviewDelegate = sliceBetween(
+      iosHttp,
+      'class LinkPreviewSessionDelegate:',
+      null,
+      'iosPreviewDelegate',
     );
     expect(iosPreviewDelegate).not.toContain('String(data: buffer, encoding: .utf8)');
     expect(iosPreviewDelegate).toContain('PttNativePlugin.decodeTruncatedUtf8(state.buffer)');
     // iOS WS lifecycle: pong timeout, max message cap, strict Origin, no swallowing NSURLErrorCancelled when wsTask === task
-    expect(iosPlugin).toContain('private var pongTimer: DispatchSourceTimer?');
+    expect(iosPlugin).toContain('var pongTimer: DispatchSourceTimer?');
+    expect(iosPlugin).not.toContain('public var pongTimer: DispatchSourceTimer?');
     expect(iosPlugin).toContain('wsPongTimeoutSeconds');
-    expect(iosPlugin).toContain('WebSocket ping timeout');
+    expect(iosWs).toContain('WebSocket ping timeout');
     expect(iosPlugin).toContain('maxWsMessageBytes = 1024 * 1024');
     expect(iosPlugin).toContain('pttWsOrigin = "https://term.ptt.cc"');
-    expect(iosPlugin).toContain('request.setValue(Self.pttWsOrigin, forHTTPHeaderField: "Origin")');
-    const iosWsSection = iosPlugin
-      .slice(
-        iosPlugin.indexOf('private func startPingTimerLocked('),
-        iosPlugin.indexOf('deinit {'),
-      )
-      .replace(/^\s*\/\/.*$/gm, '');
+    expect(iosWs).toContain('request.setValue(Self.pttWsOrigin, forHTTPHeaderField: "Origin")');
+    const iosWsSection = sliceBetween(
+      iosWs,
+      'private func startPingTimerLocked(',
+      'private final class PttWebSocketDelegateProxy',
+      'iosWsSection',
+    ).replace(/^\s*\/\/.*$/gm, '');
     expect(iosWsSection).not.toContain('NSURLErrorCancelled');
     // Port 443 + userinfo guards
     expect(iosPlugin).toContain('url.user == nil && url.password == nil');
@@ -286,36 +333,41 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
       expect(iosPlugin).toContain(`"${code}"`);
     }
 
-    const androidPlugin = readFileSync(
-      join(root, 'android/app/src/main/java/dev/cmwang/minptt/PttNativePlugin.java'),
-      'utf8',
-    );
+    const androidPlugin = readAndroidPluginAll();
+    const androidGuards = readAndroidPlugin('PttNativeUrlGuards.java');
+    const androidHttp = readAndroidPlugin('PttNativeHttpManager.java');
     expect(androidPlugin).toContain('public void cancelHttpRequest(PluginCall call)');
-    expect(androidPlugin).toContain('ConcurrentHashMap<String, Call>');
-    expect(androidPlugin).toContain('dispatcher.setMaxRequests(64)');
-    expect(androidPlugin).toContain('dispatcher.setMaxRequestsPerHost(16)');
-    expect(androidPlugin).toContain('.callTimeout(15, TimeUnit.SECONDS)');
+    expect(androidHttp).toContain('ConcurrentHashMap<String, Call>');
+    expect(androidHttp).toContain('dispatcher.setMaxRequests(64)');
+    expect(androidHttp).toContain('dispatcher.setMaxRequestsPerHost(16)');
+    expect(androidHttp).toContain('.callTimeout(15, TimeUnit.SECONDS)');
     expect(androidPlugin).toContain('cancelAllActiveHttpCalls()');
     expect(androidPlugin).toContain('public void load()');
     // ExposedByteArrayOutputStream avoids O(N^2) out.toByteArray() inside readBoundedHtmlBytes loop
-    expect(androidPlugin).toContain('class ExposedByteArrayOutputStream extends ByteArrayOutputStream');
-    const androidReadHtml = androidPlugin.slice(
-      androidPlugin.indexOf('private static byte[] readBoundedHtmlBytes('),
-      androidPlugin.indexOf('private static boolean isAllowedWsUrl('),
+    expect(androidGuards).toContain('class ExposedByteArrayOutputStream extends ByteArrayOutputStream');
+    const androidReadHtml = sliceBetween(
+      androidGuards,
+      'static byte[] readBoundedHtmlBytes(',
+      'static boolean isAllowedWsUrl(',
+      'androidReadHtml',
     );
     expect(androidReadHtml).toContain('ExposedByteArrayOutputStream');
     expect(androidReadHtml).toContain('out.buffer(), out.size(), read');
     expect((androidReadHtml.match(/out\.toByteArray\(\)/g) ?? [])).toHaveLength(1);
     // Media clients disable redirects
-    const androidShortenClient = androidPlugin.slice(
-      androidPlugin.indexOf('MEDIA_SHORTEN_CLIENT ='),
-      androidPlugin.indexOf('MEDIA_UPLOAD_CLIENT ='),
+    const androidShortenClient = sliceBetween(
+      androidHttp,
+      'MEDIA_SHORTEN_CLIENT =',
+      'MEDIA_UPLOAD_CLIENT =',
+      'androidShortenClient',
     );
     expect(androidShortenClient).toContain('.followRedirects(false)');
     expect(androidShortenClient).toContain('.followSslRedirects(false)');
-    const androidUploadClient = androidPlugin.slice(
-      androidPlugin.indexOf('MEDIA_UPLOAD_CLIENT ='),
-      androidPlugin.indexOf('private static final class UploadHandle'),
+    const androidUploadClient = sliceBetween(
+      androidHttp,
+      'MEDIA_UPLOAD_CLIENT =',
+      'private final ConcurrentHashMap<String, Call>',
+      'androidUploadClient',
     );
     expect(androidUploadClient).toContain('.followRedirects(false)');
     expect(androidUploadClient).toContain('.followSslRedirects(false)');
@@ -340,10 +392,8 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
   });
 
   it('Android PttNativePlugin implements full native method parity with Keystore & Custom Tabs', () => {
-    const plugin = readFileSync(
-      join(root, 'android/app/src/main/java/dev/cmwang/minptt/PttNativePlugin.java'),
-      'utf8',
-    );
+    const facade = readAndroidPlugin('PttNativePlugin.java');
+    expect(facade).toContain('@CapacitorPlugin(name = "PttNative")');
     for (const method of [
       'public void httpGet',
       'public void cancelHttpRequest',
@@ -364,8 +414,9 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
       'public void wsSend',
       'public void wsClose',
     ]) {
-      expect(plugin).toContain(method);
+      expect(facade).toContain(method);
     }
+    const plugin = readAndroidPluginAll();
     expect(plugin).toContain('payload.put("version", 2)');
     expect(plugin).toContain('"activeUsername"');
     expect(plugin).toContain('call.getBoolean("deactivateOnly", false)');
@@ -400,10 +451,8 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
   });
 
   it('enforces native redirect host allowlist, backup hardening, and safe WS/VC handling', () => {
-    const androidPlugin = readFileSync(
-      join(root, 'android/app/src/main/java/dev/cmwang/minptt/PttNativePlugin.java'),
-      'utf8',
-    );
+    const androidPlugin = readAndroidPluginAll();
+    const androidWs = readAndroidPlugin('PttNativeWebSocketManager.java');
     expect(androidPlugin).toContain('.followRedirects(false)');
     expect(androidPlugin).toContain('.followSslRedirects(false)');
     expect(androidPlugin).toContain('isAllowedHttpUrl(nextUrl)');
@@ -412,9 +461,11 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     expect(androidPlugin).toContain('httpCall.cancel();');
     expect(androidPlugin).toContain('boolean sent = socket.send(');
     // Android WebSocket connectionToken + activeSocket + single-thread event executor + C2 parity contract
-    const androidWsConnect = androidPlugin.slice(
-      androidPlugin.indexOf('public void wsConnect('),
-      androidPlugin.indexOf('public void wsSend('),
+    const androidWsConnect = sliceBetween(
+      androidWs,
+      'public void wsConnect(',
+      'public void wsSend(',
+      'androidWsConnect',
     );
     expect(androidWsConnect).toContain('synchronized (wsLock)');
     expect(androidWsConnect).toContain('oldSocket = activeSocket;');
@@ -435,9 +486,11 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     expect(androidPlugin).toContain('wsEventExecutor.execute(');
     expect(androidPlugin).toContain('wsEventExecutor.shutdownNow();');
     expect(androidPlugin).toContain('private static int sanitizeWsCloseCode(int code)');
-    const androidWsSend = androidPlugin.slice(
-      androidPlugin.indexOf('public void wsSend('),
-      androidPlugin.indexOf('public void wsClose('),
+    const androidWsSend = sliceBetween(
+      androidWs,
+      'public void wsSend(',
+      'public void wsClose(',
+      'androidWsSend',
     );
     expect(androidWsSend).toContain('socket = activeSocket;');
     expect(androidWsSend).toContain('"NOT_CONNECTED"');
@@ -449,46 +502,56 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     );
     expect(manifest).toContain('android:allowBackup="false"');
 
-    const iosPlugin = readFileSync(join(root, 'ios/App/App/PttNativePlugin.swift'), 'utf8');
+    const iosPlugin = readIosPluginAll();
+    const iosWs = readIosPlugin('PttNativePlugin+WebSocket.swift');
     expect(iosPlugin).toContain('willPerformHTTPRedirection');
     expect(iosPlugin).toContain('PttNativePlugin.isAllowedHttpUrl(targetUrl)');
     expect(iosPlugin).toContain('topMostViewController()');
-    expect(iosPlugin).toContain('task.sendPing { [weak self] error in');
+    expect(iosWs).toContain('task.sendPing { [weak self] error in');
     // iOS WebSocket delegate proxy + wsOpen-before-receive + didCompleteWithError contract
-    expect(iosPlugin).toContain('class PttWebSocketDelegateProxy: NSObject, URLSessionWebSocketDelegate');
-    expect(iosPlugin).toContain('didOpenWithProtocol protocol: String?');
-    expect(iosPlugin).toContain('didCloseWith closeCode: URLSessionWebSocketTask.CloseCode');
-    expect(iosPlugin).toContain('didCompleteWithError error: Error?');
-    expect(iosPlugin).toContain('owner?.handleWsDidOpen(webSocketTask: webSocketTask)');
-    expect(iosPlugin).toContain('owner?.handleWsDidClose(webSocketTask: webSocketTask, closeCode: closeCode, reason: reason)');
-    expect(iosPlugin).toContain('owner?.handleWsDidComplete(task: task, error: error)');
-    const iosHandleOpen = iosPlugin.slice(
-      iosPlugin.indexOf('fileprivate func handleWsDidOpen('),
-      iosPlugin.indexOf('fileprivate func handleWsDidClose('),
+    expect(iosWs).toContain('class PttWebSocketDelegateProxy: NSObject, URLSessionWebSocketDelegate');
+    expect(iosWs).toContain('didOpenWithProtocol protocol: String?');
+    expect(iosWs).toContain('didCloseWith closeCode: URLSessionWebSocketTask.CloseCode');
+    expect(iosWs).toContain('didCompleteWithError error: Error?');
+    expect(iosWs).toContain('owner?.handleWsDidOpen(webSocketTask: webSocketTask)');
+    expect(iosWs).toContain('owner?.handleWsDidClose(webSocketTask: webSocketTask, closeCode: closeCode, reason: reason)');
+    expect(iosWs).toContain('owner?.handleWsDidComplete(task: task, error: error)');
+    const iosHandleOpen = sliceBetween(
+      iosWs,
+      'fileprivate func handleWsDidOpen(',
+      'fileprivate func handleWsDidClose(',
+      'iosHandleOpen',
     );
     const openNotifyIdx = iosHandleOpen.indexOf('self.notifyListeners("wsOpen"');
     const receiveLoopIdx = iosHandleOpen.indexOf('self.scheduleReceiveLoop(');
     expect(openNotifyIdx).toBeGreaterThan(-1);
     expect(receiveLoopIdx).toBeGreaterThan(openNotifyIdx);
-    const iosWsSend = iosPlugin.slice(
-      iosPlugin.indexOf('@objc public func wsSend('),
-      iosPlugin.indexOf('@objc public func wsClose('),
+    const iosWsSend = sliceBetween(
+      iosWs,
+      '@objc public func wsSend(',
+      '@objc public func wsClose(',
+      'iosWsSend',
     );
     expect(iosWsSend).toContain('let task = self.wsTask');
     expect(iosWsSend).toContain('"NOT_CONNECTED"');
     expect(iosWsSend).toContain('"SEND_FAILED"');
-    const iosTeardown = iosPlugin.slice(
-      iosPlugin.indexOf('private func teardownSocketLocked()'),
-      iosPlugin.indexOf('private func startPingTimerLocked('),
+    const iosTeardown = sliceBetween(
+      iosWs,
+      'func teardownSocketLocked()',
+      'private func startPingTimerLocked(',
+      'iosTeardown',
     );
     expect(iosTeardown).toContain('connectionToken += 1');
     expect(iosTeardown).toContain('connectTimer?.cancel()');
-    const iosWsConnect = iosPlugin.slice(
-      iosPlugin.indexOf('@objc public func wsConnect('),
-      iosPlugin.indexOf('@objc public func wsSend('),
+    const iosWsConnect = sliceBetween(
+      iosWs,
+      '@objc public func wsConnect(',
+      '@objc public func wsSend(',
+      'iosWsConnect',
     );
     expect(iosPlugin).toContain('wsConnectTimeoutSeconds: TimeInterval = 12');
-    expect(iosPlugin).toContain('private var connectTimer: DispatchSourceTimer?');
+    expect(iosPlugin).toContain('var connectTimer: DispatchSourceTimer?');
+    expect(iosPlugin).not.toContain('public var connectTimer: DispatchSourceTimer?');
     expect(iosWsConnect).toContain('Self.wsConnectTimeoutSeconds');
     expect(iosWsConnect).toContain('WebSocket connect timeout');
     expect(iosWsConnect).not.toContain('timeoutIntervalForRequest');
@@ -498,17 +561,21 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     expect(iosResumeIdx).toBeGreaterThan(iosResolveIdx);
     expect(iosHandleOpen).toContain('self.connectTimer?.cancel()');
     expect(iosHandleOpen).toContain('self.notifyListeners("wsOpen", data: ["token": token])');
-    const iosHandleClose = iosPlugin.slice(
-      iosPlugin.indexOf('fileprivate func handleWsDidClose('),
-      iosPlugin.indexOf('fileprivate func handleWsDidComplete('),
+    const iosHandleClose = sliceBetween(
+      iosWs,
+      'fileprivate func handleWsDidClose(',
+      'fileprivate func handleWsDidComplete(',
+      'iosHandleClose',
     );
     expect(iosHandleClose.indexOf('let token = self.connectionToken')).toBeLessThan(
       iosHandleClose.indexOf('self.teardownSocketLocked()'),
     );
     expect(iosHandleClose).toContain('"token": token');
-    const iosHandleComplete = iosPlugin.slice(
-      iosPlugin.indexOf('fileprivate func handleWsDidComplete('),
-      iosPlugin.indexOf('deinit {'),
+    const iosHandleComplete = sliceBetween(
+      iosWs,
+      'fileprivate func handleWsDidComplete(',
+      'private final class PttWebSocketDelegateProxy',
+      'iosHandleComplete',
     );
     expect(iosHandleComplete.indexOf('let token = self.connectionToken')).toBeLessThan(
       iosHandleComplete.indexOf('self.teardownSocketLocked()'),
@@ -564,12 +631,15 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
   });
 
   it('enforces SSRF-safe fetchLinkPreview contracts on iOS & Android while keeping httpGet locked to www.ptt.cc', () => {
-    const iosPlugin = readFileSync(join(root, 'ios/App/App/PttNativePlugin.swift'), 'utf8');
+    const iosPlugin = readIosPluginAll();
+    const iosHttp = readIosPlugin('PttNativePlugin+Http.swift');
     // httpGet remains strictly locked to https://www.ptt.cc
     expect(iosPlugin).toContain('url.scheme?.lowercased() == "https" && url.host?.lowercased() == "www.ptt.cc"');
-    const iosHttpGet = iosPlugin.slice(
-      iosPlugin.indexOf('@objc public func httpGet('),
-      iosPlugin.indexOf('@objc public func fetchLinkPreview('),
+    const iosHttpGet = sliceBetween(
+      iosHttp,
+      '@objc public func httpGet(',
+      '@objc public func fetchLinkPreview(',
+      'iosHttpGet',
     );
     expect(iosHttpGet).toContain('isAllowedHttpUrl(url)');
     expect(iosHttpGet).toContain('Only https://www.ptt.cc URLs are permitted');
@@ -587,16 +657,16 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     expect(iosPlugin).toContain('isDirectImageContentType(');
     expect(iosPlugin).toContain('hasClosingHeadTag(');
 
-    const androidPlugin = readFileSync(
-      join(root, 'android/app/src/main/java/dev/cmwang/minptt/PttNativePlugin.java'),
-      'utf8',
-    );
+    const androidPlugin = readAndroidPluginAll();
+    const androidHttp = readAndroidPlugin('PttNativeHttpManager.java');
     // httpGet remains strictly locked to https://www.ptt.cc
     expect(androidPlugin).toContain('"https".equalsIgnoreCase(url.scheme())');
     expect(androidPlugin).toContain('"www.ptt.cc".equalsIgnoreCase(url.host())');
-    const androidHttpGet = androidPlugin.slice(
-      androidPlugin.indexOf('public void httpGet('),
-      androidPlugin.indexOf('public void fetchLinkPreview('),
+    const androidHttpGet = sliceBetween(
+      androidHttp,
+      'public void httpGet(',
+      'public void fetchLinkPreview(',
+      'androidHttpGet',
     );
     expect(androidHttpGet).toContain('isAllowedHttpUrl(url)');
     expect(androidHttpGet).toContain('Only https://www.ptt.cc URLs are permitted');
@@ -616,7 +686,8 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
   });
 
   it('enforces shortenUrl & uploadImage allowlist contracts on iOS & Android while keeping httpGet locked to www.ptt.cc', () => {
-    const iosPlugin = readFileSync(join(root, 'ios/App/App/PttNativePlugin.swift'), 'utf8');
+    const iosPlugin = readIosPluginAll();
+    const iosHttp = readIosPlugin('PttNativePlugin+Http.swift');
     expect(iosPlugin).toContain('name: "shortenUrl"');
     expect(iosPlugin).toContain('name: "uploadImage"');
     expect(iosPlugin).toContain('@objc public func shortenUrl(');
@@ -636,16 +707,16 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     expect(iosPlugin).toContain('"image/webp": "webp"');
     expect(iosPlugin).toContain('"image/gif": "gif"');
     // httpGet remains strictly locked to www.ptt.cc
-    const iosHttpGet = iosPlugin.slice(
-      iosPlugin.indexOf('@objc public func httpGet('),
-      iosPlugin.indexOf('@objc public func fetchLinkPreview('),
+    const iosHttpGet = sliceBetween(
+      iosHttp,
+      '@objc public func httpGet(',
+      '@objc public func fetchLinkPreview(',
+      'iosHttpGet (media)',
     );
     expect(iosHttpGet).toContain('isAllowedHttpUrl(url)');
 
-    const androidPlugin = readFileSync(
-      join(root, 'android/app/src/main/java/dev/cmwang/minptt/PttNativePlugin.java'),
-      'utf8',
-    );
+    const androidPlugin = readAndroidPluginAll();
+    const androidHttp = readAndroidPlugin('PttNativeHttpManager.java');
     expect(androidPlugin).toContain('public void shortenUrl(PluginCall call)');
     expect(androidPlugin).toContain('public void uploadImage(PluginCall call)');
     expect(androidPlugin).toContain('isValidStandardBase64(cleanedBase64)');
@@ -660,9 +731,11 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     expect(androidPlugin).toContain('isAllowedLinkPreviewUrl(parsedTarget)');
     expect(androidPlugin).toContain('if (!isAllowedLinkPreviewUrl(parsed))');
     // httpGet remains strictly locked to www.ptt.cc
-    const androidHttpGet = androidPlugin.slice(
-      androidPlugin.indexOf('public void httpGet('),
-      androidPlugin.indexOf('public void fetchLinkPreview('),
+    const androidHttpGet = sliceBetween(
+      androidHttp,
+      'public void httpGet(',
+      'public void fetchLinkPreview(',
+      'androidHttpGet (media)',
     );
     expect(androidHttpGet).toContain('isAllowedHttpUrl(url)');
 
@@ -715,6 +788,12 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     expect(pbxproj).toContain('TARGETED_DEVICE_FAMILY = 1;');
     expect(pbxproj).not.toContain('CODE_SIGN_IDENTITY = "iPhone Developer";');
     expect(pbxproj).toContain('"zh-Hant"');
+    const iosSwiftFiles = readdirSync(IOS_APP_DIR).filter((f) => f.endsWith('.swift')).sort();
+    expect(iosSwiftFiles.length).toBeGreaterThanOrEqual(7);
+    for (const swiftFile of iosSwiftFiles) {
+      expect(pbxproj, `${swiftFile} in PBXBuildFile/Sources`).toContain(`${swiftFile} in Sources`);
+      expect(pbxproj, `${swiftFile} in PBXFileReference`).toContain(`/* ${swiftFile} */ = {isa = PBXFileReference`);
+    }
 
     const exportOptionsPath = join(root, 'ios/App/ExportOptions.AppStore.plist');
     expect(existsSync(exportOptionsPath)).toBe(true);
@@ -1107,11 +1186,10 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
   });
 
   it('pins returned provider hosts, strips WS cookies, decodes truncated UTF-8 on Android, sanitizes Android share URLs, and cancels duplicate upload requestIds', () => {
-    const iosPlugin = readFileSync(join(root, 'ios/App/App/PttNativePlugin.swift'), 'utf8');
-    const androidPlugin = readFileSync(
-      join(root, 'android/app/src/main/java/dev/cmwang/minptt/PttNativePlugin.java'),
-      'utf8',
-    );
+    const iosPlugin = readIosPluginAll();
+    const androidPlugin = readAndroidPluginAll();
+    const androidHttp = readAndroidPlugin('PttNativeHttpManager.java');
+    const androidSys = readAndroidPlugin('PttNativeSystemHelper.java');
 
     // Returned URL provider host pinning on both platforms
     expect(iosPlugin).toContain('isValidReturnedHttpsUrl(text, allowedHosts: ["tinyurl.com"])');
@@ -1126,22 +1204,26 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     // Explicit cookie rejection on WS clients
     const iosWsIdx = iosPlugin.indexOf('let cfg = URLSessionConfiguration.ephemeral\n            cfg.httpCookieAcceptPolicy = .never');
     expect(iosWsIdx).toBeGreaterThan(-1);
-    const androidWsSlice = androidPlugin.slice(
-      androidPlugin.indexOf('WS_CLIENT = new OkHttpClient.Builder()'),
-      androidPlugin.indexOf('MEDIA_SHORTEN_CLIENT ='),
+    const androidWsSlice = sliceBetween(
+      androidHttp,
+      'WS_CLIENT = new OkHttpClient.Builder()',
+      'MEDIA_SHORTEN_CLIENT =',
+      'androidWsSlice',
     );
     expect(androidWsSlice).toContain('.cookieJar(CookieJar.NO_COOKIES)');
 
     // Android </head> scan window parity & truncated UTF-8 decoding
     expect(androidPlugin).toContain('Math.max(4096, Math.max(0, recentBytes) + 16)');
-    expect(androidPlugin).toContain('private static String decodeTruncatedUtf8(byte[] data)');
+    expect(androidPlugin).toContain('static String decodeTruncatedUtf8(byte[] data)');
     expect(androidPlugin).toContain('out.put("body", decodeTruncatedUtf8(raw));');
     expect(androidPlugin).toContain(': decodeTruncatedUtf8(raw);');
 
     // Android share URL sanitization & empty-share rejection
-    const androidShareSlice = androidPlugin.slice(
-      androidPlugin.indexOf('public void share(PluginCall call)'),
-      androidPlugin.indexOf('private static String normalizeManufacturerName'),
+    const androidShareSlice = sliceBetween(
+      androidSys,
+      'public void share(PluginCall call)',
+      'private static String normalizeManufacturerName',
+      'androidShareSlice',
     );
     expect(androidShareSlice).toContain('sanitizeExternalUrl(url)');
     expect(androidShareSlice).toContain('call.reject("Nothing to share", ERR_INVALID_ARGUMENT)');
@@ -1158,10 +1240,11 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     expect(pttNativeTs).toContain('export async function saveImageNative(');
     expect(pttNativeTs).toContain("'PERMISSION_DENIED'");
 
-    const iosPlugin = readFileSync(join(root, 'ios/App/App/PttNativePlugin.swift'), 'utf8');
+    const iosPlugin = readIosPluginAll();
     expect(iosPlugin).toContain('import Photos');
     expect(iosPlugin).toContain('maxImageSaveBytes = 20 * 1024 * 1024');
-    expect(iosPlugin).toContain('private final class ImageDownloadSessionDelegate: NSObject, URLSessionDataDelegate');
+    expect(iosPlugin).toContain('final class ImageDownloadSessionDelegate: NSObject, URLSessionDataDelegate');
+    expect(iosPlugin).not.toContain('public final class ImageDownloadSessionDelegate');
     expect(iosPlugin).toContain('imageDownloadSession.invalidateAndCancel()');
     expect(iosPlugin).toContain('PHPhotoLibrary.requestAuthorization(for: .addOnly)');
     expect(iosPlugin).toContain('PHAssetCreationRequest.forAsset()');
@@ -1173,10 +1256,7 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     expect(iosPlugin).toContain('min(Int(http.expectedContentLength), 1_048_576)');
     expect(iosPlugin).toContain('if PttNativePlugin.isCancelledError(error) {');
 
-    const androidPlugin = readFileSync(
-      join(root, 'android/app/src/main/java/dev/cmwang/minptt/PttNativePlugin.java'),
-      'utf8',
-    );
+    const androidPlugin = readAndroidPluginAll();
     expect(androidPlugin).toContain('MAX_IMAGE_SAVE_BYTES = 20 * 1024 * 1024');
     expect(androidPlugin).toContain('IMAGE_DOWNLOAD_CLIENT = LINK_PREVIEW_CLIENT.newBuilder()');
     expect(androidPlugin).toContain('cancelAllActiveImageDownloads()');

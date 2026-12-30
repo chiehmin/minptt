@@ -116,7 +116,7 @@ interface ArticleListProps {
   onOpenBoardsDrawer?: () => void;
   onSelectArticle: (article: ArticleSummary) => void;
   onRefresh: () => void;
-  onLoadMore: () => void;
+  onLoadMore: () => void | Promise<unknown>;
   onSearch: (q: string, targetBoard?: string) => void;
   onConfirmOver18: () => void;
   onComposePost?: (board: string) => void;
@@ -200,6 +200,7 @@ export const ArticleList = React.memo(function ArticleList({
   const { scope: toastScope, show: showScopedToast, dismiss: dismissScopedToast } = useScopedToast();
   const [ptrRefreshing, setPtrRefreshing] = useState(false);
   const [pullUpRefreshing, setPullUpRefreshing] = useState(false);
+  const [reversedManualFallback, setReversedManualFallback] = useState(false);
 
   const [rootEl, setRootEl] = useState<HTMLDivElement | null>(null);
   const rootElRef = useRef<HTMLDivElement | null>(null);
@@ -249,16 +250,30 @@ export const ArticleList = React.memo(function ArticleList({
   }, [scrollKey]);
   const scrollKeyRef = useRef(scrollKey);
   scrollKeyRef.current = scrollKey;
+  const loadingMoreRef = useRef(loadingMore);
+  loadingMoreRef.current = loadingMore;
+  const articlesLengthRef = useRef(articles.length);
+  articlesLengthRef.current = articles.length;
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const reversedInitialSettledKeyRef = useRef<string | null>(null);
   const reversedAutoLoadTokenRef = useRef<string | null>(null);
+  const reversedAutoLoadCooldownUntilRef = useRef(0);
+  const reversedLoadMoreSeqRef = useRef(0);
+  const reversedLoadMoreSawPendingRef = useRef(false);
   const autoFillCountRef = useRef<{
     scrollKey: string;
     count: number;
-    lastAttemptVisibleCount: number;
+    lastAttemptArticleCount: number;
   }>({
     scrollKey: '',
     count: 0,
-    lastAttemptVisibleCount: -1,
+    lastAttemptArticleCount: -1,
   });
   const pendingPrependScrollHeightRef = useRef<number | null>(null);
   const pendingAutoFillAnchorRef = useRef<{
@@ -401,10 +416,13 @@ export const ArticleList = React.memo(function ArticleList({
       pendingPrependScrollHeightRef.current = null;
       reversedAnchorRef.current = null;
       pendingAutoFillAnchorRef.current = null;
+      reversedAutoLoadTokenRef.current = null;
+      reversedAutoLoadCooldownUntilRef.current = 0;
+      setReversedManualFallback(false);
       autoFillCountRef.current = {
         scrollKey: scrollKeyRef.current,
         count: 0,
-        lastAttemptVisibleCount: -1,
+        lastAttemptArticleCount: -1,
       };
       pendingPullUpAnchorRef.current = {
         scrollKey: scrollKeyRef.current,
@@ -559,8 +577,10 @@ export const ArticleList = React.memo(function ArticleList({
     }
   }, [isVisible]);
 
-  const handleTriggerLoadMore = useCallback(() => {
+  const handleTriggerLoadMore = useCallback((): void | Promise<unknown> => {
     if (loadingMore) return;
+    reversedAutoLoadCooldownUntilRef.current = 0;
+    setReversedManualFallback(false);
     if (isReversedBoardList && feedScrollElRef.current) {
       if (reversedAnchorRafRef.current !== null) {
         cancelAnimationFrame(reversedAnchorRafRef.current);
@@ -570,8 +590,69 @@ export const ArticleList = React.memo(function ArticleList({
       pendingPrependScrollHeightRef.current = feedScrollElRef.current.scrollHeight;
       reversedAnchorRef.current = captureTopVisibleArticleAnchor(feedScrollElRef.current);
     }
-    onLoadMore();
+    return onLoadMore();
   }, [isReversedBoardList, loadingMore, onLoadMore]);
+
+  const requestReversedLoadMore = useCallback(
+    (opts?: { countAsAutoFill?: boolean }): boolean => {
+      const token = `${scrollKey}:${articles.length}`;
+      if (reversedAutoLoadTokenRef.current === token) return false;
+      if (Date.now() < reversedAutoLoadCooldownUntilRef.current) return false;
+      reversedAutoLoadTokenRef.current = token;
+      if (opts?.countAsAutoFill) {
+        const prevCount =
+          autoFillCountRef.current.scrollKey === scrollKey
+            ? autoFillCountRef.current.count
+            : 0;
+        autoFillCountRef.current = {
+          scrollKey,
+          count: prevCount + 1,
+          lastAttemptArticleCount: articles.length,
+        };
+        pendingAutoFillAnchorRef.current = {
+          scrollKey,
+          seenLoadingMore: false,
+        };
+      }
+      const triggerSeq = ++reversedLoadMoreSeqRef.current;
+      const startArticleCount = articles.length;
+      reversedLoadMoreSawPendingRef.current = false;
+      const maybePromise = handleTriggerLoadMore();
+      if (maybePromise && typeof (maybePromise as PromiseLike<unknown>).then === 'function') {
+        const releaseIfDropped = (checkUnchangedCount: boolean) => {
+          if (
+            reversedLoadMoreSeqRef.current === triggerSeq &&
+            !reversedLoadMoreSawPendingRef.current &&
+            !loadingMoreRef.current &&
+            reversedAutoLoadTokenRef.current === token &&
+            (!checkUnchangedCount || articlesLengthRef.current === startArticleCount) &&
+            scrollKeyRef.current === scrollKey
+          ) {
+            // Parent dropped/aborted onLoadMore without ever flipping loadingMore to true:
+            // release the dedupe latch (with a brief scroll throttle) and expose a 1-tap retry button
+            // so the reversed list can never stay permanently wedged at the top.
+            reversedAutoLoadTokenRef.current = null;
+            reversedAutoLoadCooldownUntilRef.current = Date.now() + 300;
+            if (
+              pendingAutoFillAnchorRef.current?.scrollKey === scrollKey &&
+              !pendingAutoFillAnchorRef.current.seenLoadingMore
+            ) {
+              pendingAutoFillAnchorRef.current = null;
+            }
+            if (mountedRef.current) {
+              setReversedManualFallback(true);
+            }
+          }
+        };
+        void Promise.resolve(maybePromise).then(
+          () => releaseIfDropped(true),
+          () => releaseIfDropped(false),
+        );
+      }
+      return true;
+    },
+    [scrollKey, articles.length, handleTriggerLoadMore],
+  );
 
   // Smooth scroll to newest end when tapping active mobile nav tab or after publishing a post
   useEffect(() => {
@@ -823,12 +904,16 @@ export const ArticleList = React.memo(function ArticleList({
     [isReversedBoardList, visibleArticles],
   );
 
-  // Reset top auto-load guard once loadingMore finishes or article count / board / error changes
+  // Reset top auto-load guard once loadingMore finishes or board/list/visibility/error changes
   useEffect(() => {
-    if (!loadingMore) {
+    if (loadingMore) {
+      reversedLoadMoreSawPendingRef.current = true;
+      setReversedManualFallback(false);
+    } else {
       reversedAutoLoadTokenRef.current = null;
+      setReversedManualFallback(false);
     }
-  }, [loadingMore, loadMoreError, scrollKey, visibleArticles.length]);
+  }, [loadingMore, loading, loadMoreError, scrollKey, articles.length, visibleArticles.length, isVisible, hasMore]);
 
   // Auto-fill short initial pages in reversed mode (e.g. newly rolled-over index page with 2 articles)
   useEffect(() => {
@@ -837,7 +922,7 @@ export const ArticleList = React.memo(function ArticleList({
         autoFillCountRef.current = {
           scrollKey,
           count: 0,
-          lastAttemptVisibleCount: -1,
+          lastAttemptArticleCount: -1,
         };
       }
       return;
@@ -846,7 +931,7 @@ export const ArticleList = React.memo(function ArticleList({
       autoFillCountRef.current = {
         scrollKey,
         count: 0,
-        lastAttemptVisibleCount: -1,
+        lastAttemptArticleCount: -1,
       };
     }
     if (
@@ -867,20 +952,8 @@ export const ArticleList = React.memo(function ArticleList({
       visibleArticles.length < 12;
     if (!needsFill) return;
     if (autoFillCountRef.current.count >= 3) return;
-    if (autoFillCountRef.current.lastAttemptVisibleCount === visibleArticles.length) return;
-    const token = `${scrollKey}:${visibleArticles.length}`;
-    if (reversedAutoLoadTokenRef.current === token) return;
-    reversedAutoLoadTokenRef.current = token;
-    autoFillCountRef.current = {
-      scrollKey,
-      count: autoFillCountRef.current.count + 1,
-      lastAttemptVisibleCount: visibleArticles.length,
-    };
-    pendingAutoFillAnchorRef.current = {
-      scrollKey,
-      seenLoadingMore: false,
-    };
-    handleTriggerLoadMore();
+    if (autoFillCountRef.current.lastAttemptArticleCount === articles.length) return;
+    requestReversedLoadMore({ countAsAutoFill: true });
   }, [
     isReversedBoardList,
     isVisible,
@@ -891,8 +964,9 @@ export const ArticleList = React.memo(function ArticleList({
     loadingMore,
     loadMoreError,
     scrollKey,
+    articles.length,
     visibleArticles.length,
-    handleTriggerLoadMore,
+    requestReversedLoadMore,
   ]);
 
   // Infinite scroll (reversed order): seamlessly load older pages as user approaches the top
@@ -928,25 +1002,7 @@ export const ArticleList = React.memo(function ArticleList({
         ) {
           return;
         }
-        const token = `${scrollKey}:${visibleArticles.length}`;
-        if (reversedAutoLoadTokenRef.current === token) return;
-        reversedAutoLoadTokenRef.current = token;
-        if (isUnfilledViewport) {
-          const prevCount =
-            autoFillCountRef.current.scrollKey === scrollKey
-              ? autoFillCountRef.current.count
-              : 0;
-          autoFillCountRef.current = {
-            scrollKey,
-            count: prevCount + 1,
-            lastAttemptVisibleCount: visibleArticles.length,
-          };
-          pendingAutoFillAnchorRef.current = {
-            scrollKey,
-            seenLoadingMore: false,
-          };
-        }
-        handleTriggerLoadMore();
+        requestReversedLoadMore({ countAsAutoFill: isUnfilledViewport });
       },
       { root: feedScrollEl, rootMargin: '220px 0px 0px 0px' },
     );
@@ -964,7 +1020,7 @@ export const ArticleList = React.memo(function ArticleList({
     articles.length,
     visibleArticles.length,
     feedScrollEl,
-    handleTriggerLoadMore,
+    requestReversedLoadMore,
   ]);
 
   // Restore saved scrollTop when briefly revealed under a sliding ArticleReader on mobile
@@ -1858,26 +1914,7 @@ export const ArticleList = React.memo(function ArticleList({
               ) {
                 return;
               }
-              const token = `${scrollKey}:${visibleArticles.length}`;
-              if (reversedAutoLoadTokenRef.current !== token) {
-                reversedAutoLoadTokenRef.current = token;
-                if (isUnfilledViewport) {
-                  const prevCount =
-                    autoFillCountRef.current.scrollKey === scrollKey
-                      ? autoFillCountRef.current.count
-                      : 0;
-                  autoFillCountRef.current = {
-                    scrollKey,
-                    count: prevCount + 1,
-                    lastAttemptVisibleCount: visibleArticles.length,
-                  };
-                  pendingAutoFillAnchorRef.current = {
-                    scrollKey,
-                    seenLoadingMore: false,
-                  };
-                }
-                handleTriggerLoadMore();
-              }
+              requestReversedLoadMore({ countAsAutoFill: isUnfilledViewport });
             }
           }}
           className="flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain"
@@ -2025,7 +2062,8 @@ export const ArticleList = React.memo(function ArticleList({
                 </button>
               </>
             ) : !loading &&
-              (visibleArticles.length === 0 ||
+              (reversedManualFallback ||
+                visibleArticles.length === 0 ||
                 (autoFillCountRef.current.scrollKey === scrollKey &&
                   autoFillCountRef.current.count >= 3 &&
                   ((feedScrollEl?.clientHeight ?? 0) > 0

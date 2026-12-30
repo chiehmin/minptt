@@ -114,6 +114,22 @@ const PostComposerModal = React.lazy(() =>
   })),
 );
 
+function makeBoardFeedScope(board: string, query: string, over18: boolean): string | null {
+  if (board === HOT_ARTICLES_BOARD) return null;
+  return `${board.trim().toLowerCase()}:${query.trim()}:${over18 ? 1 : 0}`;
+}
+
+function mergeFreshBoardHead(
+  existing: readonly ArticleSummary[],
+  freshHead: readonly ArticleSummary[],
+): ArticleSummary[] {
+  const freshKeys = new Set(freshHead.map((a) => `${a.board.toLowerCase()}:${a.id}`));
+  return [
+    ...freshHead,
+    ...existing.filter((a) => !freshKeys.has(`${a.board.toLowerCase()}:${a.id}`)),
+  ];
+}
+
 function LazyPanelFallback() {
   return (
     <div className="flex h-full w-full items-center justify-center bg-[var(--bg-app)] text-[var(--text-muted)]">
@@ -788,6 +804,9 @@ function MinPttAppShell() {
   const hotBoardsReqSeqRef = useRef(0);
   const hotBoardsAbortRef = useRef<AbortController | null>(null);
   const boardReqSeqRef = useRef(0);
+  const boardFeedEpochRef = useRef(0);
+  const boardFeedScopeRef = useRef<string | null>(null);
+  const loadedOlderPagesEpochRef = useRef<number | null>(null);
   const boardAbortRef = useRef<AbortController | null>(null);
   const loadMoreAbortRef = useRef<AbortController | null>(null);
   const loadingMoreRef = useRef(false);
@@ -905,10 +924,17 @@ function MinPttAppShell() {
   }, [clearPublishArticleRetryTimer]);
 
   const resetBoardFeedState = useCallback(
-    (nextBoard: string) => {
+    (nextBoard: string, nextQuery = '') => {
       loadMoreAbortRef.current?.abort();
       loadMoreAbortRef.current = null;
       loadingMoreRef.current = false;
+      boardFeedEpochRef.current += 1;
+      boardFeedScopeRef.current = makeBoardFeedScope(
+        nextBoard,
+        nextQuery,
+        settings.over18Confirmed,
+      );
+      loadedOlderPagesEpochRef.current = null;
       setLoadingMore(false);
       setLoadMoreError(null);
       setPendingHotUpdate(null);
@@ -929,7 +955,9 @@ function MinPttAppShell() {
             : null,
         );
       } else {
-        const cachedPage = getCachedBoardPage(nextBoard, settings.over18Confirmed);
+        const cachedPage = nextQuery.trim()
+          ? null
+          : getCachedBoardPage(nextBoard, settings.over18Confirmed);
         if (cachedPage && !cachedPage.response.requiresOver18) {
           const nextArticles = applyRecentArticleOverrides(cachedPage.response.articles, false);
           const { mergedArticles } = reconcileOptimisticArticles(
@@ -1024,17 +1052,6 @@ function MinPttAppShell() {
       if (opts.signal?.aborted) {
         return;
       }
-      const seq = ++boardReqSeqRef.current;
-      boardAbortRef.current?.abort();
-      loadMoreAbortRef.current?.abort();
-      loadMoreAbortRef.current = null;
-      loadingMoreRef.current = false;
-      const controller = new AbortController();
-      boardAbortRef.current = controller;
-      const onExternalAbort = () => controller.abort();
-      if (opts.signal) {
-        opts.signal.addEventListener('abort', onExternalAbort, { once: true });
-      }
       const query = opts.query ?? '';
       const over18 = opts.over18Override ?? settings.over18Confirmed;
       const cachedBoardPage =
@@ -1044,12 +1061,45 @@ function MinPttAppShell() {
       const hasSwrCachedBoard = Boolean(
         cachedBoardPage && !cachedBoardPage.response.requiresOver18,
       );
+      const feedScope = makeBoardFeedScope(board, query, over18);
+      // React runs child useEffects before parent useEffects: when resetBoardFeedState hydrates
+      // a cached board synchronously, ArticleList's reversed auto-fill can kick off loadMoreArticles
+      // for the same scope right before this effect runs. Preserve that in-flight loadMore instead
+      // of aborting it and collapsing setLoadingMore(true -> false) inside the same flush.
+      const preserveActiveSwrLoadMore =
+        hasSwrCachedBoard &&
+        !opts.silent &&
+        feedScope !== null &&
+        boardFeedScopeRef.current === feedScope;
+      const seq = ++boardReqSeqRef.current;
+      boardAbortRef.current?.abort();
+      let abortedLoadMore = false;
+      if (!preserveActiveSwrLoadMore) {
+        abortedLoadMore = loadingMoreRef.current;
+        loadMoreAbortRef.current?.abort();
+        loadMoreAbortRef.current = null;
+        loadingMoreRef.current = false;
+        boardFeedEpochRef.current += 1;
+        boardFeedScopeRef.current = feedScope;
+        loadedOlderPagesEpochRef.current = null;
+      }
+      const feedEpoch = boardFeedEpochRef.current;
+      const controller = new AbortController();
+      boardAbortRef.current = controller;
+      const onExternalAbort = () => controller.abort();
+      if (opts.signal) {
+        opts.signal.addEventListener('abort', onExternalAbort, { once: true });
+      }
       if (!opts.silent) {
         setLoadingBoard(!hasSwrCachedBoard);
-        setLoadingMore(false);
-        setLoadMoreError(null);
+        if (!preserveActiveSwrLoadMore) {
+          setLoadingMore(false);
+          setLoadMoreError(null);
+        }
         setBoardError(null);
         setRequiresOver18(false);
+      } else if (abortedLoadMore) {
+        setLoadingMore(false);
       }
       try {
         if (board === HOT_ARTICLES_BOARD) {
@@ -1122,10 +1172,19 @@ function MinPttAppShell() {
             board,
           );
           optimisticArticlesRef.current = remainingOptimistic;
-          setArticles(mergedArticles);
+          const hasLoadedOlder = loadedOlderPagesEpochRef.current === feedEpoch;
+          if (hasLoadedOlder) {
+            setArticles((prev) => mergeFreshBoardHead(prev, mergedArticles));
+          } else {
+            setArticles(mergedArticles);
+            if (!loadingMoreRef.current) {
+              setPrevPage(cachedBoardPage.response.prevPage);
+            }
+          }
           setPinnedArticles(cachedPinned);
-          setPrevPage(cachedBoardPage.response.prevPage);
-          setLoadMoreError(null);
+          if (!loadingMoreRef.current) {
+            setLoadMoreError(null);
+          }
           if (cachedBoardPage.isFresh) {
             return;
           }
@@ -1147,6 +1206,13 @@ function MinPttAppShell() {
         }
         if (activeQueryRef.current !== query) return;
         if (res.requiresOver18) {
+          loadMoreAbortRef.current?.abort();
+          loadMoreAbortRef.current = null;
+          loadingMoreRef.current = false;
+          boardFeedEpochRef.current += 1;
+          boardFeedScopeRef.current = null;
+          loadedOlderPagesEpochRef.current = null;
+          setLoadingMore(false);
           setRequiresOver18(true);
           setArticles([]);
           setPinnedArticles([]);
@@ -1162,13 +1228,24 @@ function MinPttAppShell() {
             board,
           );
           optimisticArticlesRef.current = remainingOptimistic;
-          setArticles(mergedArticles);
+          const hasLoadedOlder =
+            hasSwrCachedBoard && !opts.refresh && loadedOlderPagesEpochRef.current === feedEpoch;
+          if (hasLoadedOlder) {
+            setArticles((prev) => mergeFreshBoardHead(prev, mergedArticles));
+          } else {
+            setArticles(mergedArticles);
+          }
+          if (!hasLoadedOlder && !(hasSwrCachedBoard && !opts.refresh && loadingMoreRef.current)) {
+            setPrevPage(res.prevPage);
+          }
         } else {
           setArticles(nextArticles);
+          setPrevPage(res.prevPage);
         }
         setPinnedArticles(nextPinned);
-        setPrevPage(res.prevPage);
-        setLoadMoreError(null);
+        if (!loadingMoreRef.current) {
+          setLoadMoreError(null);
+        }
       } catch (err) {
         if (seq !== boardReqSeqRef.current || controller.signal.aborted || isAbortError(err)) {
           return;
@@ -1183,7 +1260,9 @@ function MinPttAppShell() {
         }
         if (seq === boardReqSeqRef.current) {
           setLoadingBoard(false);
-          setLoadingMore(false);
+          if (!loadingMoreRef.current) {
+            setLoadingMore(false);
+          }
         }
       }
     },
@@ -1310,7 +1389,7 @@ function MinPttAppShell() {
 
   const loadMoreArticles = useCallback(async () => {
     if (selectedBoard === HOT_ARTICLES_BOARD || !prevPage || loadingMoreRef.current) return;
-    const seq = boardReqSeqRef.current;
+    const epoch = boardFeedEpochRef.current;
     loadingMoreRef.current = true;
     setLoadingMore(true);
     setLoadMoreError(null);
@@ -1325,7 +1404,8 @@ function MinPttAppShell() {
         over18: settings.over18Confirmed,
         signal: controller.signal,
       });
-      if (seq !== boardReqSeqRef.current || controller.signal.aborted) return;
+      if (epoch !== boardFeedEpochRef.current || controller.signal.aborted) return;
+      loadedOlderPagesEpochRef.current = epoch;
       setArticles((prev) => {
         const seen = new Set(prev.map((a) => `${a.board.toLowerCase()}:${a.id}`));
         const next = applyRecentArticleOverrides(
@@ -1337,7 +1417,7 @@ function MinPttAppShell() {
       setPrevPage(res.prevPage);
     } catch (err) {
       if (isAbortError(err)) return;
-      if (seq === boardReqSeqRef.current) {
+      if (epoch === boardFeedEpochRef.current) {
         setLoadMoreError(
           err instanceof Error && err.message.trim()
             ? err.message.trim()
@@ -1349,7 +1429,7 @@ function MinPttAppShell() {
         loadMoreAbortRef.current = null;
         loadingMoreRef.current = false;
       }
-      if (seq === boardReqSeqRef.current) {
+      if (epoch === boardFeedEpochRef.current && !loadingMoreRef.current) {
         setLoadingMore(false);
       }
     }
@@ -2826,7 +2906,7 @@ function MinPttAppShell() {
       setMasterPaneCollapsed(false);
       if (targetBoard) {
         if (targetBoard.toLowerCase() !== selectedBoardRef.current.toLowerCase()) {
-          resetBoardFeedState(targetBoard);
+          resetBoardFeedState(targetBoard, query);
           setSelectedBoard(targetBoard);
         }
         if (targetBoard === HOT_ARTICLES_BOARD) {
@@ -2872,6 +2952,9 @@ function MinPttAppShell() {
       boardAbortRef.current?.abort();
       boardAbortRef.current = null;
       boardReqSeqRef.current += 1;
+      boardFeedEpochRef.current += 1;
+      boardFeedScopeRef.current = null;
+      loadedOlderPagesEpochRef.current = null;
       articlesRef.current = [];
       hotMetaRef.current = null;
       pendingHotUpdateRef.current = null;

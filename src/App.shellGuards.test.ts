@@ -4,14 +4,30 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ArticleDetail, ArticleSummary, BoardInfo, MailSummary } from '../shared/types';
 import { clearAllBackHandlers } from './lib/backButton';
+import { clearBoardPageCacheForTests, recordBoardPageSnapshot } from './lib/boardPageCache';
 
 const mocks = vi.hoisted(() => ({
   readerRenderCount: 0,
   lastArticleListProps: null as null | {
+    board: string;
+    articles: ArticleSummary[];
+    loading: boolean;
+    loadingMore: boolean;
+    hasMore: boolean;
+    onOpenBoard?: (board: string) => void;
+    onLoadMore?: () => void | Promise<unknown>;
     onComposePost?: (board: string) => void;
     onArticleDeleted?: (board: string, articleId: string) => void;
     onSelectArticle?: (article: ArticleSummary) => void;
   },
+  onArticleListEffect: null as null | ((props: {
+    board: string;
+    articles: ArticleSummary[];
+    loading: boolean;
+    loadingMore: boolean;
+    hasMore: boolean;
+    onLoadMore?: () => void | Promise<unknown>;
+  }) => void),
   lastArticleReaderProps: null as null | {
     article: ArticleDetail | null;
     loading?: boolean;
@@ -184,12 +200,21 @@ vi.mock('./lib/update', () => ({
 
 vi.mock('./components/Articles/ArticleList', () => ({
   ArticleList: (props: {
+    board: string;
     articles: ArticleSummary[];
+    loading: boolean;
+    loadingMore: boolean;
+    hasMore: boolean;
+    onOpenBoard?: (board: string) => void;
+    onLoadMore?: () => void | Promise<unknown>;
     onComposePost?: (board: string) => void;
     onArticleDeleted?: (board: string, articleId: string) => void;
     onSelectArticle?: (article: ArticleSummary) => void;
   }) => {
     mocks.lastArticleListProps = props;
+    React.useEffect(() => {
+      mocks.onArticleListEffect?.(props);
+    });
     return React.createElement(
       'div',
       { 'data-testid': 'stub-article-list' },
@@ -328,9 +353,11 @@ describe('App shell guards (APP-1, APP-2, APP-4, delete cache sync)', () => {
     const mem = createMemoryStorage();
     vi.stubGlobal('localStorage', mem);
     Object.defineProperty(window, 'localStorage', { value: mem, configurable: true });
+    clearBoardPageCacheForTests(true);
     window.history.replaceState(null, '', '#/Test');
     mocks.readerRenderCount = 0;
     mocks.lastArticleListProps = null;
+    mocks.onArticleListEffect = null;
     mocks.lastArticleReaderProps = null;
     mocks.lastComposerProps = null;
     mocks.pollArticlePushesOnce.mockReset();
@@ -841,6 +868,246 @@ describe('App shell guards (APP-1, APP-2, APP-4, delete cache sync)', () => {
     });
     expect(mocks.invalidateBoardCache).toHaveBeenCalledWith('Test');
     expect(mocks.invalidateArticleCache).toHaveBeenCalledWith('Test', summary.id, undefined);
+
+    view.unmount();
+  });
+
+  it('preserves child-triggered loadMoreArticles on fresh and stale SWR board entry without aborting or clobbering older pages (v0.5.0 regression)', async () => {
+    type DeferredPage = {
+      params: { board: string; page?: number | null; refresh?: boolean; signal?: AbortSignal };
+      resolve: (value: unknown) => void;
+    };
+    const pending: DeferredPage[] = [];
+    const makeArt = (board: string, n: number): ArticleSummary => ({
+      id: `M.1798500${String(n).padStart(3, '0')}.A.111`,
+      board,
+      title: `[討論] ${board} #${n}`,
+      category: '討論',
+      cleanTitle: `[討論] ${board} #${n}`,
+      isReply: false,
+      author: `u${n}`,
+      date: '12/29',
+      pushRaw: '10',
+      pushScore: 10,
+      url: `https://www.ptt.cc/bbs/${board}/M.1798500${String(n).padStart(3, '0')}.A.111.html`,
+      aid: `#1Test${String(n).padStart(3, '0')}`,
+      isPinned: false,
+      isDeleted: false,
+    });
+
+    window.localStorage.setItem(
+      'minptt_state_v1',
+      JSON.stringify({ settings: { over18Confirmed: true } }),
+    );
+    const view = await renderApp();
+
+    // 1. Fresh SWR cache (short 4-article page): child useEffect calls onLoadMore before parent loadBoard
+    const mobilePage1 = [makeArt('MobileComm', 4), makeArt('MobileComm', 3), makeArt('MobileComm', 2), makeArt('MobileComm', 1)];
+    recordBoardPageSnapshot('MobileComm', true, {
+      board: 'MobileComm',
+      page: null,
+      articles: mobilePage1,
+      pinnedArticles: [],
+      prevPage: 18452,
+      nextPage: null,
+      requiresOver18: false,
+      query: null,
+    });
+
+    mocks.fetchBoardPage.mockImplementation(
+      (params: { board: string; page?: number | null; refresh?: boolean; signal?: AbortSignal }) =>
+        new Promise((resolve) => {
+          pending.push({ params, resolve });
+        }),
+    );
+
+    const triggeredBoards = new Set<string>();
+    mocks.onArticleListEffect = (props) => {
+      if (
+        (props.board === 'MobileComm' || props.board === 'Stock' || props.board === 'iOS') &&
+        !props.loading &&
+        !props.loadingMore &&
+        props.hasMore &&
+        props.articles.length === 4 &&
+        !triggeredBoards.has(props.board)
+      ) {
+        triggeredBoards.add(props.board);
+        void props.onLoadMore?.();
+      }
+    };
+
+    await act(async () => {
+      mocks.lastArticleListProps?.onOpenBoard?.('MobileComm');
+      await flushMicrotasks(8);
+    });
+
+    // Page 18452 fetch must stay alive (NOT aborted by parent fresh SWR loadBoard) and loadingMore must be true
+    expect(pending).toHaveLength(1);
+    expect(pending[0].params.board).toBe('MobileComm');
+    expect(pending[0].params.page).toBe(18452);
+    expect(pending[0].params.signal?.aborted).toBe(false);
+    expect(mocks.lastArticleListProps?.loadingMore).toBe(true);
+
+    await act(async () => {
+      pending[0].resolve({
+        board: 'MobileComm',
+        articles: [makeArt('MobileComm', 0)],
+        pinnedArticles: [],
+        prevPage: 18451,
+        nextPage: null,
+        requiresOver18: false,
+        query: null,
+      });
+      await flushMicrotasks(8);
+    });
+    expect(mocks.lastArticleListProps?.loadingMore).toBe(false);
+    expect(mocks.lastArticleListProps?.articles.map((a) => a.id)).toHaveLength(5);
+
+    // 2. Stale SWR cache where page-1 revalidation resolves BEFORE concurrent loadMore finishes
+    pending.length = 0;
+    const stockPage1 = [makeArt('Stock', 4), makeArt('Stock', 3), makeArt('Stock', 2), makeArt('Stock', 1)];
+    recordBoardPageSnapshot(
+      'Stock',
+      true,
+      {
+        board: 'Stock',
+        page: null,
+        articles: stockPage1,
+        pinnedArticles: [],
+        prevPage: 500,
+        nextPage: null,
+        requiresOver18: false,
+        query: null,
+      },
+      Date.now() - 120_000,
+    );
+
+    await act(async () => {
+      mocks.lastArticleListProps?.onOpenBoard?.('Stock');
+      await flushMicrotasks(8);
+    });
+
+    const stockLoadMore = pending.find((p) => p.params.board === 'Stock' && p.params.page === 500);
+    const stockReval = pending.find((p) => p.params.board === 'Stock' && !p.params.page && p.params.refresh);
+    expect(stockLoadMore).toBeTruthy();
+    expect(stockReval).toBeTruthy();
+    expect(stockLoadMore?.params.signal?.aborted).toBe(false);
+
+    // Resolve stale revalidation first -> loadingMore MUST stay true while page 500 is still in flight
+    await act(async () => {
+      stockReval!.resolve({
+        board: 'Stock',
+        articles: [makeArt('Stock', 5), ...stockPage1],
+        pinnedArticles: [],
+        prevPage: 500,
+        nextPage: null,
+        requiresOver18: false,
+        query: null,
+      });
+      await flushMicrotasks(8);
+    });
+    expect(mocks.lastArticleListProps?.loadingMore).toBe(true);
+    expect(stockLoadMore?.params.signal?.aborted).toBe(false);
+
+    await act(async () => {
+      stockLoadMore!.resolve({
+        board: 'Stock',
+        articles: [makeArt('Stock', 0)],
+        pinnedArticles: [],
+        prevPage: 499,
+        nextPage: null,
+        requiresOver18: false,
+        query: null,
+      });
+      await flushMicrotasks(8);
+    });
+    expect(mocks.lastArticleListProps?.loadingMore).toBe(false);
+    expect(mocks.lastArticleListProps?.articles.map((a) => a.title)).toEqual([
+      '[討論] Stock #5',
+      '[討論] Stock #4',
+      '[討論] Stock #3',
+      '[討論] Stock #2',
+      '[討論] Stock #1',
+      '[討論] Stock #0',
+    ]);
+
+    // 3. Stale SWR cache where loadMore resolves FIRST -> revalidation merges head & keeps older articles + prevPage 299
+    pending.length = 0;
+    const iosPage1 = [makeArt('iOS', 4), makeArt('iOS', 3), makeArt('iOS', 2), makeArt('iOS', 1)];
+    recordBoardPageSnapshot(
+      'iOS',
+      true,
+      {
+        board: 'iOS',
+        page: null,
+        articles: iosPage1,
+        pinnedArticles: [],
+        prevPage: 300,
+        nextPage: null,
+        requiresOver18: false,
+        query: null,
+      },
+      Date.now() - 120_000,
+    );
+
+    await act(async () => {
+      mocks.lastArticleListProps?.onOpenBoard?.('iOS');
+      await flushMicrotasks(8);
+    });
+    const iosLoadMore = pending.find((p) => p.params.board === 'iOS' && p.params.page === 300);
+    const iosReval = pending.find((p) => p.params.board === 'iOS' && !p.params.page && p.params.refresh);
+    expect(iosLoadMore).toBeTruthy();
+    expect(iosReval).toBeTruthy();
+
+    await act(async () => {
+      iosLoadMore!.resolve({
+        board: 'iOS',
+        articles: [makeArt('iOS', 0)],
+        pinnedArticles: [],
+        prevPage: 299,
+        nextPage: null,
+        requiresOver18: false,
+        query: null,
+      });
+      await flushMicrotasks(8);
+    });
+    await act(async () => {
+      iosReval!.resolve({
+        board: 'iOS',
+        articles: [makeArt('iOS', 5), ...iosPage1],
+        pinnedArticles: [],
+        prevPage: 300,
+        nextPage: null,
+        requiresOver18: false,
+        query: null,
+      });
+      await flushMicrotasks(8);
+    });
+    expect(mocks.lastArticleListProps?.articles.map((a) => a.title)).toEqual([
+      '[討論] iOS #5',
+      '[討論] iOS #4',
+      '[討論] iOS #3',
+      '[討論] iOS #2',
+      '[討論] iOS #1',
+      '[討論] iOS #0',
+    ]);
+
+    // Next loadMore MUST request page 299 (not rewound to 300 by stale revalidation)
+    pending.length = 0;
+    await act(async () => {
+      void mocks.lastArticleListProps?.onLoadMore?.();
+      await flushMicrotasks(6);
+    });
+    expect(pending).toHaveLength(1);
+    expect(pending[0].params.page).toBe(299);
+
+    // Switching boards aborts the previous board's in-flight loadMore cleanly
+    await act(async () => {
+      mocks.lastArticleListProps?.onOpenBoard?.('NBA');
+      await flushMicrotasks(6);
+    });
+    expect(pending[0].params.signal?.aborted).toBe(true);
+    expect(mocks.lastArticleListProps?.loadingMore).toBe(false);
 
     view.unmount();
   });

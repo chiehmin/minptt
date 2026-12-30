@@ -1043,4 +1043,156 @@ describe('Reverse Article List (classic PTT bottom-newest order)', () => {
 
     view.unmount();
   });
+
+  it('recovers from a silently dropped async onLoadMore without wedging reversed auto-load, and throttles rapid scroll retries', async () => {
+    vi.useFakeTimers();
+    seedPersistedState({
+      settings: {
+        theme: 'dark',
+        fontSize: 'md',
+        autoLoadImages: true,
+        compactList: false,
+        reverseArticleList: true,
+        over18Confirmed: true,
+      },
+    });
+
+    let resolveFirst: (() => void) | null = null;
+    const onLoadMore = vi.fn(() => {
+      if (onLoadMore.mock.calls.length === 1) {
+        return new Promise<void>((resolve) => {
+          resolveFirst = resolve;
+        });
+      }
+      return Promise.resolve();
+    });
+
+    // 14 articles: filled viewport, no initial auto-fill
+    const fullPage = Array.from({ length: 14 }, (_, idx) => makeArticle(14 - idx));
+    const view = renderWithStore(
+      <ArticleList {...makeDefaultBoardProps({ articles: [], loading: true, onLoadMore })} />,
+    );
+    const scrollEl = view.container.querySelector(
+      '[data-testid="article-list-scroll"]',
+    ) as HTMLDivElement;
+    setScrollMetrics(scrollEl, { scrollHeight: 1600, clientHeight: 600, scrollTop: 0 });
+    view.rerender(
+      <ArticleList {...makeDefaultBoardProps({ articles: fullPage, loading: false, onLoadMore })} />,
+    );
+    expect(onLoadMore).toHaveBeenCalledTimes(0);
+
+    // Scroll to top -> fires onLoadMore #1
+    setScrollMetrics(scrollEl, { scrollHeight: 1600, clientHeight: 600, scrollTop: 0 });
+    act(() => {
+      scrollEl.dispatchEvent(new Event('scroll'));
+    });
+    expect(onLoadMore).toHaveBeenCalledTimes(1);
+
+    // Duplicate scroll while in-flight stays deduped
+    act(() => {
+      scrollEl.dispatchEvent(new Event('scroll'));
+    });
+    expect(onLoadMore).toHaveBeenCalledTimes(1);
+
+    // Parent drops/aborts request without ever flipping loadingMore to true
+    await act(async () => {
+      resolveFirst?.();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // 1-tap fallback button appears instead of a permanently blank stuck sentinel
+    const manualBtn = view.container.querySelector(
+      '[data-testid="article-list-load-more-manual"]',
+    ) as HTMLButtonElement | null;
+    expect(manualBtn).toBeTruthy();
+
+    // Immediate scroll within 300ms throttle does not spam onLoadMore
+    act(() => {
+      scrollEl.dispatchEvent(new Event('scroll'));
+    });
+    expect(onLoadMore).toHaveBeenCalledTimes(1);
+
+    // After 300ms throttle, scrolling near top retries cleanly without switching category pills
+    act(() => {
+      vi.advanceTimersByTime(310);
+      scrollEl.scrollTop = 10;
+      scrollEl.dispatchEvent(new Event('scroll'));
+    });
+    expect(onLoadMore).toHaveBeenCalledTimes(2);
+
+    // Once parent enters loadingMore=true, fallback button clears and spinner renders
+    view.rerender(
+      <ArticleList
+        {...makeDefaultBoardProps({
+          articles: fullPage,
+          loading: false,
+          loadingMore: true,
+          onLoadMore,
+        })}
+      />,
+    );
+    expect(view.container.querySelector('[data-testid="article-list-load-more-manual"]')).toBeNull();
+    expect(view.container.textContent).toContain('載入更舊文章中…');
+
+    view.unmount();
+  });
+
+  it('allows filtered reversed auto-fill to advance when newly fetched older articles do not match the active category', () => {
+    seedPersistedState({
+      settings: {
+        theme: 'dark',
+        fontSize: 'md',
+        autoLoadImages: true,
+        compactList: false,
+        reverseArticleList: true,
+        over18Confirmed: true,
+      },
+    });
+
+    const onLoadMore = vi.fn();
+    const page1 = Array.from({ length: 14 }, (_, idx) =>
+      makeArticle(20 - idx, {
+        category: idx === 0 ? '討論' : '新聞',
+        title: idx === 0 ? '[討論] 唯一討論' : `[新聞] 新聞 #${20 - idx}`,
+      }),
+    );
+
+    const view = renderWithStore(
+      <ArticleList {...makeDefaultBoardProps({ articles: [], loading: true, onLoadMore })} />,
+    );
+    const scrollEl = view.container.querySelector(
+      '[data-testid="article-list-scroll"]',
+    ) as HTMLDivElement;
+    setScrollMetrics(scrollEl, { scrollHeight: 1600, clientHeight: 600, scrollTop: 0 });
+    view.rerender(
+      <ArticleList {...makeDefaultBoardProps({ articles: page1, loading: false, onLoadMore })} />,
+    );
+    expect(onLoadMore).toHaveBeenCalledTimes(0);
+
+    // Filter to 討論 (only 1 visible article) -> auto-fill #1 fires
+    const discussBtn = Array.from(view.container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === '討論',
+    );
+    expect(discussBtn).toBeTruthy();
+    setScrollMetrics(scrollEl, { scrollHeight: 120, clientHeight: 600 });
+    act(() => {
+      discussBtn!.click();
+    });
+    expect(onLoadMore).toHaveBeenCalledTimes(1);
+
+    // Page 2 arrives with 0 討論 articles (articles.length grows 14 -> 16 while visibleArticles.length stays 1)
+    const page2 = [
+      ...page1,
+      makeArticle(6, { category: '新聞', title: '[新聞] 舊新聞 #6' }),
+      makeArticle(5, { category: '新聞', title: '[新聞] 舊新聞 #5' }),
+    ];
+    view.rerender(
+      <ArticleList {...makeDefaultBoardProps({ articles: page2, loading: false, onLoadMore })} />,
+    );
+    // Must advance to auto-fill #2 instead of stalling because visibleArticles.length stayed 1
+    expect(onLoadMore).toHaveBeenCalledTimes(2);
+
+    view.unmount();
+  });
 });

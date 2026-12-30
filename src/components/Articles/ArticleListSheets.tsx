@@ -1,0 +1,627 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  Ban,
+  Bell,
+  BellOff,
+  Bookmark,
+  CheckCheck,
+  Flag,
+  Layers,
+  Loader2,
+  Pencil,
+  Share2,
+  Trash2,
+  User,
+  X,
+} from 'lucide-react';
+import type { ArticleSummary } from '../../../shared/types';
+import { articleIdToAid, isValidArticleId } from '../../../shared/aid';
+import { isDemoMode } from '../../lib/demoMode';
+import { useBackHandler } from '../../lib/backButton';
+import {
+  BOARD_PUSH_THRESHOLD_PRESETS,
+  DEFAULT_BOARD_PUSH_THRESHOLD,
+  MAX_BOARD_PUSH_THRESHOLD,
+  MIN_BOARD_PUSH_THRESHOLD,
+  useAppStoreActions,
+} from '../../store/useAppStore';
+import { useBbsSessionSelector } from '../../hooks/useBbsSession';
+import { BottomSheet } from '../UI/BottomSheet';
+import { resolveBbsAccountState } from '../../lib/bbsAccountState';
+import { pttBbsSession } from '../../backend';
+import { resolveTrackedOwnerKey } from '../../lib/trackedThreads';
+import { trackedThreadsStore, useTrackedThread } from '../../lib/trackedThreadsStore';
+import { shareArticleNative } from '../../native/pttNative';
+import { useSheetSwipeDismiss } from '../../hooks/useSheetSwipeDismiss';
+import { resolveDeletableArticleAid } from './articleListUtils';
+
+export interface ArticleActionSheetProps {
+  article: ArticleSummary;
+  isHotFeed: boolean;
+  isReversedBoardList?: boolean;
+  isVisible: boolean;
+  bookmarked: boolean;
+  isBlockedAuthor: (author: string) => boolean;
+  onToggleBookmark: (item: {
+    id: string;
+    board: string;
+    title: string;
+    author: string;
+    date: string;
+  }) => void;
+  onMarkReadUpTo?: (article: ArticleSummary) => void;
+  onAddBlockedAuthor: (author: string) => void;
+  onRemoveBlockedAuthor: (author: string) => void;
+  onReportArticle: (article: ArticleSummary) => void;
+  onSearch: (query: string, board?: string) => void;
+  onEditArticle?: (article: ArticleSummary) => void;
+  onArticleDeleted?: (board: string, articleId: string) => void;
+  onNotify: (kind: 'ok' | 'err', text: string) => void;
+  onClose: () => void;
+}
+
+export function ArticleActionSheet({
+  article: art,
+  isHotFeed,
+  isReversedBoardList = false,
+  isVisible,
+  bookmarked,
+  isBlockedAuthor,
+  onToggleBookmark,
+  onMarkReadUpTo,
+  onAddBlockedAuthor,
+  onRemoveBlockedAuthor,
+  onReportArticle,
+  onSearch,
+  onEditArticle,
+  onArticleDeleted,
+  onNotify,
+  onClose,
+}: ArticleActionSheetProps) {
+  const { getLastReadFloor } = useAppStoreActions();
+  const bbs = useBbsSessionSelector((s) => ({
+    accountState: resolveBbsAccountState(s),
+    isAuthenticated: s.isAuthenticated,
+    username: s.username,
+    savedUsername: s.savedUsername,
+    effectiveUsername: s.effectiveUsername,
+  }));
+  const trackedOwnerKey = resolveTrackedOwnerKey(bbs);
+  const isArticleTracked = Boolean(
+    useTrackedThread(
+      trackedOwnerKey,
+      art.id.startsWith('optimistic-') ? null : art.board,
+      art.id.startsWith('optimistic-') ? null : art.id,
+    ),
+  );
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deletingArticle, setDeletingArticle] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  const safeClose = useCallback(() => {
+    if (deletingArticle) return;
+    setConfirmDelete(false);
+    setDeleteError(null);
+    onClose();
+  }, [deletingArticle, onClose]);
+
+  const articleActionSwipe = useSheetSwipeDismiss({
+    enabled: isVisible && !deletingArticle,
+    onClose: safeClose,
+  });
+
+  // LIFO priority: Android back dismisses Article Action Bottom Sheet before other overlays
+  useBackHandler(isVisible, () => {
+    if (deletingArticle) return;
+    if (confirmDelete) {
+      setConfirmDelete(false);
+      setDeleteError(null);
+    } else {
+      onClose();
+    }
+  });
+
+  useEffect(() => {
+    if (!isVisible) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !deletingArticle) {
+        safeClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isVisible, deletingArticle, safeClose]);
+
+  const authorClean = art.author.trim();
+  const accountState = resolveBbsAccountState(bbs);
+  const effectiveUser = bbs.effectiveUsername || bbs.username || null;
+  const isSignedIn = accountState !== 'logged_out';
+  const currentUserLower =
+    isSignedIn && effectiveUser ? effectiveUser.trim().toLowerCase() : '';
+  const isSelfAuthor = Boolean(
+    currentUserLower && authorClean && authorClean.toLowerCase() === currentUserLower,
+  );
+  const canBlockAuthor = Boolean(authorClean && authorClean !== '-' && !isSelfAuthor);
+  const authorBlocked = canBlockAuthor && isBlockedAuthor(authorClean);
+  const resolvedAid = art.aid?.trim() || articleIdToAid(art.id);
+  const deletableAid = resolveDeletableArticleAid(art, isSignedIn, effectiveUser);
+  const canManageOwnArticle = Boolean(deletableAid && !isDemoMode());
+  const shareUrl =
+    art.url ||
+    (isValidArticleId(art.id)
+      ? `https://www.ptt.cc/bbs/${encodeURIComponent(art.board)}/${encodeURIComponent(art.id)}.html`
+      : '');
+
+  const handleConfirmDelete = async () => {
+    if (!deletableAid || deletingArticle) return;
+    setDeletingArticle(true);
+    setDeleteError(null);
+    try {
+      await pttBbsSession.deleteArticle(art.board, deletableAid);
+      setConfirmDelete(false);
+      setDeleteError(null);
+      onClose();
+      if (onArticleDeleted) {
+        onArticleDeleted(art.board, art.id);
+      } else {
+        onNotify('ok', '已刪除文章');
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '刪除文章失敗，請稍後重試';
+      setDeleteError(msg);
+      onNotify('err', msg);
+    } finally {
+      setDeletingArticle(false);
+    }
+  };
+
+  return (
+    <BottomSheet
+      ariaLabel="文章快捷選單"
+      onClose={safeClose}
+      swipe={articleActionSwipe}
+      overlayClassName="no-touch-callout select-none"
+      grabberClassName="no-touch-callout select-none"
+      onContextMenu={(e) => e.preventDefault()}
+    >
+
+        <div
+          {...articleActionSwipe.handleProps}
+          className="no-touch-callout flex shrink-0 cursor-grab select-none items-start justify-between gap-2 border-b border-[var(--border-subtle)] pb-3 active:cursor-grabbing"
+        >
+          <div className="no-touch-callout min-w-0 flex-1 select-none">
+            <h2 className="no-touch-callout line-clamp-2 select-none text-sm font-bold leading-snug text-[var(--text-primary)]">
+              {art.title}
+            </h2>
+            <div className="no-touch-callout mt-1 flex select-none flex-wrap items-center gap-x-2 gap-y-0.5 text-[0.75rem] text-[var(--text-muted)]">
+              <span className="rounded bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[0.6875rem] font-semibold text-[var(--accent-strong)]">
+                {art.board}
+              </span>
+              {authorClean && (
+                <span className="truncate font-medium text-[var(--text-secondary)]">
+                  {authorClean}
+                </span>
+              )}
+              {art.date && <span className="font-mono-num shrink-0">{art.date}</span>}
+              {resolvedAid && (
+                <span className="font-mono-num shrink-0 text-[var(--text-muted)]">{resolvedAid}</span>
+              )}
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={deletingArticle}
+            onClick={safeClose}
+            aria-label="關閉文章選單"
+            className="no-touch-callout flex h-10 w-10 shrink-0 select-none items-center justify-center rounded-xl text-[var(--text-muted)] transition active:scale-95 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-40"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div
+          ref={articleActionSwipe.scrollRef}
+          className="no-touch-callout mt-2.5 flex-1 select-none space-y-1 overflow-y-auto overscroll-contain pb-3 sm:pb-0"
+        >
+          {!art.id.startsWith('optimistic-') && (
+            <button
+              type="button"
+              disabled={deletingArticle}
+              onClick={() => {
+                onToggleBookmark({
+                  id: art.id,
+                  board: art.board,
+                  title: art.title,
+                  author: art.author,
+                  date: art.date,
+                });
+                safeClose();
+                onNotify('ok', bookmarked ? '已取消收藏' : '已收藏文章');
+              }}
+              className="no-touch-callout flex min-h-[2.75rem] w-full select-none items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] disabled:opacity-45"
+            >
+              <Bookmark
+                className={`h-4 w-4 shrink-0 ${
+                  bookmarked ? 'fill-current text-amber-400' : 'text-amber-400'
+                }`}
+              />
+              {bookmarked ? '取消收藏' : '收藏文章'}
+            </button>
+          )}
+
+          {!art.id.startsWith('optimistic-') && !art.isDeleted && (
+            <button
+              type="button"
+              data-testid="article-action-toggle-track"
+              disabled={deletingArticle}
+              onClick={() => {
+                const seenFloor = getLastReadFloor(art.board, art.id);
+                const res = trackedThreadsStore.toggleManual(trackedOwnerKey, {
+                  board: art.board,
+                  articleId: art.id,
+                  title: art.title,
+                  author: art.author,
+                  date: art.date,
+                  lastSeenFloor: seenFloor,
+                  latestKnownFloor: seenFloor,
+                });
+                safeClose();
+                if (res.thread || !res.tracked) {
+                  onNotify('ok', res.tracked ? '已加入推文追蹤' : '已取消追蹤');
+                }
+              }}
+              className="no-touch-callout flex min-h-[2.75rem] w-full select-none items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] disabled:opacity-45"
+            >
+              {isArticleTracked ? (
+                <>
+                  <BellOff className="h-4 w-4 shrink-0 text-[var(--accent-strong)]" />
+                  取消追蹤推文
+                </>
+              ) : (
+                <>
+                  <Bell className="h-4 w-4 shrink-0 text-[var(--accent-strong)]" />
+                  追蹤推文
+                </>
+              )}
+            </button>
+          )}
+
+          {art.cleanTitle && (
+            <button
+              type="button"
+              disabled={deletingArticle}
+              onClick={() => {
+                safeClose();
+                onSearch(`thread:${art.cleanTitle}`, isHotFeed ? art.board : undefined);
+              }}
+              className="no-touch-callout flex min-h-[2.75rem] w-full select-none items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] disabled:opacity-45"
+            >
+              <Layers className="h-4 w-4 shrink-0 text-[var(--accent-strong)]" />
+              {isHotFeed ? `在 ${art.board} 搜尋同標題討論串` : '搜尋同標題討論串'}
+            </button>
+          )}
+
+          {authorClean && authorClean !== '-' && (
+            <button
+              type="button"
+              disabled={deletingArticle}
+              onClick={() => {
+                safeClose();
+                onSearch(`author:${authorClean}`, isHotFeed ? art.board : undefined);
+              }}
+              className="no-touch-callout flex min-h-[2.75rem] w-full select-none items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] disabled:opacity-45"
+            >
+              <User className="h-4 w-4 shrink-0 text-sky-400" />
+              {isHotFeed
+                ? `在 ${art.board} 搜尋 ${authorClean} 的文章`
+                : `搜尋作者文章 (${authorClean})`}
+            </button>
+          )}
+
+          {shareUrl && (
+            <button
+              type="button"
+              disabled={deletingArticle}
+              onClick={async () => {
+                safeClose();
+                const res = await shareArticleNative({
+                  title: `${art.title} - ${art.board} | PTT`,
+                  text: `[${art.board}] ${art.title}${resolvedAid ? ` (${resolvedAid})` : ''}`,
+                  url: shareUrl,
+                });
+                if (res === 'copied') {
+                  onNotify('ok', '已複製文章連結');
+                }
+              }}
+              className="no-touch-callout flex min-h-[2.75rem] w-full select-none items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] disabled:opacity-45"
+            >
+              <Share2 className="h-4 w-4 shrink-0 text-emerald-400" />
+              分享／複製文章網址
+            </button>
+          )}
+
+          {onMarkReadUpTo && (
+            <button
+              type="button"
+              data-testid="article-action-mark-read-up-to"
+              disabled={deletingArticle}
+              onClick={() => {
+                onMarkReadUpTo(art);
+                safeClose();
+              }}
+              className="no-touch-callout flex min-h-[2.75rem] w-full select-none items-center gap-3 rounded-xl px-3 py-2 text-left transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] disabled:opacity-45"
+            >
+              <CheckCheck className="h-4 w-4 shrink-0 text-amber-400" />
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-medium leading-tight text-[var(--text-primary)]">
+                  標記看到這裡
+                </span>
+                <span className="mt-0.5 block text-[0.6875rem] leading-tight text-[var(--text-muted)]">
+                  {isReversedBoardList ? '含這篇以上已讀，以下改未讀' : '含這篇以下已讀，以上改未讀'}
+                </span>
+              </span>
+            </button>
+          )}
+
+          {canBlockAuthor && (
+            <button
+              type="button"
+              disabled={deletingArticle}
+              onClick={() => {
+                if (authorBlocked) {
+                  onRemoveBlockedAuthor(authorClean);
+                  onNotify('ok', `已將 ${authorClean} 移出黑名單`);
+                } else {
+                  onAddBlockedAuthor(authorClean);
+                  onNotify('ok', `已封鎖作者 ${authorClean}`);
+                }
+                safeClose();
+              }}
+              className="no-touch-callout flex min-h-[2.75rem] w-full select-none items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-rose-400 transition active:bg-rose-500/15 hover:bg-rose-500/10 disabled:opacity-45"
+            >
+              <Ban className="h-4 w-4 shrink-0" />
+              {authorBlocked
+                ? `將 ${authorClean} 移出黑名單`
+                : `封鎖作者 (${authorClean})`}
+            </button>
+          )}
+
+          {!isSelfAuthor && !art.isDeleted && (
+            <button
+              type="button"
+              data-testid="article-action-report"
+              disabled={deletingArticle}
+              onClick={() => {
+                safeClose();
+                onReportArticle(art);
+              }}
+              className="no-touch-callout flex min-h-[2.75rem] w-full select-none items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-rose-400 transition active:bg-rose-500/15 hover:bg-rose-500/10 disabled:opacity-45"
+            >
+              <Flag className="h-4 w-4 shrink-0" />
+              檢舉／隱藏此文章
+            </button>
+          )}
+
+          {canManageOwnArticle && (
+            <div className="mt-1.5 space-y-1 border-t border-[var(--border-subtle)] pt-1.5">
+              {!confirmDelete && (
+                <button
+                  type="button"
+                  disabled={deletingArticle}
+                  onClick={() => {
+                    safeClose();
+                    onEditArticle?.(art);
+                  }}
+                  className="no-touch-callout flex min-h-[2.75rem] w-full select-none items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] disabled:opacity-45"
+                >
+                  <Pencil className="h-4 w-4 shrink-0 text-[var(--accent-strong)]" />
+                  編輯文章
+                </button>
+              )}
+              {!confirmDelete ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConfirmDelete(true);
+                    setDeleteError(null);
+                  }}
+                  className="no-touch-callout flex min-h-[2.75rem] w-full select-none items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-rose-400 transition active:bg-rose-500/15 hover:bg-rose-500/10"
+                >
+                  <Trash2 className="h-4 w-4 shrink-0" />
+                  刪除文章
+                </button>
+              ) : (
+                <div className="no-touch-callout select-none rounded-2xl border border-rose-500/30 bg-rose-500/10 p-3">
+                  <p className="text-sm font-semibold text-rose-300">
+                    確定要永久刪除這篇文章？
+                  </p>
+                  <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                    刪除後無法復原（{art.board} · {deletableAid}）
+                  </p>
+                  {deleteError && (
+                    <p className="mt-2 rounded-lg bg-rose-500/15 px-2.5 py-1.5 text-xs text-rose-300">
+                      {deleteError}
+                    </p>
+                  )}
+                  <div className="mt-3 flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={deletingArticle}
+                      onClick={() => {
+                        setConfirmDelete(false);
+                        setDeleteError(null);
+                      }}
+                      className="no-touch-callout flex h-10 flex-1 select-none items-center justify-center rounded-xl bg-[var(--bg-elevated)] px-3 text-sm font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)] disabled:opacity-45"
+                    >
+                      取消
+                    </button>
+                    <button
+                      type="button"
+                      disabled={deletingArticle}
+                      onClick={() => void handleConfirmDelete()}
+                      className="no-touch-callout inline-flex h-10 flex-1 select-none items-center justify-center gap-1.5 rounded-xl bg-rose-600 px-3 text-sm font-bold text-white transition active:scale-[0.98] hover:brightness-110 disabled:opacity-60"
+                    >
+                      {deletingArticle ? (
+                        <>
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                          {!bbs.isAuthenticated ? '等待自動重連…' : '刪除文章中…'}
+                        </>
+                      ) : (
+                        '確認刪除'
+                      )}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+    </BottomSheet>
+  );
+}
+
+export interface PushThresholdSheetProps {
+  board: string;
+  value: number;
+  isVisible: boolean;
+  onApply: (threshold: number) => void;
+  onReset: () => void;
+  onClose: () => void;
+}
+
+export function PushThresholdSheet({
+  board,
+  value,
+  isVisible,
+  onApply,
+  onReset,
+  onClose,
+}: PushThresholdSheetProps) {
+  const [draft, setDraft] = useState(String(value));
+  const sheetSwipe = useSheetSwipeDismiss({
+    enabled: isVisible,
+    onClose,
+  });
+
+  useBackHandler(isVisible, onClose);
+
+  useEffect(() => {
+    if (!isVisible) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [isVisible, onClose]);
+
+  const trimmedDraft = draft.trim();
+  const parsed = /^\d+$/.test(trimmedDraft) ? Number.parseInt(trimmedDraft, 10) : Number.NaN;
+  const isDraftValid =
+    Number.isFinite(parsed) &&
+    parsed >= MIN_BOARD_PUSH_THRESHOLD &&
+    parsed <= MAX_BOARD_PUSH_THRESHOLD;
+  const isCustomized = value !== DEFAULT_BOARD_PUSH_THRESHOLD;
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isDraftValid) return;
+    onApply(parsed);
+  };
+
+  return (
+    <BottomSheet
+      testId="push-threshold-sheet"
+      ariaLabel={`自訂 ${board} 推數篩選門檻`}
+      onClose={onClose}
+      swipe={sheetSwipe}
+      maxWidthClass="sm:max-w-xs"
+      backdropClassName="bg-black/55 backdrop-blur-xs"
+    >
+
+        <div
+          {...sheetSwipe.handleProps}
+          className="flex items-center justify-between gap-2 pb-3"
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <h2 className="truncate text-sm font-bold text-[var(--text-primary)]">
+              推數篩選門檻
+            </h2>
+            <span className="shrink-0 rounded-md bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[0.6875rem] font-semibold text-amber-400">
+              {board}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="關閉推數門檻設定"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] active:scale-95"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="grid grid-cols-3 gap-2">
+          {BOARD_PUSH_THRESHOLD_PRESETS.map((preset) => {
+            const active = value === preset;
+            return (
+              <button
+                key={preset}
+                type="button"
+                data-testid={`push-threshold-preset-${preset}`}
+                aria-pressed={active}
+                onClick={() => onApply(preset)}
+                className={`font-mono-num flex min-h-[2.625rem] items-center justify-center rounded-xl text-xs font-semibold transition active:scale-95 ${
+                  active
+                    ? 'bg-amber-500 text-[var(--accent-fg)] shadow-xs'
+                    : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                }`}
+              >
+                {preset}推+
+              </button>
+            );
+          })}
+        </div>
+
+        <form onSubmit={handleSubmit} className="mt-3 flex items-center gap-2">
+          <div className="relative flex-1">
+            <input
+              type="number"
+              inputMode="numeric"
+              min={MIN_BOARD_PUSH_THRESHOLD}
+              max={MAX_BOARD_PUSH_THRESHOLD}
+              step={1}
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              aria-label="自訂推數"
+              placeholder={`${MIN_BOARD_PUSH_THRESHOLD}–${MAX_BOARD_PUSH_THRESHOLD}`}
+              className="font-mono-num h-10 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-app)] pl-3 pr-10 text-[0.9375rem] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none sm:text-sm"
+            />
+            <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs text-[var(--text-muted)]">
+              推+
+            </span>
+          </div>
+          <button
+            type="submit"
+            disabled={!isDraftValid}
+            className="h-10 shrink-0 rounded-xl bg-[var(--accent)] px-4 text-xs font-bold text-[var(--accent-fg)] transition hover:brightness-110 active:scale-95 disabled:opacity-40"
+          >
+            套用
+          </button>
+        </form>
+
+        {isCustomized && (
+          <button
+            type="button"
+            data-testid="push-threshold-reset"
+            onClick={onReset}
+            className="mt-2.5 flex min-h-[2.375rem] w-full items-center justify-center rounded-xl text-xs font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          >
+            恢復此板預設（{DEFAULT_BOARD_PUSH_THRESHOLD}推+）
+          </button>
+        )}
+    </BottomSheet>
+  );
+}

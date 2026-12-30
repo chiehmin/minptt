@@ -1,0 +1,246 @@
+import { useCallback } from 'react';
+import type { ArticleSummary } from '../../../shared/types';
+import { articleIdToAid } from '../../../shared/aid';
+import type { FontSizeScale } from '../../store/useAppStore';
+import {
+  DEFAULT_LONG_PRESS_DELAY_MS,
+  DEFAULT_LONG_PRESS_MOVE_THRESHOLD_PX,
+  useLongPress,
+} from '../../hooks/useLongPress';
+import { LIST_META_FONT_CLASS } from '../../lib/pushColorClasses';
+
+export const LONG_PRESS_DELAY_MS = DEFAULT_LONG_PRESS_DELAY_MS;
+export const LONG_PRESS_MOVE_THRESHOLD_PX = DEFAULT_LONG_PRESS_MOVE_THRESHOLD_PX;
+export const HOT_GROUP_INITIAL_LIMIT = 4;
+export const LIST_SKELETON_ROWS: ReadonlyArray<readonly [string, string]> = [
+  ['84%', '34%'],
+  ['66%', '28%'],
+  ['92%', '40%'],
+  ['74%', '30%'],
+  ['88%', '26%'],
+  ['60%', '36%'],
+  ['80%', '32%'],
+  ['70%', '28%'],
+  ['86%', '34%'],
+];
+
+export function resolveDeletableArticleAid(
+  article: Pick<ArticleSummary, 'id' | 'aid' | 'author' | 'isDeleted'>,
+  isAuthenticated: boolean,
+  username: string | null,
+): string | null {
+  if (article.isDeleted || !isAuthenticated || !username) return null;
+  const userLower = username.trim().toLowerCase();
+  const authorLower = article.author.trim().toLowerCase();
+  if (!userLower || !authorLower || authorLower !== userLower) return null;
+  const aid = article.aid?.trim() || articleIdToAid(article.id);
+  return aid || null;
+}
+
+export interface HotFeedMeta {
+  scannedCount: number;
+  scannedBoards?: string[];
+  skippedOver18Boards: string[];
+  updatedAt: number;
+}
+
+export const MAX_THUMB_CACHE_ENTRIES = 80;
+export const PULL_UP_OVERLAY_HEIGHT_PX = 44;
+
+export interface ReversedArticleAnchor {
+  key: string;
+  offsetTop: number;
+}
+
+export function mergeBoundedRecord<V>(
+  prev: Record<string, V>,
+  updates: Record<string, V>,
+  maxEntries = MAX_THUMB_CACHE_ENTRIES,
+): Record<string, V> {
+  let changed = false;
+  for (const [key, value] of Object.entries(updates)) {
+    if (prev[key] !== value) {
+      changed = true;
+      break;
+    }
+  }
+  if (!changed) return prev;
+  const next: Record<string, V> = { ...prev, ...updates };
+  const keys = Object.keys(next);
+  if (keys.length <= maxEntries) return next;
+  const trimmed: Record<string, V> = {};
+  const startIdx = keys.length - maxEntries;
+  for (let i = startIdx; i < keys.length; i++) {
+    const k = keys[i];
+    trimmed[k] = next[k];
+  }
+  return trimmed;
+}
+
+export function captureTopVisibleArticleAnchor(scrollEl: HTMLElement): ReversedArticleAnchor | null {
+  const rows = scrollEl.querySelectorAll<HTMLElement>('[data-article-key]');
+  if (rows.length === 0) return null;
+  const scrollRect = scrollEl.getBoundingClientRect();
+  let hasMeasurableLayout = scrollRect.height > 0 || scrollRect.top !== 0;
+  let fallback: ReversedArticleAnchor | null = null;
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    const key = row.getAttribute('data-article-key');
+    if (!key) continue;
+    const rect = row.getBoundingClientRect();
+    if (rect.height > 0 || rect.top !== 0) {
+      hasMeasurableLayout = true;
+    }
+    if (!fallback) {
+      fallback = { key, offsetTop: rect.top - scrollRect.top };
+    }
+    if (hasMeasurableLayout && rect.bottom > scrollRect.top) {
+      return { key, offsetTop: rect.top - scrollRect.top };
+    }
+  }
+  return hasMeasurableLayout ? fallback : null;
+}
+
+export function findArticleRowByKey(scrollEl: HTMLElement, key: string): HTMLElement | null {
+  const rows = scrollEl.querySelectorAll<HTMLElement>('[data-article-key]');
+  for (let i = 0; i < rows.length; i++) {
+    if (rows[i].getAttribute('data-article-key') === key) {
+      return rows[i];
+    }
+  }
+  return null;
+}
+
+export interface ArticleFontScaleConfig {
+  pushBadge: string;
+  pushBadgeUltra: string;
+  pushBadgeCjk: string;
+  pushBadgeCjkUltra: string;
+  stackedCategory: string;
+  stackedCategoryUltra: string;
+  reBadge: string;
+  categoryBadge: string;
+  meta: string;
+  boardBadge: string;
+  pinnedBadge: string;
+  pinnedTitle: string;
+  pinnedMeta: string;
+  pinnedPadding: string;
+  groupHeaderTitle: string;
+  groupHeaderSubtitle: string;
+  groupHeaderAction: string;
+  groupToggle: string;
+}
+
+export const SCALED_ARTICLE_FONT_CLASSES: ArticleFontScaleConfig = {
+  pushBadge: 'text-[length:calc(0.875rem*var(--list-font-scale,1))]',
+  pushBadgeUltra: 'text-[length:calc(0.78125rem*var(--list-font-scale,1))]',
+  pushBadgeCjk: 'text-[length:calc(0.8125rem*var(--list-font-scale,1))]',
+  pushBadgeCjkUltra: 'text-[length:calc(0.71875rem*var(--list-font-scale,1))]',
+  stackedCategory: 'text-[length:calc(0.6875rem*var(--list-font-scale,1))]',
+  stackedCategoryUltra: 'text-[length:calc(0.625rem*var(--list-font-scale,1))]',
+  reBadge: 'text-[length:calc(0.625rem*var(--list-font-scale,1))]',
+  categoryBadge: 'text-[length:calc(0.6875rem*var(--list-font-scale,1))]',
+  meta: LIST_META_FONT_CLASS,
+  boardBadge: 'text-[length:calc(0.6875rem*var(--list-font-scale,1))]',
+  pinnedBadge: 'text-[length:calc(0.65625rem*var(--list-font-scale,1))]',
+  pinnedTitle: 'text-[length:calc(0.8125rem*var(--list-font-scale,1))]',
+  pinnedMeta: 'text-[length:calc(0.71875rem*var(--list-font-scale,1))]',
+  pinnedPadding: 'py-2',
+  groupHeaderTitle: 'text-[length:calc(0.9375rem*var(--list-font-scale,1))]',
+  groupHeaderSubtitle: 'text-[length:calc(0.78125rem*var(--list-font-scale,1))]',
+  groupHeaderAction: 'text-[length:calc(0.75rem*var(--list-font-scale,1))]',
+  groupToggle: 'text-[length:calc(0.75rem*var(--list-font-scale,1))]',
+};
+
+export const ARTICLE_FONT_SCALE_CLASSES: Record<FontSizeScale, ArticleFontScaleConfig> = {
+  sm: SCALED_ARTICLE_FONT_CLASSES,
+  md: SCALED_ARTICLE_FONT_CLASSES,
+  lg: SCALED_ARTICLE_FONT_CLASSES,
+  xl: SCALED_ARTICLE_FONT_CLASSES,
+};
+
+export function getArticleFontScale(fontSize: FontSizeScale): ArticleFontScaleConfig {
+  return ARTICLE_FONT_SCALE_CLASSES[fontSize] ?? ARTICLE_FONT_SCALE_CLASSES.md;
+}
+
+/**
+ * Stack standard PTT categories (<= 4 display columns: up to 2 CJK or 4 ASCII chars)
+ * above the push count in the fixed-width left gutter. Wider custom bracket tags
+ * (e.g. `賣/台北/皆可`, `極好雷`, `iPhone`) stay inline in the title without truncation.
+ */
+export function canStackCategoryInGutter(category: string | null): category is string {
+  if (!category) return false;
+  let cols = 0;
+  for (const ch of category) {
+    const cp = ch.codePointAt(0) ?? 0;
+    cols += cp > 0x7f ? 2 : 1;
+    if (cols > 4) return false;
+  }
+  return cols > 0;
+}
+
+export function getPushCountStyle(pushRaw: string, score: number): string {
+  if (pushRaw === '爆' || score >= 100) {
+    return 'text-rose-400 font-bold';
+  }
+  if (score >= 50) {
+    return 'text-amber-400 font-bold';
+  }
+  if (score >= 10) {
+    return 'text-amber-300 font-semibold';
+  }
+  if (score > 0) {
+    return 'text-emerald-400 font-semibold';
+  }
+  if (pushRaw.startsWith('X') || score < 0) {
+    return 'text-slate-400 font-bold';
+  }
+  return 'text-[var(--text-muted)] opacity-55 font-medium';
+}
+
+export function useRowLongPress(
+  article: ArticleSummary,
+  onSelect: (article: ArticleSummary) => void,
+  onOpenActions: (article: ArticleSummary, source: 'touch' | 'contextmenu') => void,
+  onLongPressTouchEnd: () => void,
+) {
+  const {
+    onTouchStart,
+    onTouchMove,
+    onTouchEnd,
+    onTouchCancel,
+    onContextMenu,
+    consumeSuppressedClick,
+  } = useLongPress({
+    disabled: Boolean(article.isDeleted),
+    delayMs: LONG_PRESS_DELAY_MS,
+    moveThresholdPx: LONG_PRESS_MOVE_THRESHOLD_PX,
+    ghostClickMs: 500,
+    clearSelectionOnFire: false,
+    handleTouchContextMenu: false,
+    onOpen: (source) => onOpenActions(article, source),
+    onLongPressTouchEnd,
+  });
+
+  const onClick = useCallback(
+    (e: React.MouseEvent) => {
+      if (consumeSuppressedClick()) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      onSelect(article);
+    },
+    [consumeSuppressedClick, article, onSelect],
+  );
+
+  return {
+    onTouchStart,
+    onTouchMove,
+    onTouchEnd,
+    onTouchCancel,
+    onClick,
+    onContextMenu,
+  };
+}

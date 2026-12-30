@@ -127,7 +127,7 @@ describe('BoardsPanel full-site board category directory (/cls/1, #74)', () => {
     }
   });
 
-  it('opens /cls/1 from the shortcut button, drills into nested categories, selects & favorites boards, and pops with Android back / breadcrumbs without refetching cached levels', async () => {
+  it('opens /cls/1 from the standalone 分類 tab, drills into nested categories, selects & favorites boards, and pops with Android back / breadcrumbs without refetching cached levels', async () => {
     const clsTree: Record<number, BoardClassResponse> = {
       1: {
         classId: 1,
@@ -209,13 +209,15 @@ describe('BoardsPanel full-site board category directory (/cls/1, #74)', () => {
     // Zero /cls requests while still on default Favorites tab
     expect(mocks.fetchBoardClass).not.toHaveBeenCalled();
 
-    // Click shortcut button beside search bar -> switches to hot/cls and loads /cls/1
-    const shortcutBtn = view.container.querySelector(
-      '[data-testid="boards-cls-shortcut"]',
+    // Click standalone 分類 segmented tab -> loads /cls/1 directly (no duplicate shortcut or sub-switcher)
+    expect(view.container.querySelector('[data-testid="boards-cls-shortcut"]')).toBeNull();
+    expect(view.container.querySelector('[data-testid="boards-hot-mode-cls"]')).toBeNull();
+    const clsTabBtn = view.container.querySelector(
+      '[data-testid="boards-tab-cls"]',
     ) as HTMLButtonElement;
-    expect(shortcutBtn).not.toBeNull();
+    expect(clsTabBtn).not.toBeNull();
     act(() => {
-      shortcutBtn.click();
+      clsTabBtn.click();
     });
     await flushMicrotasks();
 
@@ -276,7 +278,19 @@ describe('BoardsPanel full-site board category directory (/cls/1, #74)', () => {
     expect(view.container.querySelector('[data-testid="board-class-item-1186"]')).not.toBeNull();
     expect(mocks.fetchBoardClass).toHaveBeenCalledTimes(3);
 
-    // Clicking root breadcrumb jumps back to /cls/1 without re-fetching
+    // Re-tapping the active 分類 tab while nested pops back to root (/cls/1) without re-fetching
+    act(() => {
+      clsTabBtn.click();
+    });
+    expect(view.container.querySelector('[data-testid="board-class-item-802"]')).not.toBeNull();
+    expect(mocks.fetchBoardClass).toHaveBeenCalledTimes(3);
+
+    // Re-enter 802 (cached) and click root breadcrumb -> also returns to /cls/1 without re-fetching
+    act(() => {
+      (
+        view.container.querySelector('[data-testid="board-class-item-802"]') as HTMLButtonElement
+      ).click();
+    });
     act(() => {
       (
         view.container.querySelector('[data-testid="board-class-crumb-0"]') as HTMLButtonElement
@@ -317,7 +331,7 @@ describe('BoardsPanel full-site board category directory (/cls/1, #74)', () => {
           loadingHot={false}
           hotError={null}
           selectedBoard=""
-          activeTab="hot"
+          activeTab="cls"
           onSelectBoard={vi.fn()}
           onSelectBookmark={vi.fn()}
           onRefreshHot={vi.fn()}
@@ -325,11 +339,6 @@ describe('BoardsPanel full-site board category directory (/cls/1, #74)', () => {
       </AppStoreProvider>,
     );
 
-    act(() => {
-      (
-        view.container.querySelector('[data-testid="boards-hot-mode-cls"]') as HTMLButtonElement
-      ).click();
-    });
     await flushMicrotasks();
 
     const errBanner = view.container.querySelector('[data-testid="board-class-error"]');

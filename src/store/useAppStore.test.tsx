@@ -1922,6 +1922,9 @@ describe('useAppStore', () => {
 
     it('switches 最愛 ⇄ 熱門 ⇄ 收藏 ⇄ 紀錄 via horizontal left/right swipe', () => {
       const onTabChange = vi.fn();
+      const fetchSpy = vi
+        .spyOn(globalThis, 'fetch')
+        .mockResolvedValue(new Response(JSON.stringify({ classId: 1, entries: [] }), { status: 200 }));
       const mounted = mountBoardsPanel({ onTabChange });
       try {
         const scrollEl = mounted.container.querySelector('.overflow-y-auto')!;
@@ -1936,7 +1939,16 @@ describe('useAppStore', () => {
         });
         expect(onTabChange).toHaveBeenLastCalledWith('hot');
 
-        // Swipe left: hot -> bookmarks
+        // Swipe left: hot -> cls
+        act(() => {
+          dispatchTouch(scrollEl, 'touchstart', 260, 200);
+          dispatchTouch(scrollEl, 'touchmove', 230, 202);
+          dispatchTouch(scrollEl, 'touchmove', 160, 204);
+          dispatchTouch(scrollEl, 'touchend', 160, 204);
+        });
+        expect(onTabChange).toHaveBeenLastCalledWith('cls');
+
+        // Swipe left: cls -> bookmarks
         act(() => {
           dispatchTouch(scrollEl, 'touchstart', 260, 200);
           dispatchTouch(scrollEl, 'touchmove', 230, 202);
@@ -1945,7 +1957,15 @@ describe('useAppStore', () => {
         });
         expect(onTabChange).toHaveBeenLastCalledWith('bookmarks');
 
-        // Swipe right: bookmarks -> hot
+        // Swipe right: bookmarks -> cls -> hot
+        act(() => {
+          dispatchTouch(scrollEl, 'touchstart', 100, 200);
+          dispatchTouch(scrollEl, 'touchmove', 130, 202);
+          dispatchTouch(scrollEl, 'touchmove', 200, 204);
+          dispatchTouch(scrollEl, 'touchend', 200, 204);
+        });
+        expect(onTabChange).toHaveBeenLastCalledWith('cls');
+
         act(() => {
           dispatchTouch(scrollEl, 'touchstart', 100, 200);
           dispatchTouch(scrollEl, 'touchmove', 130, 202);
@@ -1955,6 +1975,7 @@ describe('useAppStore', () => {
         expect(onTabChange).toHaveBeenLastCalledWith('hot');
       } finally {
         mounted.unmount();
+        fetchSpy.mockRestore();
       }
     });
 

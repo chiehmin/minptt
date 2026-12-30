@@ -79,7 +79,7 @@ import {
   prefetchBoardsUnread,
 } from '../../lib/boardUnreadPrefetch';
 
-export type BoardTab = 'favorites' | 'hot' | 'bookmarks' | 'history';
+export type BoardTab = 'favorites' | 'hot' | 'cls' | 'bookmarks' | 'history';
 
 export interface BoardFontScaleConfig {
   /** Board name (Favorites / Hot / Search) and primary article title (Bookmarks / History) */
@@ -313,7 +313,7 @@ function computeTargetSlotTop(
   return target.localTop;
 }
 
-const BOARD_TABS: readonly BoardTab[] = ['favorites', 'hot', 'bookmarks', 'history'];
+const BOARD_TABS: readonly BoardTab[] = ['favorites', 'hot', 'cls', 'bookmarks', 'history'];
 
 type LiveBoardProbe =
   | { status: 'checking'; query: string }
@@ -665,7 +665,6 @@ export const BoardsPanel = React.memo(function BoardsPanel({
   const tabIndex = Math.max(0, BOARD_TABS.indexOf(tab));
 
   const [filter, setFilter] = useState('');
-  const [hotSubMode, setHotSubMode] = useState<'ranking' | 'cls'>('ranking');
   const [clsPath, setClsPath] = useState<BoardClassBreadcrumb[]>([
     { classId: PTT_ROOT_CLASS_ID, label: '全站分類' },
   ]);
@@ -1486,14 +1485,13 @@ export const BoardsPanel = React.memo(function BoardsPanel({
         }
       }
       await Promise.allSettled(tasks);
-    } else if (tab === 'hot' && hotSubMode === 'cls') {
+    } else if (tab === 'cls') {
       await loadBoardClass(currentClsId, true);
     } else {
       await Promise.resolve(onRefreshHot());
     }
   }, [
     tab,
-    hotSubMode,
     currentClsId,
     loadBoardClass,
     onRefreshHot,
@@ -1519,12 +1517,12 @@ export const BoardsPanel = React.memo(function BoardsPanel({
     refreshing:
       tab === 'favorites'
         ? ptrRefreshing
-        : tab === 'hot' && hotSubMode === 'cls'
+        : tab === 'cls'
           ? ptrRefreshing || clsLoading
           : ptrRefreshing || loadingHot,
     enabled:
       isVisible &&
-      (tab === 'favorites' || tab === 'hot') &&
+      (tab === 'favorites' || tab === 'hot' || tab === 'cls') &&
       !trimmed &&
       !batchReorderMode &&
       !isDragging &&
@@ -1546,9 +1544,9 @@ export const BoardsPanel = React.memo(function BoardsPanel({
   );
 
   const isBoardSearchMode =
-    (tab === 'favorites' || tab === 'hot') && trimmed.length > 0 && !parsedJump;
+    (tab === 'favorites' || tab === 'hot' || tab === 'cls') && trimmed.length > 0 && !parsedJump;
 
-  const isClsBrowserActive = isVisible && tab === 'hot' && hotSubMode === 'cls' && !isBoardSearchMode;
+  const isClsBrowserActive = isVisible && tab === 'cls' && !isBoardSearchMode;
 
   useEffect(() => {
     if (!isClsBrowserActive) {
@@ -1568,16 +1566,6 @@ export const BoardsPanel = React.memo(function BoardsPanel({
   const handleRetryBoardClass = useCallback(() => {
     void loadBoardClass(currentClsId, true);
   }, [currentClsId, loadBoardClass]);
-
-  const handleToggleClsShortcut = useCallback(() => {
-    if (tab === 'hot' && hotSubMode === 'cls' && !trimmed) {
-      setHotSubMode('ranking');
-      return;
-    }
-    if (trimmed) setFilter('');
-    if (tab !== 'hot') setTab('hot');
-    setHotSubMode('cls');
-  }, [tab, hotSubMode, trimmed, setTab]);
 
   const canRunFavoriteUnreadPrefetch =
     showBoardUnread &&
@@ -1965,7 +1953,7 @@ export const BoardsPanel = React.memo(function BoardsPanel({
     favoriteSyncState.phase === 'waiting_reconnect' ||
     favoriteSyncState.phase === 'saving';
   const headerRefreshSpinning =
-    (tab === 'hot' && hotSubMode === 'cls' ? clsLoading : loadingHot) ||
+    (tab === 'cls' ? clsLoading : loadingHot) ||
     (tab === 'favorites' && isFavoriteSyncActive);
 
   const desktopHeaderVisibilityClass =
@@ -1997,14 +1985,14 @@ export const BoardsPanel = React.memo(function BoardsPanel({
           title={
             tab === 'favorites' && isSignedIn
               ? '重新整理最愛與熱門看板'
-              : tab === 'hot' && hotSubMode === 'cls'
+              : tab === 'cls'
                 ? '重新整理分類目錄'
                 : '重新整理熱門看板'
           }
           aria-label={
             tab === 'favorites' && isSignedIn
               ? '重新整理最愛與熱門看板'
-              : tab === 'hot' && hotSubMode === 'cls'
+              : tab === 'cls'
                 ? '重新整理分類目錄'
                 : '重新整理熱門看板'
           }
@@ -2021,69 +2009,85 @@ export const BoardsPanel = React.memo(function BoardsPanel({
 
         {/* Segmented Tabs */}
         <div className="px-3 pt-2.5">
-          <div className="relative grid grid-cols-4 rounded-xl bg-[var(--bg-segment-track)] p-1 text-xs font-medium @max-[20rem]:text-[0.6875rem]">
+          <div className="relative grid grid-cols-5 rounded-xl bg-[var(--bg-segment-track)] p-1 text-xs font-medium @max-[21rem]:text-[0.6875rem]">
             <span
               aria-hidden="true"
-              className="segment-active minptt-segment-indicator pointer-events-none absolute inset-y-1 left-1 w-[calc((100%-0.5rem)/4)] rounded-lg bg-[var(--bg-segment-active)] shadow-xs"
+              className="segment-active minptt-segment-indicator pointer-events-none absolute inset-y-1 left-1 w-[calc((100%-0.5rem)/5)] rounded-lg bg-[var(--bg-segment-active)] shadow-xs"
               style={{
-                transform: `translate3d(${
-                  Math.max(0, (['favorites', 'hot', 'bookmarks', 'history'] as const).indexOf(tab)) *
-                  100
-                }%, 0, 0)`,
+                transform: `translate3d(${tabIndex * 100}%, 0, 0)`,
               }}
             />
             <button
               type="button"
               onClick={() => setTab('favorites')}
-              className={`relative z-10 flex min-h-[2.25rem] items-center justify-center gap-1 whitespace-nowrap rounded-lg px-1 py-2 transition-colors @max-[20rem]:gap-0.5 ${
+              className={`relative z-10 flex min-h-[2.25rem] items-center justify-center gap-1 whitespace-nowrap rounded-lg px-0.5 py-2 transition-colors @max-[22rem]:gap-0.5 ${
                 tab === 'favorites'
                   ? 'font-semibold text-[var(--text-primary)]'
                   : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
-              <Star className="h-3.5 w-3.5 shrink-0 @max-[19rem]:hidden" />
+              <Star className="h-3.5 w-3.5 shrink-0 @max-[19.5rem]:hidden" />
               最愛
             </button>
             <button
               type="button"
               onClick={() => setTab('hot')}
-              className={`relative z-10 flex min-h-[2.25rem] items-center justify-center gap-1 whitespace-nowrap rounded-lg px-1 py-2 transition-colors @max-[20rem]:gap-0.5 ${
+              className={`relative z-10 flex min-h-[2.25rem] items-center justify-center gap-1 whitespace-nowrap rounded-lg px-0.5 py-2 transition-colors @max-[22rem]:gap-0.5 ${
                 tab === 'hot'
                   ? 'font-semibold text-[var(--text-primary)]'
                   : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
-              <Flame className="h-3.5 w-3.5 shrink-0 @max-[19rem]:hidden" />
+              <Flame className="h-3.5 w-3.5 shrink-0 @max-[19.5rem]:hidden" />
               熱門
             </button>
             <button
               type="button"
+              data-testid="boards-tab-cls"
+              onClick={() => {
+                if (tab === 'cls' && clsPath.length > 1) {
+                  handleNavigateBreadcrumb(0);
+                } else {
+                  setTab('cls');
+                }
+              }}
+              className={`relative z-10 flex min-h-[2.25rem] items-center justify-center gap-1 whitespace-nowrap rounded-lg px-0.5 py-2 transition-colors @max-[22rem]:gap-0.5 ${
+                tab === 'cls'
+                  ? 'font-semibold text-[var(--text-primary)]'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <FolderTree className="h-3.5 w-3.5 shrink-0 @max-[19.5rem]:hidden" />
+              分類
+            </button>
+            <button
+              type="button"
               onClick={() => setTab('bookmarks')}
-              className={`relative z-10 flex min-h-[2.25rem] items-center justify-center gap-1 whitespace-nowrap rounded-lg px-1 py-2 transition-colors @max-[20rem]:gap-0.5 ${
+              className={`relative z-10 flex min-h-[2.25rem] items-center justify-center gap-1 whitespace-nowrap rounded-lg px-0.5 py-2 transition-colors @max-[22rem]:gap-0.5 ${
                 tab === 'bookmarks'
                   ? 'font-semibold text-[var(--text-primary)]'
                   : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
-              <Bookmark className="h-3.5 w-3.5 shrink-0 @max-[19rem]:hidden" />
+              <Bookmark className="h-3.5 w-3.5 shrink-0 @max-[19.5rem]:hidden" />
               收藏
             </button>
             <button
               type="button"
               onClick={() => setTab('history')}
-              className={`relative z-10 flex min-h-[2.25rem] items-center justify-center gap-1 whitespace-nowrap rounded-lg px-1 py-2 transition-colors @max-[20rem]:gap-0.5 ${
+              className={`relative z-10 flex min-h-[2.25rem] items-center justify-center gap-1 whitespace-nowrap rounded-lg px-0.5 py-2 transition-colors @max-[22rem]:gap-0.5 ${
                 tab === 'history'
                   ? 'font-semibold text-[var(--text-primary)]'
                   : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
-              <Clock className="h-3.5 w-3.5 shrink-0 @max-[19rem]:hidden" />
+              <Clock className="h-3.5 w-3.5 shrink-0 @max-[19.5rem]:hidden" />
               紀錄
             </button>
           </div>
         </div>
 
-        {/* Search / Direct Board & #AID Jump Input (shown across all 4 tabs to prevent tab-switch layout jump) */}
+        {/* Search / Direct Board & #AID Jump Input (shown across all 5 tabs to prevent tab-switch layout jump) */}
         <form onSubmit={handleSearchSubmit} className="px-3 pt-2.5 pb-2">
           <div className="flex items-stretch gap-1.5">
             <div className="relative flex min-w-0 flex-1 items-center">
@@ -2115,25 +2119,6 @@ export const BoardsPanel = React.memo(function BoardsPanel({
                 </button>
               )}
             </div>
-
-            {(tab === 'favorites' || tab === 'hot') && !batchReorderMode && (
-              <button
-                type="button"
-                data-testid="boards-cls-shortcut"
-                onClick={handleToggleClsShortcut}
-                title="瀏覽 PTT 全站看板分類目錄"
-                aria-label="全站看板分類目錄"
-                aria-pressed={tab === 'hot' && hotSubMode === 'cls' && !isBoardSearchMode}
-                className={`inline-flex shrink-0 items-center justify-center gap-1 rounded-xl border px-2.5 text-xs font-medium transition active:scale-95 @max-[21rem]:px-2 ${
-                  tab === 'hot' && hotSubMode === 'cls' && !isBoardSearchMode
-                    ? 'border-[var(--accent)]/60 bg-[var(--accent-soft)] font-semibold text-[var(--accent-strong)]'
-                    : 'border-[var(--border-subtle)] bg-[var(--bg-app)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                <FolderTree className="h-3.5 w-3.5 shrink-0" />
-                <span className="whitespace-nowrap @max-[21rem]:hidden">分類</span>
-              </button>
-            )}
 
             {tab === 'favorites' &&
               !isBoardSearchMode &&
@@ -3321,92 +3306,58 @@ export const BoardsPanel = React.memo(function BoardsPanel({
         })()}
 
         {tab === 'hot' && !isBoardSearchMode && (
-          <div className="space-y-1.5">
-            {/* Compact Ranking / Category Directory Sub-Switcher (mirrors www.ptt.cc 熱門看板 / 分類看板) */}
-            <div className="flex items-center gap-1.5 px-0.5 pt-0.5">
-              <button
-                type="button"
-                data-testid="boards-hot-mode-ranking"
-                onClick={() => setHotSubMode('ranking')}
-                aria-pressed={hotSubMode === 'ranking'}
-                className={`inline-flex min-h-[2rem] flex-1 items-center justify-center gap-1.5 rounded-xl border px-2.5 py-1 text-xs transition active:scale-[0.99] ${
-                  hotSubMode === 'ranking'
-                    ? 'border-[var(--accent)]/50 bg-[var(--accent-soft)] font-semibold text-[var(--accent-strong)]'
-                    : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                <Flame className="h-3.5 w-3.5 shrink-0" />
-                <span>熱門排行</span>
-              </button>
-              <button
-                type="button"
-                data-testid="boards-hot-mode-cls"
-                onClick={() => setHotSubMode('cls')}
-                aria-pressed={hotSubMode === 'cls'}
-                className={`inline-flex min-h-[2rem] flex-1 items-center justify-center gap-1.5 rounded-xl border px-2.5 py-1 text-xs transition active:scale-[0.99] ${
-                  hotSubMode === 'cls'
-                    ? 'border-[var(--accent)]/50 bg-[var(--accent-soft)] font-semibold text-[var(--accent-strong)]'
-                    : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                <FolderTree className="h-3.5 w-3.5 shrink-0" />
-                <span>分類目錄</span>
-              </button>
-            </div>
-
-            {hotSubMode === 'cls' ? (
-              <BoardClassBrowser
-                path={clsPath}
-                entries={currentClsEntries}
-                loading={clsLoading}
-                error={clsError}
-                isUltraDensity={isUltraDensity}
-                boardRowPadding={boardRowPadding}
-                fontScale={fontScale}
-                isBoardRowActive={isBoardRowActive}
-                isFavorite={isFavorite}
-                getHotnessColor={getHotnessColor}
-                onEnterClass={handleEnterClass}
-                onNavigateBreadcrumb={handleNavigateBreadcrumb}
-                onRetry={handleRetryBoardClass}
-                onSelectBoard={onSelectBoard}
-                onToggleFavorite={toggleFavorite}
-              />
-            ) : (
-              <div className="space-y-0.5">
-                {hotError && (
-                  <div className="m-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">
-                    {hotError}
-                  </div>
-                )}
-                {loadingHot && hotBoards.length === 0 ? (
-                  <div className="space-y-2 p-2">
-                    {Array.from({ length: 10 }).map((_, i) => (
-                      <div
-                        key={i}
-                        className="h-12 animate-pulse rounded-xl bg-[var(--bg-elevated)]"
-                      />
-                    ))}
-                  </div>
-                ) : (
-                  hotBoards.map((board, idx) => (
-                    <HotBoardRow
-                      key={board.name}
-                      board={board}
-                      rank={idx + 1}
-                      active={isBoardRowActive(board.name)}
-                      fav={isFavorite(board.name)}
-                      isUltraDensity={isUltraDensity}
-                      boardRowPadding={boardRowPadding}
-                      fontScale={fontScale}
-                      onSelectBoard={onSelectBoard}
-                      onToggleFavorite={toggleFavorite}
-                    />
-                  ))
-                )}
+          <div className="space-y-0.5">
+            {hotError && (
+              <div className="m-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">
+                {hotError}
               </div>
             )}
+            {loadingHot && hotBoards.length === 0 ? (
+              <div className="space-y-2 p-2">
+                {Array.from({ length: 10 }).map((_, i) => (
+                  <div
+                    key={i}
+                    className="h-12 animate-pulse rounded-xl bg-[var(--bg-elevated)]"
+                  />
+                ))}
+              </div>
+            ) : (
+              hotBoards.map((board, idx) => (
+                <HotBoardRow
+                  key={board.name}
+                  board={board}
+                  rank={idx + 1}
+                  active={isBoardRowActive(board.name)}
+                  fav={isFavorite(board.name)}
+                  isUltraDensity={isUltraDensity}
+                  boardRowPadding={boardRowPadding}
+                  fontScale={fontScale}
+                  onSelectBoard={onSelectBoard}
+                  onToggleFavorite={toggleFavorite}
+                />
+              ))
+            )}
           </div>
+        )}
+
+        {tab === 'cls' && !isBoardSearchMode && (
+          <BoardClassBrowser
+            path={clsPath}
+            entries={currentClsEntries}
+            loading={clsLoading}
+            error={clsError}
+            isUltraDensity={isUltraDensity}
+            boardRowPadding={boardRowPadding}
+            fontScale={fontScale}
+            isBoardRowActive={isBoardRowActive}
+            isFavorite={isFavorite}
+            getHotnessColor={getHotnessColor}
+            onEnterClass={handleEnterClass}
+            onNavigateBreadcrumb={handleNavigateBreadcrumb}
+            onRetry={handleRetryBoardClass}
+            onSelectBoard={onSelectBoard}
+            onToggleFavorite={toggleFavorite}
+          />
         )}
 
         {tab === 'bookmarks' && (

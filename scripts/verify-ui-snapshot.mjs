@@ -797,8 +797,8 @@ async function main() {
         await delay(120);
       }
 
-      // #74: Full-site Board Category Directory drill-down & breadcrumb back on Mobile
-      await clickSelector(cdp, '[data-testid="boards-cls-shortcut"]');
+      // #74: Full-site Board Category Directory standalone tab drill-down & breadcrumb back on Mobile
+      await clickSelector(cdp, '[data-testid="boards-tab-cls"]');
       await waitUntil(
         cdp,
         `Boolean(document.querySelector('[data-testid="board-class-browser"] [data-cls-id]'))`,
@@ -806,6 +806,24 @@ async function main() {
         'board category directory root entries',
       );
       await assertNoHorizontalOverflow(cdp, 'mobile-boards-cls-root');
+      const segFit = await evalJs(
+        cdp,
+        `(() => {
+          const btn = document.querySelector('[data-testid="boards-tab-cls"]');
+          const track = btn?.parentElement;
+          if (!track) return null;
+          const tr = track.getBoundingClientRect();
+          const buttons = Array.from(track.querySelectorAll('button')).map((b) => {
+            const r = b.getBoundingClientRect();
+            return { text: (b.textContent || '').trim(), w: Math.round(r.width), sw: b.scrollWidth, cw: b.clientWidth, right: r.right };
+          });
+          return { count: buttons.length, trackSw: track.scrollWidth, trackCw: track.clientWidth, trackRight: tr.right, buttons };
+        })()`,
+      );
+      assert(
+        segFit && segFit.count === 5 && segFit.trackSw <= segFit.trackCw + 1 && segFit.buttons.every((b) => b.sw <= b.cw + 1),
+        `Expected 5 BoardsPanel segmented tabs to fit cleanly without clipping, got ${JSON.stringify(segFit)}`,
+      );
       await saveShot(cdp, opts.outDir, 'mobile-boards-cls-dark.png');
       // Drill into first category -> verify board rows & breadcrumb back button
       await clickSelector(cdp, '[data-testid="board-class-browser"] [data-cls-id]');
@@ -824,8 +842,7 @@ async function main() {
         5_000,
         'board category directory back to root',
       );
-      // Switch back to 熱門排行 then 最愛 for subsequent checks
-      await clickSelector(cdp, '[data-testid="boards-hot-mode-ranking"]');
+      // Switch back to 最愛 for subsequent checks
       await clickButtonByText(cdp, '[data-testid="boards-pane"]', '最愛');
       await delay(120);
 

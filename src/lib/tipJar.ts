@@ -27,27 +27,27 @@ export const TIP_JAR_TIERS: readonly TipTierDefinition[] = [
   {
     id: `${TIP_PRODUCT_ID_PREFIX}espresso`,
     suffix: 'espresso',
-    label: '小杯美式',
-    description: '請作者喝杯提神咖啡',
+    label: '一杯美式',
+    description: '請作者提提神，繼續修 Bug 寫功能',
   },
   {
     id: `${TIP_PRODUCT_ID_PREFIX}latte`,
     suffix: 'latte',
-    label: '經典拿鐵',
-    description: '分攤商店年費加點油',
+    label: '一杯拿鐵',
+    description: '幫分攤商店年費，補滿開發能量',
     badge: '推薦',
   },
   {
     id: `${TIP_PRODUCT_ID_PREFIX}double`,
     suffix: 'double',
-    label: '雙倍濃縮',
-    description: '支持更多功能與優化',
+    label: '一頓早午餐',
+    description: '讓作者吃飽喝足，安心打磨體驗',
   },
   {
     id: `${TIP_PRODUCT_ID_PREFIX}beans`,
     suffix: 'beans',
-    label: '一包咖啡豆',
-    description: '大力支持專案長期維護',
+    label: '一頓好料',
+    description: '大力支持 MinPtt 持續免費無廣告',
   },
 ] as const;
 

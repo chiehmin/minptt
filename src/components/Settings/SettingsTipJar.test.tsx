@@ -21,8 +21,8 @@ vi.mock('../../lib/tipJar', () => ({
 import { SettingsTipJarSection } from './SettingsTipJarSection';
 
 const SAMPLE_ITEMS: TipJarItem[] = [
-  { id: 'dev.cmwang.minptt.tip.espresso', suffix: 'espresso', label: '小杯美式', description: '請作者喝杯提神咖啡', displayPrice: 'NT$60' },
-  { id: 'dev.cmwang.minptt.tip.latte', suffix: 'latte', label: '經典拿鐵', description: '分攤商店年費加點油', displayPrice: 'NT$150', badge: '推薦' },
+  { id: 'dev.cmwang.minptt.tip.espresso', suffix: 'espresso', label: '一杯美式', description: '請作者提提神，繼續修 Bug 寫功能', displayPrice: 'NT$60' },
+  { id: 'dev.cmwang.minptt.tip.latte', suffix: 'latte', label: '一杯拿鐵', description: '幫分攤商店年費，補滿開發能量', displayPrice: 'NT$150', badge: '推薦' },
 ];
 
 async function flush() {

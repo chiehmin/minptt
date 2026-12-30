@@ -411,7 +411,7 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     expect(androidPlugin).toContain('AEADBadTagException');
     expect(androidPlugin).toContain('httpCall.cancel();');
     expect(androidPlugin).toContain('boolean sent = socket.send(');
-    // Android WebSocket connectionToken + activeSocket wiring contract
+    // Android WebSocket connectionToken + activeSocket + single-thread event executor + C2 parity contract
     const androidWsConnect = androidPlugin.slice(
       androidPlugin.indexOf('public void wsConnect('),
       androidPlugin.indexOf('public void wsSend('),
@@ -421,10 +421,20 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     expect(androidWsConnect).toContain('token = ++connectionToken;');
     expect(androidWsConnect).toContain('activeSocket = ws;');
     expect(androidWsConnect).toContain('if (connectionToken != token || terminated[0]) return;');
-    expect(androidWsConnect).toContain('notifyListeners("wsOpen"');
-    expect(androidWsConnect).toContain('notifyListeners("wsMessage"');
-    expect(androidWsConnect).toContain('notifyListeners("wsClose"');
-    expect(androidWsConnect).toContain('notifyListeners("wsError"');
+    expect(androidWsConnect).toContain('if (bytes.size() == 0)');
+    expect(androidWsConnect).toContain('if (text.isEmpty())');
+    expect(androidWsConnect).toContain('sanitizeWsCloseCode(code)');
+    expect(androidWsConnect).toContain('emitWsEventLocked("wsOpen"');
+    expect(androidWsConnect).toContain('emitWsEventLocked("wsMessage"');
+    expect(androidWsConnect).toContain('emitWsEventLocked("wsClose"');
+    expect(androidWsConnect).toContain('emitWsEventLocked("wsError"');
+    expect(androidWsConnect).toContain('result.put("token", token);');
+    expect(androidWsConnect).toContain('call.resolve(result);');
+    expect(androidPlugin).toContain('private final ExecutorService wsEventExecutor = Executors.newSingleThreadExecutor(');
+    expect(androidPlugin).toContain('payload.put("token", token);');
+    expect(androidPlugin).toContain('wsEventExecutor.execute(');
+    expect(androidPlugin).toContain('wsEventExecutor.shutdownNow();');
+    expect(androidPlugin).toContain('private static int sanitizeWsCloseCode(int code)');
     const androidWsSend = androidPlugin.slice(
       androidPlugin.indexOf('public void wsSend('),
       androidPlugin.indexOf('public void wsClose('),
@@ -472,6 +482,44 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
       iosPlugin.indexOf('private func startPingTimerLocked('),
     );
     expect(iosTeardown).toContain('connectionToken += 1');
+    expect(iosTeardown).toContain('connectTimer?.cancel()');
+    const iosWsConnect = iosPlugin.slice(
+      iosPlugin.indexOf('@objc public func wsConnect('),
+      iosPlugin.indexOf('@objc public func wsSend('),
+    );
+    expect(iosPlugin).toContain('wsConnectTimeoutSeconds: TimeInterval = 12');
+    expect(iosPlugin).toContain('private var connectTimer: DispatchSourceTimer?');
+    expect(iosWsConnect).toContain('Self.wsConnectTimeoutSeconds');
+    expect(iosWsConnect).toContain('WebSocket connect timeout');
+    expect(iosWsConnect).not.toContain('timeoutIntervalForRequest');
+    const iosResolveIdx = iosWsConnect.indexOf('call.resolve(["token": token])');
+    const iosResumeIdx = iosWsConnect.indexOf('task.resume()');
+    expect(iosResolveIdx).toBeGreaterThan(-1);
+    expect(iosResumeIdx).toBeGreaterThan(iosResolveIdx);
+    expect(iosHandleOpen).toContain('self.connectTimer?.cancel()');
+    expect(iosHandleOpen).toContain('self.notifyListeners("wsOpen", data: ["token": token])');
+    const iosHandleClose = iosPlugin.slice(
+      iosPlugin.indexOf('fileprivate func handleWsDidClose('),
+      iosPlugin.indexOf('fileprivate func handleWsDidComplete('),
+    );
+    expect(iosHandleClose.indexOf('let token = self.connectionToken')).toBeLessThan(
+      iosHandleClose.indexOf('self.teardownSocketLocked()'),
+    );
+    expect(iosHandleClose).toContain('"token": token');
+    const iosHandleComplete = iosPlugin.slice(
+      iosPlugin.indexOf('fileprivate func handleWsDidComplete('),
+      iosPlugin.indexOf('deinit {'),
+    );
+    expect(iosHandleComplete.indexOf('let token = self.connectionToken')).toBeLessThan(
+      iosHandleComplete.indexOf('self.teardownSocketLocked()'),
+    );
+    expect(iosHandleComplete).toContain('"token": token');
+
+    // C3: SettingsPanel and PttBbsSession share normalizeCustomWsUrl for minptt_ws_url validation
+    const sessionSrc = readFileSync(join(root, 'src/bbs/session.ts'), 'utf8');
+    const settingsSrc = readFileSync(join(root, 'src/components/Settings/SettingsPanel.tsx'), 'utf8');
+    expect(sessionSrc).toContain('normalizeCustomWsUrl');
+    expect(settingsSrc).toContain('normalizeCustomWsUrl');
 
     const iosVc = readFileSync(join(root, 'ios/App/App/AppBridgeViewController.swift'), 'utf8');
     expect(iosVc).toContain('if (!document.documentElement)');

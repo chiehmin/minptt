@@ -57,7 +57,9 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -375,6 +377,11 @@ public class PttNativePlugin extends Plugin {
     private final Set<String> pendingCancelledUploads = new LinkedHashSet<>();
     private final ScheduledExecutorService wsCloseScheduler = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "minptt-ws-close");
+        t.setDaemon(true);
+        return t;
+    });
+    private final ExecutorService wsEventExecutor = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "minptt-ws-events");
         t.setDaemon(true);
         return t;
     });
@@ -2579,8 +2586,8 @@ public class PttNativePlugin extends Plugin {
                     public void onOpen(@NonNull WebSocket webSocket, @NonNull Response response) {
                         synchronized (wsLock) {
                             if (connectionToken != token || terminated[0]) return;
+                            emitWsEventLocked("wsOpen", new JSObject(), token);
                         }
-                        notifyListeners("wsOpen", new JSObject());
                     }
 
                     @Override
@@ -2588,22 +2595,28 @@ public class PttNativePlugin extends Plugin {
                         synchronized (wsLock) {
                             if (connectionToken != token || terminated[0]) return;
                         }
+                        if (bytes.size() == 0) {
+                            return;
+                        }
                         if (bytes.size() > MAX_WS_MESSAGE_BYTES) {
+                            JSObject ev = new JSObject();
+                            ev.put("message", "WebSocket message exceeds size limit");
                             synchronized (wsLock) {
                                 if (connectionToken != token || terminated[0]) return;
                                 terminated[0] = true;
                                 activeSocket = null;
                                 activeSocketClosed = null;
+                                emitWsEventLocked("wsError", ev, token);
                             }
                             closeSocketWithCancelFallback(webSocket, socketClosed, 1009, "Message too large");
-                            JSObject ev = new JSObject();
-                            ev.put("message", "WebSocket message exceeds size limit");
-                            notifyListeners("wsError", ev);
                             return;
                         }
                         JSObject ev = new JSObject();
                         ev.put("dataBase64", Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP));
-                        notifyListeners("wsMessage", ev);
+                        synchronized (wsLock) {
+                            if (connectionToken != token || terminated[0]) return;
+                            emitWsEventLocked("wsMessage", ev, token);
+                        }
                     }
 
                     @Override
@@ -2611,25 +2624,34 @@ public class PttNativePlugin extends Plugin {
                         synchronized (wsLock) {
                             if (connectionToken != token || terminated[0]) return;
                         }
+                        if (text.isEmpty()) {
+                            return;
+                        }
                         byte[] utf8 = text.length() > MAX_WS_MESSAGE_BYTES
                             ? null
                             : text.getBytes(StandardCharsets.UTF_8);
                         if (utf8 == null || utf8.length > MAX_WS_MESSAGE_BYTES) {
+                            JSObject ev = new JSObject();
+                            ev.put("message", "WebSocket message exceeds size limit");
                             synchronized (wsLock) {
                                 if (connectionToken != token || terminated[0]) return;
                                 terminated[0] = true;
                                 activeSocket = null;
                                 activeSocketClosed = null;
+                                emitWsEventLocked("wsError", ev, token);
                             }
                             closeSocketWithCancelFallback(webSocket, socketClosed, 1009, "Message too large");
-                            JSObject ev = new JSObject();
-                            ev.put("message", "WebSocket message exceeds size limit");
-                            notifyListeners("wsError", ev);
+                            return;
+                        }
+                        if (utf8.length == 0) {
                             return;
                         }
                         JSObject ev = new JSObject();
                         ev.put("dataBase64", Base64.encodeToString(utf8, Base64.NO_WRAP));
-                        notifyListeners("wsMessage", ev);
+                        synchronized (wsLock) {
+                            if (connectionToken != token || terminated[0]) return;
+                            emitWsEventLocked("wsMessage", ev, token);
+                        }
                     }
 
                     @Override
@@ -2637,37 +2659,37 @@ public class PttNativePlugin extends Plugin {
                         synchronized (wsLock) {
                             if (connectionToken != token || terminated[0]) return;
                         }
-                        closeSocketWithCancelFallback(webSocket, socketClosed, 1000, "");
+                        closeSocketWithCancelFallback(webSocket, socketClosed, sanitizeWsCloseCode(code), "");
                     }
 
                     @Override
                     public void onClosed(@NonNull WebSocket webSocket, int code, @NonNull String reason) {
                         socketClosed.set(true);
+                        JSObject ev = new JSObject();
+                        ev.put("code", code);
+                        ev.put("reason", reason);
                         synchronized (wsLock) {
                             if (connectionToken != token || terminated[0]) return;
                             terminated[0] = true;
                             activeSocket = null;
                             activeSocketClosed = null;
+                            emitWsEventLocked("wsClose", ev, token);
                         }
-                        JSObject ev = new JSObject();
-                        ev.put("code", code);
-                        ev.put("reason", reason);
-                        notifyListeners("wsClose", ev);
                     }
 
                     @Override
                     public void onFailure(@NonNull WebSocket webSocket, @NonNull Throwable t, @Nullable Response response) {
                         socketClosed.set(true);
+                        JSObject ev = new JSObject();
+                        String errMsg = t.getMessage();
+                        ev.put("message", (errMsg != null && !errMsg.isEmpty()) ? errMsg : t.getClass().getSimpleName());
                         synchronized (wsLock) {
                             if (connectionToken != token || terminated[0]) return;
                             terminated[0] = true;
                             activeSocket = null;
                             activeSocketClosed = null;
+                            emitWsEventLocked("wsError", ev, token);
                         }
-                        JSObject ev = new JSObject();
-                        String errMsg = t.getMessage();
-                        ev.put("message", (errMsg != null && !errMsg.isEmpty()) ? errMsg : t.getClass().getSimpleName());
-                        notifyListeners("wsError", ev);
                     }
                 });
                 if (!terminated[0] && connectionToken == token) {
@@ -2680,7 +2702,9 @@ public class PttNativePlugin extends Plugin {
                 closeSocketWithCancelFallback(oldSocket, oldClosed, 1000, "Client reconnected");
             }
         }
-        call.resolve();
+        JSObject result = new JSObject();
+        result.put("token", token);
+        call.resolve(result);
     }
 
     @PluginMethod
@@ -2768,12 +2792,34 @@ public class PttNativePlugin extends Plugin {
         }
     }
 
+    private static int sanitizeWsCloseCode(int code) {
+        // Matches OkHttp 4.x WebSocketProtocol.closeCodeExceptionMessage & RFC 6455 sendable codes.
+        if (code < 1000 || code >= 5000) return 1000;
+        if ((code >= 1004 && code <= 1006) || (code >= 1015 && code <= 2999)) return 1000;
+        return code;
+    }
+
+    private void emitWsEventLocked(@NonNull String eventName, @NonNull JSObject payload, long token) {
+        payload.put("token", token);
+        try {
+            wsEventExecutor.execute(() -> {
+                synchronized (wsLock) {
+                    if (connectionToken != token) return;
+                }
+                notifyListeners(eventName, payload);
+            });
+        } catch (RejectedExecutionException ignored) {
+            // Plugin is shutting down (handleOnDestroy already shut down wsEventExecutor).
+        }
+    }
+
     @Override
     protected void handleOnDestroy() {
         cancelAllActiveHttpCalls();
         cancelAllActiveUploads();
         cancelAllActiveImageDownloads();
         closeSocketInternal(true);
+        wsEventExecutor.shutdownNow();
         wsCloseScheduler.shutdownNow();
         super.handleOnDestroy();
     }

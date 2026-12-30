@@ -21,6 +21,7 @@ import {
 import { parseBbsTailLines } from '../../shared/bbsTailPushes';
 import { NEST_COMMENT_MAX_ROWS, wrapCommentForNest } from '../../shared/nestComments';
 import { LruTtlCache } from '../../shared/ttlCache';
+import { normalizeCustomWsUrl } from '../lib/safeUrl';
 import {
   base64ToBytes,
   bytesToBase64,
@@ -1604,8 +1605,9 @@ export class PttBbsSession {
     } catch {
       custom = null;
     }
-    if (custom && /^wss?:\/\//.test(custom.trim())) {
-      return custom.trim();
+    const normalizedCustom = normalizeCustomWsUrl(custom);
+    if (normalizedCustom) {
+      return normalizedCustom;
     }
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     return `${proto}//${window.location.host}/api/ws/bbs`;
@@ -1620,11 +1622,11 @@ export class PttBbsSession {
       this.endpoint = { wsUrl: PTT_DIRECT_WSS, origin: PTT_REQUIRED_ORIGIN };
       return;
     }
-    const wsUrl = endpoint.wsUrl?.trim();
+    const normalizedWsUrl = normalizeCustomWsUrl(endpoint.wsUrl);
     const origin = endpoint.origin?.trim();
     this.endpoint = {
-      wsUrl: wsUrl && /^wss?:\/\//.test(wsUrl) ? wsUrl : PTT_DIRECT_WSS,
-      origin: origin && /^https?:\/\//.test(origin) ? origin : PTT_REQUIRED_ORIGIN,
+      wsUrl: normalizedWsUrl ?? PTT_DIRECT_WSS,
+      origin: origin && /^https?:\/\//i.test(origin) ? origin : PTT_REQUIRED_ORIGIN,
     };
   }
 
@@ -2213,11 +2215,30 @@ export class PttBbsSession {
 
     await new Promise<void>((resolve, reject) => {
       let settled = false;
-      const isCurrentConn = () => epoch === this.authEpoch && connId === this.nativeConnId;
+      let closed = false;
+      let expectedToken: number | null = null;
+      let pendingEvents: Array<{ token: number; dispatch: () => void }> = [];
+      const MAX_PENDING_NATIVE_EVENTS = 1024;
+      const isCurrentConn = () => !closed && epoch === this.authEpoch && connId === this.nativeConnId;
+
+      const routeByToken = (rawToken: unknown, dispatch: () => void) => {
+        if (!isCurrentConn()) return;
+        if (typeof rawToken !== 'number' || !Number.isFinite(rawToken)) return;
+        if (expectedToken === null) {
+          if (pendingEvents.length < MAX_PENDING_NATIVE_EVENTS) {
+            pendingEvents.push({ token: rawToken, dispatch });
+          }
+          return;
+        }
+        if (rawToken !== expectedToken) return;
+        dispatch();
+      };
 
       const cancelConnect = (err: Error) => {
         if (settled) return;
         settled = true;
+        closed = true;
+        pendingEvents = [];
         clearTimeout(timeout);
         if (this.pendingConnectReject === cancelConnect) {
           this.pendingConnectReject = null;
@@ -2229,6 +2250,8 @@ export class PttBbsSession {
       const timeout = setTimeout(() => {
         if (settled || !isCurrentConn()) return;
         settled = true;
+        closed = true;
+        pendingEvents = [];
         if (this.pendingConnectReject === cancelConnect) {
           this.pendingConnectReject = null;
         }
@@ -2243,78 +2266,87 @@ export class PttBbsSession {
       }, 12_000);
 
       Promise.all([
-        PttNative.addListener('wsOpen', () => {
-          if (!isCurrentConn()) return;
-          clearTimeout(timeout);
-          if (this.pendingConnectReject === cancelConnect) {
-            this.pendingConnectReject = null;
-          }
-          this.nativeConnected = true;
-          this.setStatus(
-            'connected_guest',
-            this.autoLoginPromise ? '正在自動重連 PTT…' : '已連線，等待登入畫面...',
-          );
-          if (!settled) {
-            settled = true;
-            resolve();
-          }
+        PttNative.addListener('wsOpen', (ev) => {
+          routeByToken(ev?.token, () => {
+            clearTimeout(timeout);
+            if (this.pendingConnectReject === cancelConnect) {
+              this.pendingConnectReject = null;
+            }
+            this.nativeConnected = true;
+            this.setStatus(
+              'connected_guest',
+              this.autoLoginPromise ? '正在自動重連 PTT…' : '已連線，等待登入畫面...',
+            );
+            if (!settled) {
+              settled = true;
+              resolve();
+            }
+          });
         }),
         PttNative.addListener('wsMessage', (ev) => {
-          if (!isCurrentConn()) return;
-          if (ev?.dataBase64) {
-            this.handleIncomingBytes(base64ToBytes(ev.dataBase64));
-          }
+          routeByToken(ev?.token, () => {
+            if (ev?.dataBase64) {
+              this.handleIncomingBytes(base64ToBytes(ev.dataBase64));
+            }
+          });
         }),
         PttNative.addListener('wsError', (ev) => {
-          if (!isCurrentConn()) return;
-          clearTimeout(timeout);
-          const msg = ev?.message || '連線發生網路錯誤';
-          this.nativeConnected = false;
-          void this.clearNativeListeners();
-          if (!settled) {
-            settled = true;
-            if (this.pendingConnectReject === cancelConnect) {
-              this.pendingConnectReject = null;
+          routeByToken(ev?.token, () => {
+            closed = true;
+            pendingEvents = [];
+            clearTimeout(timeout);
+            const msg = ev?.message || '連線發生網路錯誤';
+            this.nativeConnected = false;
+            void this.clearNativeListeners();
+            if (!settled) {
+              settled = true;
+              if (this.pendingConnectReject === cancelConnect) {
+                this.pendingConnectReject = null;
+              }
+              if (this.status !== 'error') {
+                this.setStatus('error', '連線失敗', msg, errorOwner);
+              }
+              reject(new Error(msg));
+            } else if (this.status !== 'error') {
+              this.setStatus(
+                'disconnected',
+                this.hasSavedCredentials ? STANDBY_STATUS_MESSAGE : '連線中斷，將於操作時自動重連',
+              );
             }
-            if (this.status !== 'error') {
-              this.setStatus('error', '連線失敗', msg, errorOwner);
-            }
-            reject(new Error(msg));
-          } else if (this.status !== 'error') {
-            this.setStatus(
-              'disconnected',
-              this.hasSavedCredentials ? STANDBY_STATUS_MESSAGE : '連線中斷，將於操作時自動重連',
-            );
-          }
-          this.resetSessionAbortController(msg);
-          this.abortWaiters(msg);
+            this.resetSessionAbortController(msg);
+            this.abortWaiters(msg);
+          });
         }),
-        PttNative.addListener('wsClose', () => {
-          if (!isCurrentConn()) return;
-          clearTimeout(timeout);
-          this.nativeConnected = false;
-          void this.clearNativeListeners();
-          if (!settled) {
-            settled = true;
-            if (this.pendingConnectReject === cancelConnect) {
-              this.pendingConnectReject = null;
+        PttNative.addListener('wsClose', (ev) => {
+          routeByToken(ev?.token, () => {
+            closed = true;
+            pendingEvents = [];
+            clearTimeout(timeout);
+            this.nativeConnected = false;
+            void this.clearNativeListeners();
+            if (!settled) {
+              settled = true;
+              if (this.pendingConnectReject === cancelConnect) {
+                this.pendingConnectReject = null;
+              }
+              if (this.status !== 'error') {
+                this.setStatus('error', '連線中斷', 'PTT 伺服器已關閉連線', errorOwner);
+              }
+              reject(new Error('連線已關閉'));
+            } else if (this.status !== 'error') {
+              this.setStatus(
+                'disconnected',
+                this.hasSavedCredentials ? STANDBY_STATUS_MESSAGE : '已中斷與 PTT 的連線',
+              );
             }
-            if (this.status !== 'error') {
-              this.setStatus('error', '連線中斷', 'PTT 伺服器已關閉連線', errorOwner);
-            }
-            reject(new Error('連線已關閉'));
-          } else if (this.status !== 'error') {
-            this.setStatus(
-              'disconnected',
-              this.hasSavedCredentials ? STANDBY_STATUS_MESSAGE : '已中斷與 PTT 的連線',
-            );
-          }
-          this.resetSessionAbortController('與 PTT 的連線已中斷');
-          this.abortWaiters('與 PTT 的連線已中斷');
+            this.resetSessionAbortController('與 PTT 的連線已中斷');
+            this.abortWaiters('與 PTT 的連線已中斷');
+          });
         }),
       ])
         .then((handles) => {
           if (!isCurrentConn() || settled) {
+            pendingEvents = [];
             for (const h of handles) {
               void Promise.resolve()
                 .then(() => h.remove())
@@ -2323,12 +2355,13 @@ export class PttBbsSession {
             if (!settled) {
               clearTimeout(timeout);
               settled = true;
+              closed = true;
               if (this.pendingConnectReject === cancelConnect) {
                 this.pendingConnectReject = null;
               }
               reject(new Error('登入已取消'));
             }
-            return;
+            return undefined;
           }
           this.nativeHandles.push(...handles);
           return PttNative.wsConnect({
@@ -2336,9 +2369,33 @@ export class PttBbsSession {
             origin: this.endpoint.origin,
           });
         })
+        .then((res) => {
+          if (!isCurrentConn() || settled) {
+            pendingEvents = [];
+            return;
+          }
+          const token = res?.token;
+          if (typeof token !== 'number' || !Number.isFinite(token)) {
+            pendingEvents = [];
+            PttNative.wsClose().catch(() => {});
+            throw new Error('原生連線未回傳有效識別碼');
+          }
+          expectedToken = token;
+          const queued = pendingEvents;
+          pendingEvents = [];
+          for (const item of queued) {
+            if (!isCurrentConn()) break;
+            if (item.token === token) {
+              item.dispatch();
+            }
+          }
+        })
         .catch((err) => {
           clearTimeout(timeout);
-          if (isCurrentConn()) {
+          const wasCurrent = isCurrentConn();
+          closed = true;
+          pendingEvents = [];
+          if (wasCurrent) {
             this.nativeConnected = false;
             void this.clearNativeListeners();
           }
@@ -2348,7 +2405,7 @@ export class PttBbsSession {
               this.pendingConnectReject = null;
             }
             const msg = err instanceof Error ? err.message : '無法啟動原生連線';
-            if (isCurrentConn()) {
+            if (wasCurrent) {
               this.setStatus('error', '連線失敗', msg, errorOwner);
             }
             reject(new Error(msg));

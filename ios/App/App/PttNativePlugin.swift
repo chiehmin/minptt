@@ -50,6 +50,7 @@ public class PttNativePlugin: CAPPlugin, CAPBridgedPlugin {
     fileprivate static let maxHttpRedirects = 5
     fileprivate static let maxHttpBytes = 8 * 1024 * 1024
     fileprivate static let maxWsMessageBytes = 1024 * 1024
+    fileprivate static let wsConnectTimeoutSeconds: TimeInterval = 12
     fileprivate static let wsPongTimeoutSeconds: TimeInterval = 10
 
     private final class UploadHandle {
@@ -185,6 +186,7 @@ public class PttNativePlugin: CAPPlugin, CAPBridgedPlugin {
     private let wsQueue = DispatchQueue(label: "dev.cmwang.minptt.ws")
     private var wsSession: URLSession?
     private var wsTask: URLSessionWebSocketTask?
+    private var connectTimer: DispatchSourceTimer?
     private var pingTimer: DispatchSourceTimer?
     private var pongTimer: DispatchSourceTimer?
     private var connectionToken: Int = 0
@@ -1878,6 +1880,7 @@ public class PttNativePlugin: CAPPlugin, CAPBridgedPlugin {
                 return
             }
             self.teardownSocketLocked()
+            let token = self.connectionToken
 
             var request = URLRequest(url: url)
             request.setValue(Self.pttWsOrigin, forHTTPHeaderField: "Origin")
@@ -1896,8 +1899,22 @@ public class PttNativePlugin: CAPPlugin, CAPBridgedPlugin {
 
             self.wsSession = session
             self.wsTask = task
+
+            let timer = DispatchSource.makeTimerSource(queue: self.wsQueue)
+            timer.schedule(deadline: .now() + Self.wsConnectTimeoutSeconds)
+            timer.setEventHandler { [weak self] in
+                guard let self = self, self.connectionToken == token, self.wsTask === task else { return }
+                self.teardownSocketLocked()
+                self.notifyListeners("wsError", data: [
+                    "message": "WebSocket connect timeout",
+                    "token": token
+                ])
+            }
+            self.connectTimer = timer
+            timer.resume()
+
+            call.resolve(["token": token])
             task.resume()
-            call.resolve()
         }
     }
 
@@ -1932,6 +1949,8 @@ public class PttNativePlugin: CAPPlugin, CAPBridgedPlugin {
 
     private func teardownSocketLocked() {
         connectionToken += 1
+        connectTimer?.cancel()
+        connectTimer = nil
         pingTimer?.cancel()
         pingTimer = nil
         pongTimer?.cancel()
@@ -1963,7 +1982,8 @@ public class PttNativePlugin: CAPPlugin, CAPBridgedPlugin {
                 guard let self = self, self.connectionToken == token, self.wsTask === task else { return }
                 self.teardownSocketLocked()
                 self.notifyListeners("wsError", data: [
-                    "message": "WebSocket ping timeout"
+                    "message": "WebSocket ping timeout",
+                    "token": token
                 ])
             }
             self.pongTimer = timeoutTimer
@@ -1978,7 +1998,8 @@ public class PttNativePlugin: CAPPlugin, CAPBridgedPlugin {
                     if let error = error {
                         self.teardownSocketLocked()
                         self.notifyListeners("wsError", data: [
-                            "message": error.localizedDescription
+                            "message": error.localizedDescription,
+                            "token": token
                         ])
                     }
                 }
@@ -2007,13 +2028,15 @@ public class PttNativePlugin: CAPPlugin, CAPBridgedPlugin {
                     if rawData.count > Self.maxWsMessageBytes {
                         self.teardownSocketLocked()
                         self.notifyListeners("wsError", data: [
-                            "message": "WebSocket message exceeds size limit"
+                            "message": "WebSocket message exceeds size limit",
+                            "token": token
                         ])
                         return
                     }
                     if !rawData.isEmpty {
                         self.notifyListeners("wsMessage", data: [
-                            "dataBase64": rawData.base64EncodedString()
+                            "dataBase64": rawData.base64EncodedString(),
+                            "token": token
                         ])
                     }
                     self.scheduleReceiveLoop(task: task, token: token)
@@ -2022,7 +2045,8 @@ public class PttNativePlugin: CAPPlugin, CAPBridgedPlugin {
                     // If self.wsTask === task, even NSURLErrorCancelled is an external/OS cancellation and must be surfaced.
                     self.teardownSocketLocked()
                     self.notifyListeners("wsError", data: [
-                        "message": error.localizedDescription
+                        "message": error.localizedDescription,
+                        "token": token
                     ])
                 }
             }
@@ -2032,9 +2056,11 @@ public class PttNativePlugin: CAPPlugin, CAPBridgedPlugin {
     fileprivate func handleWsDidOpen(webSocketTask: URLSessionWebSocketTask) {
         wsQueue.async { [weak self] in
             guard let self = self, self.wsTask === webSocketTask else { return }
+            self.connectTimer?.cancel()
+            self.connectTimer = nil
             let token = self.connectionToken
             self.startPingTimerLocked(task: webSocketTask, token: token)
-            self.notifyListeners("wsOpen", data: [:])
+            self.notifyListeners("wsOpen", data: ["token": token])
             self.scheduleReceiveLoop(task: webSocketTask, token: token)
         }
     }
@@ -2046,11 +2072,13 @@ public class PttNativePlugin: CAPPlugin, CAPBridgedPlugin {
     ) {
         wsQueue.async { [weak self] in
             guard let self = self, self.wsTask === webSocketTask else { return }
+            let token = self.connectionToken
             let reasonStr = reason.flatMap { String(data: $0, encoding: .utf8) } ?? ""
             self.teardownSocketLocked()
             self.notifyListeners("wsClose", data: [
                 "code": closeCode.rawValue,
-                "reason": reasonStr
+                "reason": reasonStr,
+                "token": token
             ])
         }
     }
@@ -2058,17 +2086,20 @@ public class PttNativePlugin: CAPPlugin, CAPBridgedPlugin {
     fileprivate func handleWsDidComplete(task: URLSessionTask, error: Error?) {
         wsQueue.async { [weak self] in
             guard let self = self, self.wsTask === task else { return }
+            let token = self.connectionToken
             if let error = error {
                 // Intentional wsClose/reconnect clears wsTask first; surface external cancellation here.
                 self.teardownSocketLocked()
                 self.notifyListeners("wsError", data: [
-                    "message": error.localizedDescription
+                    "message": error.localizedDescription,
+                    "token": token
                 ])
             } else {
                 self.teardownSocketLocked()
                 self.notifyListeners("wsClose", data: [
                     "code": URLSessionWebSocketTask.CloseCode.normalClosure.rawValue,
-                    "reason": ""
+                    "reason": "",
+                    "token": token
                 ])
             }
         }
@@ -2096,6 +2127,8 @@ public class PttNativePlugin: CAPPlugin, CAPBridgedPlugin {
         mediaToolsSession.invalidateAndCancel()
         mediaShortenSession.invalidateAndCancel()
         imageDownloadSession.invalidateAndCancel()
+        connectTimer?.cancel()
+        connectTimer = nil
         pingTimer?.cancel()
         pingTimer = nil
         pongTimer?.cancel()

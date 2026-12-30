@@ -57,6 +57,7 @@ import { SavedAccountsRows } from '../UI/SavedAccountsRows';
 import { resolveBbsAccountState } from '../../lib/bbsAccountState';
 import { useBackHandler } from '../../lib/backButton';
 import { readIosLayoutTraits } from '../../lib/iosLayoutTraits';
+import { normalizeCustomWsUrl } from '../../lib/safeUrl';
 import {
   buildFeedbackFormUrl,
   buildGitHubBugReportUrl,
@@ -256,15 +257,20 @@ export function SettingsPanel({
   const handleSaveWs = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = wsUrl.trim();
-    if (trimmed && !/^wss?:\/\//i.test(trimmed)) {
-      setSavedWs(false);
-      setWsUrlError('請輸入以 ws:// 或 wss:// 開頭的網址，或留空恢復預設');
-      return;
-    }
-    setWsUrlError(null);
     if (trimmed) {
-      safeStorageSet('minptt_ws_url', trimmed);
+      const normalized = normalizeCustomWsUrl(trimmed);
+      if (!normalized) {
+        setSavedWs(false);
+        setWsUrlError(
+          '請輸入有效的 wss:// 網址（僅本機 localhost / 127.0.0.1 / [::1] 允許 ws://），或留空恢復預設',
+        );
+        return;
+      }
+      setWsUrlError(null);
+      safeStorageSet('minptt_ws_url', normalized);
+      setWsUrl(normalized);
     } else {
+      setWsUrlError(null);
       safeStorageRemove('minptt_ws_url');
     }
     setSavedWs(true);

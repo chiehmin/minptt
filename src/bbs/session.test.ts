@@ -13,7 +13,7 @@ const nativeBridge = vi.hoisted(() => ({
     (opts?: { username?: string; deactivateOnly?: boolean }) => Promise<void>
   >(),
   listSavedAccounts: vi.fn<() => Promise<{ accounts: string[]; activeUsername: string | null }>>(),
-  wsConnect: vi.fn<(opts: { url: string; origin: string }) => Promise<void>>(),
+  wsConnect: vi.fn<(opts: { url: string; origin: string }) => Promise<{ token: number }>>(),
   wsSend: vi.fn<(opts: { dataBase64: string }) => Promise<void>>(),
   wsClose: vi.fn<() => Promise<void>>(),
   listeners: new Map<string, Set<(ev?: unknown) => void>>(),
@@ -1868,6 +1868,7 @@ describe('PttBbsSession protocol state machine', () => {
         },
       };
 
+      let currentToken = 0;
       const fire = (eventName: string, ev?: unknown) => {
         const set = nativeBridge.listeners.get(eventName);
         if (!set) return;
@@ -1882,14 +1883,16 @@ describe('PttBbsSession protocol state machine', () => {
           chunks.push(`\x1b[${Number(rowStr) + 1};1H${text}`);
         }
         const bytes = new TextEncoder().encode(chunks.join(''));
-        fire('wsMessage', { dataBase64: bytesToBase64(bytes) });
+        fire('wsMessage', { dataBase64: bytesToBase64(bytes), token: currentToken });
       };
 
       const controls = {
-        emitOpen: () => fire('wsOpen', {}),
+        getToken: () => currentToken,
+        fireRaw: fire,
+        emitOpen: () => fire('wsOpen', { token: currentToken }),
         emitScreen,
-        emitError: (message: string) => fire('wsError', { message }),
-        emitClose: () => fire('wsClose', { code: 1006, reason: 'network drop' }),
+        emitError: (message: string) => fire('wsError', { message, token: currentToken }),
+        emitClose: () => fire('wsClose', { code: 1006, reason: 'network drop', token: currentToken }),
       };
 
       nativeBridge.isNative = true;
@@ -1978,6 +1981,7 @@ describe('PttBbsSession protocol state machine', () => {
       });
       nativeBridge.wsClose.mockImplementation(async () => {});
       nativeBridge.wsConnect.mockImplementation(async () => {
+        const token = ++currentToken;
         queueMicrotask(() => {
           if (opts.onConnect) {
             opts.onConnect(controls);
@@ -1986,6 +1990,7 @@ describe('PttBbsSession protocol state machine', () => {
             controls.emitScreen({ 20: '請輸入代號，或以 guest 參觀：' });
           }
         });
+        return { token };
       });
       nativeBridge.wsSend.mockImplementation(async ({ dataBase64 }) => {
         const text = new TextDecoder('utf-8').decode(base64ToBytes(dataBase64));
@@ -2783,6 +2788,73 @@ describe('PttBbsSession protocol state machine', () => {
       }
       expect(session.getSnapshot().accountState).toBe('connected');
       expect(session.getSnapshot().isAuthenticated).toBe(true);
+      session.disconnect(false);
+    });
+
+    it('strictly filters native ws* events by connection token and buffers early matching events before wsConnect resolves (C1)', async () => {
+      const env = installNativeEnv({
+        onSend: () => {},
+      });
+      cleanup = env.restore;
+
+      let resolveConnect!: (res: { token: number }) => void;
+      nativeBridge.wsConnect.mockImplementationOnce(
+        () =>
+          new Promise<{ token: number }>((resolve) => {
+            resolveConnect = resolve;
+          }),
+      );
+
+      const session = new PttBbsSession();
+      const connectP = session.connect({ forceReconnect: true });
+      // Wait for addListener + wsConnect invocation
+      for (let i = 0; i < 10 && !resolveConnect; i++) {
+        await Promise.resolve();
+      }
+      expect(resolveConnect).toBeTypeOf('function');
+
+      // Before wsConnect resolves: emit a stale wsError (token 1), an untagged wsError,
+      // and early matching wsOpen + wsMessage (token 2) in order.
+      env.controls.fireRaw('wsError', { message: 'stale pre-resolve error', token: 1 });
+      env.controls.fireRaw('wsError', { message: 'untagged pre-resolve error' });
+      env.controls.fireRaw('wsOpen', { token: 2 });
+      const promptBytes = new TextEncoder().encode('\x1b[2J\x1b[21;1HEARLY_TOKEN2_PROMPT guest');
+      env.controls.fireRaw('wsMessage', {
+        dataBase64: bytesToBase64(promptBytes),
+        token: 2,
+      });
+
+      // Resolving wsConnect with token 2 replays only token 2 events in FIFO order and drops token 1 / untagged.
+      resolveConnect({ token: 2 });
+      await connectP;
+      expect(session.getSnapshot().status).toBe('connected_guest');
+      const screen = (session as unknown as { screen: { getLineText: (r: number) => string } }).screen;
+      expect(screen.getLineText(20)).toContain('EARLY_TOKEN2_PROMPT');
+
+      // After wsConnect resolves: stale token and untagged events on the ACTIVE listeners are ignored.
+      env.controls.fireRaw('wsMessage', {
+        dataBase64: bytesToBase64(new TextEncoder().encode('\x1b[2J\x1b[1;1HPOLLUTED_FRAME')),
+        token: 1,
+      });
+      env.controls.fireRaw('wsError', { message: 'stale post-open error', token: 1 });
+      env.controls.fireRaw('wsError', { message: 'untagged post-open error' });
+      env.controls.fireRaw('wsClose', { code: 1006, reason: 'stale close', token: 99 });
+      expect(session.getSnapshot().status).toBe('connected_guest');
+      expect(screen.getLineText(0)).not.toContain('POLLUTED_FRAME');
+
+      // Matching token terminal wsError closes the connection and drops any trailing wsClose with same token.
+      env.controls.fireRaw('wsError', { message: 'real reset', token: 2 });
+      env.controls.fireRaw('wsClose', { code: 1000, reason: 'trailing', token: 2 });
+      expect(session.getSnapshot().status).toBe('disconnected');
+      expect(session.getSnapshot().statusMessage).toContain('連線中斷');
+
+      // Invalid/missing token from wsConnect rejects cleanly and closes the native socket.
+      nativeBridge.wsClose.mockClear();
+      nativeBridge.wsConnect.mockResolvedValueOnce({} as { token: number });
+      await expect(session.connect({ forceReconnect: true })).rejects.toThrow(
+        '原生連線未回傳有效識別碼',
+      );
+      expect(nativeBridge.wsClose.mock.calls.length).toBeGreaterThanOrEqual(2);
       session.disconnect(false);
     });
 
@@ -4232,6 +4304,7 @@ describe('PttBbsSession protocol state machine', () => {
         },
       };
 
+      let currentToken = 0;
       const fire = (eventName: string, ev?: unknown) => {
         const set = nativeBridge.listeners.get(eventName);
         if (!set) return;
@@ -4243,7 +4316,7 @@ describe('PttBbsSession protocol state machine', () => {
           chunks.push(`\x1b[${Number(rowStr) + 1};1H${text}`);
         }
         const bytes = new TextEncoder().encode(chunks.join(''));
-        fire('wsMessage', { dataBase64: bytesToBase64(bytes) });
+        fire('wsMessage', { dataBase64: bytesToBase64(bytes), token: currentToken });
       };
 
       nativeBridge.isNative = true;
@@ -4282,15 +4355,17 @@ describe('PttBbsSession protocol state machine', () => {
       nativeBridge.wsClose.mockImplementation(async () => {});
       nativeBridge.wsConnect.mockImplementation(async () => {
         connectCount++;
+        const token = ++currentToken;
         stage = 'login_user';
         queueMicrotask(() => {
           if (opts.failConnect?.()) {
-            fire('wsError', { message: '模擬網路斷線' });
+            fire('wsError', { message: '模擬網路斷線', token });
             return;
           }
-          fire('wsOpen', {});
+          fire('wsOpen', { token });
           emitScreen({ 20: '請輸入代號，或以 guest 參觀：' });
         });
+        return { token };
       });
       nativeBridge.wsSend.mockImplementation(async ({ dataBase64 }) => {
         sentBase64.push(dataBase64);
@@ -4321,7 +4396,7 @@ describe('PttBbsSession protocol state machine', () => {
         storageMap,
         sentBase64,
         getConnectCount: () => connectCount,
-        emitClose: () => fire('wsClose', { code: 1006, reason: 'backgrounded' }),
+        emitClose: () => fire('wsClose', { code: 1006, reason: 'backgrounded', token: currentToken }),
         restore: () => {
           (globalThis as unknown as Record<string, unknown>).window = OriginalWindow;
         },
@@ -5758,6 +5833,43 @@ describe('PttBbsSession protocol state machine', () => {
         wsUrl: 'wss://ws.ptt.cc/bbs',
         origin: 'https://term.ptt.cc',
       });
+
+      // C3: case-insensitive URL parsing, loopback ws: allowlist, and non-loopback ws: rejection
+      ptt2Session.setEndpoint({ wsUrl: '  WSS://WS.PTT2.CC/bbs  ', origin: 'HTTPS://TERM.PTT.CC' });
+      expect(ptt2Session.getEndpoint()).toEqual({
+        wsUrl: 'wss://ws.ptt2.cc/bbs',
+        origin: 'HTTPS://TERM.PTT.CC',
+      });
+      ptt2Session.setEndpoint({ wsUrl: 'ws://127.0.0.1:8080/api/ws/bbs' });
+      expect(ptt2Session.getEndpoint().wsUrl).toBe('ws://127.0.0.1:8080/api/ws/bbs');
+      ptt2Session.setEndpoint({ wsUrl: 'ws://evil.example/api/ws/bbs' });
+      expect(ptt2Session.getEndpoint().wsUrl).toBe('wss://ws.ptt.cc/bbs');
+
+      // resolveWebWsUrl validates minptt_ws_url consistently
+      const origWin = (globalThis as unknown as Record<string, unknown>).window;
+      const store = new Map<string, string>();
+      (globalThis as unknown as Record<string, unknown>).window = {
+        location: { protocol: 'https:', host: 'app.example' },
+        localStorage: {
+          getItem: (k: string) => store.get(k) ?? null,
+          setItem: (k: string, v: string) => store.set(k, v),
+          removeItem: (k: string) => store.delete(k),
+        },
+      };
+      try {
+        const resolve = () =>
+          (defaultSession as unknown as { resolveWebWsUrl: () => string }).resolveWebWsUrl();
+        store.set('minptt_ws_url', 'WSS://Relay.Example/api/ws/bbs');
+        expect(resolve()).toBe('wss://relay.example/api/ws/bbs');
+        store.set('minptt_ws_url', 'ws://[::1]:3000/api/ws/bbs');
+        expect(resolve()).toBe('ws://[::1]:3000/api/ws/bbs');
+        store.set('minptt_ws_url', 'ws://192.168.1.50:3000/api/ws/bbs');
+        expect(resolve()).toBe('wss://app.example/api/ws/bbs');
+        store.set('minptt_ws_url', 'wss://user:pass@relay.example/api/ws/bbs');
+        expect(resolve()).toBe('wss://app.example/api/ws/bbs');
+      } finally {
+        (globalThis as unknown as Record<string, unknown>).window = origWin;
+      }
     });
 
     it('fetchArticleTailPushes captures a 1-page article with OP inline reply and unwinds cleanly via KEY_LEFT', async () => {
@@ -8356,13 +8468,14 @@ describe('PttBbsSession protocol state machine', () => {
         },
       };
 
+      let currentToken = 0;
       const fire = (eventName: string, ev?: unknown) => {
         const set = nativeBridge.listeners.get(eventName);
         if (!set) return;
         for (const fn of Array.from(set)) fn(ev);
       };
       const emitRaw = (bytes: Uint8Array) => {
-        fire('wsMessage', { dataBase64: bytesToBase64(bytes) });
+        fire('wsMessage', { dataBase64: bytesToBase64(bytes), token: currentToken });
       };
       const emitScreen = (lines: Record<number, string>) => {
         const chunks = ['\x1b[2J'];
@@ -8372,11 +8485,11 @@ describe('PttBbsSession protocol state machine', () => {
         emitRaw(new TextEncoder().encode(chunks.join('')));
       };
       const controls = {
-        emitOpen: () => fire('wsOpen', {}),
+        emitOpen: () => fire('wsOpen', { token: currentToken }),
         emitScreen,
         emitRaw,
-        emitError: (message: string) => fire('wsError', { message }),
-        emitClose: () => fire('wsClose', { code: 1006, reason: 'closed' }),
+        emitError: (message: string) => fire('wsError', { message, token: currentToken }),
+        emitClose: () => fire('wsClose', { code: 1006, reason: 'closed', token: currentToken }),
       };
 
       nativeBridge.isNative = true;
@@ -8432,6 +8545,7 @@ describe('PttBbsSession protocol state machine', () => {
       }));
       nativeBridge.wsClose.mockImplementation(async () => {});
       nativeBridge.wsConnect.mockImplementation(async () => {
+        const token = ++currentToken;
         queueMicrotask(() => {
           if (opts.onConnect) opts.onConnect(controls);
           else {
@@ -8439,6 +8553,7 @@ describe('PttBbsSession protocol state machine', () => {
             controls.emitScreen({ 20: '請輸入代號，或以 guest 參觀：' });
           }
         });
+        return { token };
       });
       nativeBridge.wsSend.mockImplementation(async ({ dataBase64 }) => {
         const text = new TextDecoder('utf-8').decode(base64ToBytes(dataBase64));
@@ -9994,10 +10109,13 @@ describe('PttBbsSession protocol state machine', () => {
       });
       nativeBridge.clearCredentials.mockReset().mockResolvedValue(undefined);
       nativeBridge.wsClose.mockReset().mockResolvedValue(undefined);
+      let nextToken = 100;
       nativeBridge.wsConnect.mockReset().mockImplementation(async () => {
+        const token = ++nextToken;
         queueMicrotask(() => {
-          for (const fn of Array.from(nativeBridge.listeners.get('wsOpen') ?? [])) fn({});
+          for (const fn of Array.from(nativeBridge.listeners.get('wsOpen') ?? [])) fn({ token });
         });
+        return { token };
       });
       cleanup = nativeEnv.restore;
       const nativeSession = new PttBbsSession();

@@ -447,4 +447,59 @@ describe('App Store UGC moderation, legal links, and platform compliance', () =>
       view.unmount();
     }
   });
+
+  it('validates custom BBS WebSocket relay URL with new URL() (wss: or loopback ws:) on web SettingsPanel (C3)', () => {
+    mocks.isNative = false;
+    mocks.nativePlatform = 'web';
+
+    const view = mount(
+      <AppStoreProvider>
+        <SettingsPanel />
+      </AppStoreProvider>,
+    );
+
+    try {
+      const input = view.container.querySelector(
+        'input[placeholder="預設自動使用同源 /api/ws/bbs"]',
+      ) as HTMLInputElement | null;
+      expect(input).not.toBeNull();
+      const form = input!.closest('form') as HTMLFormElement;
+      const setInputValue = (value: string) => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+        setter.call(input!, value);
+        input!.dispatchEvent(new Event('input', { bubbles: true }));
+      };
+
+      // Reject non-loopback plaintext ws://
+      act(() => {
+        setInputValue('ws://relay.example.com/api/ws/bbs');
+      });
+      act(() => {
+        form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      });
+      expect(window.localStorage.getItem('minptt_ws_url')).toBeNull();
+      expect(form.parentElement?.querySelector('[role="alert"]')?.textContent).toContain('wss://');
+
+      // Normalize uppercase WSS://
+      act(() => {
+        setInputValue('  WSS://Relay.Example.COM/api/ws/bbs  ');
+      });
+      act(() => {
+        form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      });
+      expect(window.localStorage.getItem('minptt_ws_url')).toBe('wss://relay.example.com/api/ws/bbs');
+      expect(form.parentElement?.querySelector('[role="alert"]')).toBeNull();
+
+      // Accept loopback ws://[::1]
+      act(() => {
+        setInputValue('ws://[::1]:3000/api/ws/bbs');
+      });
+      act(() => {
+        form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      });
+      expect(window.localStorage.getItem('minptt_ws_url')).toBe('ws://[::1]:3000/api/ws/bbs');
+    } finally {
+      view.unmount();
+    }
+  });
 });

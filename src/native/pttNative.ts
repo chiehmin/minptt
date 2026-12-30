@@ -64,17 +64,28 @@ export interface PttWsConnectOptions {
   origin: string;
 }
 
+export interface PttWsConnectResult {
+  token: number;
+}
+
+export interface PttWsOpenEvent {
+  token: number;
+}
+
 export interface PttWsMessageEvent {
   dataBase64: string;
+  token: number;
 }
 
 export interface PttWsCloseEvent {
   code: number;
   reason: string;
+  token: number;
 }
 
 export interface PttWsErrorEvent {
   message: string;
+  token: number;
 }
 
 export interface NativeDeviceInfo {
@@ -100,10 +111,13 @@ export interface PttNativePluginInterface {
   copyToClipboard?(options: { text: string }): Promise<{ copied?: boolean }>;
   saveImage?(options: { url: string; filename?: string }): Promise<{ saved?: boolean; filename?: string }>;
   getDeviceInfo(): Promise<NativeDeviceInfo>;
-  wsConnect(options: PttWsConnectOptions): Promise<void>;
+  wsConnect(options: PttWsConnectOptions): Promise<PttWsConnectResult>;
   wsSend(options: { dataBase64: string }): Promise<void>;
   wsClose(): Promise<void>;
-  addListener(eventName: 'wsOpen', listenerFunc: () => void): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'wsOpen',
+    listenerFunc: (event: PttWsOpenEvent) => void,
+  ): Promise<PluginListenerHandle>;
   addListener(
     eventName: 'wsMessage',
     listenerFunc: (event: PttWsMessageEvent) => void,

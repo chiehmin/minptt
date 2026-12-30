@@ -711,6 +711,17 @@
           radial-gradient(640px 320px at 14% 12%, color-mix(in srgb, var(--amber) 11%, transparent), transparent 65%),
           var(--card);
       }
+      #push-tracking .spotlight-box {
+        border-color: color-mix(in srgb, var(--indigo) 28%, var(--border));
+        background:
+          radial-gradient(640px 320px at 88% 12%, color-mix(in srgb, var(--indigo) 12%, transparent), transparent 65%),
+          var(--card);
+      }
+      #push-tracking .rank-step-num {
+        background: color-mix(in srgb, var(--indigo) 18%, transparent);
+        color: var(--indigo);
+        border-color: color-mix(in srgb, var(--indigo) 38%, transparent);
+      }
       .rank-body { padding: 16px; display: flex; flex-direction: column; gap: 10px; }
       .rank-step {
         display: flex;
@@ -1789,6 +1800,7 @@
           <ul class="everyday-list">
             <li><span lang="zh-TW">發文、回文、修改標題內文與刪文</span><span lang="en">Post, reply, edit title/body &amp; delete</span></li>
             <li><span lang="zh-TW">PTT 站內信收發與長按批次刪除</span><span lang="en">PTT mailbox with long-press batch delete</span></li>
+            <li><span lang="zh-TW">本機推文追蹤與回覆提醒（&gt;&gt;樓層／@ID／原 PO）</span><span lang="en">Local push tracking &amp; reply alerts (&gt;&gt;floor / @ID / OP)</span></li>
             <li><span lang="zh-TW">即時追推文，推／噓／→ 長文自動分段</span><span lang="en">Live push updates &amp; auto-split long pushes</span></li>
             <li><span lang="zh-TW">長按推文高亮同 ID 並跳轉、只看原 PO</span><span lang="en">Highlight same-author pushes &amp; OP-only filter</span></li>
             <li><span lang="zh-TW">點擊 &gt;&gt;N 直接跳轉樓層與引用回覆</span><span lang="en">Tap &gt;&gt;N to jump to floors &amp; quote replies</span></li>
@@ -2162,6 +2174,71 @@
                 <span lang="zh-TW">查看完整權重與演算法 (Wiki)&#160;→</span>
                 <span lang="en">View Full Ranking Formula (Wiki)&#160;→</span>
               </a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- On-Device Push Tracking Spotlight -->
+    <section id="push-tracking">
+      <div class="wrap">
+        <div class="spotlight-box">
+          <div>
+            <div class="eyebrow"><span lang="zh-TW">本機推文追蹤</span><span lang="en">On-Device Push Tracking</span></div>
+            <h2><span lang="zh-TW">發完文、推完文，有人回覆你不錯過</span><span lang="en">Follow Posts &amp; Never Miss a Reply</span></h2>
+            <p class="sub" style="font-size:15.5px;">
+              <span lang="zh-TW">
+                不用架設推播伺服器、也不用常駐登入 BBS。在「信箱」頁籤切換至「追蹤」，發文、回文或推文後會自動加入清單，也能透過文章選單或列表長按手動追蹤（未登入也能用）。打開追蹤頁或切回 App 時直接透過公開網頁檢查新推文，有人以 &gt;&gt;樓層、@ID 或原 PO 回覆你立即在「信箱」頁籤與追蹤清單標示提醒。
+              </span>
+              <span lang="en">
+                No push-notification server and no persistent BBS login required. Switch to the Tracked tab inside Mail — threads you post, reply to, or push are tracked automatically, or add any post manually via the article menu or long-press (even without signing in). Checks public web pages when you open the tab or return to the app, flagging new pushes and replies via &gt;&gt;floor, @ID, or OP inline replies right in the badge and list.
+              </span>
+            </p>
+            <div class="chips">
+              <span class="chip" style="--c:var(--indigo)"><span lang="zh-TW">發文／推文自動追蹤</span><span lang="en">Auto-Track Posts &amp; Pushes</span></span>
+              <span class="chip" style="--c:var(--rose)"><span lang="zh-TW">回覆與原 PO 提醒</span><span lang="en">Reply &amp; OP Alerts</span></span>
+              <span class="chip" style="--c:var(--cyan)"><span lang="zh-TW">一鍵跳未讀／回覆樓</span><span lang="en">Jump to Unread &amp; Replies</span></span>
+              <span class="chip" style="--c:var(--emerald)"><span lang="zh-TW">免伺服器・不登入 BBS</span><span lang="en">Zero Server · No BBS Login</span></span>
+            </div>
+          </div>
+
+          <div class="roam-card" aria-label="How MinPtt tracks thread pushes locally on your device">
+            <div class="roam-head">
+              <span class="roam-title">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
+                <span lang="zh-TW">推文追蹤怎麼運作？</span>
+                <span lang="en">How Push Tracking Works</span>
+              </span>
+              <span class="roam-status"><span lang="zh-TW">100% 本機</span><span lang="en">On-Device</span></span>
+            </div>
+            <div class="rank-body">
+              <div class="rank-step">
+                <span class="rank-step-num" aria-hidden="true">1</span>
+                <div>
+                  <strong><span lang="zh-TW">自動加入或手動追蹤</span><span lang="en">Auto-track or add manually</span></strong>
+                  <span><span lang="zh-TW">發表、回覆或推文後自動收錄，也可透過文章「⋯」或文章列長按隨時加入；設定頁可分別開關。</span><span lang="en">Automatically records threads you post, reply to, or push — or add any post from the “⋯” menu or long-press, with separate toggles in Settings.</span></span>
+                </div>
+              </div>
+              <div class="rank-step">
+                <span class="rank-step-num" aria-hidden="true">2</span>
+                <div>
+                  <strong><span lang="zh-TW">本機透過公開網頁檢查新推文</span><span lang="en">Checked locally via public web</span></strong>
+                  <span><span lang="zh-TW">追蹤清單僅存於你的裝置，不經由開發者伺服器、不主動登入 BBS，並內建冷卻節流兼顧省電。</span><span lang="en">Your tracked list stays strictly on-device — no relay server, no automatic BBS login, with built-in cooldown throttling to save battery.</span></span>
+                </div>
+              </div>
+              <div class="rank-step">
+                <span class="rank-step-num" aria-hidden="true">3</span>
+                <div>
+                  <strong><span lang="zh-TW">篩選管理與一鍵跳樓層</span><span lang="en">Filter, manage &amp; jump straight in</span></strong>
+                  <span><span lang="zh-TW">支援全部／未讀／已推文／已發文篩選、置頂與單篇靜音，點開可直達最新未讀、回覆樓層或自己的最後留言。</span><span lang="en">Filter by All / Unread / Pushed / Posted, pin or mute individual threads, and jump directly to unread, the reply floor, or your last comment.</span></span>
+                </div>
+              </div>
+            </div>
+            <div class="roam-foot">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+              <span lang="zh-TW">免登入也能手動追蹤・絕不上傳你的追蹤清單</span>
+              <span lang="en">Works without signing in · Your tracked list stays private</span>
             </div>
           </div>
         </div>

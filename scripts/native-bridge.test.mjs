@@ -1330,7 +1330,7 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
 
     expect(mediaWidgets).toContain("from '../../lib/corsImageBlob'");
     expect((mediaWidgets.match(/useResolvedImageSrc\(/g) || []).length).toBeGreaterThanOrEqual(4);
-    expect(articleRow).toContain("import { useResolvedImageSrc } from '../../lib/corsImageBlob'");
+    expect(articleRow).toContain("from '../../lib/corsImageBlob'");
     expect(articleRow).toContain('useResolvedImageSrc(thumbUrl');
 
     expect(corsImageBlob).toContain("window.location.protocol !== 'http:' && window.location.protocol !== 'https:'");

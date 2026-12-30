@@ -1357,6 +1357,8 @@ describe('ArticleReader link preview integration', () => {
         />,
       );
       expect(autoView.container.querySelector('img')).toBeNull();
+      await flushAsync(2);
+      expect(autoView.container.querySelector('img')).toBeNull();
       expect(fetchMock).toHaveBeenCalledTimes(1);
 
       resolveFetch(

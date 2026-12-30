@@ -3,7 +3,7 @@ import { Bookmark } from 'lucide-react';
 import type { ArticleSummary, HotArticleItem } from '../../../shared/types';
 import { formatRelativeAge } from '../../../shared/hotRank';
 import { getImageReferrerPolicy } from '../../../shared/pttParserCore';
-import { useResolvedImageSrc } from '../../lib/corsImageBlob';
+import { useNearViewportForCorsBlob, useResolvedImageSrc } from '../../lib/corsImageBlob';
 import type { FontSizeScale, ListDensity } from '../../store/useAppStore';
 import { LIST_TITLE_FONT_CLASS } from '../../lib/pushColorClasses';
 import {
@@ -64,20 +64,25 @@ export const ArticleRow = React.memo(function ArticleRow({
   const isCompact = listDensity === 'compact';
   const pressHandlers = useRowLongPress(art, onSelect, onOpenActions, onLongPressTouchEnd);
   const [thumbLoaded, setThumbLoaded] = useState(false);
+  const thumbContainerRef = useRef<HTMLDivElement | null>(null);
   const thumbImgRef = useRef<HTMLImageElement | null>(null);
+  const thumbNearViewport = useNearViewportForCorsBlob(thumbContainerRef, thumbUrl, {
+    enabled: Boolean(thumbUrl),
+    rootMargin: '400px',
+  });
+  const { src: displayThumbSrc, triggerCorsFallback } = useResolvedImageSrc(thumbUrl, {
+    enabled: Boolean(thumbUrl) && thumbNearViewport,
+    onCorsError: () => onThumbError(thumbKey),
+  });
 
   useLayoutEffect(() => {
     const img = thumbImgRef.current;
-    if (thumbUrl && img?.complete && img.naturalWidth > 0) {
+    if (thumbUrl && displayThumbSrc && img?.complete && img.naturalWidth > 0) {
       setThumbLoaded(true);
     } else {
       setThumbLoaded(false);
     }
-  }, [thumbUrl]);
-
-  const { src: displayThumbSrc, triggerCorsFallback } = useResolvedImageSrc(thumbUrl, {
-    onCorsError: () => onThumbError(thumbKey),
-  });
+  }, [thumbUrl, displayThumbSrc]);
 
   return (
     <button
@@ -277,6 +282,7 @@ export const ArticleRow = React.memo(function ArticleRow({
       {/* Right-side thumbnail preview for Hot Articles */}
       {thumbUrl && (
         <div
+          ref={thumbContainerRef}
           className={`shrink-0 overflow-hidden rounded-lg transition-opacity duration-200 ${
             isUltra ? 'h-10 w-14' : 'h-12 w-16'
           } ${

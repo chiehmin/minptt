@@ -174,15 +174,16 @@ function useAboveViewportScrollAnchor(anchorKey: string) {
   return { wrapperRef, compensateHeightChange };
 }
 
+import {
+  clearCorsImageBlobCacheForTests,
+  useNearViewportForCorsBlob,
+  useResolvedImageSrc,
+} from '../../lib/corsImageBlob';
 /**
  * Defense-in-depth URL validator for `<a href>` / `<img src>` attributes:
  * allows only `http:` or `https:` URLs so crafted schemes (`javascript:`, `data:`, etc.)
  * can never be rendered into raw anchor/image attributes.
  */
-import {
-  clearCorsImageBlobCacheForTests,
-  useResolvedImageSrc,
-} from '../../lib/corsImageBlob';
 import { safeHttpUrl } from '../../lib/safeUrl';
 export { safeHttpUrl };
 
@@ -289,8 +290,12 @@ export function AutoImage({
       setFailed(true);
     }
   }, [activeImgUrl, cacheKey, candidateIdx, candidates.length, setLoaded, setCandidateIdx, setFailed]);
-  const { src: displayImgSrc, triggerCorsFallback } = useResolvedImageSrc(activeImgUrl, {
+  const autoImageNearViewport = useNearViewportForCorsBlob(wrapperRef, activeImgUrl, {
     enabled: expanded && !failed,
+    rootMargin: '600px',
+  });
+  const { src: displayImgSrc, triggerCorsFallback } = useResolvedImageSrc(activeImgUrl, {
+    enabled: expanded && !failed && autoImageNearViewport,
     onCorsError: handleAutoImageError,
   });
   const safeOriginalUrl = safeHttpUrl(originalUrl);
@@ -755,8 +760,16 @@ function LightboxThumbImage({ url, originalUrl }: { url: string; originalUrl: st
     }
     setIdxState((prev) => ({ key: cacheKey, idx: (prev.key === cacheKey ? prev.idx : 0) + 1 }));
   }, [activeUrl, cacheKey]);
+  const thumbPlaceholderRef = useRef<HTMLDivElement | null>(null);
+  const thumbNearViewport = useNearViewportForCorsBlob(thumbPlaceholderRef, activeUrl, {
+    enabled: Boolean(activeUrl),
+    rootMargin: '300px',
+  });
   const { src: displayThumbSrc, triggerCorsFallback: triggerThumbCorsFallback } =
-    useResolvedImageSrc(activeUrl, { onCorsError: advanceThumb });
+    useResolvedImageSrc(activeUrl, {
+      enabled: Boolean(activeUrl) && thumbNearViewport,
+      onCorsError: advanceThumb,
+    });
   if (!activeUrl) {
     return (
       <div className="flex h-full w-full items-center justify-center bg-white/10 text-slate-400">
@@ -765,7 +778,7 @@ function LightboxThumbImage({ url, originalUrl }: { url: string; originalUrl: st
     );
   }
   if (!displayThumbSrc) {
-    return <div className="h-full w-full animate-pulse bg-white/10" />;
+    return <div ref={thumbPlaceholderRef} className="h-full w-full animate-pulse bg-white/10" />;
   }
 
   return (
@@ -1062,7 +1075,7 @@ export function ImageLightbox({
   }, [slideKey, safeIndex, resetZoom]);
 
   useLayoutEffect(() => {
-    if (!activeCurrentUrlForLoad) return;
+    if (!activeCurrentUrlForLoad || !displayCurrentSrc) return;
     const img = imgRef.current;
     if (img?.complete && img.naturalWidth > 0) {
       if (currentCacheKey) {
@@ -1079,7 +1092,7 @@ export function ImageLightbox({
         setImgLoaded(true);
       }
     }
-  }, [activeCurrentUrlForLoad, currentCacheKey, imgLoaded, setImgLoaded, computeFittedBaseWidth]);
+  }, [activeCurrentUrlForLoad, displayCurrentSrc, currentCacheKey, imgLoaded, setImgLoaded, computeFittedBaseWidth]);
 
   useLayoutEffect(() => {
     const focal = pendingFocalScrollRef.current;

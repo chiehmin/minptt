@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from 'react';
+import { act, useRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -9,6 +9,7 @@ import {
   isNonHttpOrigin,
   releaseCorsImageBlob,
   retainCorsImageBlob,
+  useNearViewportForCorsBlob,
   useResolvedImageSrc,
   type ResolvedImageSrc,
 } from './corsImageBlob';
@@ -279,6 +280,280 @@ describe('corsImageBlob', () => {
     } finally {
       restoreCap();
       act(() => root.unmount());
+      container.remove();
+    }
+  });
+
+  it('prevents cross-fetch TOCTOU revocation when two hooks complete simultaneously at full retained capacity', async () => {
+    const okRes = () =>
+      new Response(new Uint8Array([0xff, 0xd8, 0xff]), {
+        status: 200,
+        headers: { 'content-type': 'image/jpeg' },
+      });
+    const resolvers = new Map<string, (res: Response) => void>();
+    const fetchMock = vi.fn((input: string | URL) => {
+      const url = String(input);
+      if (url.includes('race-')) {
+        return new Promise<Response>((resolve) => {
+          resolvers.set(url, resolve);
+        });
+      }
+      return Promise.resolve(okRes());
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    // Fill all 48 slots and retain them
+    for (let i = 1; i <= 48; i++) {
+      const u = `https://i.verb.tw/full-${i}.jpg`;
+      await fetchCorsImageBlob(u);
+      expect(retainCorsImageBlob(u)).toBe(true);
+    }
+    revokeObjectURLSpy.mockClear();
+
+    const seen: Record<string, string | undefined> = {};
+    const onError = vi.fn();
+    function Item({ id, url }: { id: string; url: string }) {
+      const { src } = useResolvedImageSrc(url, { onCorsError: onError });
+      seen[id] = src;
+      return null;
+    }
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const restoreCap = setLocationProtocol('capacitor:');
+    try {
+      await act(async () => {
+        root.render(
+          <>
+            <Item id="a" url="https://i.verb.tw/race-a.jpg" />
+            <Item id="b" url="https://i.verb.tw/race-b.jpg" />
+          </>,
+        );
+      });
+      expect(resolvers.size).toBe(2);
+
+      // Resolve both in the exact same turn; neither should evict the other before its hook attaches
+      await act(async () => {
+        resolvers.get('https://i.verb.tw/race-a.jpg')!(okRes());
+        resolvers.get('https://i.verb.tw/race-b.jpg')!(okRes());
+        await flushMicrotasks(12);
+      });
+      expect(onError).not.toHaveBeenCalled();
+      expect(seen.a).toBe('blob:mock-49');
+      expect(seen.b).toBe('blob:mock-50');
+      expect(revokeObjectURLSpy).not.toHaveBeenCalled();
+
+      // Releasing an unrelated old blobUrl string must not drop refCount of the live entry
+      releaseCorsImageBlob('https://i.verb.tw/race-a.jpg', 'blob:stale-wrong');
+      expect(revokeObjectURLSpy).not.toHaveBeenCalled();
+      expect(getCachedCorsImageBlob('https://i.verb.tw/race-a.jpg')).toBe('blob:mock-49');
+    } finally {
+      restoreCap();
+      act(() => root.unmount());
+      container.remove();
+    }
+  });
+
+  it('never returns a stale revoked blobUrl after A -> B -> A cycling across eviction', async () => {
+    const okRes = () =>
+      new Response(new Uint8Array([1, 2, 3]), {
+        status: 200,
+        headers: { 'content-type': 'image/jpeg' },
+      });
+    globalThis.fetch = vi.fn(async () => okRes()) as unknown as typeof fetch;
+
+    const observedSrcs: Array<string | undefined> = [];
+    function Harness({ url }: { url: string }) {
+      const { src } = useResolvedImageSrc(url);
+      observedSrcs.push(src);
+      return null;
+    }
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const restoreCap = setLocationProtocol('capacitor:');
+    try {
+      const urlA = 'https://i.verb.tw/cycle-a.jpg';
+      await act(async () => {
+        root.render(<Harness url={urlA} />);
+        await flushMicrotasks(10);
+      });
+      const firstBlob = getCachedCorsImageBlob(urlA);
+      expect(firstBlob).toBe('blob:mock-1');
+
+      // Switch to non-verb.tw URL so cycle-a is released
+      await act(async () => {
+        root.render(<Harness url="https://i.imgur.com/other.jpg" />);
+        await flushMicrotasks(6);
+      });
+
+      // Evict cycle-a
+      for (let i = 1; i <= 48; i++) {
+        await fetchCorsImageBlob(`https://i.verb.tw/evict-${i}.jpg`);
+      }
+      expect(revokeObjectURLSpy).toHaveBeenCalledWith(firstBlob);
+
+      // Switch back to cycle-a: revoked blob:mock-1 must NEVER be emitted again
+      observedSrcs.length = 0;
+      await act(async () => {
+        root.render(<Harness url={urlA} />);
+        await flushMicrotasks(10);
+      });
+      expect(observedSrcs).not.toContain(firstBlob);
+      expect(observedSrcs[observedSrcs.length - 1]).toBe('blob:mock-50');
+    } finally {
+      restoreCap();
+      act(() => root.unmount());
+      container.remove();
+    }
+  });
+
+  it('does not poison failedUrls on transient 503/network/abort errors, normalizes host case, cancels bodies on error, and enforces streaming 20 MiB cap', async () => {
+    const cancel503 = vi.fn(async () => {});
+    const cancelHtml = vi.fn(async () => {});
+    const fetchMock = vi.fn();
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    // 1. 503 cancels body and is NOT cached as failed
+    fetchMock.mockResolvedValueOnce({
+      ok: false,
+      status: 503,
+      headers: new Headers(),
+      body: { cancel: cancel503 },
+    });
+    expect(await fetchCorsImageBlob('https://i.verb.tw/flaky.jpg')).toBeNull();
+    expect(cancel503).toHaveBeenCalledTimes(1);
+
+    // 2. Network error is NOT cached as failed
+    fetchMock.mockRejectedValueOnce(new TypeError('offline'));
+    expect(await fetchCorsImageBlob('https://i.verb.tw/flaky.jpg')).toBeNull();
+
+    // 3. Recovery succeeds, and mixed-case host shares the same normalized cache entry
+    fetchMock.mockResolvedValueOnce(
+      new Response(new Uint8Array([1, 2, 3]), {
+        status: 200,
+        headers: { 'content-type': 'image/jpeg' },
+      }),
+    );
+    const recovered = await fetchCorsImageBlob('https://I.VERB.TW/flaky.jpg');
+    expect(recovered).toBe('blob:mock-1');
+    expect(getCachedCorsImageBlob('https://i.verb.tw/flaky.jpg')).toBe('blob:mock-1');
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+
+    // 4. Bad MIME cancels body
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'text/html' }),
+      body: { cancel: cancelHtml },
+    });
+    expect(await fetchCorsImageBlob('https://i.verb.tw/html.jpg')).toBeNull();
+    expect(cancelHtml).toHaveBeenCalledTimes(1);
+
+    // 5. Streaming chunked response exceeding 20 MiB cancels reader without reading further chunks
+    const readerCancel = vi.fn(async () => {});
+    const chunk8MiB = new Uint8Array(8 * 1024 * 1024);
+    let reads = 0;
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'image/png' }),
+      body: {
+        getReader: () => ({
+          read: async () => {
+            reads += 1;
+            return { done: false, value: chunk8MiB };
+          },
+          cancel: readerCancel,
+          releaseLock: () => {},
+        }),
+      },
+    });
+    expect(await fetchCorsImageBlob('https://i.verb.tw/stream-huge.png')).toBeNull();
+    expect(reads).toBe(3);
+    expect(readerCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('caps concurrent fetches to 4, aborts pending fetch on unmount, and defers off-screen blobs via useNearViewportForCorsBlob', async () => {
+    const signals: AbortSignal[] = [];
+    const resolvers: Array<() => void> = [];
+    const fetchMock = vi.fn((_url: string | URL, init?: RequestInit) => {
+      if (init?.signal) signals.push(init.signal);
+      return new Promise<Response>((resolve) => {
+        resolvers.push(() =>
+          resolve(
+            new Response(new Uint8Array([1, 2]), {
+              status: 200,
+              headers: { 'content-type': 'image/jpeg' },
+            }),
+          ),
+        );
+      });
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    // 1. Concurrency cap (6 simultaneous fetches -> only 4 started until 1 completes)
+    const promises = Array.from({ length: 6 }, (_, i) =>
+      fetchCorsImageBlob(`https://i.verb.tw/cap-${i}.jpg`),
+    );
+    await flushMicrotasks(4);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    resolvers[0]();
+    await flushMicrotasks(10);
+    expect(fetchMock).toHaveBeenCalledTimes(5);
+    for (let i = 1; i < 6; i++) {
+      resolvers[i]?.();
+      await flushMicrotasks(6);
+    }
+    await Promise.all(promises);
+
+    // 2. IntersectionObserver deferral + abort on unmount
+    const origIO = globalThis.IntersectionObserver;
+    let ioCallback: ((entries: Array<{ isIntersecting: boolean }>) => void) | null = null;
+    class MockIO {
+      constructor(cb: (entries: Array<{ isIntersecting: boolean }>) => void) {
+        ioCallback = cb;
+      }
+      observe() {}
+      disconnect() {}
+    }
+    Object.defineProperty(globalThis, 'IntersectionObserver', { configurable: true, value: MockIO });
+    fetchMock.mockClear();
+    signals.length = 0;
+
+    function LazyHarness({ url }: { url: string }) {
+      const ref = useRef<HTMLDivElement | null>(null);
+      const near = useNearViewportForCorsBlob(ref, url);
+      useResolvedImageSrc(url, { enabled: near });
+      return <div ref={ref} />;
+    }
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const restoreCap = setLocationProtocol('capacitor:');
+    try {
+      await act(async () => {
+        root.render(<LazyHarness url="https://i.verb.tw/offscreen.jpg" />);
+        await flushMicrotasks(4);
+      });
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      await act(async () => {
+        ioCallback?.([{ isIntersecting: true }]);
+        await flushMicrotasks(4);
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(signals[0]?.aborted).toBe(false);
+
+      act(() => root.unmount());
+      await flushMicrotasks(4);
+      expect(signals[0]?.aborted).toBe(true);
+    } finally {
+      restoreCap();
+      Object.defineProperty(globalThis, 'IntersectionObserver', { configurable: true, value: origIO });
       container.remove();
     }
   });

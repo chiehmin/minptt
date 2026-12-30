@@ -72,9 +72,18 @@ describe('Wave 1 hardening helpers & boundary guards', () => {
       join(REPO_ROOT, 'src/components/Reader/ArticleReader.tsx'),
       'utf8',
     );
-    expect(readerSrc).not.toContain(
-      'className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4"',
+    const readerSheetsSrc = readFileSync(
+      join(REPO_ROOT, 'src/components/Reader/ReaderSheets.tsx'),
+      'utf8',
     );
+    for (const [label, src] of [
+      ['ArticleReader.tsx', readerSrc],
+      ['ReaderSheets.tsx', readerSheetsSrc],
+    ] as const) {
+      expect(src, label).not.toContain(
+        'className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4"',
+      );
+    }
     expect(readerSrc).toContain('newCount={isFirstNew ? newPushCount : 0}');
     expect(readerSrc).toContain(
       '[liveMode, article?.id, article?.board, isCurrentArticleHidden, isVisible, hasExternalLivePoller]',
@@ -89,6 +98,8 @@ describe('Wave 1 hardening helpers & boundary guards', () => {
       'src/components/Composer/PostComposerModal.tsx',
       'src/components/Mail/MailPanel.tsx',
       'src/components/Reader/ArticleReader.tsx',
+      'src/components/Reader/QuickPushBar.tsx',
+      'src/components/Reader/ReaderSheets.tsx',
       'src/components/Settings/SettingsPanel.tsx',
       'src/components/Terminal/LoginModal.tsx',
     ];

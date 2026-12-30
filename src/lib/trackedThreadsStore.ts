@@ -63,6 +63,7 @@ export interface UpsertTrackedInput {
   source: TrackedThreadSource;
   lastSeenFloor?: number;
   latestKnownFloor?: number;
+  latestKnownPushCount?: number;
   myFloors?: readonly number[];
   now?: number;
 }
@@ -245,6 +246,13 @@ class TrackedThreadsStore {
       ...(input.myFloors ?? []),
     ]);
 
+    const incomingPushCount =
+      input.latestKnownPushCount !== undefined && Number.isFinite(input.latestKnownPushCount)
+        ? Math.max(0, Math.floor(input.latestKnownPushCount))
+        : undefined;
+    const latestKnownPushCount =
+      incomingPushCount !== undefined ? incomingPushCount : prev?.latestKnownPushCount;
+
     const next: TrackedThread = {
       board: prev?.board || board,
       articleId: prev?.articleId || articleId,
@@ -254,9 +262,7 @@ class TrackedThreadsStore {
       source: prev ? mergeTrackedSource(prev.source, input.source) : input.source,
       lastSeenFloor,
       latestKnownFloor,
-      ...(prev?.latestKnownPushCount !== undefined
-        ? { latestKnownPushCount: prev.latestKnownPushCount }
-        : {}),
+      ...(latestKnownPushCount !== undefined ? { latestKnownPushCount } : {}),
       unreadCount,
       myFloors,
       hasReplyToMe: unreadCount > 0 ? Boolean(prev?.hasReplyToMe) : false,

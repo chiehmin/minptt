@@ -132,6 +132,8 @@ vi.mock('../../native/pttNative', async () => {
 import { PushPartialError } from '../../bbs/session';
 import { AppStoreProvider } from '../../store/useAppStore';
 import { ArticleReader } from './ArticleReader';
+import { QuickPushBar } from './QuickPushBar';
+import { makePushDraftKey, readPushDraft, writePushDraft } from './readerUtils';
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -286,6 +288,8 @@ function getLegacyPushInput(container: HTMLElement): HTMLTextAreaElement {
 describe('QuickPushBar Media Tools (Image Upload & Contextual URL Shortener)', () => {
   beforeEach(() => {
     mocks.demoMode = false;
+    mocks.bbsSnapshot.username = 'MyUser';
+    mocks.bbsSnapshot.effectiveUsername = 'MyUser';
     mocks.pushArticle.mockReset().mockResolvedValue(1);
     mocks.uploadImageFile.mockReset().mockResolvedValue({
       url: 'https://iili.io/abc1234.jpg',
@@ -1054,6 +1058,129 @@ describe('QuickPushBar Media Tools (Image Upload & Contextual URL Shortener)', (
       ).toContain('已送出前 1/3 行，已取消剩餘推文並保留內容');
     } finally {
       view.unmount();
+    }
+  });
+
+  it('isolates drafts, suppresses feedback, and keeps submitter attribution when switching accounts mid-push', async () => {
+    const articleKey = 'Gossiping:M.1798372886.A.AA1';
+    const aliceKey = makePushDraftKey('alice', articleKey);
+    const bobKey = makePushDraftKey('bob', articleKey);
+    writePushDraft(bobKey, 'Bob 原本的草稿');
+
+    mocks.bbsSnapshot.username = 'Alice';
+    mocks.bbsSnapshot.effectiveUsername = 'Alice';
+
+    let resolveFirst!: (v: number) => void;
+    let rejectSecond!: (err: unknown) => void;
+    mocks.pushArticle
+      .mockImplementationOnce(
+        () =>
+          new Promise<number>((resolve) => {
+            resolveFirst = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<number>((_resolve, reject) => {
+            rejectSecond = reject;
+          }),
+      );
+
+    const onPushCommitted = vi.fn();
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const renderBar = () => {
+      act(() => {
+        root.render(
+          <QuickPushBar
+            board="Gossiping"
+            articleId="M.1798372886.A.AA1"
+            aid="#1eLegacy1"
+            articleKey={articleKey}
+            authorId="opAuthor"
+            onOpenLogin={() => {}}
+            onScrollTop={() => {}}
+            onScrollToPushes={() => {}}
+            onScrollToLatest={() => {}}
+            onPushCommitted={onPushCommitted}
+          />,
+        );
+      });
+    };
+
+    try {
+      renderBar();
+      const textarea = getLegacyPushInput(container);
+      const submitBtn = container.querySelector<HTMLButtonElement>(
+        '[data-testid="quick-push-submit"]',
+      )!;
+
+      // Case 1: Alice submits and switches to Bob before success settles
+      act(() => {
+        setNativeControlValue(textarea, 'Alice 推文');
+      });
+      act(() => {
+        submitBtn.form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      });
+      mocks.bbsSnapshot.username = 'Bob';
+      mocks.bbsSnapshot.effectiveUsername = 'Bob';
+      renderBar();
+
+      await act(async () => {
+        resolveFirst(1);
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(onPushCommitted).toHaveBeenCalledWith(
+        expect.objectContaining({ userId: 'Alice', chunks: ['Alice 推文'] }),
+      );
+      expect(readPushDraft(aliceKey)).toBe('');
+      expect(readPushDraft(bobKey)).toBe('Bob 原本的草稿');
+      expect(textarea.value).toBe('Bob 原本的草稿');
+      expect(container.querySelector('[data-testid="quick-push-feedback"]')).toBeNull();
+
+      // Case 2: Switch back to Alice, submit 2 lines, switch to Bob, settle with PushPartialError
+      onPushCommitted.mockClear();
+      mocks.bbsSnapshot.username = 'Alice';
+      mocks.bbsSnapshot.effectiveUsername = 'Alice';
+      renderBar();
+      expect(textarea.value).toBe('');
+
+      act(() => {
+        setNativeControlValue(textarea, '第一行\n第二行剩餘');
+      });
+      act(() => {
+        submitBtn.form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      });
+      mocks.bbsSnapshot.username = 'Bob';
+      mocks.bbsSnapshot.effectiveUsername = 'Bob';
+      renderBar();
+
+      await act(async () => {
+        rejectSecond(
+          new PushPartialError('已送出前 1/2 行', {
+            sentCount: 1,
+            totalCount: 2,
+            remainingText: '第二行剩餘',
+            cancelled: true,
+          }),
+        );
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(onPushCommitted).toHaveBeenCalledWith(
+        expect.objectContaining({ userId: 'Alice', chunks: ['第一行'] }),
+      );
+      expect(readPushDraft(aliceKey)).toBe('第二行剩餘');
+      expect(readPushDraft(bobKey)).toBe('Bob 原本的草稿');
+      expect(textarea.value).toBe('Bob 原本的草稿');
+      expect(container.querySelector('[data-testid="quick-push-feedback"]')).toBeNull();
+    } finally {
+      act(() => root.unmount());
+      container.remove();
     }
   });
 });

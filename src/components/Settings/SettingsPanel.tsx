@@ -832,31 +832,33 @@ export const SettingsPanel = React.memo(function SettingsPanel({
               </div>
             </div>
 
-            {/* Strictly non-interactive combined preview (board unread + push colors + mobile reader bottom dock) */}
+            {/* Strictly non-interactive combined preview (board unread when enabled + push colors + mobile reader bottom dock) */}
             <div
               aria-hidden="true"
               data-testid="settings-reader-appearance-preview"
               className="pointer-events-none mt-3 select-none overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
             >
-              <div
-                data-testid="settings-board-unread-preview-row"
-                data-push-color-style={settings.pushColorStyle}
-                className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-3 py-1.5 text-xs"
-              >
-                <span className="flex min-w-0 items-center gap-1.5">
-                  <span className="truncate font-semibold text-[var(--text-primary)]">Gossiping</span>
-                  <BoardUnreadIndicator
-                    style={settings.pushColorStyle}
-                    testId="settings-board-unread-preview"
-                  />
-                  <span className="truncate text-[0.6875rem] text-[var(--text-muted)]">
-                    最愛看板未讀標記
+              {settings.showBoardUnreadIndicator && (
+                <div
+                  data-testid="settings-board-unread-preview-row"
+                  data-push-color-style={settings.pushColorStyle}
+                  className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-3 py-1.5 text-xs"
+                >
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <span className="truncate font-semibold text-[var(--text-primary)]">Gossiping</span>
+                    <BoardUnreadIndicator
+                      style={settings.pushColorStyle}
+                      testId="settings-board-unread-preview"
+                    />
+                    <span className="truncate text-[0.6875rem] text-[var(--text-muted)]">
+                      最愛看板未讀標記
+                    </span>
                   </span>
-                </span>
-                <span className="font-mono-num shrink-0 rounded bg-fuchsia-500/15 px-1.5 py-0.5 text-[0.6875rem] font-semibold text-fuchsia-400">
-                  爆
-                </span>
-              </div>
+                  <span className="font-mono-num shrink-0 rounded bg-fuchsia-500/15 px-1.5 py-0.5 text-[0.6875rem] font-semibold text-fuchsia-400">
+                    爆
+                  </span>
+                </div>
+              )}
               <div
                 data-testid="settings-push-color-preview"
                 data-push-color-style={settings.pushColorStyle}

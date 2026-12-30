@@ -704,7 +704,7 @@ const DEFAULT_STATE: PersistedState = {
     readTitleStyle: 'distinct',
     listDensity: 'comfortable',
     hideHotThumbnailsInUltra: true,
-    showBoardUnreadIndicator: true,
+    showBoardUnreadIndicator: false,
     autoLoadImages: true,
     mergeConsecutivePushes: true,
     highlightSameIpPushes: false,

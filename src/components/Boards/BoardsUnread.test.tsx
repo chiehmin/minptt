@@ -275,6 +275,49 @@ describe('BoardsPanel unread indicator & gentle prefetch', () => {
     view.unmount();
   });
 
+  it('defaults showBoardUnreadIndicator to false on fresh install (hides indicators and makes zero prefetch calls)', async () => {
+    window.localStorage.setItem(
+      'minptt_state_v1',
+      JSON.stringify({
+        favorites: ['Gossiping'],
+      }),
+    );
+
+    recordBoardPageSnapshot('Gossiping', false, makeBoardPage('Gossiping', ['M.1798500200.A.222']));
+
+    let storeApi: ReturnType<typeof useAppStore> | null = null;
+    function Harness() {
+      storeApi = useAppStore();
+      return (
+        <BoardsPanel
+          hotBoards={[]}
+          loadingHot={false}
+          hotError={null}
+          selectedBoard=""
+          onSelectBoard={vi.fn()}
+          onSelectBookmark={vi.fn()}
+          onRefreshHot={vi.fn()}
+        />
+      );
+    }
+
+    const view = mount(
+      <AppStoreProvider>
+        <Harness />
+      </AppStoreProvider>,
+    );
+
+    expect(storeApi!.settings.showBoardUnreadIndicator).toBe(false);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(BOARD_PREFETCH_START_DELAY_MS + 600);
+    });
+
+    expect(mocks.fetchBoardPage).not.toHaveBeenCalled();
+    expect(view.container.querySelector('[data-testid="board-unread-Gossiping"]')).toBeNull();
+    view.unmount();
+  });
+
   it('respects showBoardUnreadIndicator=false (hides indicators and makes zero background prefetch calls)', async () => {
     window.localStorage.setItem(
       'minptt_state_v1',

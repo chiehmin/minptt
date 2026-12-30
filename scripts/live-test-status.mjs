@@ -32,23 +32,35 @@ console.log(`Cooldown file: ${cooldownPath}`);
 if (!existsSync(cooldownPath)) {
   console.log('Status: READY (no prior cooldown file)');
 } else {
-  const state = JSON.parse(readFileSync(cooldownPath, 'utf8'));
-  const runs = Array.isArray(state.runTimestamps)
-    ? state.runTimestamps.filter((t) => typeof t === 'number' && t > now - DAY_MS)
-    : typeof state.lastRunAt === 'number' && state.lastRunAt > now - DAY_MS
-      ? [state.lastRunAt]
-      : [];
-  const runs1h = runs.filter((t) => t > now - HOUR_MS).length;
-  const remaining = (state.blockedUntil || 0) - now;
-  console.log(`Kind: ${state.kind}`);
-  console.log(`Last run: ${state.lastRunAt ? new Date(state.lastRunAt).toISOString() : 'none'}`);
-  console.log(
-    `Cooldown/Lockout: ${remaining > 0 ? `ACTIVE (${fmt(remaining)} remaining, until ${new Date(state.blockedUntil).toISOString()})` : 'expired'}`,
-  );
-  if (state.reason) console.log(`Reason: ${state.reason}`);
-  console.log(
-    `Rolling budget: 1h=${runs1h}/${MAX_RUNS_PER_HOUR}, 24h=${runs.length}/${MAX_RUNS_PER_DAY}`,
-  );
+  let state = null;
+  try {
+    state = JSON.parse(readFileSync(cooldownPath, 'utf8'));
+  } catch (err) {
+    console.log(`Status: READY (unreadable cooldown file: ${err instanceof Error ? err.message : String(err)})`);
+  }
+  if (state && typeof state === 'object') {
+    const runs = Array.isArray(state.runTimestamps)
+      ? state.runTimestamps.filter(
+          (t) => typeof t === 'number' && Number.isFinite(t) && t > now - DAY_MS && t <= now + 60_000,
+        )
+      : typeof state.lastRunAt === 'number' &&
+          Number.isFinite(state.lastRunAt) &&
+          state.lastRunAt > now - DAY_MS &&
+          state.lastRunAt <= now + 60_000
+        ? [state.lastRunAt]
+        : [];
+    const runs1h = runs.filter((t) => t > now - HOUR_MS).length;
+    const remaining = (state.blockedUntil || 0) - now;
+    console.log(`Kind: ${state.kind}`);
+    console.log(`Last run: ${state.lastRunAt ? new Date(state.lastRunAt).toISOString() : 'none'}`);
+    console.log(
+      `Cooldown/Lockout: ${remaining > 0 ? `ACTIVE (${fmt(remaining)} remaining, until ${new Date(state.blockedUntil).toISOString()})` : 'expired'}`,
+    );
+    if (state.reason) console.log(`Reason: ${state.reason}`);
+    console.log(
+      `Rolling budget: 1h=${runs1h}/${MAX_RUNS_PER_HOUR}, 24h=${runs.length}/${MAX_RUNS_PER_DAY}`,
+    );
+  }
 }
 
 if (existsSync(lockPath)) {

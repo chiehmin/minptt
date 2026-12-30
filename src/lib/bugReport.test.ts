@@ -170,6 +170,16 @@ describe('src/lib/bugReport (Issue #73)', () => {
     expect(cleaned).not.toContain('test@example.com');
     expect(cleaned).not.toContain('#1hBraqnY');
     expect(cleaned).toContain('TypeError');
+
+    const wsCleaned = sanitizeErrorSummary(
+      'WS failed wss://u:p@relay.example/bbs?ticket=abc api_key=sk_live session=s123',
+      500,
+    );
+    expect(wsCleaned).not.toContain('u:p');
+    expect(wsCleaned).not.toContain('ticket=abc');
+    expect(wsCleaned).not.toContain('sk_live');
+    expect(wsCleaned).not.toContain('s123');
+    expect(wsCleaned).toContain('wss://relay.example/bbs?[redacted]');
   });
 
   it('builds prefilled Google Form and GitHub Issue URLs with zero PII, no email prefill, no forbidden store URLs, and bounded length', () => {

@@ -691,7 +691,7 @@ export async function buildSite() {
 
   // Bake latest release URLs & version numbers into landing page HTML
   const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
-  const fallbackVersion = String(pkg.version || '0.1.0').replace(/^v/i, '');
+  const fallbackVersion = String(pkg.version || '0.5.2').replace(/^v/i, '');
   const resolvedVersion = latestRelease.version || fallbackVersion;
   const apkVersion = latestRelease.apkVersion || resolvedVersion;
   const ipaVersion = latestRelease.ipaVersion || resolvedVersion;

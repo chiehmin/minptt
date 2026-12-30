@@ -899,7 +899,7 @@ export function createPttHtmlParser<TNode, TEl extends TNode>(
         const author = queryText(doc, child, '.meta .author').trim();
         const date = queryText(doc, child, '.meta .date').trim();
 
-        const idMatch = /\/bbs\/[^/]+\/([^/]+)\.html/.exec(href);
+        const idMatch = /^\/bbs\/[^/]+\/([^/]+)\.html/.exec(href);
         const id = idMatch
           ? idMatch[1]
           : `deleted-${deletedPageTag}-${articles.length}-${pinnedArticles.length}`;
@@ -918,7 +918,7 @@ export function createPttHtmlParser<TNode, TEl extends TNode>(
           date,
           pushRaw,
           pushScore: parsePushScore(pushRaw),
-          url: href ? `https://www.ptt.cc${href}` : '',
+          url: idMatch ? `https://www.ptt.cc${href}` : '',
           aid,
           isPinned: inPinnedSection,
           isDeleted,

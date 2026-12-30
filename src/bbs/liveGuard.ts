@@ -563,12 +563,14 @@ export function recordLiveRunBlocked(
   const blockMs = opts?.blockMs ?? defaultBlockMs;
   const existing = readLiveCooldownState(opts?.filePath);
   const runTimestamps = pruneRunTimestamps(existing?.runTimestamps, now);
-  const blockedUntil = Math.max(existing?.blockedUntil ?? 0, now + blockMs);
+  const candidateUntil = now + blockMs;
+  const keepExistingLockout =
+    existing !== null && isLockoutKind(existing.kind) && existing.blockedUntil > candidateUntil;
   const state: LiveCooldownState = {
     lastRunAt: now,
-    blockedUntil,
-    kind,
-    reason,
+    blockedUntil: keepExistingLockout ? existing.blockedUntil : candidateUntil,
+    kind: keepExistingLockout ? existing.kind : kind,
+    reason: keepExistingLockout ? (existing.reason ?? reason) : reason,
     runTimestamps,
   };
   writeLiveCooldownState(state, opts?.filePath);

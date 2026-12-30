@@ -162,6 +162,15 @@ describe('liveGuard — PTT anti-DDoS cooldown, budget, lockfile & circuit-break
       filePath: cooldownFile,
       kind: 'ddos_bot',
     });
+    // Shorter less-severe block must preserve longer ddos_bot kind/reason
+    const afterShortOverload = recordLiveRunBlocked('系統過載', {
+      now: t0 + 60_000,
+      filePath: cooldownFile,
+      kind: 'overload',
+      blockMs: OVERLOAD_LIVE_COOLDOWN_MS,
+    });
+    expect(afterShortOverload.kind).toBe('ddos_bot');
+    expect(afterShortOverload.reason).toContain('DDoS/BOT');
     expect(
       checkLiveCooldown({ now: t0 + 20 * 60_000, force: true, filePath: cooldownFile }),
     ).toMatchObject({ allowed: false, kind: 'ddos_bot' });

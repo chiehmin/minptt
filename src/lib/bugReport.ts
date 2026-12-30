@@ -240,7 +240,7 @@ export function sanitizeErrorSummary(
   if (!text) return '';
 
   // Strip URL userinfo, query params, and hash fragments
-  text = text.replace(/https?:\/\/[^\s"'<>)\]]+/gi, (match) => {
+  text = text.replace(/(?:https?|wss?):\/\/[^\s"'<>)\]]+/gi, (match) => {
     try {
       const parsed = new URL(match);
       const hadQueryOrHash = Boolean(parsed.search || parsed.hash);
@@ -253,7 +253,7 @@ export function sanitizeErrorSummary(
 
   // Redact inline key=value / key: value secrets and Bearer tokens
   text = text.replace(
-    /\b(password|passwd|pwd|token|secret|authorization|cookie|otp|2fa|code)\s*([:=])\s*(?:Bearer\s+)?[^\s,;]+/gi,
+    /\b(password|passwd|pwd|token|secret|authorization|auth|cookie|otp|2fa|code|api[_-]?key|key|session)\s*([:=])\s*(?:Bearer\s+)?[^\s,;]+/gi,
     '$1$2[redacted]',
   );
   text = text.replace(/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [redacted]');

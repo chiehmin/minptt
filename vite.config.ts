@@ -5,13 +5,16 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
+// @ts-expect-error -- untyped local ESM helper without a .d.ts declaration
+import { resolveNightlyBaseVersion } from './scripts/resolve-nightly-version.mjs';
 
 const isMobileBuild = process.env.VITE_MOBILE_BUILD === '1';
 const isDemoBuild =
   process.env.VITE_DEMO_MODE === 'true' || process.env.VITE_DEMO_MODE === '1';
-const pkgVersion = JSON.parse(
+const pkgJson = JSON.parse(
   fs.readFileSync(path.resolve(__dirname, 'package.json'), 'utf8'),
-).version;
+);
+const pkgVersion = pkgJson.version;
 
 function normalizeBasePath(raw?: string): string {
   const trimmed = (raw || '/').trim();
@@ -29,6 +32,10 @@ function resolveAppVersion(): string {
     process.env.VITE_DEMO_CHANNEL === 'nightly' ||
     process.env.VITE_NIGHTLY_BUILD === 'true';
   if (isNightly) {
+    const nightlyBase = resolveNightlyBaseVersion({
+      version: base,
+      nightlyVersion: pkgJson.nightlyVersion,
+    });
     let sha = 'local';
     try {
       sha = execSync('git rev-parse --short=7 HEAD', {
@@ -40,7 +47,7 @@ function resolveAppVersion(): string {
     } catch {
       // fallback to local
     }
-    return `${base}-nightly+${sha || 'local'}`;
+    return `${nightlyBase}-nightly+${sha || 'local'}`;
   }
   return base;
 }

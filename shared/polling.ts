@@ -61,7 +61,7 @@ export interface LongPollCursor {
 }
 
 export function isSafePttRelativePath(path: string): boolean {
-  return path.startsWith('/') && !path.startsWith('//');
+  return path.startsWith('/') && !path.startsWith('//') && !path.includes('\\');
 }
 
 export function appendCacheBuster(path: string): string {

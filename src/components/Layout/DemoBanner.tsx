@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Download, ExternalLink, FlaskConical, Sparkles, Star, X } from 'lucide-react';
 import { GITHUB_REPO_URL } from '../../lib/legalLinks';
 import {
+  CAN_USE_DEMO_SNAPSHOT,
   DEMO_APP_DOWNLOAD_URL,
   DEMO_SITE_URL,
   formatSnapshotTimestamp,
@@ -23,15 +24,17 @@ export function DemoBanner() {
       return false;
     }
   });
-  const [snapshotMeta, setSnapshotMeta] = useState(() => getLoadedDemoSnapshotMeta());
+  const [snapshotMeta, setSnapshotMeta] = useState(() =>
+    CAN_USE_DEMO_SNAPSHOT ? getLoadedDemoSnapshotMeta() : null,
+  );
 
   useEffect(() => {
-    if (!isDemoMode()) return;
+    if (!CAN_USE_DEMO_SNAPSHOT || !isDemoMode()) return;
     setSnapshotMeta(getLoadedDemoSnapshotMeta());
     return subscribeDemoSnapshotMeta(setSnapshotMeta);
   }, []);
 
-  if (!isDemoMode() || import.meta.env.VITE_NATIVE_SMOKE === '1' || dismissed) return null;
+  if (!CAN_USE_DEMO_SNAPSHOT || !isDemoMode() || import.meta.env.VITE_NATIVE_SMOKE === '1' || dismissed) return null;
 
   const channel = getDemoChannel();
   const isNightly = channel === 'nightly';

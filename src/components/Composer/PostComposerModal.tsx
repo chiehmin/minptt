@@ -20,7 +20,7 @@ import { shortenUrlsInText, uploadImageFile } from '../../api/mediaTools';
 import { fetchArticleDetail } from '../../api/pttApi';
 import { isAnonymousRequiredError, isEditPartialError, pttBbsSession } from '../../bbs/session';
 import { aidToArticleId, articleIdToAid, getBig5ByteLength } from '../../../shared/aid';
-import { useBbsSession } from '../../hooks/useBbsSession';
+import { useBbsSessionSelector } from '../../hooks/useBbsSession';
 import { ToggleSwitch } from '../UI/ToggleSwitch';
 import { resolveBbsAccountState } from '../../lib/bbsAccountState';
 import { useSheetSwipeDismiss } from '../../hooks/useSheetSwipeDismiss';
@@ -39,7 +39,7 @@ import {
   resolveDeviceSignatureLine,
   SIGNATURE_SEPARATOR,
 } from '../../lib/deviceSignature';
-import { useAppStore } from '../../store/useAppStore';
+import { useAppSettings } from '../../store/useAppStore';
 
 export type PostComposerTarget =
   | { kind: 'post'; board: string }
@@ -116,10 +116,16 @@ export function PostComposerModal({
   onPublished,
   onEdited,
 }: PostComposerModalProps) {
-  const bbs = useBbsSession();
-  const { settings } = useAppStore();
+  const bbs = useBbsSessionSelector((s) => ({
+    accountState: resolveBbsAccountState(s),
+    isAuthenticated: s.isAuthenticated,
+    username: s.username,
+    savedUsername: s.savedUsername,
+    effectiveUsername: s.effectiveUsername,
+  }));
+  const settings = useAppSettings();
   const keyboardOpen = useKeyboardOpen();
-  const accountState = resolveBbsAccountState(bbs);
+  const accountState = bbs.accountState;
   const draftOwner = normalizeDraftOwner(
     bbs.isAuthenticated
       ? bbs.username

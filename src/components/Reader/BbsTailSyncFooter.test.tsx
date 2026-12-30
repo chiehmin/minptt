@@ -42,6 +42,7 @@ vi.mock('@capacitor/app', () => ({
 
 vi.mock('../../hooks/useBbsSession', () => ({
   useBbsSession: () => mocks.bbsSnapshot,
+  useBbsSessionSelector: (selector: (snap: unknown) => unknown) => selector(mocks.bbsSnapshot),
 }));
 
 vi.mock('../../bbs/session', () => ({
@@ -55,6 +56,8 @@ vi.mock('../../bbs/session', () => ({
 }));
 
 vi.mock('../../lib/demoMode', () => ({
+  IS_DEMO_BUILD: false,
+  CAN_USE_DEMO_SNAPSHOT: true,
   isDemoMode: () => mocks.demoMode,
   DEMO_APP_DOWNLOAD_URL: 'https://github.com/example/minptt/releases',
 }));

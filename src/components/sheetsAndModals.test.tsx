@@ -10,6 +10,8 @@ import { SHEET_DISMISS_OUT_MS } from '../hooks/useSheetSwipeDismiss';
 
 const mocks = vi.hoisted(() => ({
   isNativeApp: false,
+  bbsRev: 0,
+  bbsListeners: new Set<() => void>(),
   bbsSnapshot: {
     status: 'logged_in',
     statusMessage: '已登入',
@@ -103,9 +105,25 @@ vi.mock('@capacitor/app', () => ({
   },
 }));
 
-vi.mock('../hooks/useBbsSession', () => ({
-  useBbsSession: () => mocks.bbsSnapshot,
-}));
+vi.mock('../hooks/useBbsSession', async () => {
+  const { useSyncExternalStore } = await import('react');
+  const subscribe = (fn: () => void) => {
+    mocks.bbsListeners.add(fn);
+    return () => {
+      mocks.bbsListeners.delete(fn);
+    };
+  };
+  return {
+    useBbsSession: () => {
+      useSyncExternalStore(subscribe, () => mocks.bbsRev);
+      return mocks.bbsSnapshot;
+    },
+    useBbsSessionSelector: (selector: (snap: unknown) => unknown) => {
+      useSyncExternalStore(subscribe, () => mocks.bbsRev);
+      return selector(mocks.bbsSnapshot);
+    },
+  };
+});
 
 vi.mock('../bbs/session', async () => {
   const actual = await vi.importActual<typeof import('../bbs/session')>('../bbs/session');
@@ -272,6 +290,8 @@ function renderWithStore(ui: React.ReactElement) {
     container,
     rerender(nextUi: React.ReactElement) {
       act(() => {
+        mocks.bbsRev += 1;
+        mocks.bbsListeners.forEach((fn) => fn());
         root.render(<AppStoreProvider>{nextUi}</AppStoreProvider>);
       });
     },

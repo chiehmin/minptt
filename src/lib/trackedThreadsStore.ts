@@ -136,6 +136,7 @@ class TrackedThreadsStore {
   private lastGlobalCheckByOwner = new Map<string, number>();
   private inFlightByOwner = new Map<string, InFlightCheckEntry>();
   private snapshotCache = new Map<string, TrackedThreadsSnapshot>();
+  private badgeCache = new Map<string, TrackedThreadsBadgeSummary>();
   private listeners = new Set<() => void>();
 
   private ensureHydrated(): void {
@@ -179,12 +180,22 @@ class TrackedThreadsStore {
     if (cached) return cached;
     const threads = this.byOwner[ownerKey] ?? EMPTY_THREADS;
     const inFlight = this.inFlightByOwner.get(ownerKey);
+    const computedBadge = threads.length > 0 ? countBadgeUnreadThreads(threads) : EMPTY_BADGE;
+    const prevBadge = this.badgeCache.get(ownerKey);
+    const badge =
+      prevBadge &&
+      prevBadge.totalUnreadPushes === computedBadge.totalUnreadPushes &&
+      prevBadge.unreadThreadCount === computedBadge.unreadThreadCount &&
+      prevBadge.hasReplyToMe === computedBadge.hasReplyToMe
+        ? prevBadge
+        : computedBadge;
+    this.badgeCache.set(ownerKey, badge);
     const snap: TrackedThreadsSnapshot = {
       threads,
       checking: this.checkingOwners.has(ownerKey),
       checkingManual: Boolean(inFlight?.force),
       lastCheckedAt: this.lastGlobalCheckByOwner.get(ownerKey) ?? 0,
-      badge: threads.length > 0 ? countBadgeUnreadThreads(threads) : EMPTY_BADGE,
+      badge,
     };
     this.snapshotCache.set(ownerKey, snap);
     return snap;
@@ -765,6 +776,7 @@ class TrackedThreadsStore {
     this.lastGlobalCheckByOwner.clear();
     this.inFlightByOwner.clear();
     this.snapshotCache.clear();
+    this.badgeCache.clear();
     this.emit();
   }
 }
@@ -776,5 +788,38 @@ export function useTrackedThreads(ownerKey: string): TrackedThreadsSnapshot {
     trackedThreadsStore.subscribe,
     () => trackedThreadsStore.getSnapshot(ownerKey),
     () => trackedThreadsStore.getSnapshot(ownerKey),
+  );
+}
+
+/** Subscribes only to the memoized badge summary for `ownerKey`. */
+export function useTrackedBadge(ownerKey: string): TrackedThreadsBadgeSummary {
+  return useSyncExternalStore(
+    trackedThreadsStore.subscribe,
+    () => trackedThreadsStore.getSnapshot(ownerKey).badge,
+    () => trackedThreadsStore.getSnapshot(ownerKey).badge,
+  );
+}
+
+/** Subscribes only to the unread tracked thread count for `ownerKey`. */
+export function useTrackedUnreadCount(ownerKey: string): number {
+  return useSyncExternalStore(
+    trackedThreadsStore.subscribe,
+    () => trackedThreadsStore.getSnapshot(ownerKey).badge.unreadThreadCount,
+    () => trackedThreadsStore.getSnapshot(ownerKey).badge.unreadThreadCount,
+  );
+}
+
+/** Subscribes only to a single tracked thread entry (or `undefined` when untracked). */
+export function useTrackedThread(
+  ownerKey: string,
+  board: string | null | undefined,
+  articleId: string | null | undefined,
+): TrackedThread | undefined {
+  return useSyncExternalStore(
+    trackedThreadsStore.subscribe,
+    () =>
+      board && articleId ? trackedThreadsStore.getThread(ownerKey, board, articleId) : undefined,
+    () =>
+      board && articleId ? trackedThreadsStore.getThread(ownerKey, board, articleId) : undefined,
   );
 }

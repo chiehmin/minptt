@@ -7,6 +7,8 @@ import { clearAllBackHandlers, dispatchBackButton } from '../../lib/backButton';
 
 const mocks = vi.hoisted(() => ({
   demoMode: false,
+  settingsRev: 0,
+  settingsListeners: new Set<() => void>(),
   pushColorStyle: 'modern' as 'modern' | 'classic',
   readerDockSide: 'right' as 'right' | 'left',
   mergeConsecutivePushes: true,
@@ -48,6 +50,7 @@ vi.mock('@capacitor/app', () => ({
 
 vi.mock('../../hooks/useBbsSession', () => ({
   useBbsSession: () => mocks.bbsSnapshot,
+  useBbsSessionSelector: (selector: (snap: unknown) => unknown) => selector(mocks.bbsSnapshot),
 }));
 
 vi.mock('../../bbs/session', () => ({
@@ -61,6 +64,8 @@ vi.mock('../../bbs/session', () => ({
 }));
 
 vi.mock('../../lib/demoMode', () => ({
+  IS_DEMO_BUILD: false,
+  CAN_USE_DEMO_SNAPSHOT: true,
   isDemoMode: () => mocks.demoMode,
   DEMO_APP_DOWNLOAD_URL: 'https://github.com/example/minptt/releases',
 }));
@@ -78,11 +83,28 @@ vi.mock('../../native/pttNative', async () => {
 });
 
 vi.mock('../../store/useAppStore', async () => {
+  const { useSyncExternalStore } = await import('react');
   const actual = await vi.importActual<typeof import('../../store/useAppStore')>(
     '../../store/useAppStore',
   );
+  const subscribe = (fn: () => void) => {
+    mocks.settingsListeners.add(fn);
+    return () => {
+      mocks.settingsListeners.delete(fn);
+    };
+  };
   return {
     ...actual,
+    useAppSettings: () => {
+      useSyncExternalStore(subscribe, () => mocks.settingsRev);
+      return {
+        ...actual.useAppSettings(),
+        pushColorStyle: mocks.pushColorStyle,
+        readerDockSide: mocks.readerDockSide,
+        mergeConsecutivePushes: mocks.mergeConsecutivePushes,
+        highlightSameIpPushes: mocks.highlightSameIpPushes,
+      };
+    },
     useAppStore: () => {
       const store = actual.useAppStore();
       return {
@@ -222,6 +244,8 @@ function renderReader(props: Partial<React.ComponentProps<typeof ArticleReader>>
     rerender(next: Partial<React.ComponentProps<typeof ArticleReader>>) {
       Object.assign(baseProps, next);
       act(() => {
+        mocks.settingsRev += 1;
+        mocks.settingsListeners.forEach((fn) => fn());
         root.render(buildEl(baseProps));
       });
     },
@@ -333,7 +357,7 @@ describe('Issue #46: Highlight ID pushes (preserve context) & navigation', () =>
     expect(row1.className).toContain('border-l-2');
     expect(row1.className).toContain('border-l-[var(--accent)]');
     expect(row1.className).toContain('pl-[0.625rem]');
-    expect(row1.className).toContain('sm:pl-[0.75rem]');
+    expect(row1.className).toContain('@[30rem]/reader:pl-[0.75rem]');
     expect(row1.className).not.toContain('rounded-r-md');
     expect(row2.getAttribute('data-highlighted')).toBeNull();
     expect(row3.getAttribute('data-highlighted')).toBe('true');
@@ -798,10 +822,10 @@ describe('Issue #47: Mobile full-bleed push list & inline push tag header', () =
         'rounded-none',
         'border-x-0',
         'border-y',
-        'sm:mx-0',
-        'sm:rounded-2xl',
-        'sm:border',
-        'sm:overflow-clip',
+        '@[30rem]/reader:mx-0',
+        '@[30rem]/reader:rounded-2xl',
+        '@[30rem]/reader:border',
+        '@[30rem]/reader:overflow-clip',
       ]),
     );
     expect(cardTokens).not.toContain('overflow-hidden');
@@ -816,21 +840,21 @@ describe('Issue #47: Mobile full-bleed push list & inline push tag header', () =
     expect(card.contains(tablist)).toBe(true);
     expect(tablist.className).toContain('border-b');
     expect(tablist.className).toContain('px-3');
-    expect(tablist.className).toContain('sm:px-3.5');
+    expect(tablist.className).toContain('@[30rem]/reader:px-3.5');
 
     const footer = view.container.querySelector<HTMLElement>('[data-testid="live-bottom-footer"]')!;
     expect(footer.className).toContain('-mx-4');
     expect(footer.className).toContain('rounded-none');
     expect(footer.className).toContain('border-x-0');
     expect(footer.className).toContain('px-3');
-    expect(footer.className).toContain('sm:mx-0');
-    expect(footer.className).toContain('sm:rounded-xl');
-    expect(footer.className).toContain('sm:px-3.5');
+    expect(footer.className).toContain('@[30rem]/reader:mx-0');
+    expect(footer.className).toContain('@[30rem]/reader:rounded-xl');
+    expect(footer.className).toContain('@[30rem]/reader:px-3.5');
 
-    // PushRow uses px-3 sm:px-3.5 and places tag inline with userId (no dedicated outer tag column)
+    // PushRow uses px-3 @[30rem]/reader:px-3.5 and places tag inline with userId (no dedicated outer tag column)
     const row1 = view.container.querySelector<HTMLElement>('#minptt-floor-1')!;
     expect(row1.className).toContain('px-3');
-    expect(row1.className).toContain('sm:px-3.5');
+    expect(row1.className).toContain('@[30rem]/reader:px-3.5');
     expect(row1.firstElementChild?.className).not.toContain('items-start');
 
     const tag1 = row1.querySelector<HTMLElement>('[data-testid="push-tag-1"]')!;
@@ -874,7 +898,7 @@ describe('Issue #47: Mobile full-bleed push list & inline push tag header', () =
     expect(highlightBar.className).toContain('sticky');
     expect(highlightBar.className).toContain('border-b');
     expect(highlightBar.className).toContain('px-3');
-    expect(highlightBar.className).toContain('sm:px-3.5');
+    expect(highlightBar.className).toContain('@[30rem]/reader:px-3.5');
     expect(row2.firstElementChild?.className).toContain('border-l-[var(--accent)]/45');
   });
 
@@ -891,7 +915,7 @@ describe('Issue #47: Mobile full-bleed push list & inline push tag header', () =
     expect(tag1.parentElement).toBe(userBtn1.parentElement);
   });
 
-  it('applies px-3 sm:px-3.5 on #minptt-new-pushes-divider', () => {
+  it('applies px-3 @[30rem]/reader:px-3.5 on #minptt-new-pushes-divider', () => {
     window.localStorage.setItem(
       'minptt_state_v1',
       JSON.stringify({ lastReadFloors: { 'gossiping:m.1798372886.a.div': 1 } }),
@@ -904,7 +928,7 @@ describe('Issue #47: Mobile full-bleed push list & inline push tag header', () =
     const divider = view.container.querySelector<HTMLElement>('#minptt-new-pushes-divider');
     expect(divider).not.toBeNull();
     expect(divider?.className).toContain('px-3');
-    expect(divider?.className).toContain('sm:px-3.5');
+    expect(divider?.className).toContain('@[30rem]/reader:px-3.5');
   });
 });
 

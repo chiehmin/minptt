@@ -46,6 +46,7 @@ import {
   type PollArticlePushesResult,
 } from './api/pttApi';
 import { isAbortError } from './api/http';
+import { getCachedBoardPage } from './lib/boardPageCache';
 import {
   appendPushesToArticleDetail,
   dedupeNestPushesByFloor,
@@ -60,11 +61,13 @@ import {
 import {
   AppStoreProvider,
   readLastVisitedBoard,
-  useAppStore,
+  useAppFavorites,
+  useAppSettings,
+  useAppStoreActions,
   writeLastVisitedBoard,
   type StartupPage,
 } from './store/useAppStore';
-import { useBbsSession } from './hooks/useBbsSession';
+import { useBbsSessionSelector } from './hooks/useBbsSession';
 import { resolveBbsAccountState } from './lib/bbsAccountState';
 import {
   SWIPE_BACK_SCRIM_MAX_OPACITY,
@@ -88,7 +91,7 @@ import {
 import {
   TRACKED_RESUME_DELAY_MS,
   trackedThreadsStore,
-  useTrackedThreads,
+  useTrackedBadge,
 } from './lib/trackedThreadsStore';
 import type {
   ArticlePreviewMeta,
@@ -102,7 +105,8 @@ import type {
 import { PwaInstallPrompt } from './components/Layout/PwaInstallPrompt';
 import { DemoBanner } from './components/Layout/DemoBanner';
 import { ErrorBoundary } from './components/Layout/ErrorBoundary';
-import { isDemoMode } from './lib/demoMode';
+import { ToastHost, ToastProvider, toastStore } from './components/UI/ToastHost';
+import { CAN_USE_DEMO_SNAPSHOT, isDemoMode } from './lib/demoMode';
 import {
   canUseTwoPaneLayout,
   resolveShellLayout,
@@ -1161,18 +1165,16 @@ export function resolveInitialLaunch(params: {
 
 function MinPttAppShell() {
   const initialRoute = useMemo(() => parseHashRoute(), []);
+  const settings = useAppSettings();
+  const { favorites, pttFavoritesOwner } = useAppFavorites();
   const {
-    settings,
-    favorites,
-    pttFavoritesOwner,
-    bookmarks,
-    history,
     updateSettings,
     recordArticleVisit,
     syncPttFavorites,
     clearPttFavorites,
     setFavoriteSyncDelegate,
-  } = useAppStore();
+    findSavedArticleMeta,
+  } = useAppStoreActions();
   const initialLaunch = useMemo(
     () =>
       resolveInitialLaunch({
@@ -1186,7 +1188,13 @@ function MinPttAppShell() {
     [],
   );
   const deferInitialHotFetchRef = useRef<boolean>(initialLaunch.skipInitialBoardFetch);
-  const bbs = useBbsSession();
+  const bbs = useBbsSessionSelector((s) => ({
+    accountState: resolveBbsAccountState(s),
+    isAuthenticated: s.isAuthenticated,
+    username: s.username,
+    savedUsername: s.savedUsername,
+    effectiveUsername: s.effectiveUsername,
+  }));
   const appUpdate = useAppUpdate();
   const demoMode = isDemoMode();
   const settingsAppUpdate = useMemo(
@@ -1290,7 +1298,7 @@ function MinPttAppShell() {
       ? 'logged_out'
       : (anchoredAccountUser || '').trim().toLowerCase() || 'guest';
   const trackedOwnerKey = resolveTrackedOwnerKey(bbs);
-  const trackedSnap = useTrackedThreads(trackedOwnerKey);
+  const trackedBadge = useTrackedBadge(trackedOwnerKey);
   const [mailInitialTab, setMailInitialTab] = useState<MailSubTab>('inbox');
   const lastMailTabRef = useRef<MailSubTab>('inbox');
   const [pendingArticleJump, setPendingArticleJump] = useState<ArticleInitialJump | null>(null);
@@ -1305,10 +1313,6 @@ function MinPttAppShell() {
   autoTrackPushesRef.current = settings.autoTrackPushes;
   const notifyTrackedUpdatesRef = useRef(settings.notifyTrackedUpdates);
   notifyTrackedUpdatesRef.current = settings.notifyTrackedUpdates;
-  const [globalToast, setGlobalToast] = useState<{
-    kind: 'ok' | 'err' | 'info';
-    text: string;
-  } | null>(null);
   const [listScrollTopTick, setListScrollTopTick] = useState(0);
   const [isMdViewport, setIsMdViewport] = useState<boolean>(() =>
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
@@ -1374,7 +1378,6 @@ function MinPttAppShell() {
     };
   }, []);
 
-  const globalToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastExitBackAtRef = useRef<number | null>(null);
   const publishReloadTimersRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
   const editReloadTimersRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
@@ -1510,7 +1513,6 @@ function MinPttAppShell() {
 
   useEffect(() => {
     return () => {
-      if (globalToastTimerRef.current) clearTimeout(globalToastTimerRef.current);
       clearPublishReloadTimers();
       clearPublishArticleRetryTimer();
       clearEditReloadTimers();
@@ -1525,13 +1527,7 @@ function MinPttAppShell() {
 
   const showGlobalToast = useCallback(
     (msg: string, kind: 'ok' | 'err' | 'info' = 'ok', durationMs?: number) => {
-      setGlobalToast({ kind, text: msg });
-      if (globalToastTimerRef.current) clearTimeout(globalToastTimerRef.current);
-      const timeoutMs = durationMs ?? (kind === 'err' ? 4200 : 3000);
-      globalToastTimerRef.current = setTimeout(
-        () => setGlobalToast((cur) => (cur?.text === msg ? null : cur)),
-        timeoutMs,
-      );
+      toastStore.show({ kind, text: msg, durationMs });
     },
     [],
   );
@@ -1539,7 +1535,7 @@ function MinPttAppShell() {
   const clearExitBackArm = useCallback(() => {
     if (lastExitBackAtRef.current === null) return;
     lastExitBackAtRef.current = null;
-    setGlobalToast((cur) => (cur?.text === EXIT_BACK_PROMPT_MESSAGE ? null : cur));
+    toastStore.dismissByText(EXIT_BACK_PROMPT_MESSAGE);
   }, []);
 
   const handleNotify = useCallback(
@@ -1568,10 +1564,6 @@ function MinPttAppShell() {
   hotBoardsRef.current = hotBoards;
   const favoritesRef = useRef<string[]>(favorites);
   favoritesRef.current = favorites;
-  const bookmarksRef = useRef(bookmarks);
-  bookmarksRef.current = bookmarks;
-  const historyRef = useRef(history);
-  historyRef.current = history;
   const articlesRef = useRef<ArticleSummary[]>(articles);
   articlesRef.current = articles;
   const pinnedArticlesRef = useRef<ArticleSummary[]>(pinnedArticles);
@@ -1631,12 +1623,7 @@ function MinPttAppShell() {
         pinnedArticlesRef.current.find(
           (a) => a.board.toLowerCase() === boardLower && a.id === detail.id,
         );
-      const fromBookmark = bookmarksRef.current.find(
-        (b) => b.board.toLowerCase() === boardLower && b.id === detail.id,
-      );
-      const fromHistory = historyRef.current.find(
-        (h) => h.board.toLowerCase() === boardLower && h.id === detail.id,
-      );
+      const savedMeta = findSavedArticleMeta(boardLower, detail.id);
 
       const pick = (...vals: Array<string | null | undefined>): string => {
         for (const v of vals) {
@@ -1656,16 +1643,14 @@ function MinPttAppShell() {
         detail.title,
         remembered?.title,
         fromList?.title,
-        fromBookmark?.title,
-        fromHistory?.title,
+        savedMeta?.title,
         currentPrev?.title,
       );
       const author = pick(
         detail.author,
         remembered?.author,
         fromList?.author,
-        fromBookmark?.author,
-        fromHistory?.author,
+        savedMeta?.author,
         currentPrev?.author,
       );
       const authorId = pick(
@@ -1677,8 +1662,7 @@ function MinPttAppShell() {
         detail.date,
         remembered?.date,
         fromList?.date,
-        fromBookmark?.date,
-        fromHistory?.date,
+        savedMeta?.date,
         currentPrev?.date,
       );
 
@@ -1869,6 +1853,8 @@ function MinPttAppShell() {
       if (nextBoard === HOT_ARTICLES_BOARD) {
         const staleHot = getStaleHotArticles(settings.over18Confirmed);
         setArticles(staleHot ? applyRecentArticleOverrides(staleHot.articles, true) : []);
+        setPinnedArticles([]);
+        setPrevPage(null);
         setHotMeta(
           staleHot
             ? {
@@ -1880,11 +1866,26 @@ function MinPttAppShell() {
             : null,
         );
       } else {
-        setArticles([]);
+        const cachedPage = getCachedBoardPage(nextBoard, settings.over18Confirmed);
+        if (cachedPage && !cachedPage.response.requiresOver18) {
+          const nextArticles = applyRecentArticleOverrides(cachedPage.response.articles, false);
+          const { mergedArticles } = reconcileOptimisticArticles(
+            nextArticles,
+            optimisticArticlesRef.current,
+            nextBoard,
+          );
+          setArticles(mergedArticles);
+          setPinnedArticles(
+            applyRecentArticleOverrides(cachedPage.response.pinnedArticles, false),
+          );
+          setPrevPage(cachedPage.response.prevPage);
+        } else {
+          setArticles([]);
+          setPinnedArticles([]);
+          setPrevPage(null);
+        }
         setHotMeta(null);
       }
-      setPinnedArticles([]);
-      setPrevPage(null);
       setRequiresOver18(false);
       setBoardError(null);
     },
@@ -1973,8 +1974,15 @@ function MinPttAppShell() {
       }
       const query = opts.query ?? '';
       const over18 = opts.over18Override ?? settings.over18Confirmed;
+      const cachedBoardPage =
+        board !== HOT_ARTICLES_BOARD && !query && !opts.refresh
+          ? getCachedBoardPage(board, over18)
+          : null;
+      const hasSwrCachedBoard = Boolean(
+        cachedBoardPage && !cachedBoardPage.response.requiresOver18,
+      );
       if (!opts.silent) {
-        setLoadingBoard(true);
+        setLoadingBoard(!hasSwrCachedBoard);
         setLoadingMore(false);
         setLoadMoreError(null);
         setBoardError(null);
@@ -2036,11 +2044,34 @@ function MinPttAppShell() {
 
         setPendingHotUpdate(null);
         setHotMeta(null);
+        if (hasSwrCachedBoard && cachedBoardPage) {
+          const cachedArticles = applyRecentArticleOverrides(
+            cachedBoardPage.response.articles,
+            false,
+          );
+          const cachedPinned = applyRecentArticleOverrides(
+            cachedBoardPage.response.pinnedArticles,
+            false,
+          );
+          const { mergedArticles, remainingOptimistic } = reconcileOptimisticArticles(
+            cachedArticles,
+            optimisticArticlesRef.current,
+            board,
+          );
+          optimisticArticlesRef.current = remainingOptimistic;
+          setArticles(mergedArticles);
+          setPinnedArticles(cachedPinned);
+          setPrevPage(cachedBoardPage.response.prevPage);
+          setLoadMoreError(null);
+          if (cachedBoardPage.isFresh) {
+            return;
+          }
+        }
         const res = await fetchBoardPage({
           board,
           query: query || null,
           over18,
-          refresh: Boolean(opts.refresh),
+          refresh: Boolean(opts.refresh || (hasSwrCachedBoard && !cachedBoardPage?.isFresh)),
           signal: controller.signal,
         });
         if (seq !== boardReqSeqRef.current || controller.signal.aborted) return;
@@ -2079,7 +2110,7 @@ function MinPttAppShell() {
         if (seq !== boardReqSeqRef.current || controller.signal.aborted || isAbortError(err)) {
           return;
         }
-        if (!opts.silent) {
+        if (!opts.silent && !hasSwrCachedBoard) {
           setBoardError(err instanceof Error ? err.message : '無法載入文章列表');
         }
       } finally {
@@ -2588,24 +2619,19 @@ function MinPttAppShell() {
       pinnedArticles.find(
         (a) => a.board.toLowerCase() === boardLower && a.id === selectedArticle.id,
       );
-    const fromBookmark = bookmarks.find(
-      (b) => b.board.toLowerCase() === boardLower && b.id === selectedArticle.id,
-    );
-    const fromHistory = history.find(
-      (h) => h.board.toLowerCase() === boardLower && h.id === selectedArticle.id,
-    );
+    const savedMeta = findSavedArticleMeta(selectedArticle.board, selectedArticle.id);
     const rawTitle =
-      [remembered?.title, fromList?.title, fromBookmark?.title, fromHistory?.title]
+      [remembered?.title, fromList?.title, savedMeta?.title]
         .find((t) => isMeaningfulArticleTitle(t))
         ?.trim() || undefined;
     const catMatch = rawTitle?.match(/^(?:(?:Re|Fw|R):\s*)?\[([^\]]+)\]\s*(.*)$/i);
     const category = fromList?.category?.trim() || catMatch?.[1]?.trim() || undefined;
     const author =
-      [remembered?.author, fromList?.author, fromBookmark?.author, fromHistory?.author]
+      [remembered?.author, fromList?.author, savedMeta?.author]
         .find((a) => a && a.trim() && a.trim() !== '-')
         ?.trim() || undefined;
     const date =
-      [remembered?.date, fromList?.date, fromBookmark?.date, fromHistory?.date]
+      [remembered?.date, fromList?.date, savedMeta?.date]
         .find((d) => d && d.trim())
         ?.trim() || undefined;
     return {
@@ -2616,7 +2642,7 @@ function MinPttAppShell() {
       ...(author ? { author } : {}),
       ...(date ? { date } : {}),
     };
-  }, [selectedArticle, articles, pinnedArticles, bookmarks, history]);
+  }, [selectedArticle, articles, pinnedArticles, findSavedArticleMeta]);
 
   const isSelectedArticleNest = Boolean(
     selectedArticle &&
@@ -2628,6 +2654,105 @@ function MinPttAppShell() {
   const handleOpenDefaultLogin = useCallback(() => {
     openLoginModal('default');
   }, [openLoginModal]);
+
+  const handleOpenAddAccount = useCallback(() => {
+    openLoginModal('add_account');
+  }, [openLoginModal]);
+
+  const handleOpenBoardsDrawer = useCallback(() => {
+    setActiveSection('boards');
+    setBoardDrillOpen(false);
+    setMobileView('list');
+  }, []);
+
+  const handleToggleMasterPane = useCallback(() => {
+    setMasterPaneCollapsed((v) => !v);
+  }, []);
+
+  const handleComposePost = useCallback(
+    (targetBoard: string) => {
+      if (demoMode) {
+        openLoginModal('default');
+        return;
+      }
+      setComposerTarget({ kind: 'post', board: targetBoard });
+    },
+    [demoMode, openLoginModal],
+  );
+
+  const handleEditArticleFromList = useCallback(
+    (art: ArticleSummary) => {
+      if (demoMode) {
+        openLoginModal('default');
+        return;
+      }
+      const resolvedAid = art.aid?.trim() || articleIdToAid(art.id);
+      if (!resolvedAid) return;
+      const recent = getFreshRecentlyEdited(art.board, art.id);
+      setComposerTarget({
+        kind: 'edit',
+        board: art.board,
+        aid: resolvedAid,
+        articleId: art.id,
+        originalTitle: recent?.title ?? art.title,
+        ...(recent?.body !== undefined ? { originalBody: recent.body } : {}),
+      });
+    },
+    [demoMode, getFreshRecentlyEdited, openLoginModal],
+  );
+
+  const handleComposeReply = useCallback(
+    (art: ArticleDetail) => {
+      if (demoMode) {
+        openLoginModal('default');
+        return;
+      }
+      const resolvedAid = art.aid?.trim() || articleIdToAid(art.id);
+      if (!resolvedAid) return;
+      setComposerTarget({
+        kind: 'reply',
+        board: art.board,
+        aid: resolvedAid,
+        originalTitle: art.title,
+      });
+    },
+    [demoMode, openLoginModal],
+  );
+
+  const handleEditArticleFromReader = useCallback(
+    (art: ArticleDetail) => {
+      if (demoMode) {
+        openLoginModal('default');
+        return;
+      }
+      const resolvedAid = art.aid?.trim() || articleIdToAid(art.id);
+      if (!resolvedAid) return;
+      const recent = getFreshRecentlyEdited(art.board, art.id);
+      setComposerTarget({
+        kind: 'edit',
+        board: art.board,
+        aid: resolvedAid,
+        articleId: art.id,
+        originalTitle: recent?.title ?? art.title,
+        originalBody: recent?.body ?? extractEditableBody(art.lines),
+      });
+    },
+    [demoMode, getFreshRecentlyEdited, openLoginModal],
+  );
+
+  const rememberedMyVote = useMemo(() => {
+    if (!articleDetail) return undefined;
+    const userLower = (bbs.effectiveUsername || bbs.username || '').trim().toLowerCase();
+    if (!userLower) return undefined;
+    const entry = recentlyRatedRef.current.get(
+      `${userLower}:${articleDetail.board.toLowerCase()}:${articleDetail.id}`,
+    );
+    if (!entry) return undefined;
+    if (Date.now() - entry.updatedAt > RECENTLY_RATED_TTL_MS) {
+      return undefined;
+    }
+    return entry.myVote;
+  }, [articleDetail, bbs.effectiveUsername, bbs.username]);
 
   const handleRefreshSelectedArticle = useCallback(() => {
     const cur = selectedArticleRef.current;
@@ -4501,7 +4626,7 @@ function MinPttAppShell() {
       const last = lastExitBackAtRef.current;
       if (last !== null && now - last >= 0 && now - last < EXIT_BACK_CONFIRM_WINDOW_MS) {
         lastExitBackAtRef.current = null;
-        setGlobalToast((cur) => (cur?.text === EXIT_BACK_PROMPT_MESSAGE ? null : cur));
+        toastStore.dismissByText(EXIT_BACK_PROMPT_MESSAGE);
         void CapApp.exitApp().catch(() => {});
         return;
       }
@@ -4729,6 +4854,10 @@ function MinPttAppShell() {
   );
 
   const handleRefreshHotBoards = useCallback(() => loadHot(true), [loadHot]);
+  const handleRefreshCurrentBoard = useCallback(
+    () => loadBoard(selectedBoardRef.current, { query: activeQueryRef.current, refresh: true }),
+    [loadBoard],
+  );
   const handleRefreshFavoritesForPanel = useCallback(
     async (opts?: { force?: boolean }) => {
       await refreshFavorites({ ...opts, userInitiated: true });
@@ -4858,10 +4987,12 @@ function MinPttAppShell() {
         icon: Mail,
         active: activeSection === 'mail',
         dotClassName: (() => {
-          const trackedBadge =
-            settings.notifyTrackedUpdates && !demoMode ? trackedSnap.badge : null;
-          const hasTracked = Boolean(trackedBadge && trackedBadge.unreadThreadCount > 0);
-          if (unreadMailCount > 0 || (hasTracked && trackedBadge?.hasReplyToMe)) {
+          const activeTrackedBadge =
+            settings.notifyTrackedUpdates && !demoMode ? trackedBadge : null;
+          const hasTracked = Boolean(
+            activeTrackedBadge && activeTrackedBadge.unreadThreadCount > 0,
+          );
+          if (unreadMailCount > 0 || (hasTracked && activeTrackedBadge?.hasReplyToMe)) {
             return 'bg-rose-400';
           }
           if (hasTracked) return 'bg-[var(--accent-strong)]';
@@ -4871,7 +5002,7 @@ function MinPttAppShell() {
           const hasTracked = Boolean(
             settings.notifyTrackedUpdates &&
               !demoMode &&
-              trackedSnap.badge.unreadThreadCount > 0,
+              trackedBadge.unreadThreadCount > 0,
           );
           if (unreadMailCount > 0 && hasTracked) return '有未讀站內信與追蹤新推文';
           if (unreadMailCount > 0) return '有未讀站內信';
@@ -4890,7 +5021,7 @@ function MinPttAppShell() {
             const hasTrackedUnread = Boolean(
               settings.notifyTrackedUpdates &&
                 !demoMode &&
-                trackedSnap.badge.unreadThreadCount > 0,
+                trackedBadge.unreadThreadCount > 0,
             );
             const nextTab: MailSubTab =
               unreadMailCount > 0 ? 'inbox' : hasTrackedUnread ? 'tracked' : lastMailTabRef.current;
@@ -4929,7 +5060,7 @@ function MinPttAppShell() {
       boardTab,
       unreadMailCount,
       settings.notifyTrackedUpdates,
-      trackedSnap.badge,
+      trackedBadge,
       hasSettingsUpdateBadge,
       handleSelectHotNav,
       clearArticleSelection,
@@ -5115,7 +5246,7 @@ function MinPttAppShell() {
       data-app-shell="true"
       className="flex h-full w-full flex-col overflow-hidden bg-[var(--bg-app)]"
     >
-      <DemoBanner />
+      {CAN_USE_DEMO_SNAPSHOT && <DemoBanner />}
       <PwaInstallPrompt />
 
       {/* Unified Shell (workspace + mobile bottom nav) so interactive reader swipe-back spans both */}
@@ -5159,7 +5290,7 @@ function MinPttAppShell() {
               <Suspense fallback={<LazyPanelFallback />}>
                 <MailPanel
                   key={activeAccountKey}
-                  onOpenLogin={() => openLoginModal('default')}
+                  onOpenLogin={handleOpenDefaultLogin}
                   onUnreadCountChange={setUnreadMailCount}
                   composePrefill={mailPrefill}
                   onConsumePrefill={handleConsumeMailPrefill}
@@ -5184,8 +5315,8 @@ function MinPttAppShell() {
             <ErrorBoundary variant="panel" title="設定畫面載入失敗" resetKey="settings-panel">
               <Suspense fallback={<LazyPanelFallback />}>
                 <SettingsPanel
-                  onOpenLogin={() => openLoginModal('default')}
-                  onAddAccount={() => openLoginModal('add_account')}
+                  onOpenLogin={handleOpenDefaultLogin}
+                  onAddAccount={handleOpenAddAccount}
                   appUpdate={settingsAppUpdate}
                   canUseTwoPane={canUseTwoPane}
                   isTwoPane={isDesktopViewport}
@@ -5316,41 +5447,15 @@ function MinPttAppShell() {
             onHotModeChange={handleHotModeChange}
             onApplyPendingHotUpdate={handleApplyPendingHotUpdate}
             onScrollTopChange={handleFeedScrollTopChange}
-            onOpenBoardsDrawer={() => {
-              setActiveSection('boards');
-              setBoardDrillOpen(false);
-              setMobileView('list');
-            }}
+            onOpenBoardsDrawer={handleOpenBoardsDrawer}
             onOpenBoard={handleSelectBoard}
             onSelectArticle={handleSelectArticle}
-            onRefresh={() => loadBoard(selectedBoard, { query: activeQuery, refresh: true })}
+            onRefresh={handleRefreshCurrentBoard}
             onLoadMore={loadMoreArticles}
             onSearch={handleSearchInBoard}
             onConfirmOver18={handleConfirmOver18}
-            onComposePost={(targetBoard) => {
-              if (demoMode) {
-                openLoginModal('default');
-                return;
-              }
-              setComposerTarget({ kind: 'post', board: targetBoard });
-            }}
-            onEditArticle={(art) => {
-              if (demoMode) {
-                openLoginModal('default');
-                return;
-              }
-              const resolvedAid = art.aid?.trim() || articleIdToAid(art.id);
-              if (!resolvedAid) return;
-              const recent = getFreshRecentlyEdited(art.board, art.id);
-              setComposerTarget({
-                kind: 'edit',
-                board: art.board,
-                aid: resolvedAid,
-                articleId: art.id,
-                originalTitle: recent?.title ?? art.title,
-                ...(recent?.body !== undefined ? { originalBody: recent.body } : {}),
-              });
-            }}
+            onComposePost={handleComposePost}
+            onEditArticle={handleEditArticleFromList}
             onJumpToArticle={handleSelectBookmark}
             onArticleDeleted={handleArticleDeleted}
             onNotify={handleNotify}
@@ -5410,7 +5515,7 @@ function MinPttAppShell() {
                     isDesktopViewport && isBrowsing && Boolean(selectedArticle || articleDetail)
                   }
                   masterPaneCollapsed={isMasterPaneCollapsed}
-                  onToggleMasterPane={() => setMasterPaneCollapsed((v) => !v)}
+                  onToggleMasterPane={handleToggleMasterPane}
                   isVisible={showArticleReader}
                   swipeBackHost={readerSwipeBackHost}
                   onBack={handleReaderBack}
@@ -5420,55 +5525,12 @@ function MinPttAppShell() {
                   onBbsTailSync={handleCurrentArticleBbsTailSync}
                   onLiveModeChange={setLiveModeActive}
                   onPushCommitted={handleArticlePushCommitted}
-                  rememberedMyVote={(() => {
-                    if (!articleDetail) return undefined;
-                    const userLower = (bbs.effectiveUsername || bbs.username || '')
-                      .trim()
-                      .toLowerCase();
-                    if (!userLower) return undefined;
-                    const entry = recentlyRatedRef.current.get(
-                      `${userLower}:${articleDetail.board.toLowerCase()}:${articleDetail.id}`,
-                    );
-                    if (!entry) return undefined;
-                    if (Date.now() - entry.updatedAt > RECENTLY_RATED_TTL_MS) {
-                      return undefined;
-                    }
-                    return entry.myVote;
-                  })()}
+                  rememberedMyVote={rememberedMyVote}
                   onRatingChanged={handleArticleRatingChanged}
                   onSearchInBoard={handleSearchInBoard}
                   onSelectBoard={handleSelectBoard}
-                  onComposeReply={(art) => {
-                    if (demoMode) {
-                      openLoginModal('default');
-                      return;
-                    }
-                    const resolvedAid = art.aid?.trim() || articleIdToAid(art.id);
-                    if (!resolvedAid) return;
-                    setComposerTarget({
-                      kind: 'reply',
-                      board: art.board,
-                      aid: resolvedAid,
-                      originalTitle: art.title,
-                    });
-                  }}
-                  onEditArticle={(art) => {
-                    if (demoMode) {
-                      openLoginModal('default');
-                      return;
-                    }
-                    const resolvedAid = art.aid?.trim() || articleIdToAid(art.id);
-                    if (!resolvedAid) return;
-                    const recent = getFreshRecentlyEdited(art.board, art.id);
-                    setComposerTarget({
-                      kind: 'edit',
-                      board: art.board,
-                      aid: resolvedAid,
-                      articleId: art.id,
-                      originalTitle: recent?.title ?? art.title,
-                      originalBody: recent?.body ?? extractEditableBody(art.lines),
-                    });
-                  }}
+                  onComposeReply={handleComposeReply}
+                  onEditArticle={handleEditArticleFromReader}
                   onSendMailToUser={handleSendMailToUser}
                   onArticleDeleted={handleArticleDeleted}
                   onNotify={handleNotify}
@@ -5560,27 +5622,8 @@ function MinPttAppShell() {
         />
       </ErrorBoundary>
 
-      {/* Global Toast */}
-      {globalToast && (
-        <div
-          role="status"
-          aria-live="polite"
-          data-testid="global-toast"
-          className={`minptt-fade-in pointer-events-none fixed ${
-            shellLayout.hasSideRail
-              ? 'bottom-[calc(var(--safe-area-bottom,env(safe-area-inset-bottom,0px))+var(--keyboard-height,0px)+1.5rem)]'
-              : 'bottom-[calc(var(--safe-area-bottom,env(safe-area-inset-bottom,0px))+var(--keyboard-height,0px)+5rem)]'
-          } left-1/2 z-[60] max-w-[calc(100vw-2rem)] -translate-x-1/2 rounded-2xl border bg-[var(--bg-surface)]/95 px-4 py-2 text-center text-xs font-semibold shadow-2xl backdrop-blur-md ${
-            globalToast.kind === 'err'
-              ? 'border-rose-500/30 text-rose-300'
-              : globalToast.kind === 'info'
-                ? 'border-[var(--border-strong)] text-[var(--text-primary)]'
-                : 'border-emerald-500/35 text-emerald-300'
-          }`}
-        >
-          {globalToast.text}
-        </div>
-      )}
+      {/* Unified Toast Host (single instance, isolated from shell re-renders) */}
+      <ToastHost hasSideRail={shellLayout.hasSideRail} />
 
       {/* Modals (code-split via React.lazy & isolated ErrorBoundary + Suspense boundaries) */}
       {composerTarget && (
@@ -5621,8 +5664,10 @@ function MinPttAppShell() {
 
 export default function App() {
   return (
-    <AppStoreProvider>
-      <MinPttAppShell />
-    </AppStoreProvider>
+    <ToastProvider>
+      <AppStoreProvider>
+        <MinPttAppShell />
+      </AppStoreProvider>
+    </ToastProvider>
   );
 }

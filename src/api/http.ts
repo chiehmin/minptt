@@ -63,7 +63,11 @@ export async function fetchJson<T>(
     jsonFailed = true;
   }
   if (!res.ok) {
-    throw new Error((data as { error?: string }).error || `請求失敗 (${res.status})`);
+    const err = new Error(
+      (data as { error?: string }).error || `請求失敗 (${res.status})`,
+    ) as Error & { status?: number };
+    err.status = res.status;
+    throw err;
   }
   if (jsonFailed) {
     throw new Error('伺服器回應格式錯誤，請稍後再試');

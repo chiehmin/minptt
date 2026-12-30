@@ -51,18 +51,20 @@ import {
   MAX_BOARD_PUSH_THRESHOLD,
   MIN_BOARD_PUSH_THRESHOLD,
   useAppStore,
+  useAppStoreActions,
   type FontSizeScale,
   type HotFeedLayout,
   type ListDensity,
 } from '../../store/useAppStore';
-import { useBbsSession } from '../../hooks/useBbsSession';
+import { useBbsSessionSelector } from '../../hooks/useBbsSession';
 import { BottomSheet } from '../UI/BottomSheet';
+import { ToastHost, useScopedToast } from '../UI/ToastHost';
 import { EASE_OUT_EXPO } from '../../lib/motion';
 import { resolveBbsAccountState } from '../../lib/bbsAccountState';
 import { clearWindowSelection, useGhostClickGuard } from '../../hooks/useGhostClickGuard';
 import { pttBbsSession } from '../../bbs/session';
 import { resolveTrackedOwnerKey } from '../../lib/trackedThreads';
-import { trackedThreadsStore, useTrackedThreads } from '../../lib/trackedThreadsStore';
+import { trackedThreadsStore, useTrackedThread } from '../../lib/trackedThreadsStore';
 import { shareArticleNative } from '../../native/pttNative';
 import {
   usePullToRefresh,
@@ -1075,13 +1077,22 @@ function ArticleActionSheet({
   onNotify,
   onClose,
 }: ArticleActionSheetProps) {
-  const { getLastReadFloor } = useAppStore();
-  const bbs = useBbsSession();
+  const { getLastReadFloor } = useAppStoreActions();
+  const bbs = useBbsSessionSelector((s) => ({
+    accountState: resolveBbsAccountState(s),
+    isAuthenticated: s.isAuthenticated,
+    username: s.username,
+    savedUsername: s.savedUsername,
+    effectiveUsername: s.effectiveUsername,
+  }));
   const trackedOwnerKey = resolveTrackedOwnerKey(bbs);
-  useTrackedThreads(trackedOwnerKey);
-  const isArticleTracked =
-    !art.id.startsWith('optimistic-') &&
-    trackedThreadsStore.isTracked(trackedOwnerKey, art.board, art.id);
+  const isArticleTracked = Boolean(
+    useTrackedThread(
+      trackedOwnerKey,
+      art.id.startsWith('optimistic-') ? null : art.board,
+      art.id.startsWith('optimistic-') ? null : art.id,
+    ),
+  );
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deletingArticle, setDeletingArticle] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -1468,7 +1479,7 @@ function ArticleActionSheet({
   );
 }
 
-export function ArticleList({
+export const ArticleList = React.memo(function ArticleList({
   board,
   boardTitle,
   articles,
@@ -1539,12 +1550,7 @@ export function ArticleList({
   const [actionSheetArticle, setActionSheetArticle] = useState<ArticleSummary | null>(null);
   const [pushThresholdSheetOpen, setPushThresholdSheetOpen] = useState(false);
   const [reportTarget, setReportTarget] = useState<ReportContentTarget | null>(null);
-  const [localToast, setLocalToast] = useState<{
-    kind: 'ok' | 'err';
-    text: string;
-    actionLabel?: string;
-    onAction?: () => void;
-  } | null>(null);
+  const { scope: toastScope, show: showScopedToast, dismiss: dismissScopedToast } = useScopedToast();
   const [ptrRefreshing, setPtrRefreshing] = useState(false);
   const [pullUpRefreshing, setPullUpRefreshing] = useState(false);
 
@@ -1577,7 +1583,6 @@ export function ArticleList({
       map.delete(oldest);
     }
   }, []);
-  const localToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const actionSheetArticleRef = useRef<ArticleSummary | null>(null);
   actionSheetArticleRef.current = actionSheetArticle;
   const { arm: armGhostClickGuard } = useGhostClickGuard();
@@ -1635,37 +1640,29 @@ export function ArticleList({
   const onSelectArticleRef = useRef(onSelectArticle);
   onSelectArticleRef.current = onSelectArticle;
 
-  useEffect(() => {
-    return () => {
-      if (localToastTimerRef.current) clearTimeout(localToastTimerRef.current);
-    };
-  }, []);
-
   const notify = useCallback(
     (kind: 'ok' | 'err', text: string) => {
       if (onNotify) {
         onNotify(kind, text);
         return;
       }
-      setLocalToast({ kind, text });
-      if (localToastTimerRef.current) clearTimeout(localToastTimerRef.current);
-      localToastTimerRef.current = setTimeout(() => {
-        setLocalToast((cur) => (cur?.text === text ? null : cur));
-      }, 3000);
+      showScopedToast({ kind, text, durationMs: 3000 });
     },
-    [onNotify],
+    [onNotify, showScopedToast],
   );
 
   const showActionToast = useCallback(
     (text: string, actionLabel: string, onAction: () => void, durationMs = 5000) => {
-      setLocalToast({ kind: 'ok', text, actionLabel, onAction });
-      if (localToastTimerRef.current) clearTimeout(localToastTimerRef.current);
-      localToastTimerRef.current = setTimeout(() => {
-        setLocalToast((cur) => (cur?.text === text && cur.actionLabel === actionLabel ? null : cur));
-        localToastTimerRef.current = null;
-      }, durationMs);
+      showScopedToast({
+        kind: 'ok',
+        text,
+        actionLabel,
+        onAction,
+        actionTestId: 'article-list-toast-action',
+        durationMs,
+      });
     },
-    [],
+    [showScopedToast],
   );
 
   const handleMarkReadUpTo = useCallback(
@@ -1674,15 +1671,11 @@ export function ArticleList({
       if (!snapshot) return;
       showActionToast('已標記看到這裡', '復原', () => {
         restoreBoardReadSnapshot(snapshot);
-        setLocalToast(null);
-        if (localToastTimerRef.current) {
-          clearTimeout(localToastTimerRef.current);
-          localToastTimerRef.current = null;
-        }
+        dismissScopedToast();
         notify('ok', '已復原');
       });
     },
-    [markBoardReadUpTo, restoreBoardReadSnapshot, showActionToast, notify],
+    [markBoardReadUpTo, restoreBoardReadSnapshot, showActionToast, dismissScopedToast, notify],
   );
 
   const handleSelectRow = useCallback((art: ArticleSummary) => {
@@ -1922,6 +1915,11 @@ export function ArticleList({
   const handleTriggerLoadMore = useCallback(() => {
     if (loadingMore) return;
     if (isReversedBoardList && feedScrollElRef.current) {
+      if (reversedAnchorRafRef.current !== null) {
+        cancelAnimationFrame(reversedAnchorRafRef.current);
+        reversedAnchorRafRef.current = null;
+      }
+      reversedAnchorDirtyRef.current = false;
       pendingPrependScrollHeightRef.current = feedScrollElRef.current.scrollHeight;
       reversedAnchorRef.current = captureTopVisibleArticleAnchor(feedScrollElRef.current);
     }
@@ -2007,16 +2005,12 @@ export function ArticleList({
     setActionSheetArticle(null);
     setReportTarget(null);
     setPushThresholdSheetOpen(false);
-    if (localToastTimerRef.current) {
-      clearTimeout(localToastTimerRef.current);
-      localToastTimerRef.current = null;
-    }
-    setLocalToast(null);
+    dismissScopedToast();
     if (board === HOT_ARTICLES_BOARD || !activeQueryRef.current) {
       setSearchOpen(false);
       setSearchInput('');
     }
-  }, [board, hotMode]);
+  }, [board, hotMode, dismissScopedToast]);
 
   const favoriteBoardSet = useMemo(
     () => new Set(favorites.map((b) => b.trim().toLowerCase()).filter(Boolean)),
@@ -3168,10 +3162,7 @@ export function ArticleList({
             ) {
               setScrollPos(scrollKey, st);
               if (isReversedBoardList) {
-                if (st <= 280 || reversedAnchorRafRef.current === null) {
-                  if (reversedAnchorRafRef.current !== null) {
-                    cancelAnimationFrame(reversedAnchorRafRef.current);
-                  }
+                if (reversedAnchorRafRef.current === null) {
                   reversedAnchorDirtyRef.current = false;
                   reversedAnchorRef.current = captureTopVisibleArticleAnchor(el);
                   reversedAnchorRafRef.current = requestAnimationFrame(() => {
@@ -3743,34 +3734,8 @@ export function ArticleList({
         )}
       </div>
 
-      {/* Standalone / Actionable Toast Feedback Banner */}
-      {localToast && (
-        <div
-          role="status"
-          className={`minptt-fade-in fixed bottom-[calc(var(--safe-area-bottom,env(safe-area-inset-bottom,0px))+var(--keyboard-height,0px)+5rem)] md:bottom-[calc(var(--safe-area-bottom,env(safe-area-inset-bottom,0px))+1.5rem)] left-1/2 z-[60] inline-flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-2.5 whitespace-nowrap rounded-full border bg-[var(--bg-surface)]/95 px-4 py-2 text-xs font-semibold shadow-2xl backdrop-blur-md ${
-            localToast.onAction ? 'pointer-events-auto' : 'pointer-events-none'
-          } ${
-            localToast.kind === 'err'
-              ? 'border-rose-500/30 text-rose-300'
-              : 'border-emerald-500/35 text-emerald-300'
-          }`}
-        >
-          <span>{localToast.text}</span>
-          {localToast.actionLabel && localToast.onAction && (
-            <>
-              <span aria-hidden="true" className="h-3.5 w-px bg-[var(--border-strong)]" />
-              <button
-                type="button"
-                data-testid="article-list-toast-action"
-                onClick={localToast.onAction}
-                className="-my-1 -mr-1.5 min-h-[1.75rem] rounded-full px-1.5 font-bold text-[var(--accent-strong)] transition hover:brightness-110 active:scale-95"
-              >
-                {localToast.actionLabel}
-              </button>
-            </>
-          )}
-        </div>
-      )}
+      {/* Standalone toast fallback when rendered outside app-level ToastProvider */}
+      <ToastHost standaloneScope={toastScope} />
 
       {/* Per-Board Custom Push Threshold Sheet (#56) */}
       {!isHotFeed && pushThresholdSheetOpen && (
@@ -3855,7 +3820,7 @@ export function ArticleList({
       />
     </div>
   );
-}
+});
 
 interface PushThresholdSheetProps {
   board: string;

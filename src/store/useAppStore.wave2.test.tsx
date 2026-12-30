@@ -22,6 +22,7 @@ const mockState = vi.hoisted(() => ({
 
 vi.mock('../hooks/useBbsSession', () => ({
   useBbsSession: () => mockState.bbsSnapshot,
+  useBbsSessionSelector: (selector: (snap: unknown) => unknown) => selector(mockState.bbsSnapshot),
 }));
 
 vi.mock('../bbs/session', () => ({

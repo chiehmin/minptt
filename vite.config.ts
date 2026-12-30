@@ -164,10 +164,10 @@ export default defineConfig({
           if (id.includes('/node_modules/@capacitor/')) {
             return 'vendor-capacitor';
           }
-          if (
-            id.includes('/src/bbs/') ||
-            id.includes('/src/data/pttBoardDirectory')
-          ) {
+          if (id.includes('/src/data/pttBoardDirectory')) {
+            return 'board-directory';
+          }
+          if (id.includes('/src/bbs/')) {
             return 'bbs-core';
           }
         },

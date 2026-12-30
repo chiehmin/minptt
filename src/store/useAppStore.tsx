@@ -117,7 +117,13 @@ export interface BoardReadWatermark {
 export interface BoardReadUndoSnapshot {
   board: string;
   prevWatermark: BoardReadWatermark | null;
+  prevLatestRead?: BoardReadWatermark | null;
   removedReadIds: Record<string, number>;
+}
+
+export interface BoardLatestArticleRef {
+  id: string;
+  ts: number;
 }
 
 export interface AppSettings {
@@ -132,6 +138,7 @@ export interface AppSettings {
   readTitleStyle: ReadTitleStyle;
   listDensity: ListDensity;
   hideHotThumbnailsInUltra: boolean;
+  showBoardUnreadIndicator: boolean;
   autoLoadImages: boolean;
   mergeConsecutivePushes: boolean;
   highlightSameIpPushes: boolean;
@@ -164,6 +171,7 @@ interface PersistedState {
   history: ReadingHistoryEntry[];
   readIds: Record<string, number>;
   boardReadWatermarks: Record<string, BoardReadWatermark>;
+  boardLatestRead: Record<string, BoardReadWatermark>;
   lastReadFloors: Record<string, number>;
   blockedAuthors: string[];
   blockedKeywords: string[];
@@ -678,6 +686,7 @@ const DEFAULT_STATE: PersistedState = {
   history: [],
   readIds: {},
   boardReadWatermarks: {},
+  boardLatestRead: {},
   lastReadFloors: {},
   blockedAuthors: [],
   blockedKeywords: [],
@@ -695,6 +704,7 @@ const DEFAULT_STATE: PersistedState = {
     readTitleStyle: 'distinct',
     listDensity: 'comfortable',
     hideHotThumbnailsInUltra: true,
+    showBoardUnreadIndicator: true,
     autoLoadImages: true,
     mergeConsecutivePushes: true,
     highlightSameIpPushes: false,
@@ -803,6 +813,77 @@ function sanitizeBoardReadWatermarks(raw: unknown): Record<string, BoardReadWate
       ? entries.slice(-MAX_BOARD_READ_WATERMARKS)
       : entries;
   return Object.fromEntries(trimmed);
+}
+
+function advanceBoardLatestReadMap(
+  prevMap: Record<string, BoardReadWatermark>,
+  board: string,
+  id: string,
+): Record<string, BoardReadWatermark> {
+  const boardLower = board.trim().toLowerCase();
+  const cleanId = normalizeArticleId(id);
+  const ts = parseArticleTimestamp(cleanId);
+  if (!boardLower || FORBIDDEN_MAP_KEYS.has(boardLower) || !cleanId || ts === null) {
+    return prevMap;
+  }
+  const cur = Object.hasOwn(prevMap, boardLower) ? prevMap[boardLower] : undefined;
+  if (cur) {
+    if (cur.ts > ts) return prevMap;
+    if (cur.ts === ts && cur.id === cleanId) return prevMap;
+  }
+  const next = { ...prevMap };
+  delete next[boardLower];
+  const entries = Object.entries(next);
+  const trimmed =
+    entries.length >= MAX_BOARD_READ_WATERMARKS
+      ? Object.fromEntries(entries.slice(-(MAX_BOARD_READ_WATERMARKS - 1)))
+      : next;
+  trimmed[boardLower] = { ts, id: cleanId };
+  return trimmed;
+}
+
+function seedBoardLatestRead(
+  rawBoardLatestRead: unknown,
+  watermarks: Record<string, BoardReadWatermark>,
+  readIds: Record<string, number>,
+  history: readonly ReadingHistoryEntry[],
+): Record<string, BoardReadWatermark> {
+  let merged = sanitizeBoardReadWatermarks(rawBoardLatestRead);
+  for (const [boardLower, wm] of Object.entries(watermarks)) {
+    merged = advanceBoardLatestReadMap(merged, boardLower, wm.id);
+  }
+  for (const key of Object.keys(readIds)) {
+    const colonIdx = key.indexOf(':');
+    if (colonIdx <= 0) continue;
+    const boardLower = key.slice(0, colonIdx);
+    const id = key.slice(colonIdx + 1);
+    merged = advanceBoardLatestReadMap(merged, boardLower, id);
+  }
+  for (const item of history) {
+    merged = advanceBoardLatestReadMap(merged, item.board, item.id);
+  }
+  return merged;
+}
+
+export function isBoardLatestArticleUnread(
+  board: string,
+  latest: BoardLatestArticleRef | null | undefined,
+  readIds: Record<string, number>,
+  boardReadWatermarks: Record<string, BoardReadWatermark>,
+  boardLatestRead: Record<string, BoardReadWatermark>,
+): boolean {
+  if (!latest) return false;
+  const boardLower = board.trim().toLowerCase();
+  const cleanId = normalizeArticleId(latest.id);
+  if (!boardLower || FORBIDDEN_MAP_KEYS.has(boardLower) || !cleanId) return false;
+  if (Boolean(readIds[makeArticleKey(boardLower, cleanId)])) return false;
+  if (isCoveredByReadWatermark(boardReadWatermarks, boardLower, cleanId)) return false;
+  const maxRead = Object.hasOwn(boardLatestRead, boardLower) ? boardLatestRead[boardLower] : undefined;
+  if (maxRead) {
+    if (latest.ts < maxRead.ts) return false;
+    if (latest.ts === maxRead.ts && cleanId === maxRead.id) return false;
+  }
+  return true;
 }
 
 const MAX_HIDDEN_CONTENT_KEYS = 500;
@@ -1055,6 +1136,15 @@ function loadState(): PersistedState {
         ? rawSettings.hideHotThumbnailsInUltra
         : DEFAULT_STATE.settings.hideHotThumbnailsInUltra;
 
+    const sanitizedHistory = sanitizeHistory(parsed.history);
+    const sanitizedWatermarks = sanitizeBoardReadWatermarks(parsed.boardReadWatermarks);
+    const seededBoardLatestRead = seedBoardLatestRead(
+      parsed.boardLatestRead,
+      sanitizedWatermarks,
+      cappedReadIds,
+      sanitizedHistory,
+    );
+
     return {
       favorites: Array.isArray(parsed.favorites)
         ? dedupeCaseInsensitive(parsed.favorites)
@@ -1063,9 +1153,10 @@ function loadState(): PersistedState {
       pttFavoritesOwner,
       pttFavoriteTree,
       bookmarks: sanitizeBookmarks(parsed.bookmarks),
-      history: sanitizeHistory(parsed.history),
+      history: sanitizedHistory,
       readIds: cappedReadIds,
-      boardReadWatermarks: sanitizeBoardReadWatermarks(parsed.boardReadWatermarks),
+      boardReadWatermarks: sanitizedWatermarks,
+      boardLatestRead: seededBoardLatestRead,
       lastReadFloors: cappedFloors,
       blockedAuthors: dedupeCaseInsensitive(parsed.blockedAuthors).slice(0, MAX_BLOCKED_AUTHORS),
       blockedKeywords: dedupeCaseInsensitive(parsed.blockedKeywords).slice(0, MAX_BLOCKED_KEYWORDS),
@@ -1087,6 +1178,10 @@ function loadState(): PersistedState {
           : DEFAULT_STATE.settings.readTitleStyle,
         listDensity: resolvedListDensity,
         hideHotThumbnailsInUltra: resolvedHideHotThumbnailsInUltra,
+        showBoardUnreadIndicator:
+          typeof rawSettings.showBoardUnreadIndicator === 'boolean'
+            ? rawSettings.showBoardUnreadIndicator
+            : DEFAULT_STATE.settings.showBoardUnreadIndicator,
         autoLoadImages:
           typeof rawSettings.autoLoadImages === 'boolean'
             ? rawSettings.autoLoadImages
@@ -1171,6 +1266,7 @@ interface AppStoreValue extends PersistedState {
   removeHistoryItem: (board: string, id: string) => void;
   clearHistory: () => void;
   isRead: (board: string, id: string) => boolean;
+  hasBoardUnread: (board: string, latest: BoardLatestArticleRef | null | undefined) => boolean;
   markBoardReadUpTo: (board: string, id: string) => BoardReadUndoSnapshot | null;
   restoreBoardReadSnapshot: (snapshot: BoardReadUndoSnapshot) => void;
   getLastReadFloor: (board: string, id: string) => number;
@@ -1187,11 +1283,84 @@ interface AppStoreValue extends PersistedState {
   clearHiddenContent: () => void;
   updateSettings: (patch: Partial<AppSettings>) => void;
   clearReadHistory: () => void;
+  /** Non-reactive ref-backed lookup for an article's saved bookmark/history metadata. */
+  findSavedArticleMeta: (
+    board: string,
+    id: string,
+  ) => { title?: string; author?: string; date?: string } | null;
 }
+
+export interface AppFavoritesSlice {
+  favorites: string[];
+  guestFavorites: string[];
+  isPttFavorites: boolean;
+  pttFavorites: string[] | null;
+  pttFavoritesOwner: string | null;
+  pttFavoriteTree: FavoriteTreeNode[] | null;
+  favoriteTree: FavoriteTreeNode[] | null;
+  isFavorite: (board: string) => boolean;
+}
+
+export interface AppReadingStateSlice {
+  bookmarks: BookmarkedArticle[];
+  history: ReadingHistoryEntry[];
+  readIds: Record<string, number>;
+  boardReadWatermarks: Record<string, BoardReadWatermark>;
+  boardLatestRead: Record<string, BoardReadWatermark>;
+  lastReadFloors: Record<string, number>;
+  isBookmarked: (board: string, id: string) => boolean;
+  isRead: (board: string, id: string) => boolean;
+  hasBoardUnread: (board: string, latest: BoardLatestArticleRef | null | undefined) => boolean;
+}
+
+export interface AppModerationSlice {
+  blockedAuthors: string[];
+  blockedKeywords: string[];
+  hiddenArticleKeys: string[];
+  hiddenPushKeys: string[];
+  isBlockedAuthor: (author: string) => boolean;
+  isHiddenArticle: (board: string, id: string) => boolean;
+}
+
+export type AppStoreActionsSlice = Pick<
+  AppStoreValue,
+  | 'toggleFavorite'
+  | 'syncPttFavorites'
+  | 'clearPttFavorites'
+  | 'setFavoriteSyncDelegate'
+  | 'reorderFavorite'
+  | 'moveFavoriteToTop'
+  | 'addFavoriteSeparator'
+  | 'removeFavoriteSeparator'
+  | 'toggleBookmark'
+  | 'recordArticleVisit'
+  | 'removeHistoryItem'
+  | 'clearHistory'
+  | 'markBoardReadUpTo'
+  | 'restoreBoardReadSnapshot'
+  | 'getLastReadFloor'
+  | 'setLastReadFloor'
+  | 'addBlockedAuthor'
+  | 'removeBlockedAuthor'
+  | 'addBlockedKeyword'
+  | 'removeBlockedKeyword'
+  | 'hideArticle'
+  | 'unhideArticle'
+  | 'hidePush'
+  | 'clearHiddenContent'
+  | 'updateSettings'
+  | 'clearReadHistory'
+  | 'findSavedArticleMeta'
+>;
 
 type StoreReactState = Omit<PersistedState, 'lastReadFloors'>;
 
 const AppStoreContext = createContext<AppStoreValue | null>(null);
+const AppSettingsContext = createContext<AppSettings | null>(null);
+const AppFavoritesContext = createContext<AppFavoritesSlice | null>(null);
+const AppReadingStateContext = createContext<AppReadingStateSlice | null>(null);
+const AppModerationContext = createContext<AppModerationSlice | null>(null);
+const AppStoreActionsContext = createContext<AppStoreActionsSlice | null>(null);
 const FavoriteSyncContext = createContext<FavoriteSyncState>(IDLE_FAVORITE_SYNC_STATE);
 
 export function AppStoreProvider({
@@ -2671,9 +2840,15 @@ export function AppStoreProvider({
         const trimmed = entries.length > 600 ? Object.fromEntries(entries.slice(-400)) : baseReadIds;
         nextReadIds = { ...trimmed, [key]: now };
       }
+      const nextBoardLatestRead = advanceBoardLatestReadMap(
+        prev.boardLatestRead,
+        item.board,
+        item.id,
+      );
       return {
         ...prev,
         readIds: nextReadIds,
+        boardLatestRead: nextBoardLatestRead,
         history: [nextEntry, ...rest].slice(0, 100),
       };
     });
@@ -2695,12 +2870,26 @@ export function AppStoreProvider({
   readIdsRef.current = state.readIds;
   const boardReadWatermarksRef = useRef(state.boardReadWatermarks);
   boardReadWatermarksRef.current = state.boardReadWatermarks;
+  const boardLatestReadRef = useRef(state.boardLatestRead);
+  boardLatestReadRef.current = state.boardLatestRead;
 
   const isRead = useCallback(
     (board: string, id: string) =>
       Boolean(state.readIds[makeArticleKey(board, id)]) ||
       isCoveredByReadWatermark(state.boardReadWatermarks, board, id),
     [state.readIds, state.boardReadWatermarks],
+  );
+
+  const hasBoardUnread = useCallback(
+    (board: string, latest: BoardLatestArticleRef | null | undefined) =>
+      isBoardLatestArticleUnread(
+        board,
+        latest,
+        state.readIds,
+        state.boardReadWatermarks,
+        state.boardLatestRead,
+      ),
+    [state.readIds, state.boardReadWatermarks, state.boardLatestRead],
   );
 
   const markBoardReadUpTo = useCallback(
@@ -2722,6 +2911,9 @@ export function AppStoreProvider({
         prevWatermark: Object.hasOwn(boardReadWatermarksRef.current, boardLower)
           ? boardReadWatermarksRef.current[boardLower]
           : null,
+        prevLatestRead: Object.hasOwn(boardLatestReadRef.current, boardLower)
+          ? boardLatestReadRef.current[boardLower]
+          : null,
         removedReadIds,
       };
       const nextWatermark: BoardReadWatermark = { ts, id: cleanId };
@@ -2741,10 +2933,12 @@ export function AppStoreProvider({
             ? Object.fromEntries(entries.slice(-(MAX_BOARD_READ_WATERMARKS - 1)))
             : nextWatermarks;
         const finalWatermarks = { ...trimmed, [boardLower]: nextWatermark };
+        const nextLatestRead = advanceBoardLatestReadMap(prev.boardLatestRead, boardLower, cleanId);
         return {
           ...prev,
           readIds: nextReadIds,
           boardReadWatermarks: finalWatermarks,
+          boardLatestRead: nextLatestRead,
         };
       });
 
@@ -2764,10 +2958,20 @@ export function AppStoreProvider({
       } else {
         delete nextWatermarks[boardLower];
       }
+      let nextLatestRead = prev.boardLatestRead;
+      if (snapshot.prevLatestRead !== undefined) {
+        nextLatestRead = { ...prev.boardLatestRead };
+        if (snapshot.prevLatestRead) {
+          nextLatestRead[boardLower] = snapshot.prevLatestRead;
+        } else {
+          delete nextLatestRead[boardLower];
+        }
+      }
       return {
         ...prev,
         readIds: nextReadIds,
         boardReadWatermarks: nextWatermarks,
+        boardLatestRead: nextLatestRead,
       };
     });
   }, []);
@@ -2988,6 +3192,9 @@ export function AppStoreProvider({
       if (patch.boardPushThresholds !== undefined) {
         next.boardPushThresholds = sanitizeBoardPushThresholds(patch.boardPushThresholds);
       }
+      if (patch.showBoardUnreadIndicator !== undefined) {
+        next.showBoardUnreadIndicator = Boolean(patch.showBoardUnreadIndicator);
+      }
       return { ...prev, settings: next };
     });
   }, []);
@@ -3000,102 +3207,230 @@ export function AppStoreProvider({
       floorPersistTimerRef.current = null;
     }
     clearSidecarFloors();
-    setState((prev) => ({ ...prev, readIds: {}, boardReadWatermarks: {}, history: [] }));
+    setState((prev) => ({
+      ...prev,
+      readIds: {},
+      boardReadWatermarks: {},
+      boardLatestRead: {},
+      history: [],
+    }));
   }, [clearSidecarFloors]);
 
-  const value = useMemo<AppStoreValue>(
+  const findSavedArticleMeta = useCallback(
+    (board: string, id: string): { title?: string; author?: string; date?: string } | null => {
+      const boardLower = board.toLowerCase();
+      const cur = latestStateRef.current;
+      const fromBookmark = cur.bookmarks.find(
+        (b) => b.board.toLowerCase() === boardLower && b.id === id,
+      );
+      const fromHistory = cur.history.find(
+        (h) => h.board.toLowerCase() === boardLower && h.id === id,
+      );
+      if (!fromBookmark && !fromHistory) return null;
+      return {
+        title: fromBookmark?.title || fromHistory?.title,
+        author: fromBookmark?.author || fromHistory?.author,
+        date: fromBookmark?.date || fromHistory?.date,
+      };
+    },
+    [],
+  );
+
+  const favoritesSlice = useMemo<AppFavoritesSlice>(
     () => ({
-      ...state,
-      get lastReadFloors() {
-        return lastReadFloorsRef.current;
-      },
       favorites: activeFavorites,
       guestFavorites: state.favorites,
       isPttFavorites,
+      pttFavorites: state.pttFavorites,
+      pttFavoritesOwner: state.pttFavoritesOwner,
+      pttFavoriteTree: state.pttFavoriteTree,
       favoriteTree,
-      toggleFavorite,
-      syncPttFavorites,
-      clearPttFavorites,
-      setFavoriteSyncDelegate,
-      reorderFavorite,
-      moveFavoriteToTop,
-      addFavoriteSeparator,
-      removeFavoriteSeparator,
       isFavorite,
-      toggleBookmark,
-      isBookmarked,
-      recordArticleVisit,
-      removeHistoryItem,
-      clearHistory,
-      isRead,
-      markBoardReadUpTo,
-      restoreBoardReadSnapshot,
-      getLastReadFloor,
-      setLastReadFloor,
-      addBlockedAuthor,
-      removeBlockedAuthor,
-      isBlockedAuthor,
-      addBlockedKeyword,
-      removeBlockedKeyword,
-      hideArticle,
-      unhideArticle,
-      isHiddenArticle,
-      hidePush,
-      clearHiddenContent,
-      updateSettings,
-      clearReadHistory,
     }),
     [
-      state,
       activeFavorites,
+      state.favorites,
       isPttFavorites,
+      state.pttFavorites,
+      state.pttFavoritesOwner,
+      state.pttFavoriteTree,
       favoriteTree,
-      toggleFavorite,
-      syncPttFavorites,
-      clearPttFavorites,
-      setFavoriteSyncDelegate,
-      reorderFavorite,
-      moveFavoriteToTop,
-      addFavoriteSeparator,
-      removeFavoriteSeparator,
       isFavorite,
-      toggleBookmark,
-      isBookmarked,
-      recordArticleVisit,
-      removeHistoryItem,
-      clearHistory,
-      isRead,
-      markBoardReadUpTo,
-      restoreBoardReadSnapshot,
-      getLastReadFloor,
-      setLastReadFloor,
-      addBlockedAuthor,
-      removeBlockedAuthor,
-      isBlockedAuthor,
-      addBlockedKeyword,
-      removeBlockedKeyword,
-      hideArticle,
-      unhideArticle,
-      isHiddenArticle,
-      hidePush,
-      clearHiddenContent,
-      updateSettings,
-      clearReadHistory,
     ],
   );
 
+  const readingStateSlice = useMemo<AppReadingStateSlice>(
+    () => ({
+      bookmarks: state.bookmarks,
+      history: state.history,
+      readIds: state.readIds,
+      boardReadWatermarks: state.boardReadWatermarks,
+      boardLatestRead: state.boardLatestRead,
+      get lastReadFloors() {
+        return lastReadFloorsRef.current;
+      },
+      isBookmarked,
+      isRead,
+      hasBoardUnread,
+    }),
+    [
+      state.bookmarks,
+      state.history,
+      state.readIds,
+      state.boardReadWatermarks,
+      state.boardLatestRead,
+      isBookmarked,
+      isRead,
+      hasBoardUnread,
+    ],
+  );
+
+  const moderationSlice = useMemo<AppModerationSlice>(
+    () => ({
+      blockedAuthors: state.blockedAuthors,
+      blockedKeywords: state.blockedKeywords,
+      hiddenArticleKeys: state.hiddenArticleKeys,
+      hiddenPushKeys: state.hiddenPushKeys,
+      isBlockedAuthor,
+      isHiddenArticle,
+    }),
+    [
+      state.blockedAuthors,
+      state.blockedKeywords,
+      state.hiddenArticleKeys,
+      state.hiddenPushKeys,
+      isBlockedAuthor,
+      isHiddenArticle,
+    ],
+  );
+
+  const actionsSlice = useMemo<AppStoreActionsSlice>(
+    () => ({
+      toggleFavorite,
+      syncPttFavorites,
+      clearPttFavorites,
+      setFavoriteSyncDelegate,
+      reorderFavorite,
+      moveFavoriteToTop,
+      addFavoriteSeparator,
+      removeFavoriteSeparator,
+      toggleBookmark,
+      recordArticleVisit,
+      removeHistoryItem,
+      clearHistory,
+      markBoardReadUpTo,
+      restoreBoardReadSnapshot,
+      getLastReadFloor,
+      setLastReadFloor,
+      addBlockedAuthor,
+      removeBlockedAuthor,
+      addBlockedKeyword,
+      removeBlockedKeyword,
+      hideArticle,
+      unhideArticle,
+      hidePush,
+      clearHiddenContent,
+      updateSettings,
+      clearReadHistory,
+      findSavedArticleMeta,
+    }),
+    [
+      toggleFavorite,
+      syncPttFavorites,
+      clearPttFavorites,
+      setFavoriteSyncDelegate,
+      reorderFavorite,
+      moveFavoriteToTop,
+      addFavoriteSeparator,
+      removeFavoriteSeparator,
+      toggleBookmark,
+      recordArticleVisit,
+      removeHistoryItem,
+      clearHistory,
+      markBoardReadUpTo,
+      restoreBoardReadSnapshot,
+      getLastReadFloor,
+      setLastReadFloor,
+      addBlockedAuthor,
+      removeBlockedAuthor,
+      addBlockedKeyword,
+      removeBlockedKeyword,
+      hideArticle,
+      unhideArticle,
+      hidePush,
+      clearHiddenContent,
+      updateSettings,
+      clearReadHistory,
+      findSavedArticleMeta,
+    ],
+  );
+
+  const value = useMemo<AppStoreValue>(
+    () => ({
+      settings: state.settings,
+      ...favoritesSlice,
+      ...readingStateSlice,
+      get lastReadFloors() {
+        return lastReadFloorsRef.current;
+      },
+      ...moderationSlice,
+      ...actionsSlice,
+    }),
+    [state.settings, favoritesSlice, readingStateSlice, moderationSlice, actionsSlice],
+  );
+
   return (
-    <AppStoreContext.Provider value={value}>
-      <FavoriteSyncContext.Provider value={favoriteSyncState}>
-        {children}
-      </FavoriteSyncContext.Provider>
-    </AppStoreContext.Provider>
+    <AppStoreActionsContext.Provider value={actionsSlice}>
+      <AppSettingsContext.Provider value={state.settings}>
+        <AppFavoritesContext.Provider value={favoritesSlice}>
+          <AppReadingStateContext.Provider value={readingStateSlice}>
+            <AppModerationContext.Provider value={moderationSlice}>
+              <AppStoreContext.Provider value={value}>
+                <FavoriteSyncContext.Provider value={favoriteSyncState}>
+                  {children}
+                </FavoriteSyncContext.Provider>
+              </AppStoreContext.Provider>
+            </AppModerationContext.Provider>
+          </AppReadingStateContext.Provider>
+        </AppFavoritesContext.Provider>
+      </AppSettingsContext.Provider>
+    </AppStoreActionsContext.Provider>
   );
 }
 
 export function useAppStore(): AppStoreValue {
   const ctx = useContext(AppStoreContext);
   if (!ctx) throw new Error('useAppStore must be used inside AppStoreProvider');
+  return ctx;
+}
+
+export function useAppSettings(): AppSettings {
+  const ctx = useContext(AppSettingsContext);
+  if (!ctx) throw new Error('useAppSettings must be used inside AppStoreProvider');
+  return ctx;
+}
+
+export function useAppFavorites(): AppFavoritesSlice {
+  const ctx = useContext(AppFavoritesContext);
+  if (!ctx) throw new Error('useAppFavorites must be used inside AppStoreProvider');
+  return ctx;
+}
+
+export function useAppReadingState(): AppReadingStateSlice {
+  const ctx = useContext(AppReadingStateContext);
+  if (!ctx) throw new Error('useAppReadingState must be used inside AppStoreProvider');
+  return ctx;
+}
+
+export function useAppModeration(): AppModerationSlice {
+  const ctx = useContext(AppModerationContext);
+  if (!ctx) throw new Error('useAppModeration must be used inside AppStoreProvider');
+  return ctx;
+}
+
+export function useAppStoreActions(): AppStoreActionsSlice {
+  const ctx = useContext(AppStoreActionsContext);
+  if (!ctx) throw new Error('useAppStoreActions must be used inside AppStoreProvider');
   return ctx;
 }
 

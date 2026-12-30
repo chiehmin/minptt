@@ -39,7 +39,9 @@ import {
   FONT_SCALE_MIN,
   FONT_SCALE_STEP,
   readLastVisitedBoard,
-  useAppStore,
+  useAppModeration,
+  useAppSettings,
+  useAppStoreActions,
   type AppTheme,
   type HotGroupSort,
   type ListDensity,
@@ -54,6 +56,7 @@ import { useBbsSession } from '../../hooks/useBbsSession';
 import { ToggleSwitch } from '../UI/ToggleSwitch';
 import { BottomSheet } from '../UI/BottomSheet';
 import { SavedAccountsRows } from '../UI/SavedAccountsRows';
+import { BoardUnreadIndicator } from '../Boards/BoardUnreadIndicator';
 import { resolveBbsAccountState } from '../../lib/bbsAccountState';
 import { useBackHandler } from '../../lib/backButton';
 import { readIosLayoutTraits } from '../../lib/iosLayoutTraits';
@@ -77,6 +80,7 @@ import {
   PUSH_TEXT_FONT_CLASS,
 } from '../../lib/pushColorClasses';
 import {
+  CAN_USE_DEMO_SNAPSHOT,
   DEMO_APP_DOWNLOAD_URL,
   DEMO_READONLY_NOTICE,
   DEMO_SITE_URL,
@@ -130,7 +134,7 @@ interface SettingsPanelProps {
   isTwoPane?: boolean;
 }
 
-export function SettingsPanel({
+export const SettingsPanel = React.memo(function SettingsPanel({
   onOpenLogin,
   onAddAccount,
   appUpdate,
@@ -138,12 +142,14 @@ export function SettingsPanel({
   isTwoPane,
 }: SettingsPanelProps) {
   const bbs = useBbsSession();
+  const settings = useAppSettings();
   const {
-    settings,
     blockedAuthors,
     blockedKeywords,
     hiddenArticleKeys,
     hiddenPushKeys,
+  } = useAppModeration();
+  const {
     updateSettings,
     addBlockedAuthor,
     removeBlockedAuthor,
@@ -151,7 +157,7 @@ export function SettingsPanel({
     removeBlockedKeyword,
     clearHiddenContent,
     clearReadHistory,
-  } = useAppStore();
+  } = useAppStoreActions();
 
   const [authorInput, setAuthorInput] = useState('');
   const [kwInput, setKwInput] = useState('');
@@ -747,7 +753,7 @@ export function SettingsPanel({
             <div className="min-w-0">
               <div className="text-[0.8125rem] font-semibold leading-snug">推文配色</div>
               <div className="mt-0.5 text-[0.6875rem] leading-relaxed text-[var(--text-muted)]">
-                選擇現代標籤樣式或經典 PTT BBS 原色
+                選擇現代樣式或經典 PTT BBS 原色（同步套用於推文配色與最愛看板未讀標記）
               </div>
             </div>
             <div
@@ -823,12 +829,31 @@ export function SettingsPanel({
               </div>
             </div>
 
-            {/* Strictly non-interactive combined preview (push colors + mobile reader bottom dock) */}
+            {/* Strictly non-interactive combined preview (board unread + push colors + mobile reader bottom dock) */}
             <div
               aria-hidden="true"
               data-testid="settings-reader-appearance-preview"
               className="pointer-events-none mt-3 select-none overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
             >
+              <div
+                data-testid="settings-board-unread-preview-row"
+                data-push-color-style={settings.pushColorStyle}
+                className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-3 py-1.5 text-xs"
+              >
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span className="truncate font-semibold text-[var(--text-primary)]">Gossiping</span>
+                  <BoardUnreadIndicator
+                    style={settings.pushColorStyle}
+                    testId="settings-board-unread-preview"
+                  />
+                  <span className="truncate text-[0.6875rem] text-[var(--text-muted)]">
+                    最愛看板未讀標記
+                  </span>
+                </span>
+                <span className="font-mono-num shrink-0 rounded bg-fuchsia-500/15 px-1.5 py-0.5 text-[0.6875rem] font-semibold text-fuchsia-400">
+                  爆
+                </span>
+              </div>
               <div
                 data-testid="settings-push-color-preview"
                 data-push-color-style={settings.pushColorStyle}
@@ -1183,7 +1208,9 @@ export function SettingsPanel({
 
           <div
             data-testid="settings-reader-width-row"
-            className="hidden flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-3 md:flex"
+            className={`${
+              canUseTwoPane === true ? 'flex' : 'hidden md:flex'
+            } flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-3`}
           >
             <div className="min-w-0 flex-1">
               <div className="text-[0.8125rem] font-semibold leading-snug">閱讀寬度</div>
@@ -1221,6 +1248,28 @@ export function SettingsPanel({
                 </button>
               ))}
             </div>
+          </div>
+
+          <div
+            onClick={() =>
+              updateSettings({ showBoardUnreadIndicator: !settings.showBoardUnreadIndicator })
+            }
+            className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-3 transition active:bg-[var(--bg-hover)]"
+          >
+            <div className="min-w-0 flex-1">
+              <div className="text-[0.8125rem] font-semibold leading-snug">
+                最愛看板新文章未讀提示
+              </div>
+              <div className="mt-0.5 text-[0.6875rem] leading-relaxed text-[var(--text-muted)]">
+                瀏覽最愛分頁時於背景溫和預載可視看板，顯示未讀標記並加速切板；關閉後不發送背景預載請求
+              </div>
+            </div>
+            <ToggleSwitch
+              checked={settings.showBoardUnreadIndicator}
+              ariaLabel="最愛看板新文章未讀提示"
+              testId="settings-board-unread-indicator"
+              onChange={(next) => updateSettings({ showBoardUnreadIndicator: next })}
+            />
           </div>
 
           <div
@@ -2128,7 +2177,7 @@ export function SettingsPanel({
           </div>
           <div className="font-mono-num mt-1 text-[0.65625rem] opacity-80">
             MinPtt · v{APP_VERSION}
-            {isDemoMode() && (() => {
+            {CAN_USE_DEMO_SNAPSHOT && isDemoMode() && (() => {
               const snapshotTime = formatSnapshotTimestamp(getLoadedDemoSnapshotMeta()?.generatedAt);
               const label =
                 getDemoChannel() === 'nightly' ? 'Nightly 試用快照' : '試用快照';
@@ -2242,4 +2291,4 @@ export function SettingsPanel({
   );
 
   return content;
-}
+});

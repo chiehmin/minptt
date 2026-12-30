@@ -136,6 +136,7 @@ vi.mock('./native/pttNative', async () => {
 
 vi.mock('./hooks/useBbsSession', () => ({
   useBbsSession: () => appMocks.bbsSnapshot,
+  useBbsSessionSelector: (selector: (snap: unknown) => unknown) => selector(appMocks.bbsSnapshot),
 }));
 
 vi.mock('./bbs/session', () => ({

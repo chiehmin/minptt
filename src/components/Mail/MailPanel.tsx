@@ -19,7 +19,8 @@ import {
 } from 'lucide-react';
 import type { MailDetail, MailSummary } from '../../../shared/types';
 import { pttBbsSession } from '../../bbs/session';
-import { useBbsSession } from '../../hooks/useBbsSession';
+import { useBbsSessionSelector } from '../../hooks/useBbsSession';
+import { ToastHost, useScopedToast } from '../UI/ToastHost';
 import { resolveBbsAccountState } from '../../lib/bbsAccountState';
 import { openExternalUrl } from '../../native/pttNative';
 import {
@@ -399,7 +400,7 @@ function renderMailLine(line: string) {
   );
 }
 
-export function MailPanel({
+export const MailPanel = React.memo(function MailPanel({
   onOpenLogin,
   onUnreadCountChange,
   composePrefill = null,
@@ -412,8 +413,16 @@ export function MailPanel({
   isPeeking = false,
   onOpenTrackedArticle,
 }: MailPanelProps) {
-  const bbs = useBbsSession();
-  const accountState = resolveBbsAccountState(bbs);
+  const bbs = useBbsSessionSelector((s) => ({
+    accountState: resolveBbsAccountState(s),
+    isAuthenticated: s.isAuthenticated,
+    status: s.status,
+    lastError: s.lastError,
+    username: s.username,
+    savedUsername: s.savedUsername,
+    effectiveUsername: s.effectiveUsername,
+  }));
+  const accountState = bbs.accountState;
   const isAuthenticated = bbs.isAuthenticated;
   const isSignedIn = accountState !== 'logged_out';
   const isReconnecting = accountState === 'reconnecting';
@@ -482,7 +491,7 @@ export function MailPanel({
   const [sending, setSending] = useState(false);
   const sendingRef = useRef(false);
   const [composeError, setComposeError] = useState<string | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
+  const { scope: toastScope, show: showScopedToast, dismiss: dismissScopedToast } = useScopedToast();
 
   const [listScrollEl, setListScrollEl] = useState<HTMLDivElement | null>(null);
   const [readerEl, setReaderEl] = useState<HTMLDivElement | null>(null);
@@ -552,7 +561,6 @@ export function MailPanel({
     disarm: disarmGhostClickGuard,
     isSuppressed: isGhostClickSuppressed,
   } = useGhostClickGuard();
-  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const unreadCount = mails.filter((m) => m.isUnread).length;
 
   const clearSelectionState = useCallback(() => {
@@ -579,10 +587,7 @@ export function MailPanel({
     disarmGhostClickGuard();
     clearMailTransition();
     prevMailNavRef.current = { hasSelectedMail: false, mailSwipePhase: 'idle' };
-    if (toastTimerRef.current) {
-      clearTimeout(toastTimerRef.current);
-      toastTimerRef.current = null;
-    }
+    dismissScopedToast();
     setMails([]);
     setLoadingList(false);
     setLoadingOlder(false);
@@ -612,8 +617,7 @@ export function MailPanel({
     sendingRef.current = false;
     setSending(false);
     setComposeError(null);
-    setToast(null);
-  }, [disarmGhostClickGuard, clearMailTransition]);
+  }, [disarmGhostClickGuard, clearMailTransition, dismissScopedToast]);
 
   useEffect(() => {
     onUnreadCountChange?.(unreadCount);
@@ -624,15 +628,15 @@ export function MailPanel({
     return () => {
       mountedRef.current = false;
       batchDeleteCancelledRef.current = true;
-      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     };
   }, []);
 
-  const showToast = useCallback((msg: string) => {
-    setToast(msg);
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = setTimeout(() => setToast(null), 2600);
-  }, []);
+  const showToast = useCallback(
+    (msg: string) => {
+      showScopedToast({ kind: 'ok', text: msg, showCheckIcon: true, durationMs: 2600 });
+    },
+    [showScopedToast],
+  );
 
   const handleTrackedNotify = useCallback(
     (_kind: 'ok' | 'err', msg: string) => {
@@ -1501,18 +1505,8 @@ export function MailPanel({
       data-testid="mail-panel-root"
       className="relative flex min-h-0 flex-1 h-full w-full flex-col overflow-hidden bg-[var(--bg-app)] text-[var(--text-primary)]"
     >
-      {/* Toast banner */}
-      {toast && (
-        <div
-          role="status"
-          className="minptt-fade-in pointer-events-none fixed left-1/2 top-[calc(env(safe-area-inset-top,0px)+3.75rem)] z-[60] max-w-[calc(100vw-2rem)] -translate-x-1/2 rounded-full border border-emerald-500/30 bg-[var(--bg-surface)]/95 px-4 py-1.5 text-center text-xs font-semibold text-emerald-400 shadow-lg backdrop-blur-md"
-        >
-          <span className="inline-flex items-center gap-1.5">
-            <Check className="h-3.5 w-3.5 shrink-0" />
-            <span>{toast}</span>
-          </span>
-        </div>
-      )}
+      {/* Standalone toast fallback when rendered outside app-level ToastProvider */}
+      <ToastHost standaloneScope={toastScope} />
 
       {/* Reader View when a mail is open */}
       {selectedMail && (
@@ -2473,4 +2467,4 @@ export function MailPanel({
   );
 
   return panelBody;
-}
+});

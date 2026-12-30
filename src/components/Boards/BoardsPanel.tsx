@@ -1,9 +1,18 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import {
   AlertCircle,
   ArrowUpToLine,
   Bookmark,
   Check,
+  CheckCheck,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -38,11 +47,16 @@ import { isDemoMode } from '../../lib/demoMode';
 import { useBackHandler } from '../../lib/backButton';
 import { triggerIconPop, tryVibrate } from '../../lib/motion';
 import {
-  useAppStore,
+  useAppFavorites,
+  useAppReadingState,
+  useAppSettings,
+  useAppStoreActions,
   useFavoriteSyncState,
+  type BookmarkedArticle,
   type FontSizeScale,
+  type ReadingHistoryEntry,
 } from '../../store/useAppStore';
-import { useBbsSession } from '../../hooks/useBbsSession';
+import { useBbsSessionSelector } from '../../hooks/useBbsSession';
 import { resolveBbsAccountState } from '../../lib/bbsAccountState';
 import { clearWindowSelection, useGhostClickGuard } from '../../hooks/useGhostClickGuard';
 import { usePullToRefresh } from '../../hooks/useMobileGestures';
@@ -50,6 +64,16 @@ import { useHorizontalSwipe, useTabSlideAnimation } from '../../hooks/useHorizon
 import { useSheetSwipeDismiss } from '../../hooks/useSheetSwipeDismiss';
 import { PullToRefreshIndicator } from '../Layout/PullToRefreshIndicator';
 import { BottomSheet } from '../UI/BottomSheet';
+import { BoardUnreadIndicator } from './BoardUnreadIndicator';
+import {
+  getBoardLatestMetaSnapshot,
+  subscribeBoardLatestMeta,
+} from '../../lib/boardPageCache';
+import {
+  BOARD_PREFETCH_INITIAL_VISIBLE_FALLBACK,
+  BOARD_PREFETCH_START_DELAY_MS,
+  prefetchBoardsUnread,
+} from '../../lib/boardUnreadPrefetch';
 
 export type BoardTab = 'favorites' | 'hot' | 'bookmarks' | 'history';
 
@@ -358,6 +382,46 @@ function countFavoriteFolderBoards(folder: FavoriteFolderItem): number {
   return count;
 }
 
+function collectActiveFavoriteBoards(
+  tree: readonly FavoriteTreeNode[] | null,
+  flatFavorites: readonly string[],
+  expandedFolders: Readonly<Record<string, boolean>>,
+): string[] {
+  if (!tree) return [...flatFavorites];
+  const out: string[] = [];
+  const walk = (nodes: readonly FavoriteTreeNode[], parentKey: string | null) => {
+    const titleOrdinals = new Map<string, number>();
+    for (const node of nodes) {
+      if (node.kind === 'board') {
+        out.push(node.board);
+      } else if (node.kind === 'folder') {
+        const ord = titleOrdinals.get(node.title) ?? 0;
+        titleOrdinals.set(node.title, ord + 1);
+        const key = parentKey ? `${parentKey}/${node.title}#${ord}` : `${node.title}#${ord}`;
+        if (expandedFolders[key]) {
+          walk(node.items, key);
+        }
+      }
+    }
+  };
+  walk(tree, null);
+  return out;
+}
+
+function folderHasUnreadBoard(
+  folder: FavoriteFolderItem,
+  checkUnread: (board: string) => boolean,
+): boolean {
+  for (const item of folder.items) {
+    if (item.kind === 'board') {
+      if (checkUnread(item.board)) return true;
+    } else if (item.kind === 'folder') {
+      if (folderHasUnreadBoard(item, checkUnread)) return true;
+    }
+  }
+  return false;
+}
+
 function getHotnessColor(nuser: number, raw: string): string {
   if (raw === '爆' || nuser >= 5000) return 'text-fuchsia-400 bg-fuchsia-500/15';
   if (nuser >= 1000) return 'text-rose-400 bg-rose-500/15';
@@ -365,7 +429,210 @@ function getHotnessColor(nuser: number, raw: string): string {
   return 'text-[var(--text-secondary)] bg-[var(--bg-elevated)]';
 }
 
-export function BoardsPanel({
+interface HotBoardRowProps {
+  board: BoardInfo;
+  rank: number;
+  active: boolean;
+  fav: boolean;
+  isUltraDensity: boolean;
+  boardRowPadding: string;
+  fontScale: BoardFontScaleConfig;
+  onSelectBoard: (board: string) => void;
+  onToggleFavorite: (board: string) => void;
+}
+
+const HotBoardRow = React.memo(function HotBoardRow({
+  board,
+  rank,
+  active,
+  fav,
+  isUltraDensity,
+  boardRowPadding,
+  fontScale,
+  onSelectBoard,
+  onToggleFavorite,
+}: HotBoardRowProps) {
+  return (
+    <div
+      data-hot-board={board.name}
+      className={`group no-touch-callout flex select-none items-center justify-between gap-2 rounded-xl px-2.5 transition ${boardRowPadding} ${
+        active
+          ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
+          : 'active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]'
+      }`}
+    >
+      <button
+        type="button"
+        onClick={() => onSelectBoard(board.name)}
+        className="no-touch-callout min-w-0 flex-1 select-none text-left"
+      >
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span
+            className={`font-mono-num shrink-0 text-right text-[var(--text-muted)] ${fontScale.rank}`}
+          >
+            {rank}
+          </span>
+          <span
+            className={`min-w-0 flex-1 truncate font-semibold ${fontScale.boardName} ${
+              active ? 'text-[var(--accent-strong)]' : 'text-[var(--text-primary)]'
+            }`}
+          >
+            {board.name}
+          </span>
+        </div>
+        <p
+          className={`${isUltraDensity ? 'mt-0' : 'mt-0.5'} flex min-w-0 items-center gap-1.5 truncate text-[var(--text-secondary)] ${fontScale.hotSubtitleIndent} ${fontScale.subtitle}`}
+        >
+          {board.className && (
+            <span
+              className={`shrink-0 whitespace-nowrap rounded bg-[var(--bg-elevated)] px-1.5 py-[0.0625rem] text-[var(--text-muted)] ${fontScale.badge}`}
+            >
+              {board.className}
+            </span>
+          )}
+          <span className="min-w-0 truncate">{board.title}</span>
+        </p>
+      </button>
+
+      <div className="ml-1.5 flex shrink-0 items-center gap-1.5">
+        <span
+          className={`font-mono-num shrink-0 whitespace-nowrap rounded-md px-1.5 py-0.5 font-semibold ${fontScale.badge} ${getHotnessColor(
+            board.nuser,
+            board.nuserRaw,
+          )}`}
+        >
+          {board.nuserRaw || '-'}
+        </span>
+        <button
+          type="button"
+          onClick={(e) => {
+            if (!fav) triggerIconPop(e.currentTarget);
+            onToggleFavorite(board.name);
+          }}
+          title={fav ? '取消最愛' : '加入最愛'}
+          aria-label={fav ? `取消最愛 ${board.name}` : `加入最愛 ${board.name}`}
+          className={`flex h-10 w-10 items-center justify-center rounded-lg transition active:scale-95 md:h-8 md:w-8 ${
+            fav
+              ? 'text-amber-400 hover:bg-amber-500/10'
+              : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+          }`}
+        >
+          <Star className={`h-4 w-4 ${fav ? 'fill-current' : ''}`} />
+        </button>
+      </div>
+    </div>
+  );
+});
+
+interface BookmarkItemRowProps {
+  bookmark: BookmarkedArticle;
+  isUltraDensity: boolean;
+  boardItemPadding: string;
+  fontScale: BoardFontScaleConfig;
+  onSelectBookmark: (board: string, id: string) => void;
+  onToggleBookmark: (item: BookmarkedArticle) => void;
+}
+
+const BookmarkItemRow = React.memo(function BookmarkItemRow({
+  bookmark: bm,
+  isUltraDensity,
+  boardItemPadding,
+  fontScale,
+  onSelectBookmark,
+  onToggleBookmark,
+}: BookmarkItemRowProps) {
+  return (
+    <div
+      data-bookmark-item={`${bm.board}:${bm.id}`}
+      className={`no-touch-callout flex select-none items-start justify-between gap-2 rounded-xl px-3 transition hover:bg-[var(--bg-hover)] ${boardItemPadding}`}
+    >
+      <button
+        type="button"
+        onClick={() => onSelectBookmark(bm.board, bm.id)}
+        className="no-touch-callout min-w-0 flex-1 select-none text-left"
+      >
+        <div
+          className={`flex min-w-0 items-center gap-1.5 text-[var(--accent-strong)] ${fontScale.subtitle}`}
+        >
+          <span className="shrink-0 font-semibold">{bm.board}</span>
+          <span className="truncate text-[var(--text-muted)]">· {bm.author}</span>
+          <span className="shrink-0 text-[var(--text-muted)]">· {bm.date}</span>
+        </div>
+        <p
+          className={`${isUltraDensity ? 'mt-0 truncate' : 'mt-0.5 line-clamp-2'} font-medium text-[var(--text-primary)] ${fontScale.boardName}`}
+        >
+          {bm.title}
+        </p>
+      </button>
+      <button
+        type="button"
+        onClick={() => onToggleBookmark(bm)}
+        title="移除收藏"
+        aria-label="移除收藏"
+        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[var(--text-muted)] transition active:scale-95 hover:bg-rose-500/10 hover:text-rose-400 md:h-8 md:w-8"
+      >
+        <Trash2 className="h-4 w-4" />
+      </button>
+    </div>
+  );
+});
+
+interface HistoryItemRowProps {
+  item: ReadingHistoryEntry;
+  isUltraDensity: boolean;
+  boardItemPadding: string;
+  fontScale: BoardFontScaleConfig;
+  onSelectBookmark: (board: string, id: string) => void;
+  onRemoveHistoryItem: (board: string, id: string) => void;
+}
+
+const HistoryItemRow = React.memo(function HistoryItemRow({
+  item,
+  isUltraDensity,
+  boardItemPadding,
+  fontScale,
+  onSelectBookmark,
+  onRemoveHistoryItem,
+}: HistoryItemRowProps) {
+  return (
+    <div
+      data-history-item={`${item.board}:${item.id}`}
+      className={`no-touch-callout flex select-none items-start justify-between gap-2 rounded-xl px-3 transition hover:bg-[var(--bg-hover)] ${boardItemPadding}`}
+    >
+      <button
+        type="button"
+        onClick={() => onSelectBookmark(item.board, item.id)}
+        className="no-touch-callout min-w-0 flex-1 select-none text-left"
+      >
+        <div
+          className={`flex min-w-0 items-center gap-1.5 text-[var(--accent-strong)] ${fontScale.subtitle}`}
+        >
+          <span className="shrink-0 font-semibold">{item.board}</span>
+          <span className="truncate text-[var(--text-muted)]">· {item.author}</span>
+          <span className="font-mono-num shrink-0 text-[var(--text-muted)]">
+            · {formatRelativeAge(Math.floor(item.visitedAt / 1000))}
+          </span>
+        </div>
+        <p
+          className={`${isUltraDensity ? 'mt-0 truncate' : 'mt-0.5 line-clamp-2'} font-medium text-[var(--text-primary)] ${fontScale.boardName}`}
+        >
+          {item.title}
+        </p>
+      </button>
+      <button
+        type="button"
+        onClick={() => onRemoveHistoryItem(item.board, item.id)}
+        title="移除此筆紀錄"
+        aria-label="移除此筆紀錄"
+        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[var(--text-muted)] transition active:scale-95 hover:bg-rose-500/10 hover:text-rose-400 md:h-8 md:w-8"
+      >
+        <Trash2 className="h-4 w-4" />
+      </button>
+    </div>
+  );
+});
+
+export const BoardsPanel = React.memo(function BoardsPanel({
   hotBoards,
   loadingHot,
   hotError,
@@ -426,24 +693,53 @@ export function BoardsPanel({
   const activeLiveProbe =
     liveProbe && liveProbe.query.toLowerCase() === lower ? liveProbe : null;
 
+  const settings = useAppSettings();
   const {
     favorites,
     favoriteTree,
     pttFavoritesOwner,
     isPttFavorites,
-    bookmarks,
-    history,
-    settings,
+    isFavorite,
+  } = useAppFavorites();
+  const { bookmarks, history, hasBoardUnread } = useAppReadingState();
+  const {
     toggleFavorite,
     reorderFavorite,
     moveFavoriteToTop,
     addFavoriteSeparator,
     removeFavoriteSeparator,
-    isFavorite,
     toggleBookmark,
     removeHistoryItem,
     clearHistory,
-  } = useAppStore();
+    markBoardReadUpTo,
+  } = useAppStoreActions();
+  const boardLatestMeta = useSyncExternalStore(
+    subscribeBoardLatestMeta,
+    getBoardLatestMetaSnapshot,
+  );
+  const showBoardUnread = settings.showBoardUnreadIndicator;
+  const isBoardUnread = useCallback(
+    (boardName: string): boolean => {
+      if (!showBoardUnread) return false;
+      const meta = boardLatestMeta[boardName.trim().toLowerCase()];
+      if (!meta?.latest) return false;
+      return hasBoardUnread(boardName, meta.latest);
+    },
+    [showBoardUnread, boardLatestMeta, hasBoardUnread],
+  );
+  const visibleFavBoardsRef = useRef<Set<string>>(new Set());
+  const [visibleFavRevision, setVisibleFavRevision] = useState(0);
+  const [docVisible, setDocVisible] = useState(() =>
+    typeof document === 'undefined' ? true : document.visibilityState !== 'hidden',
+  );
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const onVisChange = () => {
+      setDocVisible(document.visibilityState !== 'hidden');
+    };
+    document.addEventListener('visibilitychange', onVisChange);
+    return () => document.removeEventListener('visibilitychange', onVisChange);
+  }, []);
   const hasFavoriteFolders = Boolean(favoriteTree?.some((node) => node.kind === 'folder'));
   const favoriteSeparatorCount = useMemo(
     () => (favoriteTree ? favoriteTree.filter((node) => node.kind === 'separator').length : 0),
@@ -472,8 +768,7 @@ export function BoardsPanel({
   const isUltraDensity = settings.listDensity === 'ultra';
   const boardRowPadding = isUltraDensity ? 'py-1.5' : fontScale.rowPadding;
   const boardItemPadding = isUltraDensity ? 'py-1.5' : fontScale.itemPadding;
-  const bbs = useBbsSession();
-  const accountState = resolveBbsAccountState(bbs);
+  const accountState = useBbsSessionSelector((s) => resolveBbsAccountState(s));
   const isSignedIn = accountState !== 'logged_out';
   const canManageSeparators = isSignedIn && isPttFavorites && !isDemoMode();
   const separatorBusy =
@@ -1060,17 +1355,63 @@ export function BoardsPanel({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isVisible, isDragging, actionSheetBoard, actionSheetSeparator, batchReorderMode, cancelAllDrag]);
 
+  const activeFavoriteBoards = useMemo(
+    () => collectActiveFavoriteBoards(favoriteTree, favorites, expandedFolders),
+    [favoriteTree, favorites, expandedFolders],
+  );
+  const activeFavoriteBoardsKey = useMemo(
+    () => activeFavoriteBoards.map((b) => b.toLowerCase()).join(','),
+    [activeFavoriteBoards],
+  );
+
+  const getPrioritizedPrefetchBoards = useCallback((): string[] => {
+    if (activeFavoriteBoards.length === 0) return [];
+    const visible = visibleFavBoardsRef.current;
+    if (visible.size === 0) {
+      return activeFavoriteBoards.slice(0, BOARD_PREFETCH_INITIAL_VISIBLE_FALLBACK);
+    }
+    const prioritized: string[] = [];
+    for (const board of activeFavoriteBoards) {
+      if (visible.has(board.toLowerCase())) {
+        prioritized.push(board);
+      }
+    }
+    return prioritized.length > 0
+      ? prioritized
+      : activeFavoriteBoards.slice(0, BOARD_PREFETCH_INITIAL_VISIBLE_FALLBACK);
+  }, [activeFavoriteBoards]);
+
   const handleCombinedRefresh = useCallback(async () => {
     if (tab === 'favorites') {
       const tasks: Array<Promise<unknown>> = [Promise.resolve(onRefreshHot())];
       if (isSignedIn && onRefreshFavorites) {
         tasks.push(Promise.resolve(onRefreshFavorites({ force: true })));
       }
+      if (showBoardUnread && !isDemoMode()) {
+        const targets = getPrioritizedPrefetchBoards();
+        if (targets.length > 0) {
+          tasks.push(
+            prefetchBoardsUnread({
+              boards: targets,
+              over18: Boolean(settings.over18Confirmed),
+              force: true,
+            }),
+          );
+        }
+      }
       await Promise.allSettled(tasks);
     } else {
       await Promise.resolve(onRefreshHot());
     }
-  }, [tab, onRefreshHot, onRefreshFavorites, isSignedIn]);
+  }, [
+    tab,
+    onRefreshHot,
+    onRefreshFavorites,
+    isSignedIn,
+    showBoardUnread,
+    getPrioritizedPrefetchBoards,
+    settings.over18Confirmed,
+  ]);
 
   const handlePullRefresh = useCallback(async () => {
     setPtrRefreshing(true);
@@ -1110,6 +1451,87 @@ export function BoardsPanel({
 
   const isBoardSearchMode =
     (tab === 'favorites' || tab === 'hot') && trimmed.length > 0 && !parsedJump;
+
+  const canRunFavoriteUnreadPrefetch =
+    showBoardUnread &&
+    isVisible &&
+    !isPeeking &&
+    docVisible &&
+    tab === 'favorites' &&
+    !isBoardSearchMode &&
+    !batchReorderMode &&
+    !isDragging &&
+    !isDemoMode();
+
+  // Observe visible favorite board rows so background prefetch stays viewport-first
+  useEffect(() => {
+    visibleFavBoardsRef.current.clear();
+    if (!canRunFavoriteUnreadPrefetch) return;
+    const listEl = favListRef.current;
+    if (!listEl || typeof IntersectionObserver === 'undefined') return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        let added = false;
+        for (const entry of entries) {
+          const boardAttr = (entry.target as HTMLElement).getAttribute('data-favorite-board');
+          if (!boardAttr) continue;
+          const key = boardAttr.toLowerCase();
+          if (entry.isIntersecting) {
+            if (!visibleFavBoardsRef.current.has(key)) {
+              visibleFavBoardsRef.current.add(key);
+              added = true;
+            }
+          } else {
+            visibleFavBoardsRef.current.delete(key);
+          }
+        }
+        if (added) {
+          setVisibleFavRevision((n) => n + 1);
+        }
+      },
+      {
+        root: listScrollEl,
+        rootMargin: '120px 0px',
+        threshold: 0,
+      },
+    );
+
+    const nodes = listEl.querySelectorAll<HTMLElement>('[data-favorite-board]');
+    nodes.forEach((node) => observer.observe(node));
+
+    return () => {
+      observer.disconnect();
+    };
+  }, [canRunFavoriteUnreadPrefetch, listScrollEl, activeFavoriteBoardsKey]);
+
+  // Politely check visible favorite boards after a brief settle delay (zero work on quick pass-through)
+  useEffect(() => {
+    if (!canRunFavoriteUnreadPrefetch || activeFavoriteBoards.length === 0) return;
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      if (controller.signal.aborted) return;
+      const targets = getPrioritizedPrefetchBoards();
+      if (targets.length === 0) return;
+      void prefetchBoardsUnread({
+        boards: targets,
+        over18: Boolean(settings.over18Confirmed),
+        signal: controller.signal,
+      });
+    }, BOARD_PREFETCH_START_DELAY_MS);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [
+    canRunFavoriteUnreadPrefetch,
+    activeFavoriteBoardsKey,
+    visibleFavRevision,
+    settings.over18Confirmed,
+    getPrioritizedPrefetchBoards,
+  ]);
 
   const handleSwipeLeft = useCallback(() => {
     if (tabIndex < BOARD_TABS.length - 1) {
@@ -1971,6 +2393,7 @@ export function BoardsPanel({
             const info = hotMap.get(name.toLowerCase()) ?? getDirectoryBoard(name);
             const displayName = info?.name || name;
             const active = isBoardRowActive(name);
+            const unread = !batchReorderMode && isBoardUnread(name);
             const isDraggedRow = dragState !== null && dragState.fromIndex === idx;
 
             let siblingShiftY = 0;
@@ -2157,6 +2580,7 @@ export function BoardsPanel({
                   }
                 }}
                 data-favorite-board={name}
+                data-board-unread={unread ? 'true' : undefined}
                 data-dragging={isDraggedRow ? 'true' : undefined}
                 style={rowTransformStyle}
                 {...rowPressHandlers}
@@ -2224,12 +2648,18 @@ export function BoardsPanel({
                   >
                     <div className="flex min-w-0 items-center gap-1.5">
                       <span
-                        className={`min-w-0 flex-1 truncate font-semibold ${fontScale.boardName} ${
+                        className={`min-w-0 truncate font-semibold ${fontScale.boardName} ${
                           active ? 'text-[var(--accent-strong)]' : 'text-[var(--text-primary)]'
                         }`}
                       >
                         {displayName}
                       </span>
+                      {unread && (
+                        <BoardUnreadIndicator
+                          style={settings.pushColorStyle}
+                          testId={`board-unread-${name}`}
+                        />
+                      )}
                     </div>
                     <p
                       className={`${isUltraDensity ? 'mt-0' : 'mt-0.5'} flex min-w-0 items-center gap-1.5 truncate text-[var(--text-secondary)] ${fontScale.subtitle}`}
@@ -2448,11 +2878,13 @@ export function BoardsPanel({
             const info = hotMap.get(node.board.toLowerCase()) ?? getDirectoryBoard(node.board);
             const displayName = info?.name || node.board;
             const active = isBoardRowActive(node.board);
+            const unread = isBoardUnread(node.board);
             return (
               <div
                 key={`nested-board-${pathKey}-${node.board}`}
                 data-favorite-board={node.board}
                 data-favorite-nested="true"
+                data-board-unread={unread ? 'true' : undefined}
                 className={`group no-touch-callout flex select-none items-center justify-between gap-2 rounded-xl px-2.5 transition-colors ${boardRowPadding} ${
                   active
                     ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
@@ -2466,12 +2898,18 @@ export function BoardsPanel({
                 >
                   <div className="flex min-w-0 items-center gap-1.5">
                     <span
-                      className={`min-w-0 flex-1 truncate font-semibold ${fontScale.boardName} ${
+                      className={`min-w-0 truncate font-semibold ${fontScale.boardName} ${
                         active ? 'text-[var(--accent-strong)]' : 'text-[var(--text-primary)]'
                       }`}
                     >
                       {displayName}
                     </span>
+                    {unread && (
+                      <BoardUnreadIndicator
+                        style={settings.pushColorStyle}
+                        testId={`board-unread-${node.board}`}
+                      />
+                    )}
                   </div>
                   <p
                     className={`${isUltraDensity ? 'mt-0' : 'mt-0.5'} flex min-w-0 items-center gap-1.5 truncate text-[var(--text-secondary)] ${fontScale.subtitle}`}
@@ -2510,6 +2948,7 @@ export function BoardsPanel({
           ): React.ReactNode => {
             const isExpanded = Boolean(expandedFolders[stableFolderKey]);
             const boardCount = countFavoriteFolderBoards(folder);
+            const folderUnread = !isExpanded && folderHasUnreadBoard(folder, isBoardUnread);
             const childTitleOrdinals = new Map<string, number>();
             let folderShiftY = 0;
             const isTopLevelFolder = precedingTopBoards !== undefined;
@@ -2575,6 +3014,14 @@ export function BoardsPanel({
                     >
                       {folder.title}
                     </span>
+                    {folderUnread && (
+                      <BoardUnreadIndicator
+                        style={settings.pushColorStyle}
+                        title="目錄內有未讀新文章"
+                        ariaLabel="目錄內有未讀新文章"
+                        testId={`folder-unread-${pathKey}`}
+                      />
+                    )}
                   </div>
                   <div className="ml-1 flex shrink-0 items-center gap-1.5">
                     <span
@@ -2735,81 +3182,20 @@ export function BoardsPanel({
                 ))}
               </div>
             ) : (
-              hotBoards.map((board, idx) => {
-                const active = isBoardRowActive(board.name);
-                const fav = isFavorite(board.name);
-                return (
-                  <div
-                    key={board.name}
-                    data-hot-board={board.name}
-                    className={`group no-touch-callout flex select-none items-center justify-between gap-2 rounded-xl px-2.5 transition ${boardRowPadding} ${
-                      active
-                        ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
-                        : 'active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]'
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => onSelectBoard(board.name)}
-                      className="no-touch-callout min-w-0 flex-1 select-none text-left"
-                    >
-                      <div className="flex min-w-0 items-center gap-1.5">
-                        <span
-                          className={`font-mono-num shrink-0 text-right text-[var(--text-muted)] ${fontScale.rank}`}
-                        >
-                          {idx + 1}
-                        </span>
-                        <span
-                          className={`min-w-0 flex-1 truncate font-semibold ${fontScale.boardName} ${
-                            active ? 'text-[var(--accent-strong)]' : 'text-[var(--text-primary)]'
-                          }`}
-                        >
-                          {board.name}
-                        </span>
-                      </div>
-                      <p
-                        className={`${isUltraDensity ? 'mt-0' : 'mt-0.5'} flex min-w-0 items-center gap-1.5 truncate text-[var(--text-secondary)] ${fontScale.hotSubtitleIndent} ${fontScale.subtitle}`}
-                      >
-                        {board.className && (
-                          <span
-                            className={`shrink-0 whitespace-nowrap rounded bg-[var(--bg-elevated)] px-1.5 py-[0.0625rem] text-[var(--text-muted)] ${fontScale.badge}`}
-                          >
-                            {board.className}
-                          </span>
-                        )}
-                        <span className="min-w-0 truncate">{board.title}</span>
-                      </p>
-                    </button>
-
-                    <div className="ml-1.5 flex shrink-0 items-center gap-1.5">
-                      <span
-                        className={`font-mono-num shrink-0 whitespace-nowrap rounded-md px-1.5 py-0.5 font-semibold ${fontScale.badge} ${getHotnessColor(
-                          board.nuser,
-                          board.nuserRaw,
-                        )}`}
-                      >
-                        {board.nuserRaw || '-'}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          if (!fav) triggerIconPop(e.currentTarget);
-                          toggleFavorite(board.name);
-                        }}
-                        title={fav ? '取消最愛' : '加入最愛'}
-                        aria-label={fav ? `取消最愛 ${board.name}` : `加入最愛 ${board.name}`}
-                        className={`flex h-10 w-10 items-center justify-center rounded-lg transition active:scale-95 md:h-8 md:w-8 ${
-                          fav
-                            ? 'text-amber-400 hover:bg-amber-500/10'
-                            : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
-                        }`}
-                      >
-                        <Star className={`h-4 w-4 ${fav ? 'fill-current' : ''}`} />
-                      </button>
-                    </div>
-                  </div>
-                );
-              })
+              hotBoards.map((board, idx) => (
+                <HotBoardRow
+                  key={board.name}
+                  board={board}
+                  rank={idx + 1}
+                  active={isBoardRowActive(board.name)}
+                  fav={isFavorite(board.name)}
+                  isUltraDensity={isUltraDensity}
+                  boardRowPadding={boardRowPadding}
+                  fontScale={fontScale}
+                  onSelectBoard={onSelectBoard}
+                  onToggleFavorite={toggleFavorite}
+                />
+              ))
             )}
           </div>
         )}
@@ -2830,39 +3216,15 @@ export function BoardsPanel({
               </div>
             ) : (
               filteredBookmarks.map((bm) => (
-                <div
+                <BookmarkItemRow
                   key={`${bm.board}:${bm.id}`}
-                  data-bookmark-item={`${bm.board}:${bm.id}`}
-                  className={`no-touch-callout flex select-none items-start justify-between gap-2 rounded-xl px-3 transition hover:bg-[var(--bg-hover)] ${boardItemPadding}`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => onSelectBookmark(bm.board, bm.id)}
-                    className="no-touch-callout min-w-0 flex-1 select-none text-left"
-                  >
-                    <div
-                      className={`flex min-w-0 items-center gap-1.5 text-[var(--accent-strong)] ${fontScale.subtitle}`}
-                    >
-                      <span className="shrink-0 font-semibold">{bm.board}</span>
-                      <span className="truncate text-[var(--text-muted)]">· {bm.author}</span>
-                      <span className="shrink-0 text-[var(--text-muted)]">· {bm.date}</span>
-                    </div>
-                    <p
-                      className={`${isUltraDensity ? 'mt-0 truncate' : 'mt-0.5 line-clamp-2'} font-medium text-[var(--text-primary)] ${fontScale.boardName}`}
-                    >
-                      {bm.title}
-                    </p>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => toggleBookmark(bm)}
-                    title="移除收藏"
-                    aria-label="移除收藏"
-                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[var(--text-muted)] transition active:scale-95 hover:bg-rose-500/10 hover:text-rose-400 md:h-8 md:w-8"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
-                </div>
+                  bookmark={bm}
+                  isUltraDensity={isUltraDensity}
+                  boardItemPadding={boardItemPadding}
+                  fontScale={fontScale}
+                  onSelectBookmark={onSelectBookmark}
+                  onToggleBookmark={toggleBookmark}
+                />
               ))
             )}
           </div>
@@ -2918,41 +3280,15 @@ export function BoardsPanel({
               </div>
             ) : (
               filteredHistory.map((item) => (
-                <div
+                <HistoryItemRow
                   key={`${item.board}:${item.id}`}
-                  data-history-item={`${item.board}:${item.id}`}
-                  className={`no-touch-callout flex select-none items-start justify-between gap-2 rounded-xl px-3 transition hover:bg-[var(--bg-hover)] ${boardItemPadding}`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => onSelectBookmark(item.board, item.id)}
-                    className="no-touch-callout min-w-0 flex-1 select-none text-left"
-                  >
-                    <div
-                      className={`flex min-w-0 items-center gap-1.5 text-[var(--accent-strong)] ${fontScale.subtitle}`}
-                    >
-                      <span className="shrink-0 font-semibold">{item.board}</span>
-                      <span className="truncate text-[var(--text-muted)]">· {item.author}</span>
-                      <span className="font-mono-num shrink-0 text-[var(--text-muted)]">
-                        · {formatRelativeAge(Math.floor(item.visitedAt / 1000))}
-                      </span>
-                    </div>
-                    <p
-                      className={`${isUltraDensity ? 'mt-0 truncate' : 'mt-0.5 line-clamp-2'} font-medium text-[var(--text-primary)] ${fontScale.boardName}`}
-                    >
-                      {item.title}
-                    </p>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => removeHistoryItem(item.board, item.id)}
-                    title="移除此筆紀錄"
-                    aria-label="移除此筆紀錄"
-                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[var(--text-muted)] transition active:scale-95 hover:bg-rose-500/10 hover:text-rose-400 md:h-8 md:w-8"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
-                </div>
+                  item={item}
+                  isUltraDensity={isUltraDensity}
+                  boardItemPadding={boardItemPadding}
+                  fontScale={fontScale}
+                  onSelectBookmark={onSelectBookmark}
+                  onRemoveHistoryItem={removeHistoryItem}
+                />
               ))
             )}
           </div>
@@ -2978,6 +3314,11 @@ export function BoardsPanel({
         const subtitle = info?.title || '自訂最愛看板';
         const showMoveToTop = favoriteTree ? reorderableIdx > 0 : boardIdx > 0;
         const showBatchReorder = reorderableFavorites.length > 1 || hasFavoriteSeparators;
+        const actionBoardMeta = boardLatestMeta[boardName.toLowerCase()];
+        const actionBoardLatest = actionBoardMeta?.latest ?? null;
+        const showMarkAllRead = Boolean(
+          showBoardUnread && actionBoardLatest && hasBoardUnread(boardName, actionBoardLatest),
+        );
 
         return (
           <BottomSheet
@@ -3027,6 +3368,21 @@ export function BoardsPanel({
                 ref={boardActionSwipe.scrollRef}
                 className="no-touch-callout mt-2.5 flex-1 select-none space-y-1 overflow-y-auto overscroll-contain pb-3 sm:pb-0"
               >
+                {showMarkAllRead && actionBoardLatest && (
+                  <button
+                    type="button"
+                    data-testid="fav-action-mark-all-read"
+                    onClick={() => {
+                      markBoardReadUpTo(boardName, actionBoardLatest.id);
+                      closeActionSheet();
+                    }}
+                    className="no-touch-callout flex min-h-[2.75rem] w-full select-none items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]"
+                  >
+                    <CheckCheck className="h-4 w-4 shrink-0 text-[var(--accent-strong)]" />
+                    標記此板全部已讀
+                  </button>
+                )}
+
                 {showMoveToTop && (
                   <button
                     type="button"
@@ -3093,7 +3449,7 @@ export function BoardsPanel({
 
                 <div
                   className={
-                    showMoveToTop || showBatchReorder || canManageSeparators
+                    showMarkAllRead || showMoveToTop || showBatchReorder || canManageSeparators
                       ? 'mt-1.5 border-t border-[var(--border-subtle)] pt-1.5'
                       : ''
                   }
@@ -3169,4 +3525,4 @@ export function BoardsPanel({
       )}
     </div>
   );
-}
+});

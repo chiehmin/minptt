@@ -43,6 +43,7 @@ vi.mock('@capacitor/app', () => ({
 
 vi.mock('../../hooks/useBbsSession', () => ({
   useBbsSession: () => mocks.bbsSnapshot,
+  useBbsSessionSelector: (selector: (snap: unknown) => unknown) => selector(mocks.bbsSnapshot),
 }));
 
 vi.mock('../../bbs/session', () => ({
@@ -56,6 +57,8 @@ vi.mock('../../bbs/session', () => ({
 }));
 
 vi.mock('../../lib/demoMode', () => ({
+  IS_DEMO_BUILD: false,
+  CAN_USE_DEMO_SNAPSHOT: true,
   isDemoMode: () => mocks.demoMode,
   DEMO_APP_DOWNLOAD_URL: 'https://github.com/example/minptt/releases',
 }));
@@ -470,6 +473,7 @@ describe('ArticleReader Board Mode + Live-thread bottom refresh UX', () => {
     Object.defineProperty(scroller, 'scrollTop', { configurable: true, value: 100 });
     act(() => {
       scroller.dispatchEvent(new Event('scroll'));
+      vi.advanceTimersByTime(20);
     });
 
     expect(container.querySelector('button[aria-label="直接到底看最新推文"]')).toBeNull();
@@ -479,6 +483,7 @@ describe('ArticleReader Board Mode + Live-thread bottom refresh UX', () => {
     Object.defineProperty(scroller, 'scrollTop', { configurable: true, value: 1180 });
     act(() => {
       scroller.dispatchEvent(new Event('scroll'));
+      vi.advanceTimersByTime(20);
     });
 
     const refreshBtns = Array.from(container.querySelectorAll('button[aria-label="更新最新推文"]'));
@@ -610,6 +615,7 @@ describe('ArticleReader Board Mode + Live-thread bottom refresh UX', () => {
     Object.defineProperty(scroller, 'scrollTop', { configurable: true, value: 0 });
     act(() => {
       scroller.dispatchEvent(new Event('scroll'));
+      vi.advanceTimersByTime(20);
     });
 
     expect(container.querySelector('[data-testid="reader-header-jump"]')).toBeNull();
@@ -676,6 +682,7 @@ describe('ArticleReader Board Mode + Live-thread bottom refresh UX', () => {
     Object.defineProperty(scroller, 'scrollTop', { configurable: true, value: 0 });
     act(() => {
       scroller.dispatchEvent(new Event('scroll'));
+      vi.advanceTimersByTime(20);
     });
 
     // Stage A: Above push section -> 跳至推文區 (bottom dock, not header)
@@ -693,6 +700,7 @@ describe('ArticleReader Board Mode + Live-thread bottom refresh UX', () => {
     Object.defineProperty(scroller, 'scrollTop', { configurable: true, value: 900 });
     act(() => {
       scroller.dispatchEvent(new Event('scroll'));
+      vi.advanceTimersByTime(20);
     });
     jumpBtn = container.querySelector('[data-testid="reader-bottom-jump"]') as HTMLButtonElement;
     expect(jumpBtn.getAttribute('aria-label')).toBe('跳至最新推文');
@@ -709,6 +717,7 @@ describe('ArticleReader Board Mode + Live-thread bottom refresh UX', () => {
     Object.defineProperty(scroller, 'scrollTop', { configurable: true, value: 1680 });
     act(() => {
       scroller.dispatchEvent(new Event('scroll'));
+      vi.advanceTimersByTime(20);
     });
     jumpBtn = container.querySelector('[data-testid="reader-bottom-jump"]') as HTMLButtonElement;
     expect(jumpBtn.getAttribute('aria-label')).toBe('回到頂部');
@@ -740,6 +749,7 @@ describe('ArticleReader Board Mode + Live-thread bottom refresh UX', () => {
     Object.defineProperty(scroller, 'scrollTop', { configurable: true, value: 0 });
     act(() => {
       scroller.dispatchEvent(new Event('scroll'));
+      vi.advanceTimersByTime(20);
     });
     jumpBtn = container.querySelector('[data-testid="reader-bottom-jump"]') as HTMLButtonElement;
     expect(jumpBtn.getAttribute('aria-label')).toBe('跳至底部');
@@ -747,6 +757,7 @@ describe('ArticleReader Board Mode + Live-thread bottom refresh UX', () => {
     Object.defineProperty(scroller, 'scrollTop', { configurable: true, value: 1680 });
     act(() => {
       scroller.dispatchEvent(new Event('scroll'));
+      vi.advanceTimersByTime(20);
     });
     jumpBtn = container.querySelector('[data-testid="reader-bottom-jump"]') as HTMLButtonElement;
     expect(jumpBtn.getAttribute('aria-label')).toBe('回到頂部');
@@ -797,6 +808,7 @@ describe('ArticleReader Board Mode + Live-thread bottom refresh UX', () => {
     Object.defineProperty(scroller, 'scrollTop', { configurable: true, value: 200 });
     act(() => {
       scroller.dispatchEvent(new Event('scroll'));
+      vi.advanceTimersByTime(20);
     });
     scrollToSpy.mockClear();
 
@@ -822,6 +834,7 @@ describe('ArticleReader Board Mode + Live-thread bottom refresh UX', () => {
     Object.defineProperty(scroller, 'scrollTop', { configurable: true, value: 1390 });
     act(() => {
       scroller.dispatchEvent(new Event('scroll'));
+      vi.advanceTimersByTime(20);
     });
 
     const withPush4 = makeArticle({

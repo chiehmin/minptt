@@ -25,6 +25,8 @@
   --accent-strong: #34d399;
   --accent-soft: rgba(16, 185, 129, 0.15);
   --accent-fg: #020617;
+  --unread-dot: rgba(52, 211, 153, 0.85);
+  --unread-check: rgba(235, 108, 122, 0.82);
   --switch-off: rgba(100, 116, 139, 0.55);
   --swipe-edge-shadow: -1px 0 0 rgba(148, 163, 184, 0.14), -12px 0 28px rgba(0, 0, 0, 0.45);
   --skeleton-base: #151d2b;
@@ -77,6 +79,8 @@
   --accent-strong: #34d399;
   --accent-soft: rgba(16, 185, 129, 0.16);
   --accent-fg: #020617;
+  --unread-dot: rgba(52, 211, 153, 0.88);
+  --unread-check: rgba(235, 108, 122, 0.84);
   --switch-off: rgba(107, 114, 128, 0.55);
   --swipe-edge-shadow: -1px 0 0 rgba(255, 255, 255, 0.14), -12px 0 28px rgba(0, 0, 0, 0.72);
   --skeleton-base: #111318;
@@ -129,6 +133,8 @@
   --accent-strong: #065f46;
   --accent-soft: rgba(4, 120, 87, 0.12);
   --accent-fg: #ffffff;
+  --unread-dot: rgba(5, 150, 105, 0.84);
+  --unread-check: rgba(190, 62, 79, 0.78);
   --switch-off: #cbd5e1;
   --swipe-edge-shadow: -1px 0 0 rgba(15, 23, 42, 0.08), -10px 0 24px rgba(15, 23, 42, 0.16);
   --skeleton-base: #e5eaf1;
@@ -415,6 +421,19 @@
 
   #root {
     height: calc(100% - var(--keyboard-height, 0px));
+  }
+}
+
+@layer components {
+  /* Android WebView 124 (API 35) aliases hardware raster tiles across uncontained
+     scroll layers exceeding ~8192 physical px (even with hardware GPU enabled).
+     Isolating each Settings section into its own paint boundary eliminates
+     duplicated/ghosted bands without using content-visibility or changing scrollHeight. */
+  [data-testid="settings-panel-scroll"] section {
+    contain: layout style paint;
+    overflow-clip-margin: 4px;
+    margin-inline: -2px;
+    padding-inline: 2px;
   }
 }
 

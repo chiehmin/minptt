@@ -31,12 +31,23 @@ function parseBoolEnv(raw: unknown): boolean {
   return false;
 }
 
+/** Compile-time constant so Rollup/Vite folds demo branches to `false` in non-demo builds. */
+export const IS_DEMO_BUILD: boolean =
+  import.meta.env.VITE_DEMO_MODE === 'true' || import.meta.env.VITE_DEMO_MODE === '1';
+
+/** True only in demo builds or Vitest runs (allows `setDemoModeOverrideForTests` in tests while DCE-ing `demoSnapshot` in prod). */
+export const CAN_USE_DEMO_SNAPSHOT: boolean =
+  IS_DEMO_BUILD || import.meta.env.MODE === 'test';
+
 export function isDemoMode(): boolean {
-  if (testOverride && typeof testOverride.demoMode === 'boolean') {
+  if (
+    import.meta.env.MODE === 'test' &&
+    testOverride &&
+    typeof testOverride.demoMode === 'boolean'
+  ) {
     return testOverride.demoMode;
   }
-  // Read `import.meta.env.VITE_*` directly so Vite can constant-fold & dead-code eliminate in prod builds.
-  return parseBoolEnv(import.meta.env.VITE_DEMO_MODE);
+  return IS_DEMO_BUILD;
 }
 
 /**

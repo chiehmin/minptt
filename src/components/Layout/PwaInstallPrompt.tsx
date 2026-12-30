@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Download, Share, X } from 'lucide-react';
-import { useAppStore } from '../../store/useAppStore';
+import { useAppSettings, useAppStoreActions } from '../../store/useAppStore';
 import { isNativeApp } from '../../native/pttNative';
 import { isDemoMode } from '../../lib/demoMode';
 
@@ -10,7 +10,8 @@ interface BeforeInstallPromptEvent extends Event {
 }
 
 export function PwaInstallPrompt() {
-  const { settings, updateSettings } = useAppStore();
+  const settings = useAppSettings();
+  const { updateSettings } = useAppStoreActions();
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [isIosSafari, setIsIosSafari] = useState(false);
   const [isStandalone, setIsStandalone] = useState(false);

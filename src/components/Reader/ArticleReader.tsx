@@ -79,8 +79,15 @@ import { shortenUrlsInText, uploadImageFile } from '../../api/mediaTools';
 import { isAbortError } from '../../api/http';
 import { invalidateArticleCache } from '../../api/pttApi';
 import { formatUtc8PushTime } from '../../../shared/polling';
-import { useAppStore, type ReaderDockSide } from '../../store/useAppStore';
-import { useBbsSession } from '../../hooks/useBbsSession';
+import {
+  useAppModeration,
+  useAppReadingState,
+  useAppSettings,
+  useAppStoreActions,
+  type ReaderDockSide,
+} from '../../store/useAppStore';
+import { useBbsSessionSelector } from '../../hooks/useBbsSession';
+import { ToastHost, useScopedToast } from '../UI/ToastHost';
 import { resolveBbsAccountState } from '../../lib/bbsAccountState';
 import {
   extractMaxPushFloor,
@@ -91,7 +98,7 @@ import {
   resolveTrackedOwnerUsername,
   type ArticleInitialJump,
 } from '../../lib/trackedThreads';
-import { trackedThreadsStore, useTrackedThreads } from '../../lib/trackedThreadsStore';
+import { trackedThreadsStore, useTrackedThread } from '../../lib/trackedThreadsStore';
 import {
   pttBbsSession,
   type PushArticleResult,
@@ -1169,13 +1176,13 @@ const ArticleBody = React.memo(function ArticleBody({
       <>
         <div
           data-surface="dark"
-          className="-mx-4 mt-4 overflow-hidden rounded-none border-y border-x-0 border-slate-800 bg-black shadow-lg sm:mx-0 sm:rounded-xl sm:border-x"
+          className="-mx-4 mt-4 overflow-hidden rounded-none border-y border-x-0 border-slate-800 bg-black shadow-lg @[30rem]/reader:mx-0 @[30rem]/reader:rounded-xl @[30rem]/reader:border-x"
         >
           <div className="flex flex-nowrap items-center justify-between gap-2 border-b border-slate-800/90 bg-slate-950/95 px-3 py-1.5 text-[0.6875rem] text-slate-300">
             <span className="inline-flex min-w-0 items-center gap-1.5 truncate whitespace-nowrap font-semibold text-emerald-400">
               <Monitor className="h-3.5 w-3.5 shrink-0" />
-              <span className="sm:hidden">看板模式 · 80欄</span>
-              <span className="hidden sm:inline">看板模式（80 欄原色）</span>
+              <span className="@[30rem]/reader:hidden">看板模式 · 80欄</span>
+              <span className="hidden @[30rem]/reader:inline">看板模式（80 欄原色）</span>
             </span>
             <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
               <button
@@ -1198,7 +1205,7 @@ const ArticleBody = React.memo(function ArticleBody({
             </div>
           </div>
 
-          <div className="ptt-board-mode px-1.5 py-2.5 sm:px-3 sm:py-3" onCopy={handleBoardModeCopy}>
+          <div className="ptt-board-mode px-1.5 py-2.5 @[30rem]/reader:px-3 @[30rem]/reader:py-3" onCopy={handleBoardModeCopy}>
             <div
               className={`ptt-board-mode-content${boardModeZoomed ? ' ptt-board-mode-zoomed' : ''}`}
             >
@@ -1459,7 +1466,7 @@ const PushRow = React.memo(function PushRow({
       {isFirstNew && newCount > 0 && (
         <div
           id="minptt-new-pushes-divider"
-          className="flex items-center gap-2 bg-emerald-500/10 px-3 py-1.5 text-[0.6875rem] font-semibold text-emerald-400 sm:px-3.5"
+          className="flex items-center gap-2 bg-emerald-500/10 px-3 py-1.5 text-[0.6875rem] font-semibold text-emerald-400 @[30rem]/reader:px-3.5"
         >
           <span className="h-px flex-1 bg-emerald-500/30" />
           <span>以下為 {newCount} 則新推文</span>
@@ -1475,19 +1482,19 @@ const PushRow = React.memo(function PushRow({
         data-highlighted={isUserHighlighted ? 'true' : undefined}
         data-highlight-active={isUserHighlightActive ? 'true' : undefined}
         {...longPressHandlers}
-        className={`no-touch-callout pointer-fine:select-text! px-3 py-2.5 transition-[background-color,box-shadow,opacity] sm:px-3.5 ${
+        className={`no-touch-callout pointer-fine:select-text! px-3 py-2.5 transition-[background-color,box-shadow,opacity] @[30rem]/reader:px-3.5 ${
           isHighlighted
             ? isUserHighlighted
-              ? 'border-l-2 border-l-[var(--accent)] pl-[0.625rem] sm:pl-[0.75rem] ring-1 ring-inset ring-[var(--accent)] bg-[var(--accent)]/10'
+              ? 'border-l-2 border-l-[var(--accent)] pl-[0.625rem] @[30rem]/reader:pl-[0.75rem] ring-1 ring-inset ring-[var(--accent)] bg-[var(--accent)]/10'
               : 'ring-1 ring-inset ring-[var(--accent)] bg-[var(--accent)]/10'
             : isUserHighlightActive
-              ? 'border-l-2 border-l-[var(--accent)] bg-[var(--accent)]/20 pl-[0.625rem] sm:pl-[0.75rem] ring-1 ring-inset ring-[var(--accent)]/45'
+              ? 'border-l-2 border-l-[var(--accent)] bg-[var(--accent)]/20 pl-[0.625rem] @[30rem]/reader:pl-[0.75rem] ring-1 ring-inset ring-[var(--accent)]/45'
               : isUserHighlighted
-                ? 'border-l-2 border-l-[var(--accent)] bg-[var(--accent)]/12 pl-[0.625rem] sm:pl-[0.75rem]'
+                ? 'border-l-2 border-l-[var(--accent)] bg-[var(--accent)]/12 pl-[0.625rem] @[30rem]/reader:pl-[0.75rem]'
                 : isNew
                   ? 'bg-emerald-500/[0.07]'
                   : isSelf
-                    ? 'border-l-2 border-l-sky-400/70 bg-sky-500/[0.045] pl-[0.625rem] sm:pl-[0.75rem]'
+                    ? 'border-l-2 border-l-sky-400/70 bg-sky-500/[0.045] pl-[0.625rem] @[30rem]/reader:pl-[0.75rem]'
                     : p.isOp
                       ? 'bg-emerald-500/[0.04]'
                       : ''
@@ -1607,7 +1614,7 @@ const PushRow = React.memo(function PushRow({
                       </span>
                     )}
                     {ipOnly && (
-                      <span className="font-mono-num hidden text-[0.65625rem] text-[var(--text-muted)] sm:inline">
+                      <span className="font-mono-num hidden text-[0.65625rem] text-[var(--text-muted)] @[30rem]/reader:inline">
                         {ipOnly}
                       </span>
                     )}
@@ -1999,7 +2006,13 @@ const QuickPushBar = React.memo(
     },
     ref,
   ) {
-    const bbs = useBbsSession();
+    const bbs = useBbsSessionSelector((s) => ({
+      accountState: resolveBbsAccountState(s),
+      isAuthenticated: s.isAuthenticated,
+      username: s.username,
+      savedUsername: s.savedUsername,
+      effectiveUsername: s.effectiveUsername,
+    }));
     const draftOwner = (bbs.effectiveUsername || bbs.username || bbs.savedUsername || '').trim().toLowerCase() || '_anon';
     const draftKey = makePushDraftKey(draftOwner, articleKey);
     const activeDraftKeyRef = useRef(draftKey);
@@ -2276,7 +2289,7 @@ const QuickPushBar = React.memo(
       }
     }, [pushText, expanded, isVisible, readerWidthClass, isNestMode, syncTextareaHeight]);
 
-    const accountState = resolveBbsAccountState(bbs);
+    const accountState = bbs.accountState;
     const isSignedIn = accountState !== 'logged_out';
     const displayUser = bbs.effectiveUsername || bbs.username;
     const byteLimit = 34;
@@ -3524,7 +3537,7 @@ const QuickPushBar = React.memo(
   }),
 );
 
-export function ArticleReader({
+export const ArticleReader = React.memo(function ArticleReader({
   article,
   preview,
   loading,
@@ -3556,20 +3569,22 @@ export function ArticleReader({
   initialJump = null,
   onConsumeInitialJump,
 }: ArticleReaderProps) {
-  const bbs = useBbsSession();
-  const isBbsConnected = Boolean(bbs.isAuthenticated || bbs.status === 'logged_in');
-  const readerAccountState = isBbsConnected ? 'connected' : resolveBbsAccountState(bbs);
+  const bbs = useBbsSessionSelector((s) => ({
+    isAuthenticated: s.isAuthenticated,
+    isBbsConnected: Boolean(s.isAuthenticated || s.status === 'logged_in'),
+    accountState: Boolean(s.isAuthenticated || s.status === 'logged_in')
+      ? ('connected' as const)
+      : resolveBbsAccountState(s),
+    username: s.username,
+    effectiveUsername: s.effectiveUsername,
+    trackedUserLower: resolveTrackedOwnerUsername(s),
+  }));
+  const isBbsConnected = bbs.isBbsConnected;
+  const readerAccountState = bbs.accountState;
   const isReaderSignedIn = readerAccountState !== 'logged_out';
-  const trackedUserLower = resolveTrackedOwnerUsername(bbs);
+  const trackedUserLower = bbs.trackedUserLower;
   const trackedOwnerKey = getTrackedOwnerKey(trackedUserLower);
-  const trackedSnap = useTrackedThreads(trackedOwnerKey);
-  const currentTrackedThread = useMemo(() => {
-    if (!article) return undefined;
-    const targetKey = getTrackedThreadKey(article.board, article.id);
-    return trackedSnap.threads.find(
-      (t) => getTrackedThreadKey(t.board, t.articleId) === targetKey,
-    );
-  }, [article, trackedSnap.threads]);
+  const currentTrackedThread = useTrackedThread(trackedOwnerKey, article?.board, article?.id);
   const myLastFloor = useMemo(() => {
     if (!article || article.pushes.length === 0) return null;
     if (trackedUserLower && !isDemoMode()) {
@@ -3608,7 +3623,11 @@ export function ArticleReader({
   const [copiedAid, setCopiedAid] = useState(false);
   const [copyFallbackText, setCopyFallbackText] = useState<string | null>(null);
   const [sharedToast, setSharedToast] = useState(false);
-  const [readerToast, setReaderToast] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const {
+    scope: readerToastScope,
+    show: showScopedReaderToast,
+    dismiss: dismissScopedReaderToast,
+  } = useScopedToast();
   const [isPushing, setIsPushing] = useState(false);
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
   const [pushFilter, setPushFilter] = useState<PushFilter>('all');
@@ -3702,13 +3721,14 @@ export function ArticleReader({
   errorRef.current = error;
   const ratingDetailsSeqRef = useRef(0);
   const ratingDetailsInFlightKeyRef = useRef<string | null>(null);
-  const readerToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hasExternalLivePoller = Boolean(onLiveModeChange);
   const postPushTimersRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
   const scrollToBottomTimersRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
   const bottomSettleCleanupRef = useRef<(() => void) | null>(null);
   const programmaticScrollUntilRef = useRef(0);
   const scrollRafIdsRef = useRef<number[]>([]);
+  const scrollMetricsRafRef = useRef<number | null>(null);
+  const scrollMetricsDirtyRef = useRef(false);
   const copiedAidTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const sharedToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const highlightFloorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -4007,10 +4027,11 @@ export function ArticleReader({
       clearTimeout(ratingFeedbackTimerRef.current);
       ratingFeedbackTimerRef.current = null;
     }
-    if (readerToastTimerRef.current) {
-      clearTimeout(readerToastTimerRef.current);
-      readerToastTimerRef.current = null;
+    if (scrollMetricsRafRef.current !== null) {
+      cancelAnimationFrame(scrollMetricsRafRef.current);
+      scrollMetricsRafRef.current = null;
     }
+    scrollMetricsDirtyRef.current = false;
     cancelActiveScrollAnchor();
   }, [cancelActiveScrollAnchor]);
 
@@ -4317,22 +4338,24 @@ export function ArticleReader({
     scheduleScrollToBottom(trackedArticleKeyRef.current);
   }, [scheduleScrollToBottom]);
 
+  const settings = useAppSettings();
+  const { isBookmarked } = useAppReadingState();
   const {
-    settings,
-    isBookmarked,
-    toggleBookmark,
     blockedAuthors,
-    addBlockedAuthor,
-    removeBlockedAuthor,
     isBlockedAuthor,
     hiddenPushKeys,
     isHiddenArticle,
+  } = useAppModeration();
+  const {
+    toggleBookmark,
+    addBlockedAuthor,
+    removeBlockedAuthor,
     hideArticle,
     unhideArticle,
     hidePush,
     getLastReadFloor,
     setLastReadFloor,
-  } = useAppStore();
+  } = useAppStoreActions();
   const pushColorStyle: PushColorStyle = settings.pushColorStyle ?? 'modern';
   const readerDockSide: ReaderDockSide = settings.readerDockSide ?? 'right';
   const readerWidthClass = getReaderWidthClass(settings.readerWidth ?? 'standard');
@@ -4850,7 +4873,7 @@ export function ArticleReader({
       setLightboxIdx(null);
       setCopiedAid(false);
       setSharedToast(false);
-      setReaderToast(null);
+      dismissScopedReaderToast();
       setBaselineFloor(0);
       setOptimisticPushes([]);
       setPushFilter('all');
@@ -4924,7 +4947,7 @@ export function ArticleReader({
       setLightboxIdx(null);
       setCopiedAid(false);
       setSharedToast(false);
-      setReaderToast(null);
+      dismissScopedReaderToast();
       setBaselineFloor(prevSeen);
       setOptimisticPushes([]);
       setPushFilter('all');
@@ -5143,6 +5166,20 @@ export function ArticleReader({
     if (!highlightSameIpPushes || mergedPushes.length < 2) return EMPTY_SAME_IP_GROUPS;
     return buildSameIpGroups(mergedPushes);
   }, [highlightSameIpPushes, mergedPushes]);
+
+  const sameIpGroupByFloor = useMemo(() => {
+    if (sameIpGroups.size === 0) return null;
+    const map = new Map<number, number>();
+    for (let i = 0; i < mergedPushes.length; i++) {
+      const p = mergedPushes[i];
+      if (p.isDeleted || p.isRemoved) continue;
+      const ip = splitPushIpAndTime(p.ipDatetime).ip;
+      if (!ip) continue;
+      const group = sameIpGroups.get(ip.toLowerCase());
+      if (group) map.set(p.floor, group.index);
+    }
+    return map;
+  }, [sameIpGroups, mergedPushes]);
 
   const { filteredPushes, hiddenBlockedPushCount } = useMemo(() => {
     if (!article) return { filteredPushes: [], hiddenBlockedPushCount: 0 };
@@ -5571,22 +5608,22 @@ export function ArticleReader({
     quickPushRef.current?.insertFloorQuote(floor);
   }, []);
 
-  const notifyReader = useCallback((kind: 'ok' | 'err', text: string) => {
-    if (onNotifyRef.current) {
-      onNotifyRef.current(kind, text);
-      return;
-    }
-    if (readerToastTimerRef.current) {
-      clearTimeout(readerToastTimerRef.current);
-    }
-    setReaderToast({ kind, text });
-    readerToastTimerRef.current = setTimeout(() => {
-      readerToastTimerRef.current = null;
-      if (mountedRef.current) {
-        setReaderToast((cur) => (cur?.text === text ? null : cur));
+  const notifyReader = useCallback(
+    (kind: 'ok' | 'err', text: string) => {
+      if (onNotifyRef.current) {
+        onNotifyRef.current(kind, text);
+        return;
       }
-    }, READER_TOAST_DURATION_MS);
-  }, []);
+      showScopedReaderToast({
+        kind,
+        text,
+        role: kind === 'err' ? 'alert' : 'status',
+        testId: 'reader-toast',
+        durationMs: READER_TOAST_DURATION_MS,
+      });
+    },
+    [showScopedReaderToast],
+  );
 
   const floorPreviewTargetPush = useMemo(() => {
     if (!floorPreview) return null;
@@ -6002,9 +6039,28 @@ export function ArticleReader({
     setIsLongArticle((prev) => (prev === nextIsLong ? prev : nextIsLong));
   }, []);
 
+  const scheduleSyncScrollMetrics = useCallback(
+    (scroller: HTMLDivElement) => {
+      if (scrollMetricsRafRef.current === null) {
+        scrollMetricsDirtyRef.current = false;
+        syncScrollMetrics(scroller);
+        scrollMetricsRafRef.current = requestAnimationFrame(() => {
+          scrollMetricsRafRef.current = null;
+          if (scrollMetricsDirtyRef.current && mountedRef.current) {
+            scrollMetricsDirtyRef.current = false;
+            syncScrollMetrics(scroller);
+          }
+        });
+      } else {
+        scrollMetricsDirtyRef.current = true;
+      }
+    },
+    [syncScrollMetrics],
+  );
+
   const handleScrollElScroll = useCallback(
     (scroller: HTMLDivElement) => {
-      syncScrollMetrics(scroller);
+      scheduleSyncScrollMetrics(scroller);
       const prevTop = lastScrollTopRef.current;
       const nextTop = scroller.scrollTop;
       lastScrollTopRef.current = nextTop;
@@ -6035,7 +6091,7 @@ export function ArticleReader({
         setLivePausedNewCount((c) => (c === 0 ? c : 0));
       }
     },
-    [clearScrollToBottomTimers, syncScrollMetrics],
+    [clearScrollToBottomTimers, scheduleSyncScrollMetrics],
   );
 
   // Track active user touch/pointer/wheel interaction (+ 350ms cooldown) for strict user-priority
@@ -6742,7 +6798,7 @@ export function ArticleReader({
                     type="button"
                     onClick={handleCopyAid}
                     title="複製文章代碼 (#AID)"
-                    className="font-mono-num hidden items-center gap-1 rounded-md px-1.5 py-0.5 text-[0.6875rem] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] sm:inline-flex"
+                    className="font-mono-num hidden items-center gap-1 rounded-md px-1.5 py-0.5 text-[0.6875rem] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] @[30rem]/reader:inline-flex"
                   >
                     {copiedAid ? (
                       <Check className="h-3 w-3 text-emerald-400" />
@@ -6837,7 +6893,7 @@ export function ArticleReader({
           ref={setScrollEl}
           style={{ overflowAnchor: 'none' }}
           onScroll={(e) => handleScrollElScroll(e.currentTarget)}
-          className="flex-1 overflow-y-auto overscroll-y-contain"
+          className="@container/reader flex-1 overflow-y-auto overscroll-y-contain"
         >
           <PullToRefreshIndicator
             pullDistance={ptr.pullDistance}
@@ -6883,7 +6939,7 @@ export function ArticleReader({
           )}
 
           {!requiresOver18 && loading && !article && (
-            <div className={`mx-auto ${readerWidthClass} px-4 pt-5 pb-8 sm:px-6 sm:pb-10`}>
+            <div className={`mx-auto ${readerWidthClass} px-4 pt-5 pb-8 @[30rem]/reader:px-6 @[30rem]/reader:pb-10`}>
               {preview?.title ? (
                 <header
                   data-testid="reader-loading-preview"
@@ -6908,7 +6964,7 @@ export function ArticleReader({
                           {previewAuthor.id ? (
                             <span className="inline-flex min-w-0 items-center gap-1.5">
                               <User className="h-3.5 w-3.5 shrink-0 text-[var(--accent-strong)]" />
-                              <span className="max-w-[11rem] shrink-0 truncate font-semibold text-[var(--text-primary)] sm:max-w-none">
+                              <span className="max-w-[11rem] shrink-0 truncate font-semibold text-[var(--text-primary)] @[30rem]/reader:max-w-none">
                                 {previewAuthor.id}
                               </span>
                               {previewAuthor.nickname && (
@@ -6990,7 +7046,7 @@ export function ArticleReader({
                   </div>
                 </div>
 
-                <div className="pointer-events-none absolute inset-x-0 top-14 z-10 flex justify-center px-2 sm:top-20">
+                <div className="pointer-events-none absolute inset-x-0 top-14 z-10 flex justify-center px-2 @[30rem]/reader:top-20">
                   <ProgressiveLoadingCard
                     active
                     testId="reader-loading-status"
@@ -7067,7 +7123,7 @@ export function ArticleReader({
                   ? 'none'
                   : 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1)',
               }}
-              className={`mx-auto ${readerWidthClass} px-4 pt-5 pb-8 sm:px-6 sm:pb-10`}
+              className={`mx-auto ${readerWidthClass} px-4 pt-5 pb-8 @[30rem]/reader:px-6 @[30rem]/reader:pb-10`}
             >
               {/* Inline error banner when a refresh or article switch fails while showing content */}
               {error && (
@@ -7176,7 +7232,7 @@ export function ArticleReader({
                             className="group -ml-1.5 inline-flex min-h-[2.25rem] min-w-0 max-w-full items-center gap-1.5 rounded-lg px-1.5 py-1 text-left transition hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)] disabled:cursor-default disabled:hover:bg-transparent"
                           >
                             <User className="h-3.5 w-3.5 shrink-0 text-[var(--accent-strong)]" />
-                            <span className="max-w-[11rem] shrink-0 truncate font-semibold text-[var(--text-primary)] sm:max-w-none">
+                            <span className="max-w-[11rem] shrink-0 truncate font-semibold text-[var(--text-primary)] @[30rem]/reader:max-w-none">
                               {authorMeta.id}
                             </span>
                             {authorMeta.nickname && (
@@ -7342,10 +7398,10 @@ export function ArticleReader({
                 {/* Unified Seamless Push Surface (Plan A: single border + underline tabs) */}
                 <div
                   data-testid="push-section-card"
-                  className="-mx-4 rounded-none border-x-0 border-y border-[var(--border-subtle)] bg-[var(--bg-surface)] sm:mx-0 sm:overflow-clip sm:rounded-2xl sm:border"
+                  className="-mx-4 rounded-none border-x-0 border-y border-[var(--border-subtle)] bg-[var(--bg-surface)] @[30rem]/reader:mx-0 @[30rem]/reader:overflow-clip @[30rem]/reader:rounded-2xl @[30rem]/reader:border"
                 >
                   <div
-                    className={`flex items-center justify-between gap-2 px-3 pt-3 sm:px-3.5 ${
+                    className={`flex items-center justify-between gap-2 px-3 pt-3 @[30rem]/reader:px-3.5 ${
                       mergedPushes.length > 0
                         ? 'pb-1'
                         : 'border-b border-[var(--border-subtle)] pb-3'
@@ -7404,7 +7460,7 @@ export function ArticleReader({
                     <div
                       role="tablist"
                       aria-label="篩選推文"
-                      className="no-scrollbar flex items-center gap-5 overflow-x-auto border-b border-[var(--border-subtle)] px-3 sm:px-3.5"
+                      className="no-scrollbar flex items-center gap-5 overflow-x-auto border-b border-[var(--border-subtle)] px-3 @[30rem]/reader:px-3.5"
                     >
                       {(
                         [
@@ -7511,7 +7567,7 @@ export function ArticleReader({
                   )}
 
                   {(filterUserId || filterIp || hiddenBlockedPushCount > 0) && (
-                    <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)]/30 px-3 py-2 text-xs sm:px-3.5">
+                    <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)]/30 px-3 py-2 text-xs @[30rem]/reader:px-3.5">
                       {filterUserId && (
                         <button
                           type="button"
@@ -7547,7 +7603,7 @@ export function ArticleReader({
                       role="status"
                       aria-live="polite"
                       data-testid="push-highlight-bar"
-                      className="sticky top-0 z-20 flex items-center justify-between gap-2 border-b border-[var(--accent)]/40 bg-[var(--bg-surface)]/95 px-3 py-2 text-xs shadow-sm backdrop-blur-md sm:px-3.5"
+                      className="sticky top-0 z-20 flex items-center justify-between gap-2 border-b border-[var(--accent)]/40 bg-[var(--bg-surface)]/95 px-3 py-2 text-xs shadow-sm backdrop-blur-md @[30rem]/reader:px-3.5"
                     >
                       <div className="flex min-w-0 items-center gap-1.5">
                         <Highlighter
@@ -7654,12 +7710,7 @@ export function ArticleReader({
                             !p.isDeleted &&
                             !p.isRemoved,
                         );
-                        const sameIpGroupIndex =
-                          sameIpGroups.size > 0 && !p.isDeleted && !p.isRemoved
-                            ? (sameIpGroups.get(
-                                (splitPushIpAndTime(p.ipDatetime).ip ?? '').toLowerCase(),
-                              )?.index ?? null)
-                            : null;
+                        const sameIpGroupIndex = sameIpGroupByFloor?.get(p.floor) ?? null;
                         const canManageOwnComment = Boolean(
                           isNestMode &&
                             !isDemoMode() &&
@@ -7758,7 +7809,7 @@ export function ArticleReader({
                           ? 'pulling'
                           : 'idle'
                   }
-                  className={`no-touch-callout -mx-4 mt-3 flex select-none items-center justify-between gap-2 rounded-none border-x-0 border-y px-3 py-2 text-xs transition-colors duration-150 sm:mx-0 sm:rounded-xl sm:border sm:px-3.5 ${
+                  className={`no-touch-callout -mx-4 mt-3 flex select-none items-center justify-between gap-2 rounded-none border-x-0 border-y px-3 py-2 text-xs transition-colors duration-150 @[30rem]/reader:mx-0 @[30rem]/reader:rounded-xl @[30rem]/reader:border @[30rem]/reader:px-3.5 ${
                     isPullUpReady
                       ? 'border-emerald-500/45 bg-emerald-500/12 text-emerald-400'
                       : isPullUpPulling
@@ -8004,7 +8055,13 @@ export function ArticleReader({
       </div>
 
       {/* Article More Actions Bottom Sheet (compact dock) / Anchored Popover Sheet (wide header) */}
-      {article && showMoreMenu && (
+      {article && showMoreMenu && (() => {
+        const isPopover = moreMenuAnchor !== 'bottom';
+        const moreItemDensity = isPopover
+          ? 'min-h-[2.375rem] gap-2.5 py-2 text-xs'
+          : 'min-h-[2.75rem] gap-3 py-2.5 text-sm';
+        const moreDividerSpace = isPopover ? 'space-y-0.5' : 'space-y-1';
+        return (
         <div
           role="dialog"
           aria-modal="true"
@@ -8088,7 +8145,7 @@ export function ArticleReader({
                     closeMoreMenu();
                     onComposeReply(article);
                   }}
-                  className="flex min-h-[2.75rem] w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-[var(--accent-strong)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] disabled:opacity-45 sm:min-h-[2.375rem] sm:gap-2.5 sm:py-2 sm:text-xs"
+                  className={`flex w-full items-center rounded-xl px-3 text-left font-semibold text-[var(--accent-strong)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] disabled:opacity-45 ${moreItemDensity}`}
                 >
                   <Reply className="h-4 w-4 shrink-0" />
                   回覆此篇文章
@@ -8121,7 +8178,7 @@ export function ArticleReader({
                       notifyReader('ok', res.tracked ? '已加入推文追蹤' : '已取消追蹤');
                     }
                   }}
-                  className="flex min-h-[2.75rem] w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] disabled:opacity-45 sm:min-h-[2.375rem] sm:gap-2.5 sm:py-2 sm:text-xs"
+                  className={`flex w-full items-center rounded-xl px-3 text-left font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] disabled:opacity-45 ${moreItemDensity}`}
                 >
                   {currentTrackedThread ? (
                     <>
@@ -8146,7 +8203,7 @@ export function ArticleReader({
                     closeMoreMenu();
                     handleJumpToFloor(floor);
                   }}
-                  className="flex min-h-[2.75rem] w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] disabled:opacity-45 sm:min-h-[2.375rem] sm:gap-2.5 sm:py-2 sm:text-xs"
+                  className={`flex w-full items-center rounded-xl px-3 text-left font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] disabled:opacity-45 ${moreItemDensity}`}
                 >
                   <MessageSquare className="h-4 w-4 shrink-0 text-sky-400" />
                   跳至我的最後留言 ({myLastFloor}F)
@@ -8160,7 +8217,7 @@ export function ArticleReader({
                   handleToggleBookmark(true);
                   closeMoreMenu();
                 }}
-                className="flex min-h-[2.75rem] w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] disabled:opacity-45 sm:min-h-[2.375rem] sm:gap-2.5 sm:py-2 sm:text-xs"
+                className={`flex w-full items-center rounded-xl px-3 text-left font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] disabled:opacity-45 ${moreItemDensity}`}
               >
                 <Bookmark
                   className={`h-4 w-4 shrink-0 ${
@@ -8177,7 +8234,7 @@ export function ArticleReader({
                   void handleShareArticle();
                   closeMoreMenu();
                 }}
-                className="flex min-h-[2.75rem] w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] disabled:opacity-45 sm:min-h-[2.375rem] sm:gap-2.5 sm:py-2 sm:text-xs"
+                className={`flex w-full items-center rounded-xl px-3 text-left font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] disabled:opacity-45 ${moreItemDensity}`}
               >
                 <Share2 className="h-4 w-4 shrink-0 text-[var(--text-secondary)]" />
                 分享文章
@@ -8190,7 +8247,7 @@ export function ArticleReader({
                     closeMoreMenu();
                     onSearchInBoard(`thread:${article.cleanTitle}`, article.board);
                   }}
-                  className="flex min-h-[2.75rem] w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] disabled:opacity-45 sm:min-h-[2.375rem] sm:gap-2.5 sm:py-2 sm:text-xs"
+                  className={`flex w-full items-center rounded-xl px-3 text-left font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] disabled:opacity-45 ${moreItemDensity}`}
                 >
                   <Layers className="h-4 w-4 shrink-0 text-[var(--accent-strong)]" />
                   搜尋同標題串
@@ -8204,9 +8261,9 @@ export function ArticleReader({
                     closeMoreMenu();
                     setLightboxIdx(0);
                   }}
-                  className="flex min-h-[2.75rem] w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] disabled:opacity-45 sm:min-h-[2.375rem] sm:py-2 sm:text-xs"
+                  className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 text-left font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] disabled:opacity-45 ${isPopover ? 'min-h-[2.375rem] py-2 text-xs' : 'min-h-[2.75rem] py-2.5 text-sm'}`}
                 >
-                  <span className="flex items-center gap-3 sm:gap-2.5">
+                  <span className={`flex items-center ${isPopover ? 'gap-2.5' : 'gap-3'}`}>
                     <ImageIcon className="h-4 w-4 shrink-0 text-sky-400" />
                     整篇相冊
                   </span>
@@ -8222,7 +8279,7 @@ export function ArticleReader({
                   closeMoreMenu();
                   handleToggleBoardMode();
                 }}
-                className="flex min-h-[2.75rem] w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] disabled:opacity-45 sm:min-h-[2.375rem] sm:gap-2.5 sm:py-2 sm:text-xs"
+                className={`flex w-full items-center rounded-xl px-3 text-left font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] disabled:opacity-45 ${moreItemDensity}`}
               >
                 <Monitor className="h-4 w-4 shrink-0 text-emerald-400" />
                 {boardMode ? '切換閱讀模式' : '切換看板模式（80 欄）'}
@@ -8235,7 +8292,7 @@ export function ArticleReader({
                   clearPostPushTimers();
                   onRefresh();
                 }}
-                className="flex min-h-[2.75rem] w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] disabled:opacity-45 sm:min-h-[2.375rem] sm:gap-2.5 sm:py-2 sm:text-xs"
+                className={`flex w-full items-center rounded-xl px-3 text-left font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] disabled:opacity-45 ${moreItemDensity}`}
               >
                 <RefreshCw
                   className={`h-4 w-4 shrink-0 text-[var(--text-secondary)] ${loading ? 'animate-spin' : ''}`}
@@ -8249,7 +8306,7 @@ export function ArticleReader({
                   closeMoreMenu();
                   void openExternalUrl(article.url);
                 }}
-                className="flex min-h-[2.75rem] w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] disabled:opacity-45 sm:min-h-[2.375rem] sm:gap-2.5 sm:py-2 sm:text-xs"
+                className={`flex w-full items-center rounded-xl px-3 text-left font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] disabled:opacity-45 ${moreItemDensity}`}
               >
                 <ExternalLink className="h-4 w-4 shrink-0 text-[var(--text-secondary)]" />
                 在瀏覽器開啟原文
@@ -8262,14 +8319,14 @@ export function ArticleReader({
                     void handleCopyAid();
                     closeMoreMenu();
                   }}
-                  className="flex min-h-[2.75rem] w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] disabled:opacity-45 sm:min-h-[2.375rem] sm:gap-2.5 sm:py-2 sm:text-xs"
+                  className={`flex w-full items-center rounded-xl px-3 text-left font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] disabled:opacity-45 ${moreItemDensity}`}
                 >
                   <Copy className="h-4 w-4 shrink-0 text-[var(--text-secondary)]" />
                   複製代碼 ({article.aid})
                 </button>
               )}
               {!canManageCurrentArticle && (
-                <div className="mt-1 space-y-1 border-t border-[var(--border-subtle)] pt-1 sm:space-y-0.5">
+                <div className={`mt-1 border-t border-[var(--border-subtle)] pt-1 ${moreDividerSpace}`}>
                   {article.authorId &&
                     !(
                       signedInUserLower &&
@@ -8294,7 +8351,7 @@ export function ArticleReader({
                             }
                           }
                         }}
-                        className="flex min-h-[2.75rem] w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-rose-400 transition active:bg-rose-500/15 hover:bg-rose-500/10 disabled:opacity-45 sm:min-h-[2.375rem] sm:gap-2.5 sm:py-2 sm:text-xs"
+                        className={`flex w-full items-center rounded-xl px-3 text-left font-medium text-rose-400 transition active:bg-rose-500/15 hover:bg-rose-500/10 disabled:opacity-45 ${moreItemDensity}`}
                       >
                         <Ban className="h-4 w-4 shrink-0" />
                         {isBlockedAuthor(article.authorId)
@@ -8318,7 +8375,7 @@ export function ArticleReader({
                         url: article.url,
                       });
                     }}
-                    className="flex min-h-[2.75rem] w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-rose-400 transition active:bg-rose-500/15 hover:bg-rose-500/10 disabled:opacity-45 sm:min-h-[2.375rem] sm:gap-2.5 sm:py-2 sm:text-xs"
+                    className={`flex w-full items-center rounded-xl px-3 text-left font-medium text-rose-400 transition active:bg-rose-500/15 hover:bg-rose-500/10 disabled:opacity-45 ${moreItemDensity}`}
                   >
                     <Flag className="h-4 w-4 shrink-0" />
                     檢舉／隱藏此文章
@@ -8326,7 +8383,7 @@ export function ArticleReader({
                 </div>
               )}
               {canManageCurrentArticle && article.aid && (
-                <div className="mt-1 space-y-1 border-t border-[var(--border-subtle)] pt-1 sm:space-y-0.5">
+                <div className={`mt-1 border-t border-[var(--border-subtle)] pt-1 ${moreDividerSpace}`}>
                   {!confirmDeleteArticle && (
                     <button
                       type="button"
@@ -8335,7 +8392,7 @@ export function ArticleReader({
                         closeMoreMenu();
                         onEditArticle?.(article);
                       }}
-                      className="flex min-h-[2.75rem] w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] disabled:opacity-45 sm:min-h-[2.375rem] sm:gap-2.5 sm:py-2 sm:text-xs"
+                      className={`flex w-full items-center rounded-xl px-3 text-left font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] disabled:opacity-45 ${moreItemDensity}`}
                     >
                       <Pencil className="h-4 w-4 shrink-0 text-[var(--accent-strong)]" />
                       編輯文章
@@ -8348,22 +8405,22 @@ export function ArticleReader({
                         setConfirmDeleteArticle(true);
                         setDeleteArticleError(null);
                       }}
-                      className="flex min-h-[2.75rem] w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-rose-400 transition active:bg-rose-500/15 hover:bg-rose-500/10 sm:min-h-[2.375rem] sm:gap-2.5 sm:py-2 sm:text-xs"
+                      className={`flex w-full items-center rounded-xl px-3 text-left font-semibold text-rose-400 transition active:bg-rose-500/15 hover:bg-rose-500/10 ${moreItemDensity}`}
                     >
                       <Trash2 className="h-4 w-4 shrink-0" />
                       刪除文章
                     </button>
                   ) : (
-                    <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 sm:p-2.5">
-                      <p className="text-sm font-semibold text-rose-300 sm:text-xs">
+                    <div className={`rounded-xl border border-rose-500/30 bg-rose-500/10 ${isPopover ? 'p-2.5' : 'p-3'}`}>
+                      <p className={`font-semibold text-rose-300 ${isPopover ? 'text-xs' : 'text-sm'}`}>
                         確定要永久刪除這篇文章？
                       </p>
                       {deleteArticleError && (
-                        <p className="mt-1 text-xs leading-snug text-rose-300 sm:text-[0.6875rem]">
+                        <p className={`mt-1 leading-snug text-rose-300 ${isPopover ? 'text-[0.6875rem]' : 'text-xs'}`}>
                           {deleteArticleError}
                         </p>
                       )}
-                      <div className="mt-2.5 flex items-center gap-2 sm:mt-2 sm:gap-1.5">
+                      <div className={`flex items-center ${isPopover ? 'mt-2 gap-1.5' : 'mt-2.5 gap-2'}`}>
                         <button
                           type="button"
                           disabled={deletingArticle}
@@ -8371,7 +8428,7 @@ export function ArticleReader({
                             setConfirmDeleteArticle(false);
                             setDeleteArticleError(null);
                           }}
-                          className="flex h-10 flex-1 items-center justify-center rounded-xl bg-[var(--bg-elevated)] px-2 text-sm font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)] disabled:opacity-45 sm:h-9 sm:rounded-lg sm:text-xs"
+                          className={`flex flex-1 items-center justify-center bg-[var(--bg-elevated)] px-2 font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)] disabled:opacity-45 ${isPopover ? 'h-9 rounded-lg text-xs' : 'h-10 rounded-xl text-sm'}`}
                         >
                           取消
                         </button>
@@ -8379,7 +8436,7 @@ export function ArticleReader({
                           type="button"
                           disabled={deletingArticle}
                           onClick={() => void handleConfirmDeleteArticle()}
-                          className="inline-flex h-10 flex-1 items-center justify-center gap-1 rounded-xl bg-rose-600 px-2 text-sm font-bold text-white transition active:scale-95 hover:brightness-110 disabled:opacity-60 sm:h-9 sm:rounded-lg sm:text-xs"
+                          className={`inline-flex flex-1 items-center justify-center gap-1 bg-rose-600 px-2 font-bold text-white transition active:scale-95 hover:brightness-110 disabled:opacity-60 ${isPopover ? 'h-9 rounded-lg text-xs' : 'h-10 rounded-xl text-sm'}`}
                         >
                           {deletingArticle ? (
                             <>
@@ -8398,7 +8455,8 @@ export function ArticleReader({
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* Author Action Bottom Sheet */}
       {article && showAuthorMenu && article.authorId && (
@@ -9025,20 +9083,8 @@ export function ArticleReader({
         onClose={() => setReportTarget(null)}
       />
 
-      {/* Standalone Toast Feedback Banner (used when parent does not provide onNotify) */}
-      {readerToast && (
-        <div
-          role={readerToast.kind === 'err' ? 'alert' : 'status'}
-          data-testid="reader-toast"
-          className={`minptt-fade-in pointer-events-none fixed bottom-[calc(var(--safe-area-bottom,env(safe-area-inset-bottom,0px))+var(--keyboard-height,0px)+5rem)] left-1/2 z-[60] max-w-[calc(100%-2rem)] -translate-x-1/2 rounded-full border bg-[var(--bg-surface)]/95 px-4 py-2 text-xs font-semibold shadow-2xl backdrop-blur-md ${
-            readerToast.kind === 'err'
-              ? 'border-rose-500/30 text-rose-300'
-              : 'border-emerald-500/35 text-emerald-300'
-          }`}
-        >
-          {readerToast.text}
-        </div>
-      )}
+      {/* Standalone toast fallback when rendered outside app-level ToastProvider */}
+      <ToastHost standaloneScope={readerToastScope} />
 
       {/* Manual-copy fallback dialog for non-HTTPS / clipboard-restricted browsers */}
       {copyFallbackText !== null && (
@@ -9080,4 +9126,4 @@ export function ArticleReader({
       )}
     </div>
   );
-}
+});

@@ -1653,4 +1653,51 @@ describe('Web Demo mode static snapshot routing (zero proxy, zero /api)', () => 
       }
     }
   });
+
+  it('coalesces concurrent first-page fetchBoardPage calls and keeps shared request alive when one waiter aborts', async () => {
+    mockNativeState.isNative = true;
+    let resolveHttp: ((val: { status: number; body: string; url: string }) => void) | null = null;
+    mockNativeState.httpGet.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveHttp = resolve;
+        }),
+    );
+
+    const bgCtrl = new AbortController();
+    const fgCtrl = new AbortController();
+
+    const bgPromise = fetchBoardPage({ board: 'Stock', over18: true, signal: bgCtrl.signal });
+    const fgPromise = fetchBoardPage({ board: 'stock', over18: true, signal: fgCtrl.signal });
+
+    expect(mockNativeState.httpGet).toHaveBeenCalledTimes(1);
+
+    // Background prefetch aborts while foreground board click is still waiting
+    bgCtrl.abort();
+    await expect(bgPromise).rejects.toMatchObject({ name: 'AbortError' });
+    expect(mockNativeState.cancelNativeHttpRequest).not.toHaveBeenCalled();
+
+    resolveHttp!({
+      status: 200,
+      url: 'https://www.ptt.cc/bbs/Stock/index.html',
+      body: `
+        <div class="r-list-container action-bar-margin bbs-screen">
+          <div class="r-ent">
+            <div class="nrec"><span class="hl f2">5</span></div>
+            <div class="title"><a href="/bbs/Stock/M.1798500999.A.123.html">[新聞] Coalesced</a></div>
+            <div class="meta"><div class="author">op</div><div class="date">12/30</div></div>
+          </div>
+        </div>
+      `,
+    });
+
+    const fgRes = await fgPromise;
+    expect(fgRes.articles).toHaveLength(1);
+    expect(fgRes.articles[0]?.id).toBe('M.1798500999.A.123');
+
+    // Subsequent call within 60s fresh window serves directly from boardPageCache
+    const cachedRes = await fetchBoardPage({ board: 'Stock', over18: true });
+    expect(cachedRes.articles[0]?.id).toBe('M.1798500999.A.123');
+    expect(mockNativeState.httpGet).toHaveBeenCalledTimes(1);
+  });
 });

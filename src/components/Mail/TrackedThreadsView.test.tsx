@@ -14,6 +14,8 @@ vi.mock('../../native/pttNative', () => ({
 }));
 
 vi.mock('../../lib/demoMode', () => ({
+  IS_DEMO_BUILD: false,
+  CAN_USE_DEMO_SNAPSHOT: true,
   isDemoMode: () => false,
   shouldUseDemoSnapshot: () => false,
 }));

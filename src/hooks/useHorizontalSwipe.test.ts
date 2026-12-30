@@ -38,16 +38,20 @@ vi.mock('@capacitor/app', () => ({
   },
 }));
 
-vi.mock('./useBbsSession', () => ({
-  useBbsSession: () => ({
+vi.mock('./useBbsSession', () => {
+  const snap = {
     status: 'logged_out' as const,
     statusText: '未登入',
     username: null,
     isAuthenticated: false,
     hasSavedCredentials: false,
     lastError: null,
-  }),
-}));
+  };
+  return {
+    useBbsSession: () => snap,
+    useBbsSessionSelector: (selector: (s: unknown) => unknown) => selector(snap),
+  };
+});
 
 vi.mock('../lib/hotThumbnailHydrator', () => ({
   getThumbCacheKey: (board: string, id: string) => `${board.toLowerCase()}:${id}`,

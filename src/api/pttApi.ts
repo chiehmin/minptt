@@ -29,7 +29,7 @@ import {
 } from '../../shared/polling';
 import { mergeBbsTailPushes } from '../../shared/bbsTailPushes';
 import { cancelNativeHttpRequest, isNativeApp, PttNative } from '../native/pttNative';
-import { shouldUseDemoSnapshot } from '../lib/demoMode';
+import { CAN_USE_DEMO_SNAPSHOT, shouldUseDemoSnapshot } from '../lib/demoMode';
 import {
   getDemoArticleDetail,
   getDemoArticlePreviewDetail,
@@ -42,9 +42,16 @@ import {
   parseHotBoardsDom,
   parsePushDeltaDom,
 } from '../lib/pttHtmlParser';
-import { fetchJson, isAbortError, raceWithSignal, throwIfAborted } from './http';
+import { createAbortError, fetchJson, isAbortError, raceWithSignal, throwIfAborted } from './http';
 import { readSwrCache, writeSwrCache } from '../lib/safeStorage';
 import { invalidateHotFeedArticle } from './hotFeed';
+import {
+  clearBoardPageCacheForTests,
+  getCachedBoardPage,
+  invalidateBoardPageCache,
+  markBoardOver18Skipped,
+  recordBoardPageSnapshot,
+} from '../lib/boardPageCache';
 
 export { extractArticlePollingMeta, splicePollingContentHtml };
 
@@ -71,7 +78,7 @@ function swrWrite<T>(key: string, data: T): void {
 }
 
 export function getStaleHotBoards(): BoardInfo[] {
-  if (shouldUseDemoSnapshot(isNativeApp())) return [];
+  if (CAN_USE_DEMO_SNAPSHOT && shouldUseDemoSnapshot(isNativeApp())) return [];
   const stale = swrRead<BoardInfo[]>(SWR_HOT_BOARDS_KEY);
   return Array.isArray(stale) ? stale : [];
 }
@@ -206,6 +213,75 @@ export function hasNativePollingSession(
   );
 }
 
+interface InFlightBoardPageEntry {
+  promise: Promise<BoardPageResponse>;
+  controller: AbortController;
+  waiters: number;
+}
+
+const inFlightBoardPages = new Map<string, InFlightBoardPageEntry>();
+
+function runCoalescedBoardPage(
+  flightKey: string,
+  factory: (signal: AbortSignal) => Promise<BoardPageResponse>,
+  signal?: AbortSignal,
+): Promise<BoardPageResponse> {
+  if (signal?.aborted) {
+    return Promise.reject(createAbortError());
+  }
+
+  let entry = inFlightBoardPages.get(flightKey);
+  if (!entry) {
+    const controller = new AbortController();
+    const created: InFlightBoardPageEntry = {
+      controller,
+      waiters: 0,
+      promise: Promise.resolve(null as unknown as BoardPageResponse),
+    };
+    inFlightBoardPages.set(flightKey, created);
+    created.promise = factory(controller.signal).finally(() => {
+      if (inFlightBoardPages.get(flightKey) === created) {
+        inFlightBoardPages.delete(flightKey);
+      }
+    });
+    // Prevent unhandled rejection if every waiter aborts before the underlying promise rejects
+    created.promise.catch(() => {});
+    entry = created;
+  }
+
+  const activeEntry = entry;
+  activeEntry.waiters += 1;
+
+  return new Promise<BoardPageResponse>((resolve, reject) => {
+    let settled = false;
+    const detach = (fromAbort: boolean): boolean => {
+      if (settled) return false;
+      settled = true;
+      signal?.removeEventListener('abort', onAbort);
+      activeEntry.waiters = Math.max(0, activeEntry.waiters - 1);
+      if (fromAbort && activeEntry.waiters === 0 && !activeEntry.controller.signal.aborted) {
+        if (inFlightBoardPages.get(flightKey) === activeEntry) {
+          inFlightBoardPages.delete(flightKey);
+        }
+        activeEntry.controller.abort();
+      }
+      return true;
+    };
+    const onAbort = () => {
+      if (detach(true)) reject(createAbortError());
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    activeEntry.promise.then(
+      (value) => {
+        if (detach(false)) resolve(value);
+      },
+      (err) => {
+        if (detach(false)) reject(err);
+      },
+    );
+  });
+}
+
 export function clearPttApiCacheForTests(): void {
   nativeCache.clear();
   nativePollingSessions.clear();
@@ -215,7 +291,12 @@ export function clearPttApiCacheForTests(): void {
     entry.controller.abort();
   }
   inFlightNativePolls.clear();
+  for (const entry of inFlightBoardPages.values()) {
+    entry.controller.abort();
+  }
+  inFlightBoardPages.clear();
   inflightHotBoards = null;
+  clearBoardPageCacheForTests();
 }
 
 /**
@@ -241,6 +322,7 @@ export function invalidateArticleCache(
     const keyLower = key.toLowerCase();
     return keyLower.startsWith(boardIndexPrefix) || keyLower.startsWith(boardSearchPrefix);
   });
+  invalidateBoardPageCache(trimmedBoard);
 
   const cleanId = articleId?.replace(/\.html$/i, '').trim() || '';
   if (cleanId) {
@@ -574,7 +656,7 @@ let inflightHotBoards: Promise<BoardInfo[]> | null = null;
 
 export async function fetchHotBoards(refresh = false, signal?: AbortSignal): Promise<BoardInfo[]> {
   throwIfAborted(signal);
-  if (shouldUseDemoSnapshot(isNativeApp())) {
+  if (CAN_USE_DEMO_SNAPSHOT && shouldUseDemoSnapshot(isNativeApp())) {
     return getDemoHotBoards();
   }
 
@@ -623,14 +705,24 @@ export async function fetchBoardPage(params: {
   const { board, page = null, query = null, over18 = true, refresh = false, signal } = params;
   throwIfAborted(signal);
 
-  if (shouldUseDemoSnapshot(isNativeApp())) {
+  if (CAN_USE_DEMO_SNAPSHOT && shouldUseDemoSnapshot(isNativeApp())) {
     if (!isValidBoardName(board)) throw new Error('無效的看板名稱');
     return getDemoBoardPage({ board, page, query });
   }
 
-  if (isNativeApp()) {
+  const trimmedQuery = query?.trim() || null;
+  const isFirstIndexPage = !trimmedQuery && !(page && page > 0);
+  const nativeMode = isNativeApp();
+
+  if (isFirstIndexPage && !refresh) {
+    const cachedPage = getCachedBoardPage(board, over18);
+    if (cachedPage?.isFresh) {
+      return cachedPage.response;
+    }
+  }
+
+  if (nativeMode) {
     if (!isValidBoardName(board)) throw new Error('無效的看板名稱');
-    const trimmedQuery = query?.trim() || null;
     let suffix: string;
     if (trimmedQuery) {
       const qs = new URLSearchParams({ q: trimmedQuery });
@@ -644,35 +736,79 @@ export async function fetchBoardPage(params: {
 
     const path = `/bbs/${encodeURIComponent(board)}/${suffix}`;
     const key = getNativeBoardCacheKey(board, suffix, over18);
-    if (!refresh) {
+    if (!refresh && !isFirstIndexPage) {
       const cached = cacheGet<BoardPageResponse>(key);
       if (cached) return cached;
     }
-    const { status, body } = await nativeFetchHtml(path, over18, { noCache: refresh, signal });
-    if (status === 404) {
-      nativeCache.delete(key);
-      throw new Error(`找不到看板「${board}」或該頁不存在`);
+
+    const executeNative = async (reqSignal?: AbortSignal): Promise<BoardPageResponse> => {
+      const { status, body } = await nativeFetchHtml(path, over18, {
+        noCache: refresh,
+        signal: reqSignal,
+      });
+      if (status === 404) {
+        nativeCache.delete(key);
+        if (isFirstIndexPage) invalidateBoardPageCache(board);
+        const err = new Error(`找不到看板「${board}」或該頁不存在`) as Error & { status?: number };
+        err.status = 404;
+        throw err;
+      }
+      if (status >= 400) {
+        const err = new Error(`PTT 回傳錯誤狀態碼 (${status})`) as Error & { status?: number };
+        err.status = status;
+        throw err;
+      }
+      const data = parseBoardPageDom(body, board, trimmedQuery, page, over18);
+      if (data.requiresOver18) {
+        if (isFirstIndexPage && !over18) {
+          markBoardOver18Skipped(board);
+        }
+      } else {
+        cacheSet(key, data, 10_000);
+        if (isFirstIndexPage) {
+          recordBoardPageSnapshot(board, over18, data);
+        }
+      }
+      return data;
+    };
+
+    if (isFirstIndexPage && !refresh) {
+      const flightKey = `native:${board.trim().toLowerCase()}:over18=${over18 ? 1 : 0}`;
+      return runCoalescedBoardPage(flightKey, executeNative, signal);
     }
-    if (status >= 400) throw new Error(`PTT 回傳錯誤狀態碼 (${status})`);
-    const data = parseBoardPageDom(body, board, trimmedQuery, page, over18);
-    if (!data.requiresOver18) cacheSet(key, data, 10_000);
+    return executeNative(signal);
+  }
+
+  const executeWeb = async (reqSignal?: AbortSignal): Promise<BoardPageResponse> => {
+    const qs = new URLSearchParams();
+    if (page && page > 0) qs.set('page', String(page));
+    if (trimmedQuery) qs.set('q', trimmedQuery);
+    qs.set('over18', over18 ? '1' : '0');
+    if (refresh) {
+      qs.set('refresh', '1');
+      qs.set('_t', String(Date.now()));
+    }
+
+    const data = await fetchJson<BoardPageResponse>(
+      `/api/boards/${encodeURIComponent(board)}/articles?${qs.toString()}`,
+      refresh,
+      reqSignal,
+    );
+    if (isFirstIndexPage) {
+      if (data.requiresOver18 && !over18) {
+        markBoardOver18Skipped(board);
+      } else if (!data.requiresOver18) {
+        recordBoardPageSnapshot(board, over18, data);
+      }
+    }
     return data;
-  }
+  };
 
-  const qs = new URLSearchParams();
-  if (page && page > 0) qs.set('page', String(page));
-  if (query && query.trim()) qs.set('q', query.trim());
-  qs.set('over18', over18 ? '1' : '0');
-  if (refresh) {
-    qs.set('refresh', '1');
-    qs.set('_t', String(Date.now()));
+  if (isFirstIndexPage && !refresh) {
+    const flightKey = `web:${board.trim().toLowerCase()}:over18=${over18 ? 1 : 0}`;
+    return runCoalescedBoardPage(flightKey, executeWeb, signal);
   }
-
-  return fetchJson<BoardPageResponse>(
-    `/api/boards/${encodeURIComponent(board)}/articles?${qs.toString()}`,
-    refresh,
-    signal,
-  );
+  return executeWeb(signal);
 }
 
 export async function fetchArticleDetail(params: {
@@ -686,7 +822,7 @@ export async function fetchArticleDetail(params: {
   const { board, articleId, over18 = true, refresh = false, expectedPushScore, signal } = params;
   throwIfAborted(signal);
 
-  if (shouldUseDemoSnapshot(isNativeApp())) {
+  if (CAN_USE_DEMO_SNAPSHOT && shouldUseDemoSnapshot(isNativeApp())) {
     if (!isValidBoardName(board)) throw new Error('無效的看板名稱');
     const cleanId = articleId.replace(/\.html$/i, '').trim();
     if (!isValidArticleId(cleanId)) throw new Error('無效的文章編號');
@@ -1127,7 +1263,7 @@ export async function pollArticlePushesOnce(params: {
   } = params;
   throwIfAborted(signal);
 
-  if (shouldUseDemoSnapshot(isNativeApp())) {
+  if (CAN_USE_DEMO_SNAPSHOT && shouldUseDemoSnapshot(isNativeApp())) {
     return { status: 'idle' };
   }
 
@@ -1281,7 +1417,7 @@ export async function fetchArticlePreviewDetail(params: {
 }): Promise<ArticleDetail> {
   const { board, articleId, over18 = true, signal } = params;
   throwIfAborted(signal);
-  if (shouldUseDemoSnapshot(isNativeApp())) {
+  if (CAN_USE_DEMO_SNAPSHOT && shouldUseDemoSnapshot(isNativeApp())) {
     if (!isValidBoardName(board)) throw new Error('無效的看板名稱');
     const cleanId = articleId.replace(/\.html$/i, '').trim();
     if (!isValidArticleId(cleanId)) throw new Error('無效的文章編號');

@@ -26,6 +26,7 @@ import type { MediaItem } from '../../../shared/types';
 import { isPreviewableUrl, type LinkPreviewData } from '../../../shared/linkPreview';
 import {
   getImageFallbackCandidates,
+  getImageReferrerPolicy,
   upgradeKnownHttpsImageUrl,
 } from '../../../shared/pttParserCore';
 import { fetchLinkPreview, getCachedLinkPreview } from '../../api/linkPreview';
@@ -372,7 +373,7 @@ export function AutoImage({
           src={activeImgUrl}
           alt=""
           loading="lazy"
-          referrerPolicy="no-referrer"
+          referrerPolicy={getImageReferrerPolicy(activeImgUrl)}
           onLoad={(e) => {
             recordResolvedImage(cacheKey, activeImgUrl, e.currentTarget);
             if (loaded) {
@@ -686,7 +687,7 @@ export function LinkPreviewCard({
             src={activeImgUrl}
             alt=""
             loading="lazy"
-            referrerPolicy="no-referrer"
+            referrerPolicy={getImageReferrerPolicy(activeImgUrl)}
             onLoad={() => {
               if (loadedImgUrl === activeImgUrl) {
                 compensateHeightChange();
@@ -732,7 +733,7 @@ function LightboxThumbImage({ url, originalUrl }: { url: string; originalUrl: st
       alt=""
       loading="lazy"
       decoding="async"
-      referrerPolicy="no-referrer"
+      referrerPolicy={getImageReferrerPolicy(activeUrl)}
       onError={() => {
         if (resolvedImageUrlCache.get(cacheKey) === activeUrl) {
           resolvedImageUrlCache.delete(cacheKey);
@@ -2102,7 +2103,7 @@ export function ImageLightbox({
                 src={activeCurrentUrl}
                 alt=""
                 draggable={false}
-                referrerPolicy="no-referrer"
+                referrerPolicy={getImageReferrerPolicy(activeCurrentUrl)}
                 data-zoom-scale={zoomScale.toFixed(2)}
                 onDoubleClick={(e) => toggleZoom(true, e.clientX, e.clientY)}
                 onLoad={(e) => {

@@ -1,5 +1,6 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import { isAbortError } from '../../shared/abort';
+import { getImageReferrerPolicy } from '../../shared/pttParserCore';
 
 export interface PttHttpGetOptions {
   url: string;
@@ -374,7 +375,7 @@ export async function saveImageNative(
         const res = await fetch(url, {
           mode: 'cors',
           credentials: 'omit',
-          referrerPolicy: 'no-referrer',
+          referrerPolicy: getImageReferrerPolicy(url),
           signal: controller.signal,
         });
         if (res.ok) {

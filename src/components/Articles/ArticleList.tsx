@@ -41,6 +41,7 @@ import {
   parseArticleTimestamp,
 } from '../../../shared/aid';
 import { formatRelativeAge } from '../../../shared/hotRank';
+import { getImageReferrerPolicy } from '../../../shared/pttParserCore';
 import { getThumbCacheKey, hydrateHotThumbnails } from '../../lib/hotThumbnailHydrator';
 import { isDemoMode } from '../../lib/demoMode';
 import { useBackHandler } from '../../lib/backButton';
@@ -638,7 +639,7 @@ const ArticleRow = React.memo(function ArticleRow({
             alt=""
             draggable={false}
             decoding="async"
-            referrerPolicy="no-referrer"
+            referrerPolicy={getImageReferrerPolicy(thumbUrl)}
             onLoad={() => setThumbLoaded(true)}
             onError={() => onThumbError(thumbKey)}
             className="no-touch-callout h-full w-full select-none object-cover"

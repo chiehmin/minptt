@@ -19,6 +19,12 @@ export const MEEE_PAGE_REGEX =
   /^https?:\/\/(?:www\.)?meee\.com\.tw\/([A-Za-z0-9]{5,12})(?:\/)?(?:\?.*)?$/i;
 export const DUK_PAGE_REGEX =
   /^https?:\/\/(?:www\.)?duk\.tw\/([A-Za-z0-9]{4,12})(?:\/)?(?:\?.*)?$/i;
+export const VERB_VIEW_DIRECT_REGEX =
+  /^https?:\/\/img\.verb\.tw\/view\/([A-Za-z0-9]{4,16})\.(jpe?g|png|gif|webp)(?:\?.*)?$/i;
+export const VERB_VIEW_PAGE_REGEX =
+  /^https?:\/\/img\.verb\.tw\/view\/([A-Za-z0-9]{4,16})(?:\/)?(?:\?.*)?$/i;
+export const VERB_I_PAGE_REGEX =
+  /^https?:\/\/i\.verb\.tw\/([A-Za-z0-9]{4,16})(?:\/)?(?:\?.*)?$/i;
 export const YOUTUBE_REGEX =
   /^https?:\/\/(?:www\.|m\.)?(?:youtube\.com\/(?:watch\?(?:[^#]*&)?v=|shorts\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/i;
 
@@ -43,7 +49,39 @@ export const KNOWN_HTTPS_IMAGE_HOSTS = new Set([
   'media.discordapp.net',
   'duk.tw',
   'www.duk.tw',
+  'i.verb.tw',
+  'img.verb.tw',
 ]);
+
+/**
+ * Image hosts whose documented hotlink protection requires an HTTP `Referer` header
+ * whenever the browser/WebView attaches `Sec-Fetch-Dest: image` (e.g. `img.verb.tw/home/developers/`).
+ */
+export const REFERER_REQUIRED_IMAGE_HOSTS = new Set(['i.verb.tw', 'img.verb.tw']);
+
+export type ImageReferrerPolicy = 'no-referrer' | 'strict-origin-when-cross-origin';
+
+/**
+ * Returns `'no-referrer'` by default (privacy + compatibility with hosts that reject
+ * `localhost` referrers), switching to `'strict-origin-when-cross-origin'` (origin-only,
+ * never leaking article paths or downgrading `https -> http`) for hosts in
+ * `REFERER_REQUIRED_IMAGE_HOSTS`.
+ */
+export function getImageReferrerPolicy(url?: string | null): ImageReferrerPolicy {
+  if (!url || typeof url !== 'string') return 'no-referrer';
+  try {
+    const parsed = new URL(url.trim());
+    if (
+      (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
+      REFERER_REQUIRED_IMAGE_HOSTS.has(parsed.hostname.toLowerCase())
+    ) {
+      return 'strict-origin-when-cross-origin';
+    }
+  } catch {
+    // invalid URL
+  }
+  return 'no-referrer';
+}
 
 const RESERVED_IMAGE_HOST_PATHS = new Set([
   'about',
@@ -680,6 +718,14 @@ function isExtensionlessNormalizedImagePage(originalUrl?: string): boolean {
   if (dukMatch && !RESERVED_IMAGE_HOST_PATHS.has(dukMatch[1].toLowerCase())) {
     return true;
   }
+  const verbViewMatch = VERB_VIEW_PAGE_REGEX.exec(trimmed);
+  if (verbViewMatch && !RESERVED_IMAGE_HOST_PATHS.has(verbViewMatch[1].toLowerCase())) {
+    return true;
+  }
+  const verbIMatch = VERB_I_PAGE_REGEX.exec(trimmed);
+  if (verbIMatch && !RESERVED_IMAGE_HOST_PATHS.has(verbIMatch[1].toLowerCase())) {
+    return true;
+  }
   return false;
 }
 
@@ -832,6 +878,18 @@ export function classifyUrl(rawUrl: string): RichSegment {
     };
   }
 
+  // `img.verb.tw/view/<id>.<ext>` serves an HTML viewer page even with an image extension;
+  // resolve it to the documented direct image host `i.verb.tw/<id>.<ext>` before DIRECT_IMAGE_REGEX.
+  const verbViewDirect = VERB_VIEW_DIRECT_REGEX.exec(url);
+  if (verbViewDirect) {
+    const [, id, ext] = verbViewDirect;
+    return {
+      type: 'image',
+      url: `https://i.verb.tw/${id}.${ext.toLowerCase()}`,
+      originalUrl: url,
+    };
+  }
+
   if (IMGUR_DIRECT_REGEX.test(url) || DIRECT_IMAGE_REGEX.test(url)) {
     return { type: 'image', url: upgradeKnownHttpsImageUrl(url), originalUrl: url };
   }
@@ -867,6 +925,18 @@ export function classifyUrl(rawUrl: string): RichSegment {
       return {
         type: 'image',
         url: `https://duk.tw/${id}.jpg`,
+        originalUrl: url,
+      };
+    }
+  }
+
+  const verbPage = VERB_VIEW_PAGE_REGEX.exec(url) ?? VERB_I_PAGE_REGEX.exec(url);
+  if (verbPage) {
+    const id = verbPage[1];
+    if (!RESERVED_IMAGE_HOST_PATHS.has(id.toLowerCase())) {
+      return {
+        type: 'image',
+        url: `https://i.verb.tw/${id}.jpg`,
         originalUrl: url,
       };
     }

@@ -8,6 +8,7 @@ import {
   ensureSpaceBeforeInlineToken,
   findPushOriginBoundaryIndex,
   getImageFallbackCandidates,
+  getImageReferrerPolicy,
   isOver18Html,
   tokenizeTextWithUrls,
   upgradeKnownHttpsImageUrl,
@@ -37,6 +38,8 @@ describe('upgradeKnownHttpsImageUrl', () => {
       'media.discordapp.net',
       'duk.tw',
       'www.duk.tw',
+      'i.verb.tw',
+      'img.verb.tw',
     ];
     for (const host of hosts) {
       expect(upgradeKnownHttpsImageUrl(`http://${host}/abc.jpg`)).toBe(
@@ -78,6 +81,11 @@ describe('classifyUrl image normalization & Taiwan PTT hosts', () => {
       type: 'image',
       url: 'https://duk.tw/k9wan9.jpg',
       originalUrl: 'http://duk.tw/k9wan9.jpg',
+    });
+    expect(classifyUrl('http://i.verb.tw/mGkkiPSX.jpg')).toEqual({
+      type: 'image',
+      url: 'https://i.verb.tw/mGkkiPSX.jpg',
+      originalUrl: 'http://i.verb.tw/mGkkiPSX.jpg',
     });
   });
 
@@ -167,6 +175,113 @@ describe('classifyUrl image normalization & Taiwan PTT hosts', () => {
         label: `https://imgur.com/${path}`,
       });
     }
+  });
+
+  it('normalizes img.verb.tw/view/* and i.verb.tw/<id> to i.verb.tw while leaving site pages and delete links as links (#75)', () => {
+    expect(classifyUrl('https://img.verb.tw/view/KM2qFqBO.jpg')).toEqual({
+      type: 'image',
+      url: 'https://i.verb.tw/KM2qFqBO.jpg',
+      originalUrl: 'https://img.verb.tw/view/KM2qFqBO.jpg',
+    });
+    expect(classifyUrl('http://img.verb.tw/view/yMpXIaRj.GIF?v=1')).toEqual({
+      type: 'image',
+      url: 'https://i.verb.tw/yMpXIaRj.gif',
+      originalUrl: 'http://img.verb.tw/view/yMpXIaRj.GIF?v=1',
+    });
+    expect(classifyUrl('https://img.verb.tw/view/KM2qFqBO')).toEqual({
+      type: 'image',
+      url: 'https://i.verb.tw/KM2qFqBO.jpg',
+      originalUrl: 'https://img.verb.tw/view/KM2qFqBO',
+    });
+    expect(classifyUrl('https://img.verb.tw/view/KM2qFqBO/')).toEqual({
+      type: 'image',
+      url: 'https://i.verb.tw/KM2qFqBO.jpg',
+      originalUrl: 'https://img.verb.tw/view/KM2qFqBO/',
+    });
+    expect(classifyUrl('https://i.verb.tw/z5u8IwuQ')).toEqual({
+      type: 'image',
+      url: 'https://i.verb.tw/z5u8IwuQ.jpg',
+      originalUrl: 'https://i.verb.tw/z5u8IwuQ',
+    });
+    expect(classifyUrl('http://i.verb.tw/z5u8IwuQ/')).toEqual({
+      type: 'image',
+      url: 'https://i.verb.tw/z5u8IwuQ.jpg',
+      originalUrl: 'http://i.verb.tw/z5u8IwuQ/',
+    });
+
+    // Site routes, delete URLs, and root non-view paths remain links
+    for (const nonImage of [
+      'https://img.verb.tw/',
+      'https://img.verb.tw/home/upload/',
+      'https://img.verb.tw/home/developers/',
+      'https://img.verb.tw/delete/KM2qFqBO/secret',
+      'https://img.verb.tw/KM2qFqBO',
+      'https://i.verb.tw/about',
+      'https://img.verb.tw/view/about',
+    ]) {
+      expect(classifyUrl(nonImage), nonImage).toEqual({
+        type: 'link',
+        url: nonImage,
+        label: nonImage,
+      });
+    }
+
+    // Static assets on img.verb.tw are not rewritten to i.verb.tw
+    expect(classifyUrl('https://img.verb.tw/og-image.jpg')).toEqual({
+      type: 'image',
+      url: 'https://img.verb.tw/og-image.jpg',
+      originalUrl: 'https://img.verb.tw/og-image.jpg',
+    });
+
+    // Extensionless verb.tw links get bounded extension fallbacks; explicit extensions do not
+    expect(
+      getImageFallbackCandidates(
+        'https://i.verb.tw/KM2qFqBO.jpg',
+        'https://img.verb.tw/view/KM2qFqBO',
+      ),
+    ).toEqual([
+      'https://i.verb.tw/KM2qFqBO.jpg',
+      'https://i.verb.tw/KM2qFqBO.png',
+      'https://i.verb.tw/KM2qFqBO.webp',
+      'https://i.verb.tw/KM2qFqBO.gif',
+    ]);
+    expect(
+      getImageFallbackCandidates(
+        'https://i.verb.tw/z5u8IwuQ.jpg',
+        'https://i.verb.tw/z5u8IwuQ',
+      ),
+    ).toEqual([
+      'https://i.verb.tw/z5u8IwuQ.jpg',
+      'https://i.verb.tw/z5u8IwuQ.png',
+      'https://i.verb.tw/z5u8IwuQ.webp',
+      'https://i.verb.tw/z5u8IwuQ.gif',
+    ]);
+    expect(
+      getImageFallbackCandidates(
+        'https://i.verb.tw/KM2qFqBO.png',
+        'https://img.verb.tw/view/KM2qFqBO.png',
+      ),
+    ).toEqual(['https://i.verb.tw/KM2qFqBO.png']);
+  });
+});
+
+describe('getImageReferrerPolicy', () => {
+  it('uses strict-origin-when-cross-origin for verb.tw hosts and no-referrer everywhere else', () => {
+    expect(getImageReferrerPolicy('https://i.verb.tw/mGkkiPSX.jpg')).toBe(
+      'strict-origin-when-cross-origin',
+    );
+    expect(getImageReferrerPolicy('HTTPS://I.VERB.TW/mGkkiPSX.gif')).toBe(
+      'strict-origin-when-cross-origin',
+    );
+    expect(getImageReferrerPolicy('http://img.verb.tw/og-image.jpg')).toBe(
+      'strict-origin-when-cross-origin',
+    );
+    expect(getImageReferrerPolicy('https://i.imgur.com/abc.jpg')).toBe('no-referrer');
+    expect(getImageReferrerPolicy('https://i.meee.com.tw/abc.jpg')).toBe('no-referrer');
+    expect(getImageReferrerPolicy('https://evil-i.verb.tw.example/a.jpg')).toBe('no-referrer');
+    expect(getImageReferrerPolicy('javascript:alert(1)')).toBe('no-referrer');
+    expect(getImageReferrerPolicy('')).toBe('no-referrer');
+    expect(getImageReferrerPolicy(undefined)).toBe('no-referrer');
   });
 });
 

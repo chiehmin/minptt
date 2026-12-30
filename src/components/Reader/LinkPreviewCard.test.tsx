@@ -1221,4 +1221,88 @@ describe('ArticleReader link preview integration', () => {
     expect(view.container.querySelectorAll('[data-testid="link-preview-card"]')).toHaveLength(0);
     view.unmount();
   });
+
+  it('applies strict-origin-when-cross-origin referrerPolicy for verb.tw images and keeps no-referrer for other hosts (#75)', async () => {
+    const previewUrl = 'https://news.example.com/verb-cover';
+    mocks.fetchLinkPreview.mockResolvedValueOnce({
+      url: previewUrl,
+      title: 'Cover from verb.tw',
+      description: 'desc',
+      image: 'https://i.verb.tw/mGkkiPSX.jpg',
+      domain: 'news.example.com',
+    });
+
+    const cardView = renderNode(<LinkPreviewCard url={previewUrl} autoLoad={true} />);
+    await flushMicrotasks();
+    const previewImg = cardView.container.querySelector<HTMLImageElement>('img');
+    expect(previewImg?.getAttribute('referrerpolicy')).toBe('strict-origin-when-cross-origin');
+    cardView.unmount();
+
+    const article: ArticleDetail = {
+      id: 'M.1700000009.A.750',
+      aid: '#1bTest75',
+      board: 'C_Chat',
+      title: '[閒聊] 圖床測試',
+      cleanTitle: '圖床測試',
+      category: '閒聊',
+      author: 'tester',
+      authorId: 'tester',
+      date: 'Wed Dec 30 14:00:00 2026',
+      url: 'https://www.ptt.cc/bbs/C_Chat/M.1700000009.A.750.html',
+      hasAnsiArt: false,
+      lines: [
+        {
+          segments: [
+            {
+              type: 'image',
+              url: 'https://i.verb.tw/KM2qFqBO.jpg',
+              originalUrl: 'https://img.verb.tw/view/KM2qFqBO.jpg',
+            },
+            {
+              type: 'image',
+              url: 'https://i.imgur.com/AbCdEf1.jpg',
+              originalUrl: 'https://i.imgur.com/AbCdEf1.jpg',
+            },
+          ],
+        },
+      ],
+      pushes: [],
+      stats: { total: 0, push: 0, boo: 0, arrow: 0, score: 0 },
+      media: [
+        {
+          id: 'body-0',
+          url: 'https://i.verb.tw/KM2qFqBO.jpg',
+          originalUrl: 'https://img.verb.tw/view/KM2qFqBO.jpg',
+          source: 'body',
+        },
+        {
+          id: 'body-1',
+          url: 'https://i.imgur.com/AbCdEf1.jpg',
+          originalUrl: 'https://i.imgur.com/AbCdEf1.jpg',
+          source: 'body',
+        },
+      ],
+    };
+
+    const readerView = renderNode(
+      <AppStoreProvider>
+        <ArticleReader
+          article={article}
+          loading={false}
+          error={null}
+          onRefresh={() => {}}
+          onSearchInBoard={() => {}}
+          onOpenLogin={() => {}}
+        />
+      </AppStoreProvider>,
+    );
+    await flushMicrotasks();
+
+    const imgs = Array.from(readerView.container.querySelectorAll<HTMLImageElement>('img'));
+    const verbImg = imgs.find((el) => el.getAttribute('src') === 'https://i.verb.tw/KM2qFqBO.jpg');
+    const imgurImg = imgs.find((el) => el.getAttribute('src') === 'https://i.imgur.com/AbCdEf1.jpg');
+    expect(verbImg?.getAttribute('referrerpolicy')).toBe('strict-origin-when-cross-origin');
+    expect(imgurImg?.getAttribute('referrerpolicy')).toBe('no-referrer');
+    readerView.unmount();
+  });
 });

@@ -116,7 +116,19 @@ describe('deriveImageFilename & saveImageNative', () => {
 
     const okRes = await saveImageNative('https://i.imgur.com/abc.webp');
     expect(okRes).toEqual({ status: 'saved', filename: 'abc.jpg' });
+    expect(globalThis.fetch).toHaveBeenCalledWith(
+      'https://i.imgur.com/abc.webp',
+      expect.objectContaining({ referrerPolicy: 'no-referrer' }),
+    );
     expect(clickSpy).toHaveBeenCalledTimes(1);
+
+    // verb.tw requires origin Referer when Fetch metadata headers are sent (#75)
+    const verbRes = await saveImageNative('https://i.verb.tw/mGkkiPSX.jpg');
+    expect(verbRes).toEqual({ status: 'saved', filename: 'mGkkiPSX.jpg' });
+    expect(globalThis.fetch).toHaveBeenLastCalledWith(
+      'https://i.verb.tw/mGkkiPSX.jpg',
+      expect.objectContaining({ referrerPolicy: 'strict-origin-when-cross-origin' }),
+    );
     vi.advanceTimersByTime(1000);
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:mock-1');
     clickSpy.mockRestore();

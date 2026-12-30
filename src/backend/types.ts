@@ -6,6 +6,7 @@ import type {
 } from '../bbs/session';
 import type {
   fetchArticleDetail,
+  fetchBoardClass,
   fetchBoardPage,
   fetchHotArticles,
   fetchHotBoards,
@@ -52,6 +53,7 @@ export type AuthPort = Pick<
 
 export interface FeedPort {
   fetchHotBoards: typeof fetchHotBoards;
+  fetchBoardClass: typeof fetchBoardClass;
   fetchHotArticles: typeof fetchHotArticles;
   fetchBoardPage: typeof fetchBoardPage;
 }

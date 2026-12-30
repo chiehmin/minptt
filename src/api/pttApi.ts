@@ -1,11 +1,13 @@
 import type {
   ArticleDetail,
+  BoardClassResponse,
   BoardInfo,
   BoardPageResponse,
   MediaItem,
   PushItem,
 } from '../../shared/types';
 import { isValidArticleId, isValidBoardName } from '../../shared/aid';
+import { isValidClassId, PTT_ROOT_CLASS_ID } from '../../shared/pttParserCore';
 import { withTransientHttpRetry } from '../../shared/httpRetry';
 import { LruTtlCache } from '../../shared/ttlCache';
 import {
@@ -34,11 +36,13 @@ import { CAN_USE_DEMO_SNAPSHOT, shouldUseDemoSnapshot } from '../lib/demoMode';
 import {
   getDemoArticleDetail,
   getDemoArticlePreviewDetail,
+  getDemoBoardClass,
   getDemoBoardPage,
   getDemoHotBoards,
 } from '../lib/demoSnapshot';
 import {
   parseArticleDom,
+  parseBoardClassDom,
   parseBoardPageDom,
   parseHotBoardsDom,
   parsePushDeltaDom,
@@ -297,6 +301,7 @@ export function clearPttApiCacheForTests(): void {
   }
   inFlightBoardPages.clear();
   inflightHotBoards = null;
+  inflightBoardClass.clear();
   clearBoardPageCacheForTests();
 }
 
@@ -703,6 +708,76 @@ export async function fetchHotBoards(refresh = false, signal?: AbortSignal): Pro
   const data = await fetchJson<{ boards: BoardInfo[] }>(`/api/boards/hot${qs}`, refresh, signal);
   if (data.boards.length > 0) swrWrite(SWR_HOT_BOARDS_KEY, data.boards);
   return data.boards;
+}
+
+const BOARD_CLASS_CACHE_TTL_MS = 20 * 60_000;
+const inflightBoardClass = new Map<string, Promise<BoardClassResponse>>();
+
+export async function fetchBoardClass(
+  classId: number = PTT_ROOT_CLASS_ID,
+  refresh = false,
+  signal?: AbortSignal,
+): Promise<BoardClassResponse> {
+  throwIfAborted(signal);
+  if (!isValidClassId(classId)) {
+    throw new Error('無效的分類代碼');
+  }
+  if (CAN_USE_DEMO_SNAPSHOT && shouldUseDemoSnapshot(isNativeApp())) {
+    return getDemoBoardClass(classId);
+  }
+
+  const nativeMode = isNativeApp();
+  const cacheKey = `${nativeMode ? 'native' : 'web'}:cls:${classId}`;
+  if (!refresh) {
+    const cached = cacheGet<BoardClassResponse>(cacheKey);
+    if (cached) return cached;
+    const inflight = inflightBoardClass.get(cacheKey);
+    if (inflight) return raceWithSignal(inflight, signal);
+  }
+
+  const req = nativeMode
+    ? (async () => {
+        const { status, body } = await nativeFetchHtml(`/cls/${classId}`, true, {
+          noCache: refresh,
+          signal: refresh ? signal : undefined,
+          retryOnTransient5xx: true,
+        });
+        if (status === 404) {
+          nativeCache.delete(cacheKey);
+          const err = new Error(`找不到分類目錄 (#${classId})`) as Error & { status?: number };
+          err.status = 404;
+          throw err;
+        }
+        if (status >= 400) {
+          const err = new Error(`PTT 回傳錯誤狀態碼 (${status})`) as Error & { status?: number };
+          err.status = status;
+          throw err;
+        }
+        const parsed = parseBoardClassDom(body, classId);
+        cacheSet(cacheKey, parsed, parsed.entries.length > 0 ? BOARD_CLASS_CACHE_TTL_MS : 60_000);
+        return parsed;
+      })()
+    : (async () => {
+        const qs = refresh ? `?refresh=1&_t=${Date.now()}` : '';
+        const parsed = await fetchJson<BoardClassResponse>(
+          `/api/boards/cls/${classId}${qs}`,
+          refresh,
+          refresh ? signal : undefined,
+        );
+        cacheSet(cacheKey, parsed, parsed.entries.length > 0 ? BOARD_CLASS_CACHE_TTL_MS : 60_000);
+        return parsed;
+      })();
+
+  if (!refresh) {
+    const tracked = req.finally(() => {
+      if (inflightBoardClass.get(cacheKey) === tracked) {
+        inflightBoardClass.delete(cacheKey);
+      }
+    });
+    inflightBoardClass.set(cacheKey, tracked);
+    return raceWithSignal(tracked, signal);
+  }
+  return raceWithSignal(req, signal);
 }
 
 export async function fetchBoardPage(params: {

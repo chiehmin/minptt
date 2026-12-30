@@ -192,6 +192,7 @@ vi.mock('./api/pttApi', () => ({
     updatedAt: Date.now(),
   }),
   fetchHotBoards: vi.fn(async () => appMocks.hotBoards),
+  fetchBoardClass: vi.fn(async () => ({ classId: 1, entries: [] })),
   fetchHotArticles: (...args: unknown[]) => appMocks.fetchHotArticles(...args),
   fetchMissingFavoriteHotBoards: vi.fn(async () => null),
   fetchBoardPage: (...args: unknown[]) => appMocks.fetchBoardPage(...args),

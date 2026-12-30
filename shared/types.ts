@@ -6,6 +6,28 @@ export interface BoardInfo {
   title: string;
 }
 
+export type BoardClassEntry =
+  | {
+      kind: 'class';
+      classId: number;
+      name: string;
+      className: string;
+      title: string;
+    }
+  | {
+      kind: 'board';
+      name: string;
+      nuser: number;
+      nuserRaw: string;
+      className: string;
+      title: string;
+    };
+
+export interface BoardClassResponse {
+  classId: number;
+  entries: BoardClassEntry[];
+}
+
 export interface ArticleSummary {
   id: string;
   board: string;

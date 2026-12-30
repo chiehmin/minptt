@@ -1,4 +1,5 @@
-import type { ArticleLine, RichSegment } from './types.js';
+import type { ArticleLine, BoardClassEntry, RichSegment } from './types.js';
+import { isValidBoardName } from './aid.js';
 import { tokenizeFloorRefs } from './nestComments.js';
 
 export const URL_REGEX = /(https?:\/\/(?:[^\s<>"'()[\]{}]|\([^\s<>"'()[\]{}]*\))+)/gi;
@@ -915,4 +916,99 @@ export function tokenizeTextWithUrls(text: string, colorClass?: string): RichSeg
 
 export function tokenizeCommentText(text: string, colorClass?: string): RichSegment[] {
   return tokenizeFloorRefs(tokenizeTextWithUrls(text, colorClass));
+}
+
+export const PTT_ROOT_CLASS_ID = 1;
+const MAX_PTT_CLASS_ID = 1_000_000;
+const CLS_HREF_REGEX = /^\/cls\/(\d+)(?:\/)?$/i;
+const BOARD_HREF_REGEX = /^\/bbs\/([^/?#]+)\/index\.html$/i;
+
+export function isValidClassId(id: unknown): id is number {
+  return typeof id === 'number' && Number.isInteger(id) && id >= 1 && id <= MAX_PTT_CLASS_ID;
+}
+
+export function parseBoardNuser(nuserRaw: string): number {
+  const nuser = parseInt(nuserRaw, 10);
+  if (Number.isFinite(nuser)) return nuser;
+  if (nuserRaw === 'HOT') return 100;
+  if (nuserRaw === '爆') return 1000;
+  return 0;
+}
+
+export function parseBoardClassRow(raw: {
+  href: string | null | undefined;
+  name: string;
+  nuserRaw: string;
+  className: string;
+  title: string;
+}): BoardClassEntry | null {
+  const href = raw.href?.trim() || '';
+  if (!href) return null;
+
+  const clsMatch = CLS_HREF_REGEX.exec(href);
+  if (clsMatch) {
+    const classId = Number(clsMatch[1]);
+    if (!isValidClassId(classId)) return null;
+    const name = raw.name.trim();
+    const title = raw.title.trim().replace(/^Σ\s*/, '').trim();
+    if (!name && !title) return null;
+    return {
+      kind: 'class',
+      classId,
+      name: name || `cls_${classId}`,
+      className: raw.className.trim(),
+      title: title || name || `分類 #${classId}`,
+    };
+  }
+
+  const boardMatch = BOARD_HREF_REGEX.exec(href);
+  if (boardMatch) {
+    let decodedBoard = boardMatch[1];
+    try {
+      decodedBoard = decodeURIComponent(decodedBoard);
+    } catch {
+      // keep raw path segment
+    }
+    const name = raw.name.trim() || decodedBoard.trim();
+    if (!name || !isValidBoardName(name)) return null;
+    const nuserRaw = raw.nuserRaw.trim();
+    return {
+      kind: 'board',
+      name,
+      nuser: parseBoardNuser(nuserRaw),
+      nuserRaw,
+      className: raw.className.trim(),
+      title: raw.title.trim(),
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Split PTT class title (e.g. `市民廣場     報告站長 PTT咬我` or `人生規劃局 → 人生/理財/考試`)
+ * into a concise primary heading and optional secondary description for clean list rendering.
+ */
+export function formatBoardClassTitle(rawTitle: string): {
+  heading: string;
+  description: string;
+} {
+  const cleaned = rawTitle.trim().replace(/^Σ\s*/, '').trim();
+  if (!cleaned) return { heading: '', description: '' };
+
+  const arrowIdx = cleaned.indexOf('→');
+  if (arrowIdx > 0) {
+    const head = cleaned.slice(0, arrowIdx).trim();
+    const tail = cleaned.slice(arrowIdx + 1).trim();
+    if (head && tail) return { heading: head, description: tail };
+  }
+
+  const multiSpace = /^(\S+)\s{2,}(.+)$/.exec(cleaned);
+  if (multiSpace) {
+    const head = multiSpace[1].trim();
+    const tail = multiSpace[2].trim().replace(/\s{2,}/g, ' ');
+    if (head && tail) return { heading: head, description: tail };
+  }
+
+  return { heading: cleaned.replace(/\s{2,}/g, ' '), description: '' };
 }

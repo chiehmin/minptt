@@ -236,6 +236,67 @@ describe('server/index Hono routes, CORS & bodyLimit enforcement', () => {
     });
     expect(csrfRes.status).toBe(403);
   });
+
+  it('serves /api/boards/cls/:id with caching, validates class IDs (400), and maps upstream 404', async () => {
+    const app = createApp({ corsOrigin: '' });
+
+    const badNonNumeric = await app.request('/api/boards/cls/abc');
+    expect(badNonNumeric.status).toBe(400);
+    const badZero = await app.request('/api/boards/cls/0');
+    expect(badZero.status).toBe(400);
+
+    const clsHtml = `
+      <div class="b-list-container">
+        <div class="b-ent">
+          <a class="board" href="/cls/806">
+            <div class="board-name">J_Group</div>
+            <div class="board-nuser"></div>
+            <div class="board-class">一一</div>
+            <div class="board-title">&#931;生活娛樂館   生活, 娛樂, 心情</div>
+          </a>
+        </div>
+        <div class="b-ent">
+          <a class="board" href="/bbs/QuestCenter/index.html">
+            <div class="board-name">QuestCenter</div>
+            <div class="board-nuser">2</div>
+            <div class="board-class">推廣</div>
+            <div class="board-title">&#9678;[推廣] 看板資訊公佈欄</div>
+          </a>
+        </div>
+      </div>
+    `;
+
+    let upstreamCalls = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      upstreamCalls++;
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith('/cls/1')) {
+        return new Response(clsHtml, { status: 200, headers: { 'content-type': 'text/html' } });
+      }
+      return new Response('Not Found', { status: 404 });
+    });
+
+    const ok1 = await app.request('/api/boards/cls/1');
+    expect(ok1.status).toBe(200);
+    const body1 = (await ok1.json()) as {
+      classId: number;
+      entries: Array<{ kind: string; name: string }>;
+    };
+    expect(body1.classId).toBe(1);
+    expect(body1.entries.map((e) => `${e.kind}:${e.name}`)).toEqual([
+      'class:J_Group',
+      'board:QuestCenter',
+    ]);
+    expect(upstreamCalls).toBe(1);
+
+    // Cached second hit avoids upstream fetch
+    const ok2 = await app.request('/api/boards/cls/1');
+    expect(ok2.status).toBe(200);
+    expect(upstreamCalls).toBe(1);
+
+    const notFound = await app.request('/api/boards/cls/999999');
+    expect(notFound.status).toBe(404);
+  });
 });
 
 afterEach(() => {

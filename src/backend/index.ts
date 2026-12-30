@@ -1,5 +1,6 @@
 import {
   fetchArticleDetail,
+  fetchBoardClass,
   fetchBoardPage,
   fetchHotArticles,
   fetchHotBoards,
@@ -47,6 +48,7 @@ export const pttBackend: MinPttBackend = {
   auth: pttBbsSession,
   feed: {
     fetchHotBoards,
+    fetchBoardClass,
     fetchHotArticles,
     fetchBoardPage,
   },

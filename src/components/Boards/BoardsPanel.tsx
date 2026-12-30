@@ -21,6 +21,7 @@ import {
   Flame,
   Folder,
   FolderOpen,
+  FolderTree,
   GripVertical,
   Loader2,
   Plus,
@@ -32,6 +33,7 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  BoardClassEntry,
   BoardInfo,
   BoardPageResponse,
   FavoriteBoardItem,
@@ -40,8 +42,9 @@ import type {
 } from '../../../shared/types';
 import { isValidBoardName, parseArticleJumpTarget } from '../../../shared/aid';
 import { formatRelativeAge } from '../../../shared/hotRank';
+import { PTT_ROOT_CLASS_ID } from '../../../shared/pttParserCore';
 import { isAbortError } from '../../api/http';
-import { fetchBoardPage } from '../../api/pttApi';
+import { fetchBoardClass, fetchBoardPage } from '../../api/pttApi';
 import { getDirectoryBoard, searchAllBoards } from '../../data/pttBoardDirectory';
 import { isDemoMode } from '../../lib/demoMode';
 import { useBackHandler } from '../../lib/backButton';
@@ -64,6 +67,7 @@ import { useHorizontalSwipe, useTabSlideAnimation } from '../../hooks/useHorizon
 import { useSheetSwipeDismiss } from '../../hooks/useSheetSwipeDismiss';
 import { PullToRefreshIndicator } from '../Layout/PullToRefreshIndicator';
 import { BottomSheet } from '../UI/BottomSheet';
+import { BoardClassBrowser, type BoardClassBreadcrumb } from './BoardClassBrowser';
 import { BoardUnreadIndicator } from './BoardUnreadIndicator';
 import {
   getBoardLatestMetaSnapshot,
@@ -661,6 +665,16 @@ export const BoardsPanel = React.memo(function BoardsPanel({
   const tabIndex = Math.max(0, BOARD_TABS.indexOf(tab));
 
   const [filter, setFilter] = useState('');
+  const [hotSubMode, setHotSubMode] = useState<'ranking' | 'cls'>('ranking');
+  const [clsPath, setClsPath] = useState<BoardClassBreadcrumb[]>([
+    { classId: PTT_ROOT_CLASS_ID, label: '全站分類' },
+  ]);
+  const [clsEntriesById, setClsEntriesById] = useState<Record<number, BoardClassEntry[]>>({});
+  const [clsLoading, setClsLoading] = useState(false);
+  const [clsError, setClsError] = useState<string | null>(null);
+  const clsAbortRef = useRef<AbortController | null>(null);
+  const clsFetchSeqRef = useRef(0);
+  const clsScrollByIdRef = useRef<Record<number, number>>({});
   const [batchReorderMode, setBatchReorderMode] = useState(false);
   const [expandedFolders, setExpandedFolders] = useState<Record<string, boolean>>({});
   const [actionSheetBoard, setActionSheetBoard] = useState<string | null>(null);
@@ -1381,6 +1395,78 @@ export const BoardsPanel = React.memo(function BoardsPanel({
       : activeFavoriteBoards.slice(0, BOARD_PREFETCH_INITIAL_VISIBLE_FALLBACK);
   }, [activeFavoriteBoards]);
 
+  const currentClsId = clsPath[clsPath.length - 1]?.classId ?? PTT_ROOT_CLASS_ID;
+  const currentClsEntries = clsEntriesById[currentClsId] ?? [];
+  const hasCurrentClsCached = Object.prototype.hasOwnProperty.call(clsEntriesById, currentClsId);
+
+  const loadBoardClass = useCallback(async (classId: number, refresh = false) => {
+    clsAbortRef.current?.abort();
+    const controller = new AbortController();
+    clsAbortRef.current = controller;
+    const seq = ++clsFetchSeqRef.current;
+    setClsLoading(true);
+    setClsError(null);
+    try {
+      const res = await fetchBoardClass(classId, refresh, controller.signal);
+      if (controller.signal.aborted || seq !== clsFetchSeqRef.current) return;
+      setClsEntriesById((prev) => ({ ...prev, [classId]: res.entries }));
+    } catch (err) {
+      if (controller.signal.aborted || seq !== clsFetchSeqRef.current || isAbortError(err)) {
+        return;
+      }
+      setClsError(err instanceof Error ? err.message : '無法取得分類看板');
+    } finally {
+      if (seq === clsFetchSeqRef.current) {
+        setClsLoading(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      clsAbortRef.current?.abort();
+    };
+  }, []);
+
+  const handleEnterClass = useCallback(
+    (classId: number, label: string) => {
+      if (classId === currentClsId) return;
+      clsAbortRef.current?.abort();
+      clsFetchSeqRef.current++;
+      clsScrollByIdRef.current[currentClsId] = listScrollElRef.current?.scrollTop ?? 0;
+      setClsLoading(false);
+      setClsError(null);
+      setClsPath((prev) => {
+        const existingIdx = prev.findIndex((c) => c.classId === classId);
+        if (existingIdx >= 0) return prev.slice(0, existingIdx + 1);
+        return [...prev, { classId, label }];
+      });
+      if (listScrollElRef.current) {
+        listScrollElRef.current.scrollTop = 0;
+      }
+    },
+    [currentClsId],
+  );
+
+  const handleNavigateBreadcrumb = useCallback(
+    (index: number) => {
+      const target = clsPath[index];
+      if (!target || index >= clsPath.length - 1) return;
+      clsAbortRef.current?.abort();
+      clsFetchSeqRef.current++;
+      setClsLoading(false);
+      setClsError(null);
+      setClsPath((prev) => prev.slice(0, index + 1));
+      const savedTop = clsScrollByIdRef.current[target.classId] ?? 0;
+      requestAnimationFrame(() => {
+        if (listScrollElRef.current) {
+          listScrollElRef.current.scrollTop = savedTop;
+        }
+      });
+    },
+    [clsPath],
+  );
+
   const handleCombinedRefresh = useCallback(async () => {
     if (tab === 'favorites') {
       const tasks: Array<Promise<unknown>> = [Promise.resolve(onRefreshHot())];
@@ -1400,11 +1486,16 @@ export const BoardsPanel = React.memo(function BoardsPanel({
         }
       }
       await Promise.allSettled(tasks);
+    } else if (tab === 'hot' && hotSubMode === 'cls') {
+      await loadBoardClass(currentClsId, true);
     } else {
       await Promise.resolve(onRefreshHot());
     }
   }, [
     tab,
+    hotSubMode,
+    currentClsId,
+    loadBoardClass,
     onRefreshHot,
     onRefreshFavorites,
     isSignedIn,
@@ -1425,7 +1516,12 @@ export const BoardsPanel = React.memo(function BoardsPanel({
   const ptr = usePullToRefresh({
     target: listScrollEl,
     onRefresh: handlePullRefresh,
-    refreshing: tab === 'favorites' ? ptrRefreshing : ptrRefreshing || loadingHot,
+    refreshing:
+      tab === 'favorites'
+        ? ptrRefreshing
+        : tab === 'hot' && hotSubMode === 'cls'
+          ? ptrRefreshing || clsLoading
+          : ptrRefreshing || loadingHot,
     enabled:
       isVisible &&
       (tab === 'favorites' || tab === 'hot') &&
@@ -1451,6 +1547,37 @@ export const BoardsPanel = React.memo(function BoardsPanel({
 
   const isBoardSearchMode =
     (tab === 'favorites' || tab === 'hot') && trimmed.length > 0 && !parsedJump;
+
+  const isClsBrowserActive = isVisible && tab === 'hot' && hotSubMode === 'cls' && !isBoardSearchMode;
+
+  useEffect(() => {
+    if (!isClsBrowserActive) {
+      clsAbortRef.current?.abort();
+      clsFetchSeqRef.current++;
+      setClsLoading(false);
+      return;
+    }
+    if (hasCurrentClsCached) return;
+    void loadBoardClass(currentClsId, false);
+  }, [isClsBrowserActive, hasCurrentClsCached, currentClsId, loadBoardClass]);
+
+  useBackHandler(isClsBrowserActive && clsPath.length > 1, () => {
+    handleNavigateBreadcrumb(clsPath.length - 2);
+  });
+
+  const handleRetryBoardClass = useCallback(() => {
+    void loadBoardClass(currentClsId, true);
+  }, [currentClsId, loadBoardClass]);
+
+  const handleToggleClsShortcut = useCallback(() => {
+    if (tab === 'hot' && hotSubMode === 'cls' && !trimmed) {
+      setHotSubMode('ranking');
+      return;
+    }
+    if (trimmed) setFilter('');
+    if (tab !== 'hot') setTab('hot');
+    setHotSubMode('cls');
+  }, [tab, hotSubMode, trimmed, setTab]);
 
   const canRunFavoriteUnreadPrefetch =
     showBoardUnread &&
@@ -1837,7 +1964,9 @@ export const BoardsPanel = React.memo(function BoardsPanel({
     syncingFavorites ||
     favoriteSyncState.phase === 'waiting_reconnect' ||
     favoriteSyncState.phase === 'saving';
-  const headerRefreshSpinning = loadingHot || (tab === 'favorites' && isFavoriteSyncActive);
+  const headerRefreshSpinning =
+    (tab === 'hot' && hotSubMode === 'cls' ? clsLoading : loadingHot) ||
+    (tab === 'favorites' && isFavoriteSyncActive);
 
   const desktopHeaderVisibilityClass =
     isTwoPane === true ? 'flex' : isTwoPane === false ? 'hidden' : 'hidden md:flex';
@@ -1846,8 +1975,11 @@ export const BoardsPanel = React.memo(function BoardsPanel({
   // Keep `selectedBoard` intact for #AID quick-jump & board cache, but only render the
   // persistent active-row highlight in 2-pane mode so single-pane back navigation stays clean.
   const activeBoardLower = isTwoPane !== false ? selectedBoard.toLowerCase() : '';
-  const isBoardRowActive = (boardName: string) =>
-    activeBoardLower !== '' && activeBoardLower === boardName.toLowerCase();
+  const isBoardRowActive = useCallback(
+    (boardName: string) =>
+      activeBoardLower !== '' && activeBoardLower === boardName.toLowerCase(),
+    [activeBoardLower],
+  );
 
   return (
     <div className="@container flex h-full min-h-0 flex-1 flex-col bg-[var(--bg-surface)]">
@@ -1865,12 +1997,16 @@ export const BoardsPanel = React.memo(function BoardsPanel({
           title={
             tab === 'favorites' && isSignedIn
               ? '重新整理最愛與熱門看板'
-              : '重新整理熱門看板'
+              : tab === 'hot' && hotSubMode === 'cls'
+                ? '重新整理分類目錄'
+                : '重新整理熱門看板'
           }
           aria-label={
             tab === 'favorites' && isSignedIn
               ? '重新整理最愛與熱門看板'
-              : '重新整理熱門看板'
+              : tab === 'hot' && hotSubMode === 'cls'
+                ? '重新整理分類目錄'
+                : '重新整理熱門看板'
           }
           className="flex h-8 w-8 items-center justify-center rounded-xl text-[var(--text-secondary)] transition active:scale-95 hover:bg-[var(--bg-hover)]"
         >
@@ -1979,6 +2115,25 @@ export const BoardsPanel = React.memo(function BoardsPanel({
                 </button>
               )}
             </div>
+
+            {(tab === 'favorites' || tab === 'hot') && !batchReorderMode && (
+              <button
+                type="button"
+                data-testid="boards-cls-shortcut"
+                onClick={handleToggleClsShortcut}
+                title="瀏覽 PTT 全站看板分類目錄"
+                aria-label="全站看板分類目錄"
+                aria-pressed={tab === 'hot' && hotSubMode === 'cls' && !isBoardSearchMode}
+                className={`inline-flex shrink-0 items-center justify-center gap-1 rounded-xl border px-2.5 text-xs font-medium transition active:scale-95 @max-[21rem]:px-2 ${
+                  tab === 'hot' && hotSubMode === 'cls' && !isBoardSearchMode
+                    ? 'border-[var(--accent)]/60 bg-[var(--accent-soft)] font-semibold text-[var(--accent-strong)]'
+                    : 'border-[var(--border-subtle)] bg-[var(--bg-app)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <FolderTree className="h-3.5 w-3.5 shrink-0" />
+                <span className="whitespace-nowrap @max-[21rem]:hidden">分類</span>
+              </button>
+            )}
 
             {tab === 'favorites' &&
               !isBoardSearchMode &&
@@ -3111,7 +3266,7 @@ export const BoardsPanel = React.memo(function BoardsPanel({
                         : '尚未加入最愛看板'}
                     </p>
                     <p className="mt-1 text-[0.6875rem] text-[var(--text-muted)]">
-                      可至熱門看板或搜尋頁點擊 ★ 加入
+                      可至熱門看板、分類目錄或搜尋頁點擊 ★ 加入
                     </p>
                   </div>
                 )
@@ -3166,36 +3321,90 @@ export const BoardsPanel = React.memo(function BoardsPanel({
         })()}
 
         {tab === 'hot' && !isBoardSearchMode && (
-          <div className="space-y-0.5">
-            {hotError && (
-              <div className="m-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">
-                {hotError}
-              </div>
-            )}
-            {loadingHot && hotBoards.length === 0 ? (
-              <div className="space-y-2 p-2">
-                {Array.from({ length: 10 }).map((_, i) => (
-                  <div
-                    key={i}
-                    className="h-12 animate-pulse rounded-xl bg-[var(--bg-elevated)]"
-                  />
-                ))}
-              </div>
+          <div className="space-y-1.5">
+            {/* Compact Ranking / Category Directory Sub-Switcher (mirrors www.ptt.cc 熱門看板 / 分類看板) */}
+            <div className="flex items-center gap-1.5 px-0.5 pt-0.5">
+              <button
+                type="button"
+                data-testid="boards-hot-mode-ranking"
+                onClick={() => setHotSubMode('ranking')}
+                aria-pressed={hotSubMode === 'ranking'}
+                className={`inline-flex min-h-[2rem] flex-1 items-center justify-center gap-1.5 rounded-xl border px-2.5 py-1 text-xs transition active:scale-[0.99] ${
+                  hotSubMode === 'ranking'
+                    ? 'border-[var(--accent)]/50 bg-[var(--accent-soft)] font-semibold text-[var(--accent-strong)]'
+                    : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <Flame className="h-3.5 w-3.5 shrink-0" />
+                <span>熱門排行</span>
+              </button>
+              <button
+                type="button"
+                data-testid="boards-hot-mode-cls"
+                onClick={() => setHotSubMode('cls')}
+                aria-pressed={hotSubMode === 'cls'}
+                className={`inline-flex min-h-[2rem] flex-1 items-center justify-center gap-1.5 rounded-xl border px-2.5 py-1 text-xs transition active:scale-[0.99] ${
+                  hotSubMode === 'cls'
+                    ? 'border-[var(--accent)]/50 bg-[var(--accent-soft)] font-semibold text-[var(--accent-strong)]'
+                    : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <FolderTree className="h-3.5 w-3.5 shrink-0" />
+                <span>分類目錄</span>
+              </button>
+            </div>
+
+            {hotSubMode === 'cls' ? (
+              <BoardClassBrowser
+                path={clsPath}
+                entries={currentClsEntries}
+                loading={clsLoading}
+                error={clsError}
+                isUltraDensity={isUltraDensity}
+                boardRowPadding={boardRowPadding}
+                fontScale={fontScale}
+                isBoardRowActive={isBoardRowActive}
+                isFavorite={isFavorite}
+                getHotnessColor={getHotnessColor}
+                onEnterClass={handleEnterClass}
+                onNavigateBreadcrumb={handleNavigateBreadcrumb}
+                onRetry={handleRetryBoardClass}
+                onSelectBoard={onSelectBoard}
+                onToggleFavorite={toggleFavorite}
+              />
             ) : (
-              hotBoards.map((board, idx) => (
-                <HotBoardRow
-                  key={board.name}
-                  board={board}
-                  rank={idx + 1}
-                  active={isBoardRowActive(board.name)}
-                  fav={isFavorite(board.name)}
-                  isUltraDensity={isUltraDensity}
-                  boardRowPadding={boardRowPadding}
-                  fontScale={fontScale}
-                  onSelectBoard={onSelectBoard}
-                  onToggleFavorite={toggleFavorite}
-                />
-              ))
+              <div className="space-y-0.5">
+                {hotError && (
+                  <div className="m-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">
+                    {hotError}
+                  </div>
+                )}
+                {loadingHot && hotBoards.length === 0 ? (
+                  <div className="space-y-2 p-2">
+                    {Array.from({ length: 10 }).map((_, i) => (
+                      <div
+                        key={i}
+                        className="h-12 animate-pulse rounded-xl bg-[var(--bg-elevated)]"
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  hotBoards.map((board, idx) => (
+                    <HotBoardRow
+                      key={board.name}
+                      board={board}
+                      rank={idx + 1}
+                      active={isBoardRowActive(board.name)}
+                      fav={isFavorite(board.name)}
+                      isUltraDensity={isUltraDensity}
+                      boardRowPadding={boardRowPadding}
+                      fontScale={fontScale}
+                      onSelectBoard={onSelectBoard}
+                      onToggleFavorite={toggleFavorite}
+                    />
+                  ))
+                )}
+              </div>
             )}
           </div>
         )}

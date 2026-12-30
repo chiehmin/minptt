@@ -1,0 +1,350 @@
+// @vitest-environment happy-dom
+import React from 'react';
+import { act } from 'react';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { BoardClassResponse } from '../../../shared/types';
+import { dispatchBackButton } from '../../lib/backButton';
+import { AppStoreProvider, useAppStore } from '../../store/useAppStore';
+import { BoardsPanel } from './BoardsPanel';
+
+const mocks = vi.hoisted(() => ({
+  fetchBoardClass: vi.fn<
+    (classId?: number, refresh?: boolean, signal?: AbortSignal) => Promise<BoardClassResponse>
+  >(),
+}));
+
+vi.mock('../../api/pttApi', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../api/pttApi')>();
+  return {
+    ...actual,
+    fetchBoardClass: (classId?: number, refresh?: boolean, signal?: AbortSignal) =>
+      mocks.fetchBoardClass(classId, refresh, signal),
+  };
+});
+
+vi.mock('../../hooks/useBbsSession', () => ({
+  useBbsSession: () => ({
+    status: 'disconnected',
+    isAuthenticated: false,
+    username: null,
+    hasSavedCredentials: false,
+    lastError: null,
+  }),
+  useBbsSessionSelector: (selector: (s: unknown) => unknown) =>
+    selector({
+      status: 'disconnected',
+      isAuthenticated: false,
+      username: null,
+      hasSavedCredentials: false,
+      lastError: null,
+    }),
+}));
+
+vi.mock('../../lib/demoMode', () => ({
+  isDemoMode: () => false,
+  shouldUseDemoSnapshot: () => false,
+}));
+
+function createMemoryStorage(): Storage {
+  const map = new Map<string, string>();
+  return {
+    get length() {
+      return map.size;
+    },
+    clear() {
+      map.clear();
+    },
+    getItem(key: string) {
+      return map.get(key) ?? null;
+    },
+    key(index: number) {
+      return Array.from(map.keys())[index] ?? null;
+    },
+    removeItem(key: string) {
+      map.delete(key);
+    },
+    setItem(key: string, value: string) {
+      map.set(key, String(value));
+    },
+  };
+}
+
+let activeRoot: Root | null = null;
+let activeContainer: HTMLDivElement | null = null;
+
+function mount(element: React.ReactElement) {
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  activeContainer = container;
+  activeRoot = root;
+  act(() => {
+    root.render(element);
+  });
+  return {
+    container,
+    unmount() {
+      act(() => {
+        root.unmount();
+      });
+      container.remove();
+      activeRoot = null;
+      activeContainer = null;
+    },
+  };
+}
+
+async function flushMicrotasks(): Promise<void> {
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+}
+
+describe('BoardsPanel full-site board category directory (/cls/1, #74)', () => {
+  beforeEach(() => {
+    Object.defineProperty(window, 'localStorage', {
+      value: createMemoryStorage(),
+      configurable: true,
+      writable: true,
+    });
+    mocks.fetchBoardClass.mockReset();
+  });
+
+  afterEach(() => {
+    if (activeRoot) {
+      act(() => {
+        activeRoot!.unmount();
+      });
+      activeRoot = null;
+    }
+    if (activeContainer) {
+      activeContainer.remove();
+      activeContainer = null;
+    }
+  });
+
+  it('opens /cls/1 from the shortcut button, drills into nested categories, selects & favorites boards, and pops with Android back / breadcrumbs without refetching cached levels', async () => {
+    const clsTree: Record<number, BoardClassResponse> = {
+      1: {
+        classId: 1,
+        entries: [
+          {
+            kind: 'class',
+            classId: 802,
+            name: 'H_Group',
+            className: '一一',
+            title: '戰略高手     遊戲, 數位, 程設',
+          },
+          {
+            kind: 'board',
+            name: 'QuestCenter',
+            nuser: 2,
+            nuserRaw: '2',
+            className: '推廣',
+            title: '◎[推廣] 看板資訊公佈欄',
+          },
+        ],
+      },
+      802: {
+        classId: 802,
+        entries: [
+          {
+            kind: 'class',
+            classId: 1186,
+            name: 'CompScience',
+            className: '程式',
+            title: '程設 資科 資工',
+          },
+        ],
+      },
+      1186: {
+        classId: 1186,
+        entries: [
+          {
+            kind: 'board',
+            name: 'CodeJob',
+            nuser: 15,
+            nuserRaw: '15',
+            className: '工作',
+            title: '◎Codejob板 新版規v1.2出爐',
+          },
+        ],
+      },
+    };
+
+    mocks.fetchBoardClass.mockImplementation(async (classId = 1) => {
+      const res = clsTree[classId];
+      if (!res) throw new Error(`找不到分類目錄 (#${classId})`);
+      return res;
+    });
+
+    const onSelectBoard = vi.fn();
+    let storeApi: ReturnType<typeof useAppStore> | null = null;
+
+    function Harness() {
+      storeApi = useAppStore();
+      return (
+        <BoardsPanel
+          hotBoards={[]}
+          loadingHot={false}
+          hotError={null}
+          selectedBoard=""
+          onSelectBoard={onSelectBoard}
+          onSelectBookmark={vi.fn()}
+          onRefreshHot={vi.fn()}
+        />
+      );
+    }
+
+    const view = mount(
+      <AppStoreProvider>
+        <Harness />
+      </AppStoreProvider>,
+    );
+
+    // Zero /cls requests while still on default Favorites tab
+    expect(mocks.fetchBoardClass).not.toHaveBeenCalled();
+
+    // Click shortcut button beside search bar -> switches to hot/cls and loads /cls/1
+    const shortcutBtn = view.container.querySelector(
+      '[data-testid="boards-cls-shortcut"]',
+    ) as HTMLButtonElement;
+    expect(shortcutBtn).not.toBeNull();
+    act(() => {
+      shortcutBtn.click();
+    });
+    await flushMicrotasks();
+
+    expect(mocks.fetchBoardClass).toHaveBeenCalledTimes(1);
+    expect(mocks.fetchBoardClass).toHaveBeenLastCalledWith(1, false, expect.any(AbortSignal));
+    expect(view.container.querySelector('[data-testid="board-class-item-802"]')?.textContent).toContain(
+      '戰略高手',
+    );
+    // Decorative '一一' tag is hidden
+    expect(view.container.querySelector('[data-testid="board-class-item-802"]')?.textContent).not.toContain(
+      '一一',
+    );
+    expect(view.container.querySelector('[data-cls-board="QuestCenter"]')).not.toBeNull();
+
+    // Drill into H_Group (/cls/802) -> CompScience (/cls/1186)
+    act(() => {
+      (
+        view.container.querySelector('[data-testid="board-class-item-802"]') as HTMLButtonElement
+      ).click();
+    });
+    await flushMicrotasks();
+    expect(mocks.fetchBoardClass).toHaveBeenCalledTimes(2);
+    expect(view.container.querySelector('[data-testid="board-class-crumb-1"]')?.textContent).toContain(
+      '戰略高手',
+    );
+
+    act(() => {
+      (
+        view.container.querySelector('[data-testid="board-class-item-1186"]') as HTMLButtonElement
+      ).click();
+    });
+    await flushMicrotasks();
+    expect(mocks.fetchBoardClass).toHaveBeenCalledTimes(3);
+
+    // Select leaf board CodeJob and toggle favorite ★
+    const codeJobRow = view.container.querySelector('[data-cls-board="CodeJob"]') as HTMLElement;
+    expect(codeJobRow).not.toBeNull();
+    act(() => {
+      (codeJobRow.querySelector('button') as HTMLButtonElement).click();
+    });
+    expect(onSelectBoard).toHaveBeenCalledWith('CodeJob');
+
+    const favBtn = codeJobRow.querySelector(
+      'button[aria-label="加入最愛 CodeJob"]',
+    ) as HTMLButtonElement;
+    expect(favBtn).not.toBeNull();
+    act(() => {
+      favBtn.click();
+    });
+    expect(storeApi!.isFavorite('CodeJob')).toBe(true);
+
+    // Android hardware back pops one level (1186 -> 802) WITHOUT re-fetching cached 802
+    let handled = false;
+    act(() => {
+      handled = dispatchBackButton();
+    });
+    expect(handled).toBe(true);
+    expect(view.container.querySelector('[data-testid="board-class-item-1186"]')).not.toBeNull();
+    expect(mocks.fetchBoardClass).toHaveBeenCalledTimes(3);
+
+    // Clicking root breadcrumb jumps back to /cls/1 without re-fetching
+    act(() => {
+      (
+        view.container.querySelector('[data-testid="board-class-crumb-0"]') as HTMLButtonElement
+      ).click();
+    });
+    expect(view.container.querySelector('[data-testid="board-class-item-802"]')).not.toBeNull();
+    expect(mocks.fetchBoardClass).toHaveBeenCalledTimes(3);
+
+    // At root level, Android back is NOT consumed by category browser
+    act(() => {
+      handled = dispatchBackButton();
+    });
+    expect(handled).toBe(false);
+
+    view.unmount();
+  });
+
+  it('shows error banner on failure and retries with refresh=true', async () => {
+    mocks.fetchBoardClass
+      .mockRejectedValueOnce(new Error('PTT 回傳錯誤狀態碼 (503)'))
+      .mockResolvedValueOnce({
+        classId: 1,
+        entries: [
+          {
+            kind: 'class',
+            classId: 2870,
+            name: 'A_Group',
+            className: '一一',
+            title: '市民廣場     報告站長 PTT咬我',
+          },
+        ],
+      });
+
+    const view = mount(
+      <AppStoreProvider>
+        <BoardsPanel
+          hotBoards={[]}
+          loadingHot={false}
+          hotError={null}
+          selectedBoard=""
+          activeTab="hot"
+          onSelectBoard={vi.fn()}
+          onSelectBookmark={vi.fn()}
+          onRefreshHot={vi.fn()}
+        />
+      </AppStoreProvider>,
+    );
+
+    act(() => {
+      (
+        view.container.querySelector('[data-testid="boards-hot-mode-cls"]') as HTMLButtonElement
+      ).click();
+    });
+    await flushMicrotasks();
+
+    const errBanner = view.container.querySelector('[data-testid="board-class-error"]');
+    expect(errBanner?.textContent).toContain('503');
+
+    const retryBtn = errBanner?.querySelector('button') as HTMLButtonElement;
+    act(() => {
+      retryBtn.click();
+    });
+    await flushMicrotasks();
+
+    expect(mocks.fetchBoardClass).toHaveBeenLastCalledWith(1, true, expect.any(AbortSignal));
+    expect(view.container.querySelector('[data-testid="board-class-error"]')).toBeNull();
+    expect(view.container.querySelector('[data-testid="board-class-item-2870"]')).not.toBeNull();
+
+    view.unmount();
+  });
+});

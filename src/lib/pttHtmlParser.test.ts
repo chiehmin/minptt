@@ -2,11 +2,18 @@
 import { describe, expect, it } from 'vitest';
 import {
   parseArticleDom,
+  parseBoardClassDom,
   parseBoardPageDom,
   parseHotBoardsDom,
   parsePushDeltaDom,
 } from './pttHtmlParser';
-import { parseArticle, parseBoardPage, parsePushDelta } from '../../server/pttParser';
+import {
+  parseArticle,
+  parseBoardClass,
+  parseBoardPage,
+  parsePushDelta,
+} from '../../server/pttParser';
+import { formatBoardClassTitle } from '../../shared/pttParserCore';
 
 const NBA_BOXSCORE_FIXTURE = `
 <!DOCTYPE html>
@@ -54,6 +61,100 @@ describe('pttHtmlParser (zero-server browser/Capacitor DOMParser)', () => {
     const boards = parseHotBoardsDom(html);
     expect(boards).toHaveLength(1);
     expect(boards[0]).toMatchObject({ name: 'Stock', nuser: 2500, className: '學術' });
+  });
+
+  it('parses /cls/<id> mixed class and board entries with exact server parser parity', () => {
+    const html = `
+      <div class="b-list-container action-bar-margin bbs-screen">
+        <div class="b-ent">
+          <a class="board" href="/cls/806">
+            <div class="board-name">J_Group</div>
+            <div class="board-nuser"></div>
+            <div class="board-class">一一</div>
+            <div class="board-title">&#931;生活娛樂館   生活, 娛樂, 心情  </div>
+          </a>
+        </div>
+        <div class="b-ent">
+          <a class="board" href="/cls/4843">
+            <div class="board-name">LifePlan</div>
+            <div class="board-nuser"></div>
+            <div class="board-class">人生</div>
+            <div class="board-title">&#931;人生規劃局 → 人生/理財/考試/證照</div>
+          </a>
+        </div>
+        <div class="b-ent">
+          <a class="board" href="/bbs/QuestCenter/index.html">
+            <div class="board-name">QuestCenter</div>
+            <div class="board-nuser">2</div>
+            <div class="board-class">推廣</div>
+            <div class="board-title">&#9678;[推廣] 看板資訊公佈欄</div>
+          </a>
+        </div>
+        <div class="b-ent">
+          <a class="board" href="/bbs/Gossiping/index.html">
+            <div class="board-name">Gossiping</div>
+            <div class="board-nuser"><span class="hl f1">爆</span></div>
+            <div class="board-class">綜合</div>
+            <div class="board-title">◎[八卦] 歡迎來到八卦板</div>
+          </a>
+        </div>
+        <div class="b-ent">
+          <a class="board" href="https://evil.example.com/phish">
+            <div class="board-name">Evil</div>
+            <div class="board-title">ignored</div>
+          </a>
+        </div>
+      </div>
+    `;
+    const domRes = parseBoardClassDom(html, 1);
+    const serverRes = parseBoardClass(html, 1);
+    expect(domRes).toEqual(serverRes);
+    expect(domRes.classId).toBe(1);
+    expect(domRes.entries).toEqual([
+      {
+        kind: 'class',
+        classId: 806,
+        name: 'J_Group',
+        className: '一一',
+        title: '生活娛樂館   生活, 娛樂, 心情',
+      },
+      {
+        kind: 'class',
+        classId: 4843,
+        name: 'LifePlan',
+        className: '人生',
+        title: '人生規劃局 → 人生/理財/考試/證照',
+      },
+      {
+        kind: 'board',
+        name: 'QuestCenter',
+        nuser: 2,
+        nuserRaw: '2',
+        className: '推廣',
+        title: '◎[推廣] 看板資訊公佈欄',
+      },
+      {
+        kind: 'board',
+        name: 'Gossiping',
+        nuser: 1000,
+        nuserRaw: '爆',
+        className: '綜合',
+        title: '◎[八卦] 歡迎來到八卦板',
+      },
+    ]);
+
+    expect(formatBoardClassTitle('Σ生活娛樂館   生活, 娛樂, 心情')).toEqual({
+      heading: '生活娛樂館',
+      description: '生活, 娛樂, 心情',
+    });
+    expect(formatBoardClassTitle('人生規劃局 → 人生/理財/考試/證照')).toEqual({
+      heading: '人生規劃局',
+      description: '人生/理財/考試/證照',
+    });
+    expect(formatBoardClassTitle('數位 生活 電腦')).toEqual({
+      heading: '數位 生活 電腦',
+      description: '',
+    });
   });
 
   it('detects over18 inline script gate when over18Confirmed is false', () => {

@@ -1,5 +1,6 @@
 import { createAbortError, isAbortError } from '../shared/abort.js';
 import { isValidArticleId, isValidBoardName } from '../shared/aid.js';
+import { isValidClassId, PTT_ROOT_CLASS_ID } from '../shared/pttParserCore.js';
 import { withTransientHttpRetry } from '../shared/httpRetry.js';
 import { LruTtlCache } from '../shared/ttlCache.js';
 import {
@@ -33,6 +34,7 @@ import { mergeBbsTailPushes } from '../shared/bbsTailPushes.js';
 import type {
   ArticleDetail,
   ArticleSummary,
+  BoardClassResponse,
   BoardInfo,
   BoardPageResponse,
   HotArticlesMode,
@@ -40,7 +42,13 @@ import type {
   MediaItem,
   PushItem,
 } from '../shared/types.js';
-import { parseArticle, parseBoardPage, parseHotBoards, parsePushDelta } from './pttParser.js';
+import {
+  parseArticle,
+  parseBoardClass,
+  parseBoardPage,
+  parseHotBoards,
+  parsePushDelta,
+} from './pttParser.js';
 
 const PTT_BASE = 'https://www.ptt.cc';
 const MAX_HTTP_BYTES = 8 * 1024 * 1024;
@@ -533,6 +541,36 @@ export async function getHotBoards(refresh = false): Promise<BoardInfo[]> {
   const boards = parseHotBoards(html);
   cache.set(cacheKey, boards, 30_000);
   return boards;
+}
+
+const BOARD_CLASS_CACHE_TTL_MS = 20 * 60_000;
+
+export async function getBoardClass(
+  classId: number = PTT_ROOT_CLASS_ID,
+  refresh = false,
+): Promise<BoardClassResponse> {
+  if (!isValidClassId(classId)) {
+    throw new Error('無效的分類代碼');
+  }
+  const cacheKey = `cls:${classId}`;
+  if (!refresh) {
+    const cached = cacheGet<BoardClassResponse>(cacheKey);
+    if (cached) return cached;
+  }
+  const { status, html } = await fetchPttHtml(`/cls/${classId}`, true, {
+    noCache: refresh,
+    retryOnTransient5xx: true,
+  });
+  if (status === 404) {
+    cache.delete(cacheKey);
+    throw new Error(`找不到分類目錄 (#${classId})`);
+  }
+  if (status >= 400) {
+    throw new Error(`PTT 回傳錯誤狀態碼 (${status})`);
+  }
+  const parsed = parseBoardClass(html, classId);
+  cache.set(cacheKey, parsed, parsed.entries.length > 0 ? BOARD_CLASS_CACHE_TTL_MS : 60_000);
+  return parsed;
 }
 
 export async function getBoardArticles(options: {

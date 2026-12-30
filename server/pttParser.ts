@@ -5,6 +5,8 @@ import type {
   ArticleLine,
   ArticleRatingInfo,
   ArticleSummary,
+  BoardClassEntry,
+  BoardClassResponse,
   BoardInfo,
   BoardPageResponse,
   MediaItem,
@@ -34,6 +36,8 @@ import {
   isOver18Html,
   isSameUserId,
   mergeAnsiClass,
+  parseBoardClassRow,
+  parseBoardNuser,
   parseIntAttr,
   parsePositiveIntAttr,
   parsePushScore,
@@ -354,18 +358,33 @@ export function parseHotBoards(html: string): BoardInfo[] {
     const nuserRaw = $el.find('.board-nuser').first().text().trim();
     const className = $el.find('.board-class').first().text().trim();
     const title = $el.find('.board-title').first().text().trim();
-
-    let nuser = parseInt(nuserRaw, 10);
-    if (!Number.isFinite(nuser)) {
-      if (nuserRaw === 'HOT') nuser = 100;
-      else if (nuserRaw === '爆') nuser = 1000;
-      else nuser = 0;
-    }
+    const nuser = parseBoardNuser(nuserRaw);
 
     boards.push({ name, nuser, nuserRaw, className, title });
   });
 
   return boards;
+}
+
+export function parseBoardClass(html: string, classId: number): BoardClassResponse {
+  const $ = cheerio.load(html);
+  const entries: BoardClassEntry[] = [];
+
+  $('.b-ent').each((_, el) => {
+    const $el = $(el);
+    const $anchor = $el.find('a.board').first();
+    const href = ($anchor.length ? $anchor : $el.find('a[href]').first()).attr('href');
+    const entry = parseBoardClassRow({
+      href,
+      name: $el.find('.board-name').first().text(),
+      nuserRaw: $el.find('.board-nuser').first().text(),
+      className: $el.find('.board-class').first().text(),
+      title: $el.find('.board-title').first().text(),
+    });
+    if (entry) entries.push(entry);
+  });
+
+  return { classId, entries };
 }
 
 export function parseBoardPage(

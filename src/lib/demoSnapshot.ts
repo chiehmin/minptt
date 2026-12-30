@@ -1,10 +1,13 @@
 import type {
   ArticleDetail,
   ArticleSummary,
+  BoardClassEntry,
+  BoardClassResponse,
   BoardInfo,
   BoardPageResponse,
   HotArticlesResponse,
 } from '../../shared/types';
+import { PTT_ROOT_CLASS_ID } from '../../shared/pttParserCore';
 import {
   DEMO_SNAPSHOT_MISSING_NOTICE,
   getDemoSnapshotUrl,
@@ -195,6 +198,53 @@ function collectBoardArticlesFromSnapshot(
 export async function getDemoHotBoards(): Promise<BoardInfo[]> {
   const snapshot = await loadDemoSnapshot();
   return snapshot.hotBoards;
+}
+
+const DEMO_CLASS_BASE_ID = 10_001;
+
+export async function getDemoBoardClass(
+  classId: number = PTT_ROOT_CLASS_ID,
+): Promise<BoardClassResponse> {
+  const snapshot = await loadDemoSnapshot();
+  const grouped = new Map<string, BoardInfo[]>();
+  for (const board of snapshot.hotBoards) {
+    const label = board.className.trim() || '其他';
+    const list = grouped.get(label);
+    if (list) list.push(board);
+    else grouped.set(label, [board]);
+  }
+
+  const orderedGroups = Array.from(grouped.entries()).sort((a, b) => b[1].length - a[1].length);
+
+  if (classId === PTT_ROOT_CLASS_ID) {
+    const entries: BoardClassEntry[] = orderedGroups.map(([label, boards], idx) => ({
+      kind: 'class',
+      classId: DEMO_CLASS_BASE_ID + idx,
+      name: `Demo_${idx + 1}`,
+      className: label,
+      title: `${label}分類 → ${boards
+        .slice(0, 3)
+        .map((b) => b.name)
+        .join(' / ')}（共 ${boards.length} 板）`,
+    }));
+    return { classId, entries };
+  }
+
+  const groupIdx = classId - DEMO_CLASS_BASE_ID;
+  if (groupIdx >= 0 && groupIdx < orderedGroups.length) {
+    const [, boards] = orderedGroups[groupIdx];
+    const entries: BoardClassEntry[] = boards.map((b) => ({
+      kind: 'board',
+      name: b.name,
+      nuser: b.nuser,
+      nuserRaw: b.nuserRaw,
+      className: b.className,
+      title: b.title,
+    }));
+    return { classId, entries };
+  }
+
+  throw new Error(`找不到分類目錄 (#${classId})`);
 }
 
 export async function getDemoHotArticles(): Promise<HotArticlesResponse> {

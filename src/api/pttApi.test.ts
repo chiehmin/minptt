@@ -35,6 +35,7 @@ import {
   extractArticlePollingMeta,
   fetchArticleDetail,
   fetchArticlePreviewDetail,
+  fetchBoardClass,
   fetchBoardPage,
   fetchHotArticles,
   fetchHotBoards,
@@ -1762,5 +1763,66 @@ describe('transient www.ptt.cc 5xx HTML GET retry (#63)', () => {
     expect((abortErr as { name?: string })?.name).toBe('AbortError');
     await vi.advanceTimersByTimeAsync(500);
     expect(mockNativeState.httpGet).toHaveBeenCalledTimes(1);
+  });
+
+  it('fetches, caches, deduplicates, retries 5xx, and handles 404 for native fetchBoardClass (#74)', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    mockNativeState.isNative = true;
+
+    const clsHtml = `
+      <div class="b-list-container">
+        <div class="b-ent">
+          <a class="board" href="/cls/802">
+            <div class="board-name">H_Group</div>
+            <div class="board-nuser"></div>
+            <div class="board-class">一一</div>
+            <div class="board-title">&#931;戰略高手     遊戲, 數位, 程設</div>
+          </a>
+        </div>
+        <div class="b-ent">
+          <a class="board" href="/bbs/Soft_Job/index.html">
+            <div class="board-name">Soft_Job</div>
+            <div class="board-nuser">42</div>
+            <div class="board-class">工作</div>
+            <div class="board-title">&#9678;[軟體] 軟體工程師</div>
+          </a>
+        </div>
+      </div>
+    `;
+
+    // Invalid class ID rejected without network call
+    await expect(fetchBoardClass(0)).rejects.toThrow('無效的分類代碼');
+    await expect(fetchBoardClass(-5)).rejects.toThrow('無效的分類代碼');
+    expect(mockNativeState.httpGet).not.toHaveBeenCalled();
+
+    // Concurrent calls share a single in-flight fetch and retry transient 500 -> 200
+    mockNativeState.httpGet
+      .mockResolvedValueOnce({ status: 500, body: 'err', url: 'https://www.ptt.cc/cls/1' })
+      .mockResolvedValueOnce({ status: 200, body: clsHtml, url: 'https://www.ptt.cc/cls/1' });
+
+    const p1 = fetchBoardClass(1);
+    const p2 = fetchBoardClass(1);
+    await vi.advanceTimersByTimeAsync(300);
+    const [r1, r2] = await Promise.all([p1, p2]);
+    expect(r1).toEqual(r2);
+    expect(r1.entries).toHaveLength(2);
+    expect(r1.entries[0]).toMatchObject({ kind: 'class', classId: 802, name: 'H_Group' });
+    expect(r1.entries[1]).toMatchObject({ kind: 'board', name: 'Soft_Job', nuser: 42 });
+    expect(mockNativeState.httpGet).toHaveBeenCalledTimes(2);
+
+    // Subsequent call served from 20-minute TTL cache (0 network calls)
+    const cached = await fetchBoardClass(1);
+    expect(cached.entries).toHaveLength(2);
+    expect(mockNativeState.httpGet).toHaveBeenCalledTimes(2);
+
+    // 404 is surfaced cleanly without retry
+    mockNativeState.httpGet.mockResolvedValueOnce({
+      status: 404,
+      body: 'Not Found',
+      url: 'https://www.ptt.cc/cls/999999',
+    });
+    await expect(fetchBoardClass(999999)).rejects.toThrow('找不到分類目錄 (#999999)');
+    expect(mockNativeState.httpGet).toHaveBeenCalledTimes(3);
   });
 });

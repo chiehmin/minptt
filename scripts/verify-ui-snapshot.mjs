@@ -797,6 +797,38 @@ async function main() {
         await delay(120);
       }
 
+      // #74: Full-site Board Category Directory drill-down & breadcrumb back on Mobile
+      await clickSelector(cdp, '[data-testid="boards-cls-shortcut"]');
+      await waitUntil(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="board-class-browser"] [data-cls-id]'))`,
+        5_000,
+        'board category directory root entries',
+      );
+      await assertNoHorizontalOverflow(cdp, 'mobile-boards-cls-root');
+      await saveShot(cdp, opts.outDir, 'mobile-boards-cls-dark.png');
+      // Drill into first category -> verify board rows & breadcrumb back button
+      await clickSelector(cdp, '[data-testid="board-class-browser"] [data-cls-id]');
+      await waitUntil(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="board-class-back"]') && document.querySelector('[data-testid="board-class-browser"] [data-cls-board]'))`,
+        5_000,
+        'board category directory child boards',
+      );
+      await assertNoHorizontalOverflow(cdp, 'mobile-boards-cls-child');
+      await saveShot(cdp, opts.outDir, 'mobile-boards-cls-child-dark.png');
+      await clickSelector(cdp, '[data-testid="board-class-back"]');
+      await waitUntil(
+        cdp,
+        `!document.querySelector('[data-testid="board-class-back"]') && Boolean(document.querySelector('[data-testid="board-class-browser"] [data-cls-id]'))`,
+        5_000,
+        'board category directory back to root',
+      );
+      // Switch back to 熱門排行 then 最愛 for subsequent checks
+      await clickSelector(cdp, '[data-testid="boards-hot-mode-ranking"]');
+      await clickButtonByText(cdp, '[data-testid="boards-pane"]', '最愛');
+      await delay(120);
+
       // D1: BoardsPanel favorite shortcut sheet uses shared BottomSheet (sets data-sheet-open="true" & dismisses on Escape)
       const openedBoardSheet = await evalJs(
         cdp,

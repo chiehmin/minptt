@@ -3,6 +3,8 @@ import type {
   ArticleLine,
   ArticleRatingInfo,
   ArticleSummary,
+  BoardClassEntry,
+  BoardClassResponse,
   BoardInfo,
   BoardPageResponse,
   MediaItem,
@@ -32,6 +34,8 @@ import {
   isOver18Html,
   isSameUserId,
   mergeAnsiClass,
+  parseBoardClassRow,
+  parseBoardNuser,
   parseIntAttr,
   parsePositiveIntAttr,
   parsePushScore,
@@ -343,18 +347,31 @@ export function parseHotBoardsDom(html: string): BoardInfo[] {
     const nuserRaw = el.querySelector('.board-nuser')?.textContent?.trim() || '';
     const className = el.querySelector('.board-class')?.textContent?.trim() || '';
     const title = el.querySelector('.board-title')?.textContent?.trim() || '';
-
-    let nuser = parseInt(nuserRaw, 10);
-    if (!Number.isFinite(nuser)) {
-      if (nuserRaw === 'HOT') nuser = 100;
-      else if (nuserRaw === '爆') nuser = 1000;
-      else nuser = 0;
-    }
+    const nuser = parseBoardNuser(nuserRaw);
 
     boards.push({ name, nuser, nuserRaw, className, title });
   });
 
   return boards;
+}
+
+export function parseBoardClassDom(html: string, classId: number): BoardClassResponse {
+  const doc = parseDom(html);
+  const entries: BoardClassEntry[] = [];
+
+  doc.querySelectorAll('.b-ent').forEach((el) => {
+    const anchor = el.querySelector('a.board') ?? el.querySelector('a[href]');
+    const entry = parseBoardClassRow({
+      href: anchor?.getAttribute('href'),
+      name: el.querySelector('.board-name')?.textContent || '',
+      nuserRaw: el.querySelector('.board-nuser')?.textContent || '',
+      className: el.querySelector('.board-class')?.textContent || '',
+      title: el.querySelector('.board-title')?.textContent || '',
+    });
+    if (entry) entries.push(entry);
+  });
+
+  return { classId, entries };
 }
 
 export function parseBoardPageDom(

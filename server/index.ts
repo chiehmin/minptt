@@ -11,6 +11,7 @@ import {
   getArticleDetail,
   getArticlePreviewDetail,
   getBoardArticles,
+  getBoardClass,
   getHotArticles,
   getHotBoards,
   pollArticlePushes,
@@ -139,6 +140,23 @@ export function createApp(options?: { corsOrigin?: string }): Hono {
     } catch (err) {
       const message = err instanceof Error ? err.message : '無法取得熱門看板';
       return c.json({ error: message }, 502);
+    }
+  });
+
+  app.get('/api/boards/cls/:id', async (c) => {
+    try {
+      const rawId = c.req.param('id');
+      if (!/^\d+$/.test(rawId)) {
+        return c.json({ error: '無效的分類代碼' }, 400);
+      }
+      const classId = Number(rawId);
+      const refresh = c.req.query('refresh') === '1';
+      const data = await getBoardClass(classId, refresh);
+      return c.json(data);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '無法取得分類看板';
+      const status = message.includes('無效') ? 400 : message.includes('找不到') ? 404 : 502;
+      return c.json({ error: message }, status);
     }
   });
 

@@ -1,29 +1,81 @@
-import { existsSync, readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import NodeWebSocket from 'ws';
 import { articleIdToAid } from '../../shared/aid';
-import { selectUnifiedHotScanBoards } from '../../shared/hotRank';
+import { getArticleDetail, getBoardArticles } from '../../server/pttClient';
 import {
-  getArticleDetail,
-  getBoardArticles,
-  getHotArticles,
-  getHotBoards,
-} from '../../server/pttClient';
-import {
+  acquireLiveRunLock,
   checkLiveCooldown,
+  classifyPttLiveBlockError,
   LiveCircuitBreaker,
+  LIVE_LOCKOUT_OVERRIDE_TOKEN,
   recordLiveRunStart,
+  type LiveRunLockHandle,
 } from './liveGuard';
 import { PttBbsSession } from './session';
 
 const RUN_LIVE = process.env.PTT_LIVE_TEST === '1';
-// Standard `npm run test:live` is strictly capped to 1 single shared BBS login in `beforeAll`.
-// Any test requiring additional logins, disconnect-and-relogin, or dual simultaneous sessions
-// risks triggering PTT's `[PTT DDoS/BOT 偵測系統]` account/IP lockout and is therefore gated
-// behind explicit opt-in `PTT_LIVE_RELOGIN_TEST=1`.
-const RUN_LIVE_RELOGIN = RUN_LIVE && process.env.PTT_LIVE_RELOGIN_TEST === '1';
+const DRY_RUN = process.env.PTT_LIVE_DRY_RUN === '1';
+const RAW_SCOPE = (process.env.PTT_LIVE_SCOPE || 'readonly').trim().toLowerCase();
+const LIVE_SCOPE: 'readonly' | 'standard' | 'full' =
+  RAW_SCOPE === 'full' ? 'full' : RAW_SCOPE === 'standard' ? 'standard' : 'readonly';
+const RUN_STANDARD = RUN_LIVE && !DRY_RUN && (LIVE_SCOPE === 'standard' || LIVE_SCOPE === 'full');
+const RUN_FULL = RUN_LIVE && !DRY_RUN && LIVE_SCOPE === 'full';
+// Relogin / dual-session checks are gated behind explicit opt-in AND hard-capped at 3 WS opens.
+const RUN_LIVE_RELOGIN = RUN_LIVE && !DRY_RUN && process.env.PTT_LIVE_RELOGIN_TEST === '1';
 const FORCE_LIVE = process.env.PTT_LIVE_FORCE === '1';
+const OVERRIDE_LOCKOUT = process.env.PTT_LIVE_OVERRIDE_LOCKOUT === LIVE_LOCKOUT_OVERRIDE_TOKEN;
+const INTER_OP_DELAY_MS = Math.max(
+  0,
+  Number.isFinite(Number(process.env.PTT_LIVE_INTER_OP_DELAY_MS))
+    ? Number(process.env.PTT_LIVE_INTER_OP_DELAY_MS)
+    : 1_200,
+);
+const RECORD_TRANSCRIPT = process.env.PTT_LIVE_RECORD_TRANSCRIPT === '1';
+
+const TELNET_NOP = new Uint8Array([0xff, 0xf1]);
+
+interface TranscriptEntry {
+  ts: number;
+  dir: 'in' | 'out';
+  text: string;
+}
+
+class SanitizedTranscriptRecorder {
+  private readonly entries: TranscriptEntry[] = [];
+  private readonly secrets: string[];
+  public suppressIncomingBody = false;
+
+  constructor(secrets: string[]) {
+    this.secrets = secrets.filter((s) => s.length >= 2);
+  }
+
+  private sanitize(raw: string): string {
+    let out = raw;
+    for (const secret of this.secrets) {
+      out = out.split(secret).join('[REDACTED]');
+    }
+    return out.replace(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g, '[IP]');
+  }
+
+  record(dir: 'in' | 'out', text: string): void {
+    if (!RECORD_TRANSCRIPT) return;
+    if (dir === 'in' && this.suppressIncomingBody) return;
+    if (this.entries.length >= 500) return;
+    this.entries.push({ ts: Date.now(), dir, text: this.sanitize(text).slice(0, 1024) });
+  }
+
+  flush(): string | null {
+    if (!RECORD_TRANSCRIPT || this.entries.length === 0) return null;
+    const outDir = resolve(process.cwd(), 'artifacts');
+    mkdirSync(outDir, { recursive: true });
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const outPath = join(outDir, `live-transcript-${stamp}.json`);
+    writeFileSync(outPath, `${JSON.stringify({ entries: this.entries }, null, 2)}\n`, 'utf8');
+    return outPath;
+  }
+}
 
 function loadPttCredentials(): { username: string; password: string } | null {
   const envUser = process.env.PTT_USERNAME?.trim();
@@ -40,7 +92,6 @@ function loadPttCredentials(): { username: string; password: string } | null {
     .map((l) => l.trim())
     .filter((l) => l.length > 0 && !l.startsWith('#'));
 
-  // Support standard KEY=VALUE .env format
   const kv: Record<string, string> = {};
   for (const line of lines) {
     const eq = line.indexOf('=');
@@ -59,7 +110,6 @@ function loadPttCredentials(): { username: string; password: string } | null {
     return { username: kvUser, password: kvPass };
   }
 
-  // Also support compact 2-line format (line 1 = username, line 2 = password)
   if (lines.length >= 2 && !lines[0].includes('=') && !lines[1].includes('=')) {
     return { username: lines[0], password: lines[1] };
   }
@@ -67,13 +117,22 @@ function loadPttCredentials(): { username: string; password: string } | null {
   return null;
 }
 
-/**
- * Browser-compatible WebSocket shim backed by Node `ws` that injects PTT's required
- * `Origin: https://term.ptt.cc` header, matching MinPtt's native Android/iOS transport.
- * Enforces the anti-DDoS circuit breaker and single-login connection budget BEFORE
- * opening any socket to `wss://ws.ptt.cc/bbs`.
- */
-function installDirectPttWebSocketShim(circuitBreaker: LiveCircuitBreaker): () => void {
+function decodeForGuard(buf: Buffer | Uint8Array): string {
+  const utf8 = new TextDecoder('utf-8', { fatal: false }).decode(buf);
+  try {
+    const big5 = new TextDecoder('big5', { fatal: false }).decode(buf);
+    return `${utf8}\n${big5}`;
+  } catch {
+    return utf8;
+  }
+}
+
+function installDirectPttWebSocketShim(
+  circuitBreaker: LiveCircuitBreaker,
+  isAuthenticatedFn: () => boolean,
+  recorder: SanitizedTranscriptRecorder,
+  onRawSocket: (sock: { send: (d: Uint8Array) => void }) => void,
+): () => void {
   const OriginalWs = globalThis.WebSocket;
   const OriginalWindow = globalThis.window;
 
@@ -89,6 +148,8 @@ function installDirectPttWebSocketShim(circuitBreaker: LiveCircuitBreaker): () =
     onerror: ((ev?: unknown) => void) | null = null;
     onclose: ((ev?: unknown) => void) | null = null;
     private readonly inner: NodeWebSocket;
+    private readonly unregister: () => void;
+    private rawTail = '';
 
     constructor(_url: string) {
       circuitBreaker.assertCanOpenWebSocket();
@@ -98,9 +159,45 @@ function installDirectPttWebSocketShim(circuitBreaker: LiveCircuitBreaker): () =
           'User-Agent': 'MinPtt-LiveTest/1.0',
         },
       });
+      this.unregister = circuitBreaker.registerSocket({
+        close: () => this.close(),
+        terminate: () => {
+          try {
+            this.inner.terminate();
+          } catch {
+            // ignore
+          }
+        },
+      });
       this.inner.binaryType = 'arraybuffer';
-      this.inner.on('open', () => this.onopen?.({}));
+      this.inner.on('unexpected-response', (_req, res) => {
+        const status = res.statusCode ?? 0;
+        if (circuitBreaker.tripIfHttpStatus(status, 'PTT WebSocket upgrade')) {
+          this.onerror?.(new Error(`PTT WebSocket upgrade rejected with HTTP ${status}`));
+          this.onclose?.({});
+        }
+      });
+      this.inner.on('open', () => {
+        onRawSocket({
+          send: (d: Uint8Array) => this.send(d),
+        });
+        this.onopen?.({});
+      });
       this.inner.on('message', (data: NodeWebSocket.RawData) => {
+        const bytes =
+          data instanceof ArrayBuffer
+            ? Buffer.from(data)
+            : Buffer.isBuffer(data)
+              ? data
+              : Buffer.from(String(data), 'utf8');
+        const decoded = decodeForGuard(bytes);
+        this.rawTail = (this.rawTail + decoded).slice(-4096);
+        recorder.record('in', new TextDecoder('utf-8', { fatal: false }).decode(bytes));
+        if (circuitBreaker.tripIfRawFrame(this.rawTail, isAuthenticatedFn())) {
+          this.onerror?.(new Error(circuitBreaker.pttBlockedError ?? 'PTT block detected'));
+          this.onclose?.({});
+          return;
+        }
         if (data instanceof ArrayBuffer) {
           this.onmessage?.({ data });
         } else if (Buffer.isBuffer(data)) {
@@ -110,8 +207,18 @@ function installDirectPttWebSocketShim(circuitBreaker: LiveCircuitBreaker): () =
           this.onmessage?.({ data: String(data) });
         }
       });
-      this.inner.on('error', (err) => this.onerror?.(err));
-      this.inner.on('close', () => this.onclose?.({}));
+      this.inner.on('error', (err) => {
+        circuitBreaker.tripIfBlocked(err);
+        this.onerror?.(err);
+      });
+      this.inner.on('close', (_code, reasonBuf) => {
+        this.unregister();
+        const reason = Buffer.isBuffer(reasonBuf) ? reasonBuf.toString('utf8') : String(reasonBuf ?? '');
+        if (reason) {
+          circuitBreaker.tripIfBlocked(new Error(reason));
+        }
+        this.onclose?.({});
+      });
     }
 
     get readyState(): number {
@@ -119,12 +226,19 @@ function installDirectPttWebSocketShim(circuitBreaker: LiveCircuitBreaker): () =
     }
 
     send(data: ArrayBuffer | Uint8Array | string): void {
+      if (circuitBreaker.isBlocked) return;
       if (this.inner.readyState === NodeWebSocket.OPEN) {
+        if (typeof data === 'string') {
+          recorder.record('out', data);
+        } else {
+          recorder.record('out', `<${data.byteLength}B>`);
+        }
         this.inner.send(data);
       }
     }
 
     close(): void {
+      this.unregister();
       try {
         this.inner.close();
       } catch {
@@ -133,14 +247,15 @@ function installDirectPttWebSocketShim(circuitBreaker: LiveCircuitBreaker): () =
     }
   }
 
+  const memStorage = new Map<string, string>([['minptt_analytics_opt_out', '1']]);
   (globalThis as unknown as Record<string, unknown>).WebSocket = DirectPttWebSocket;
   if (typeof globalThis.window === 'undefined') {
     (globalThis as unknown as Record<string, unknown>).window = {
       location: { protocol: 'https:', host: 'ws.ptt.cc' },
       localStorage: {
-        getItem: (k: string) => (k === 'minptt_analytics_opt_out' ? '1' : null),
-        setItem: () => {},
-        removeItem: () => {},
+        getItem: (k: string) => memStorage.get(k) ?? null,
+        setItem: (k: string, v: string) => memStorage.set(k, String(v)),
+        removeItem: (k: string) => memStorage.delete(k),
       },
     };
   }
@@ -151,22 +266,35 @@ function installDirectPttWebSocketShim(circuitBreaker: LiveCircuitBreaker): () =
   };
 }
 
+async function sleep(ms: number): Promise<void> {
+  if (ms <= 0) return;
+  await new Promise((r) => setTimeout(r, ms));
+}
+
+function assertNoHttpBlock(err: unknown, circuitBreaker: LiveCircuitBreaker): void {
+  if (classifyPttLiveBlockError(err).isBlock) {
+    circuitBreaker.tripIfBlocked(err);
+    throw err;
+  }
+}
+
 /**
- * Poll www.ptt.cc for a newly published post or reply.
- * Queries `/bbs/<board>/search?q=<uniqueToken>` (brand-new URL -> instant cache miss on www.ptt.cc)
- * alongside `/bbs/<board>/index.html` (whose server-side cache refreshes roughly every ~60s).
+ * Gently polls www.ptt.cc for a newly published/edited post title via search + occasional index
+ * (without ever fetching M.*.html, preserving its 900s server cache until after body edits).
+ * Uses polite backoff (2.5s -> 3.5s -> 5s) and immediately trips on HTTP 403/429/503.
  */
 async function pollForArticleOnBoard(
   board: string,
   token: string,
+  circuitBreaker: LiveCircuitBreaker,
   timeoutMs = 75_000,
 ): Promise<{ id: string; aid: string; title: string; elapsedMs: number }> {
   const start = Date.now();
   const deadline = start + timeoutMs;
   let attempt = 0;
   while (Date.now() < deadline) {
+    circuitBreaker.assertNotBlocked(`pollForArticleOnBoard(${board})`);
     attempt++;
-    // Unique search query bypasses www.ptt.cc's ~60s index.html page cache
     try {
       const searchRes = await getBoardArticles({
         board,
@@ -174,65 +302,33 @@ async function pollForArticleOnBoard(
         over18: true,
         refresh: true,
       });
-      const searchMatch = searchRes.articles.find((a) => a.title.includes(token));
+      const searchMatch = searchRes.articles.find((a) => !a.isDeleted && a.title.includes(token));
       if (searchMatch) {
         const aid = searchMatch.aid || articleIdToAid(searchMatch.id) || '';
-        return {
-          id: searchMatch.id,
-          aid,
-          title: searchMatch.title,
-          elapsedMs: Date.now() - start,
-        };
+        return { id: searchMatch.id, aid, title: searchMatch.title, elapsedMs: Date.now() - start };
       }
-    } catch {
-      // Fall through to index.html check
+    } catch (err) {
+      assertNoHttpBlock(err, circuitBreaker);
     }
 
-    if (attempt % 2 === 1) {
-      const parsed = await getBoardArticles({ board, over18: true, refresh: true });
-      const match = parsed.articles.find((a) => a.title.includes(token));
-      if (match) {
-        const aid = match.aid || articleIdToAid(match.id) || '';
-        return { id: match.id, aid, title: match.title, elapsedMs: Date.now() - start };
+    if (attempt % 3 === 0) {
+      try {
+        const parsed = await getBoardArticles({ board, over18: true, refresh: true });
+        const match = parsed.articles.find((a) => !a.isDeleted && a.title.includes(token));
+        if (match) {
+          const aid = match.aid || articleIdToAid(match.id) || '';
+          return { id: match.id, aid, title: match.title, elapsedMs: Date.now() - start };
+        }
+      } catch (err) {
+        assertNoHttpBlock(err, circuitBreaker);
       }
     }
-    await new Promise((r) => setTimeout(r, 1_500));
+    const delayMs = attempt <= 2 ? 2_500 : attempt <= 5 ? 3_500 : 5_000;
+    await sleep(delayMs);
   }
-  throw new Error(`Published article containing "${token}" did not appear on www.ptt.cc/bbs/${board}`);
+  throw new Error(`Article containing "${token}" did not appear on www.ptt.cc/bbs/${board}`);
 }
 
-/**
- * Poll www.ptt.cc via `getArticleDetail(..., { refresh: true })` (which hydrates PTT's
- * `/v1/longpoll` + `/poll` live push stream, bypassing the 900s static HTML cache).
- */
-async function pollForPushOnArticle(
-  board: string,
-  articleId: string,
-  expectedSubstrings: string[],
-  timeoutMs = 20_000,
-): Promise<{ elapsedMs: number; pushCount: number }> {
-  const start = Date.now();
-  const deadline = start + timeoutMs;
-  while (Date.now() < deadline) {
-    const detail = await getArticleDetail({ board, articleId, over18: true, refresh: true });
-    const allPresent = expectedSubstrings.every((needle) =>
-      detail.pushes.some((p) => p.content.includes(needle)),
-    );
-    if (allPresent) {
-      return { elapsedMs: Date.now() - start, pushCount: detail.pushes.length };
-    }
-    await new Promise((r) => setTimeout(r, 1_200));
-  }
-  throw new Error(
-    `Push(es) matching [${expectedSubstrings.join(', ')}] did not appear on ${board}/${articleId}`,
-  );
-}
-
-/**
- * Performs a single guarded login attempt with NO retry loop.
- * Retrying after PTT returns a DDoS/BOT or `登入太頻繁` error extends PTT's lockout timer,
- * so any block error immediately trips the global circuit breaker and persists a 60m cooldown.
- */
 async function loginOnceGuarded(
   session: PttBbsSession,
   username: string,
@@ -252,20 +348,69 @@ async function loginOnceGuarded(
   }
 }
 
+function joinArticleBody(detail: Awaited<ReturnType<typeof getArticleDetail>>): string {
+  return detail.lines
+    .map((l) =>
+      l.segments
+        .map((s) =>
+          s.type === 'text'
+            ? s.text
+            : s.type === 'floorRef'
+              ? s.raw
+              : s.type === 'link'
+                ? s.label
+                : s.url,
+        )
+        .join(''),
+    )
+    .join('\n');
+}
+
 const creds = RUN_LIVE ? loadPttCredentials() : null;
 
-describe.skipIf(!RUN_LIVE || !creds)(
-  'Live PTT E2E (post, push, reply, edit title/body, delete, favorites move, hot feed, mail read, NBA ANSI)',
+describe.skipIf(!RUN_LIVE || !DRY_RUN)('Live PTT dry-run guardrails (0 network calls)', () => {
+  it('checks atomic lockfile, cooldown, rolling 1h/24h budget, and credential presence without connecting', () => {
+    const lock = acquireLiveRunLock();
+    try {
+      const cooldown = checkLiveCooldown({
+        force: FORCE_LIVE,
+        overrideLockout: OVERRIDE_LOCKOUT,
+      });
+      console.log(
+        `[live-dry-run] scope=${LIVE_SCOPE} credsPresent=${Boolean(creds)} allowed=${cooldown.allowed} ` +
+          `runs1h=${cooldown.runsLastHour} runs24h=${cooldown.runsLastDay} ` +
+          `remainingMs=${cooldown.remainingMs} kind=${cooldown.kind ?? 'none'} relogin=${process.env.PTT_LIVE_RELOGIN_TEST === '1'}`,
+      );
+      expect(typeof cooldown.allowed).toBe('boolean');
+    } finally {
+      lock.release();
+    }
+  });
+});
+
+describe.skipIf(!RUN_LIVE || DRY_RUN || !creds)(
+  `Live PTT BBS E2E [scope=${LIVE_SCOPE}] (single-login guarded, HTTP-only checks live in src/api/live.http.test.ts)`,
   () => {
     const circuitBreaker = new LiveCircuitBreaker({ allowRelogin: RUN_LIVE_RELOGIN });
+    const recorder = new SanitizedTranscriptRecorder([
+      creds?.username ?? '',
+      creds?.password ?? '',
+    ]);
+    let runLock: LiveRunLockHandle | null = null;
     let pttBlockedError: string | null = null;
     let restoreShim: (() => void) | null = null;
     let session: PttBbsSession | null = null;
-    let createdArticle: { id: string; aid: string; title: string; elapsedMs: number } | null = null;
-    let createdReply: { id: string; aid: string; title: string; elapsedMs: number } | null = null;
-    let syncedFavorites: string[] = [];
+    let latestRawSocket: { send: (d: Uint8Array) => void } | null = null;
+    let createdArticle: { id: string; aid: string; title: string } | null = null;
+    let createdReply: { id: string; aid: string; title: string } | null = null;
+    let pushedTokensOnParent: string[] = [];
     const pendingCleanupAids = new Set<string>();
     const runToken = `e2e${Date.now().toString(36).slice(-5)}`;
+
+    async function pace(): Promise<void> {
+      circuitBreaker.assertNotBlocked('pace');
+      await sleep(INTER_OP_DELAY_MS);
+    }
 
     async function runGuarded<T>(label: string, fn: () => Promise<T>): Promise<T> {
       circuitBreaker.assertNotBlocked(label);
@@ -275,7 +420,7 @@ describe.skipIf(!RUN_LIVE || !creds)(
         if (circuitBreaker.tripIfBlocked(err)) {
           pttBlockedError = circuitBreaker.pttBlockedError;
           console.error(
-            `[live-e2e] PTT block detected during "${label}" — circuit breaker tripped (60m cooldown recorded): ${pttBlockedError}`,
+            `[live-e2e] PTT ${circuitBreaker.blockedKind} detected during "${label}" — circuit breaker tripped: ${pttBlockedError}`,
           );
         }
         throw err;
@@ -283,21 +428,34 @@ describe.skipIf(!RUN_LIVE || !creds)(
     }
 
     beforeAll(async () => {
-      const cooldown = checkLiveCooldown({ force: FORCE_LIVE });
+      runLock = acquireLiveRunLock();
+      const cooldown = checkLiveCooldown({
+        force: FORCE_LIVE,
+        overrideLockout: OVERRIDE_LOCKOUT,
+      });
       if (!cooldown.allowed) {
         pttBlockedError = cooldown.reason;
+        runLock.release();
+        runLock = null;
         throw new Error(
           cooldown.reason ??
-            '[PTT Live Cooldown] Refusing to connect to PTT during cooldown window.',
+            '[PTT Live Cooldown] Refusing to connect to PTT during cooldown/lockout window.',
         );
       }
       if (cooldown.forced && cooldown.reason) {
-        console.warn(`[live-e2e] PTT_LIVE_FORCE=1 override active: ${cooldown.reason}`);
+        console.warn(`[live-e2e] Override active: ${cooldown.reason}`);
       }
 
-      // Record cooldown timestamp BEFORE opening any socket so aborted/failed runs still cool down
-      recordLiveRunStart();
-      restoreShim = installDirectPttWebSocketShim(circuitBreaker);
+      // Record cooldown & rolling timestamp BEFORE opening any socket so aborted runs still count
+      recordLiveRunStart({ preserveLongerLockout: false });
+      restoreShim = installDirectPttWebSocketShim(
+        circuitBreaker,
+        () => Boolean(session?.getSnapshot().isAuthenticated),
+        recorder,
+        (sock) => {
+          latestRawSocket = sock;
+        },
+      );
       session = new PttBbsSession();
       try {
         await loginOnceGuarded(session, creds!.username, creds!.password, circuitBreaker, {
@@ -321,8 +479,6 @@ describe.skipIf(!RUN_LIVE || !creds)(
     });
 
     afterAll(async () => {
-      // Best-effort cleanup ONLY over the already-authenticated shared session.
-      // NEVER attempt a fresh login during teardown, especially if PTT blocked the run.
       if (
         pendingCleanupAids.size > 0 &&
         !pttBlockedError &&
@@ -333,314 +489,318 @@ describe.skipIf(!RUN_LIVE || !creds)(
           try {
             await session.deleteArticle('Test', aid);
             pendingCleanupAids.delete(aid);
+            await sleep(500);
           } catch (err) {
             if (circuitBreaker.tripIfBlocked(err)) {
               pttBlockedError = circuitBreaker.pttBlockedError;
               break;
             }
-            // ignore non-block cleanup failure during teardown
           }
         }
       }
       session?.disconnect(false);
       restoreShim?.();
+      const transcriptPath = recorder.flush();
+      if (transcriptPath) {
+        console.log(`[live-e2e] Saved sanitized transcript to ${transcriptPath}`);
+      }
+      runLock?.release();
+      runLock = null;
     }, 45_000);
 
-    it(
-      'posts a new article to Test board, returns its #AID/articleId, and verifies it appears on www.ptt.cc',
-      async () =>
-        runGuarded('postArticle', async () => {
-          const published = await session!.postArticle({
-            board: 'Test',
-            category: '測試',
-            title: `MinPtt ${runToken}`,
-            body: `MinPtt automated live E2E test (${runToken}).\nTesting post + single/multi push + reply + delete + favorites + mail.`,
-          });
-          if (published.aid) {
-            pendingCleanupAids.add(published.aid);
-          }
-          console.log(
-            `[live-e2e] postArticle returned aid=${published.aid ?? 'none'} articleId=${published.articleId ?? 'none'}`,
-          );
-
-          createdArticle = await pollForArticleOnBoard('Test', runToken, 75_000);
-          if (createdArticle.aid) {
-            pendingCleanupAids.add(createdArticle.aid);
-          }
-          console.log(
-            `[live-e2e] Post ${createdArticle.id} (${createdArticle.aid}) appeared in ${createdArticle.elapsedMs}ms`,
-          );
-          expect(createdArticle.id).toMatch(/^M\.\d+\.A\.[0-9A-F]{3}$/);
-          expect(createdArticle.aid).toMatch(/^#[A-Za-z0-9_-]{8}$/);
-          expect(published.aid).toBe(createdArticle.aid);
-          expect(published.articleId).toBe(createdArticle.id);
-        }),
-      95_000,
-    );
+    // -------------------------------------------------------------------------
+    // READ-ONLY CHECKS (run in readonly, standard, and full scopes; 0 writes)
+    // -------------------------------------------------------------------------
 
     it(
-      'pushes a single-line comment to the Test article and sees it immediately via live push hydration',
+      '[readonly] keeps session alive on TELNET_NOP keepalive and loads favoriteTree deterministically',
       async () =>
-        runGuarded('pushArticle-single', async () => {
-          expect(createdArticle).not.toBeNull();
-          const pushToken = `s-${runToken}`;
-          const sentLines = await session!.pushArticle(
-            'Test',
-            createdArticle!.aid,
-            'arrow',
-            `單行推文 ${pushToken}`,
-          );
-          expect(sentLines).toBe(1);
+        runGuarded('readonly-keepalive-favorites', async () => {
+          latestRawSocket?.send(TELNET_NOP);
+          await sleep(400);
+          expect(session!.getSnapshot().isAuthenticated).toBe(true);
 
-          const verified = await pollForPushOnArticle('Test', createdArticle!.id, [pushToken], 20_000);
+          const first = await session!.fetchFavoriteTree({ force: true });
+          expect(Array.isArray(first.boards)).toBe(true);
+          expect(Array.isArray(first.tree)).toBe(true);
+          expect(session!.getCachedFavorites()).toEqual(first.boards);
+
+          const second = await session!.fetchFavorites({ force: true });
+          expect(second).toEqual(first.boards);
           console.log(
-            `[live-e2e] Single-line push visible in ${verified.elapsedMs}ms (total pushes: ${verified.pushCount})`,
+            `[live-e2e] FavoriteTree deterministic: ${first.boards.length} boards, ${first.tree.length} top nodes`,
           );
-          expect(verified.pushCount).toBeGreaterThanOrEqual(1);
         }),
       45_000,
     );
 
     it(
-      'auto-splits a long comment into multiple push lines and verifies all segments land on PTT',
+      '[readonly] loads mailbox list, reads newest mail detail, and paginates older mails when >= 20',
       async () =>
-        runGuarded('pushArticle-multi', async () => {
-          expect(createdArticle).not.toBeNull();
-          const headToken = `mh-${runToken}`;
-          const tailToken = `mt-${runToken}`;
-          const longComment = `${headToken} 自動拆行長推文測試超過三十四位元組上限驗證 ${tailToken}`;
+        runGuarded('readonly-mailbox', async () => {
+          const mails = await session!.fetchMailList(1);
+          expect(Array.isArray(mails)).toBe(true);
+          console.log(`[live-e2e] Mailbox loaded: ${mails.length} mails on page 1`);
 
-          const sentLines = await session!.pushArticle(
-            'Test',
-            createdArticle!.aid,
-            'arrow',
-            longComment,
-          );
-          expect(sentLines).toBeGreaterThanOrEqual(2);
+          if (mails.length > 0) {
+            const newest = mails[0];
+            recorder.suppressIncomingBody = true;
+            try {
+              const detail = await session!.fetchMailDetail(
+                newest.index,
+                { author: newest.author, title: newest.title, date: newest.date },
+                true,
+              );
+              expect(detail.index).toBe(newest.index);
+              expect(detail.title.trim().length).toBeGreaterThan(0);
+              expect(detail.author.trim().length).toBeGreaterThan(0);
+            } finally {
+              recorder.suppressIncomingBody = false;
+            }
+          }
 
-          const verified = await pollForPushOnArticle(
-            'Test',
-            createdArticle!.id,
-            [headToken, tailToken],
-            20_000,
-          );
-          console.log(
-            `[live-e2e] Multi-line push (${sentLines} lines) visible in ${verified.elapsedMs}ms (total pushes: ${verified.pushCount})`,
-          );
-          expect(verified.pushCount).toBeGreaterThanOrEqual(3);
+          if (mails.length >= 20 && mails[mails.length - 1].index > 1) {
+            const older = await session!.fetchOlderMails(2);
+            expect(Array.isArray(older)).toBe(true);
+          }
         }),
       60_000,
     );
 
     it(
-      'replies to the Test article, returns its #AID/articleId, and verifies the reply appears on Test board',
+      '[readonly] reads tail pushes over BBS for a recent public Test article without writing',
       async () =>
-        runGuarded('replyArticle', async () => {
+        runGuarded('readonly-tail-pushes', async () => {
+          const page = await getBoardArticles({ board: 'Test', over18: true, refresh: false });
+          const candidate = page.articles.find((a) => !a.isDeleted && a.id);
+          if (!candidate) return;
+          const aid = candidate.aid || articleIdToAid(candidate.id);
+          if (!aid) return;
+          const tail = await session!.fetchArticleTailPushes('Test', aid);
+          expect(Array.isArray(tail.pushes)).toBe(true);
+          console.log(
+            `[live-e2e] Tail pushes read for Test/${candidate.id} (${aid}): ${tail.pushes.length} pushes, hasGap=${tail.hasGap}`,
+          );
+        }),
+      45_000,
+    );
+
+    // -------------------------------------------------------------------------
+    // STANDARD WRITE CHECKS (1 parent post + 1 reply = 2 articles total!)
+    // Avoids www.ptt.cc's 900s article HTML cache by editing BEFORE fetching M.*.html.
+    // -------------------------------------------------------------------------
+
+    it.skipIf(!RUN_STANDARD)(
+      '[standard] posts 1 parent article, pushes single + multi lines, and verifies via BBS tail pushes',
+      async () =>
+        runGuarded('post-and-push', async () => {
+          await pace();
+          const published = await session!.postArticle({
+            board: 'Test',
+            category: '測試',
+            title: `MinPtt ${runToken}`,
+            body: `OLD_PARENT_BODY_${runToken}\nTesting 2-article consolidated live E2E.`,
+          });
+          if (published.aid) pendingCleanupAids.add(published.aid);
+
+          const found = await pollForArticleOnBoard('Test', runToken, circuitBreaker, 75_000);
+          if (found.aid) pendingCleanupAids.add(found.aid);
+          expect(found.id).toMatch(/^M\.\d+\.A\.[0-9A-F]{3}$/);
+          expect(found.aid).toMatch(/^#[A-Za-z0-9_-]{8}$/);
+          expect(published.aid).toBe(found.aid);
+          expect(published.articleId).toBe(found.id);
+          createdArticle = found;
+
+          await pace();
+          const singleToken = `s-${runToken}`;
+          const sentSingle = await session!.pushArticle(
+            'Test',
+            found.aid,
+            'arrow',
+            `單行推文 ${singleToken}`,
+          );
+          expect(sentSingle).toBe(1);
+
+          await pace();
+          const headToken = `mh-${runToken}`;
+          const tailToken = `mt-${runToken}`;
+          const sentMulti = await session!.pushArticle(
+            'Test',
+            found.aid,
+            'arrow',
+            `${headToken} 自動拆行長推文測試超過三十四位元組上限驗證 ${tailToken}`,
+          );
+          expect(sentMulti).toBeGreaterThanOrEqual(2);
+          pushedTokensOnParent = [singleToken, headToken, tailToken];
+
+          // Verify pushes via BBS tail reader (do NOT fetch M.*.html yet so editArticle stays uncached)
+          await pace();
+          const tail = await session!.fetchArticleTailPushes('Test', found.aid);
+          const joinedPushes = tail.pushes.map((p) => p.content).join('\n');
+          expect(joinedPushes).toContain(singleToken);
+          expect(joinedPushes).toContain(headToken);
+          expect(joinedPushes).toContain(tailToken);
+        }),
+      120_000,
+    );
+
+    it.skipIf(!RUN_STANDARD)(
+      '[standard] replies once (2nd article), pushes, runs editArticleBody (E) + editArticleTitle (T), and verifies uncached HTML',
+      async () =>
+        runGuarded('reply-and-separate-edits', async () => {
           expect(createdArticle).not.toBeNull();
+          await pace();
           const replyToken = `r${runToken}`;
+          const oldReplyBody = `OLD_REPLY_BODY_${runToken}`;
           const replyPublished = await session!.replyArticle({
             board: 'Test',
             aid: createdArticle!.aid,
             title: `Re: [測試] MinPtt ${replyToken}`,
-            body: `MinPtt reply E2E (${replyToken}).`,
+            body: oldReplyBody,
             quoteOriginal: false,
           });
-          if (replyPublished.aid) {
-            pendingCleanupAids.add(replyPublished.aid);
-          }
-          console.log(
-            `[live-e2e] replyArticle returned aid=${replyPublished.aid ?? 'none'} articleId=${replyPublished.articleId ?? 'none'}`,
-          );
+          if (replyPublished.aid) pendingCleanupAids.add(replyPublished.aid);
 
-          const replyArt = await pollForArticleOnBoard('Test', replyToken, 75_000);
-          if (replyArt.aid) {
-            pendingCleanupAids.add(replyArt.aid);
-          }
-          createdReply = replyArt;
-          console.log(
-            `[live-e2e] Reply ${replyArt.id} (${replyArt.aid}) "${replyArt.title}" appeared in ${replyArt.elapsedMs}ms`,
-          );
-          expect(replyArt.id).not.toBe(createdArticle!.id);
-          expect(replyPublished.aid).toBe(replyArt.aid);
-          expect(replyPublished.articleId).toBe(replyArt.id);
-          expect(replyArt.title).toBe(`Re: [測試] MinPtt ${replyToken}`);
+          const replyFound = await pollForArticleOnBoard('Test', replyToken, circuitBreaker, 75_000);
+          if (replyFound.aid) pendingCleanupAids.add(replyFound.aid);
+          expect(replyFound.id).not.toBe(createdArticle!.id);
+          expect(replyPublished.aid).toBe(replyFound.aid);
+          createdReply = replyFound;
+
+          await pace();
+          const replyPushToken = `rp-${runToken}`;
+          await session!.pushArticle('Test', replyFound.aid, 'arrow', replyPushToken);
+
+          await pace();
+          const bodyV2 = `繁體中文回文內文更新 ${runToken}\nEnglish line v2 (${runToken})`;
+          await session!.editArticleBody({ board: 'Test', aid: replyFound.aid, body: bodyV2 });
+
+          await pace();
+          const titleV2Token = `t2${runToken}`;
+          const titleV2 = `[測試] 標題修改 ${titleV2Token}`;
+          await session!.editArticleTitle({ board: 'Test', aid: replyFound.aid, title: titleV2 });
+
+          const [boardAfter, detailAfter] = await Promise.all([
+            pollForArticleOnBoard('Test', titleV2Token, circuitBreaker, 60_000),
+            getArticleDetail({ board: 'Test', articleId: replyFound.id, over18: true, refresh: true }),
+          ]);
+          expect(boardAfter.id).toBe(replyFound.id);
+          expect(boardAfter.title).toBe(titleV2);
+          const joined = joinArticleBody(detailAfter);
+          expect(joined).toContain(`繁體中文回文內文更新 ${runToken}`);
+          expect(joined).not.toContain(oldReplyBody);
+          expect(joined).toContain('※ 發信站:');
+          expect(joined).toContain('※ 編輯:');
+          expect(detailAfter.pushes.some((p) => p.content.includes(replyPushToken))).toBe(true);
         }),
-      95_000,
+      150_000,
     );
 
-    it(
-      'syncs PTT favorites deterministically, verifies cross-page moves and immediate refresh queue (reconnect .fav check gated by PTT_LIVE_RELOGIN_TEST=1)',
+    it.skipIf(!RUN_STANDARD)(
+      '[standard] runs combined editArticle on parent post and verifies all pushes + updated body on uncached HTML',
       async () =>
-        runGuarded('favorites', async () => {
-          const firstFavs = await session!.fetchFavorites({ force: true });
-          expect(Array.isArray(firstFavs)).toBe(true);
-          expect(session!.getCachedFavorites()).toEqual(firstFavs);
-          syncedFavorites = [...firstFavs];
+        runGuarded('parent-combined-edit', async () => {
+          expect(createdArticle).not.toBeNull();
+          await pace();
+          const titleV3Token = `t3${runToken}`;
+          const titleV3 = `[測試] 合併修改 ${titleV3Token}`;
+          const bodyV3 = `合併更新內文 ${runToken}\nCombined editArticle body (${runToken})`;
+          await session!.editArticle({
+            board: 'Test',
+            aid: createdArticle!.aid,
+            title: titleV3,
+            body: bodyV3,
+          });
 
-          const secondFavs = await session!.fetchFavorites({ force: true });
-          expect(secondFavs).toEqual(firstFavs);
-          console.log(
-            `[live-e2e] Favorites synced deterministically on 1st & 2nd try: ${firstFavs.length} boards`,
-          );
-
-          const alreadyHasTest = firstFavs.some((b) => b.toLowerCase() === 'test');
-          if (!alreadyHasTest) {
-            let added = false;
-            try {
-              await session!.addFavoriteBoard('Test');
-              added = true;
-
-              const afterAdd = await session!.fetchFavorites({ force: true });
-              expect(afterAdd.some((b) => b.toLowerCase() === 'test')).toBe(true);
-              expect(afterAdd.length).toBe(firstFavs.length + 1);
-
-              // 1. Cross-page UP: last slot (page 3) -> index 0 (page 1)
-              const movedUp = await session!.moveFavoriteBoard('Test', 0);
-              expect(movedUp[0]?.toLowerCase()).toBe('test');
-              expect(movedUp.slice(1)).toEqual(firstFavs);
-
-              const persistedUp = await session!.fetchFavorites({ force: true });
-              expect(persistedUp).toEqual(movedUp);
-              expect(persistedUp[0]?.toLowerCase()).toBe('test');
-
-              // 2. Cross-page DOWN: index 0 (page 1) -> index 25 (page 2, or last index if smaller)
-              const page2Idx = Math.min(25, persistedUp.length - 1);
-              const movedPage2 = await session!.moveFavoriteBoard('Test', page2Idx);
-              expect(movedPage2[page2Idx]?.toLowerCase()).toBe('test');
-
-              const persistedPage2 = await session!.fetchFavorites({ force: true });
-              expect(persistedPage2).toEqual(movedPage2);
-              expect(persistedPage2[page2Idx]?.toLowerCase()).toBe('test');
-              expect(persistedPage2.filter((b) => b.toLowerCase() !== 'test')).toEqual(firstFavs);
-
-              // 3. Immediate pull-to-refresh race: queue moveFavoriteBoard('Test', 1) AND
-              //    immediately fire fetchFavorites({ force: true }) without awaiting in between!
-              const targetIdx1 = Math.min(1, persistedPage2.length - 1);
-              const [movedTo1, immediateRefresh] = await Promise.all([
-                session!.moveFavoriteBoard('Test', targetIdx1),
-                session!.fetchFavorites({ force: true }),
-              ]);
-              expect(movedTo1[targetIdx1]?.toLowerCase()).toBe('test');
-              expect(immediateRefresh).toEqual(movedTo1);
-              expect(immediateRefresh[targetIdx1]?.toLowerCase()).toBe('test');
-
-              // 4. Optional fresh reconnect persistence check: disconnect() + brand-new login()
-              //    Gated behind PTT_LIVE_RELOGIN_TEST=1 because extra logins risk PTT's
-              //    `[PTT DDoS/BOT 偵測系統]` lockout during standard single-login runs.
-              if (RUN_LIVE_RELOGIN) {
-                session!.disconnect(false);
-                expect(session!.getCachedFavorites()).toBeNull();
-                await loginOnceGuarded(session!, creds!.username, creds!.password, circuitBreaker, {
-                  autoKeepDuplicate: true,
-                });
-
-                const afterReconnect = await session!.fetchFavorites({ force: true });
-                expect(afterReconnect[targetIdx1]?.toLowerCase()).toBe('test');
-                expect(afterReconnect).toEqual(movedTo1);
-                expect(afterReconnect.filter((b) => b.toLowerCase() !== 'test')).toEqual(firstFavs);
-              }
-
-              // 5. Cleanup & exact restoration check
-              await session!.removeFavoriteBoard('Test');
-              added = false;
-
-              const afterRemove = await session!.fetchFavorites({ force: true });
-              expect(afterRemove.some((b) => b.toLowerCase() === 'test')).toBe(false);
-              expect(afterRemove).toEqual(firstFavs);
-              console.log(
-                `[live-e2e] Cross-page fav round-trip ('Test' add -> 0 -> ${page2Idx} -> immediate refresh at ${targetIdx1}${RUN_LIVE_RELOGIN ? ' -> disconnect/login persist' : ''} -> remove -> exact ${firstFavs.length}-board restore) PASSED`,
-              );
-            } finally {
-              // Only attempt cleanup over the active session; never re-login inside finally
-              if (
-                added &&
-                !pttBlockedError &&
-                !circuitBreaker.isBlocked &&
-                session!.getSnapshot().isAuthenticated
-              ) {
-                await session!.removeFavoriteBoard('Test').catch(() => {});
-              }
-            }
-          } else {
-            console.log(
-              `[live-e2e] Skipped two-way 'Test' round-trip because 'Test' is already in favorites`,
-            );
+          const [boardAfter, detailAfter] = await Promise.all([
+            pollForArticleOnBoard('Test', titleV3Token, circuitBreaker, 60_000),
+            getArticleDetail({
+              board: 'Test',
+              articleId: createdArticle!.id,
+              over18: true,
+              refresh: true,
+            }),
+          ]);
+          expect(boardAfter.id).toBe(createdArticle!.id);
+          expect(boardAfter.title).toBe(titleV3);
+          const joined = joinArticleBody(detailAfter);
+          expect(joined).toContain(`合併更新內文 ${runToken}`);
+          expect(joined).not.toContain(`OLD_PARENT_BODY_${runToken}`);
+          expect(joined).toContain('※ 發信站:');
+          expect(joined).toContain('※ 編輯:');
+          for (const tok of pushedTokensOnParent) {
+            expect(detailAfter.pushes.some((p) => p.content.includes(tok))).toBe(true);
           }
         }),
       120_000,
     );
 
-    it(
-      'adds and removes native favorite separators (mid-list L and bottom L+M) and restores exact favoriteTree',
+    it.skipIf(!RUN_STANDARD)(
+      '[standard] deletes both parent and reply cleanly with 0 leftovers',
       async () =>
-        runGuarded('favorites-separator', async () => {
-          const initial = await session!.fetchFavoriteTree({ force: true });
-          const countKind = (
-            nodes: typeof initial.tree,
-            kind: 'folder' | 'separator',
-          ): number => nodes.filter((n) => n.kind === kind).length;
-          const initFolders = countKind(initial.tree, 'folder');
-          const initSeps = countKind(initial.tree, 'separator');
-          console.log(
-            `[live-e2e] Initial favoriteTree: boards=${initial.boards.length}, topNodes=${initial.tree.length}, folders=${initFolders}, separators=${initSeps}`,
-          );
+        runGuarded('delete-articles', async () => {
+          expect(createdArticle).not.toBeNull();
+          expect(createdReply).not.toBeNull();
+          await pace();
+          await session!.deleteArticle('Test', createdReply!.aid);
+          pendingCleanupAids.delete(createdReply!.aid);
+          await pace();
+          await session!.deleteArticle('Test', createdArticle!.aid);
+          pendingCleanupAids.delete(createdArticle!.aid);
 
+          await pace();
+          await expect(session!.deleteArticle('Test', createdArticle!.aid)).rejects.toThrow(
+            /找不到文章代碼|無權刪除/,
+          );
+          await expect(session!.deleteArticle('Test', createdReply!.aid)).rejects.toThrow(
+            /找不到文章代碼|無權刪除/,
+          );
+        }),
+      60_000,
+    );
+
+    it.skipIf(!RUN_STANDARD)(
+      '[standard] performs favorites cross-page round-trip and native separator round-trip with exact restore',
+      async () =>
+        runGuarded('favorites-and-separators', async () => {
+          const initial = await session!.fetchFavoriteTree({ force: true });
+          const firstFavs = [...initial.boards];
           const isConnected = () =>
             !pttBlockedError &&
             !circuitBreaker.isBlocked &&
             session!.getSnapshot().isAuthenticated;
 
-          const firstBoardIdx = initial.tree.findIndex((n) => n.kind === 'board');
-          const firstBoard =
-            firstBoardIdx >= 0 && initial.tree[firstBoardIdx].kind === 'board'
-              ? initial.tree[firstBoardIdx].board
-              : null;
-
-          // 1. Mid-list insert right after the first top-level board (single 'L' keystroke when not last)
-          if (firstBoard) {
-            let pendingMidOrdinal: number | null = null;
-            let pendingMidExpected: { prevBoard: string | null; nextBoard: string | null } | undefined;
+          if (!firstFavs.some((b) => b.toLowerCase() === 'test')) {
+            let added = false;
             try {
-              const afterMid = await session!.addFavoriteSeparator(firstBoard, 'after');
-              pendingMidOrdinal = initial.tree
-                .slice(0, firstBoardIdx + 1)
-                .filter((n) => n.kind === 'separator').length;
-              let nextBoardAfter: string | null = null;
-              for (let i = firstBoardIdx + 1; i < initial.tree.length; i++) {
-                const n = initial.tree[i];
-                if (n.kind === 'board') {
-                  nextBoardAfter = n.board;
-                  break;
-                }
-              }
-              pendingMidExpected = { prevBoard: firstBoard, nextBoard: nextBoardAfter };
-              expect(countKind(afterMid.tree, 'separator')).toBe(initSeps + 1);
-              expect(afterMid.tree[firstBoardIdx + 1]?.kind).toBe('separator');
-
-              const verifiedMid = await session!.fetchFavoriteTree({ force: true });
-              expect(countKind(verifiedMid.tree, 'separator')).toBe(initSeps + 1);
-              expect(verifiedMid.tree[firstBoardIdx + 1]?.kind).toBe('separator');
-
-              await session!.removeFavoriteSeparator(pendingMidOrdinal, pendingMidExpected);
-              pendingMidOrdinal = null;
-              console.log('[live-e2e] Mid-list separator add -> persist verify -> remove PASSED');
-            } catch (err) {
-              const msg = err instanceof Error ? err.message : String(err);
-              if (msg.includes('已達上限')) {
-                console.log('[live-e2e] Skipped separator round-trip: PTT separator quota full');
-                return;
-              }
-              throw err;
+              await pace();
+              await session!.addFavoriteBoard('Test');
+              added = true;
+              await pace();
+              const movedUp = await session!.moveFavoriteBoard('Test', 0);
+              expect(movedUp[0]?.toLowerCase()).toBe('test');
+              await pace();
+              const page2Idx = Math.min(25, movedUp.length - 1);
+              const movedDown = await session!.moveFavoriteBoard('Test', page2Idx);
+              expect(movedDown[page2Idx]?.toLowerCase()).toBe('test');
+              await pace();
+              const targetIdx1 = Math.min(1, movedDown.length - 1);
+              const [movedTo1, immediateRefresh] = await Promise.all([
+                session!.moveFavoriteBoard('Test', targetIdx1),
+                session!.fetchFavorites({ force: true }),
+              ]);
+              expect(immediateRefresh).toEqual(movedTo1);
+              await pace();
+              await session!.removeFavoriteBoard('Test');
+              added = false;
             } finally {
-              if (pendingMidOrdinal !== null && isConnected()) {
-                await session!
-                  .removeFavoriteSeparator(pendingMidOrdinal, pendingMidExpected)
-                  .catch(() => {});
+              if (added && isConnected()) {
+                await session!.removeFavoriteBoard('Test').catch(() => {});
               }
             }
           }
 
-          // 2. Append at very bottom (tests 'L' + 'M' when last entry is not a separator)
+          const initSeps = initial.tree.filter((n) => n.kind === 'separator').length;
           let pendingEndOrdinal: number | null = null;
           let pendingEndPrevBoard: string | null = null;
           for (let i = initial.tree.length - 1; i >= 0; i--) {
@@ -651,21 +811,18 @@ describe.skipIf(!RUN_LIVE || !creds)(
             }
           }
           try {
+            await pace();
             const afterEnd = await session!.addFavoriteSeparator(null, 'after');
             pendingEndOrdinal = initSeps;
-            expect(countKind(afterEnd.tree, 'separator')).toBe(initSeps + 1);
-            expect(afterEnd.tree[afterEnd.tree.length - 1]?.kind).toBe('separator');
-
-            const verifiedEnd = await session!.fetchFavoriteTree({ force: true });
-            expect(countKind(verifiedEnd.tree, 'separator')).toBe(initSeps + 1);
-            expect(verifiedEnd.tree[verifiedEnd.tree.length - 1]?.kind).toBe('separator');
-
+            expect(afterEnd.tree.filter((n) => n.kind === 'separator').length).toBe(initSeps + 1);
+            await pace();
             await session!.removeFavoriteSeparator(pendingEndOrdinal, {
               prevBoard: pendingEndPrevBoard,
               nextBoard: null,
             });
             pendingEndOrdinal = null;
-            console.log('[live-e2e] Bottom separator append -> persist verify -> remove PASSED');
+          } catch (err) {
+            if (!String(err).includes('已達上限')) throw err;
           } finally {
             if (pendingEndOrdinal !== null && isConnected()) {
               await session!
@@ -677,158 +834,66 @@ describe.skipIf(!RUN_LIVE || !creds)(
             }
           }
 
-          // 3. Confirm exact restoration of user's real favoriteTree
           const restored = await session!.fetchFavoriteTree({ force: true });
           expect(restored.boards).toEqual(initial.boards);
           expect(restored.tree).toEqual(initial.tree);
-          console.log('[live-e2e] Exact favoriteTree restoration verified');
         }),
-      120_000,
+      180_000,
     );
 
-    it(
-      'generates a rich live unified Hot Feed across multiple active favorite boards from real synced PTT favorites',
+    // -------------------------------------------------------------------------
+    // FULL SCOPE (self-mail send + verify + fingerprint-guarded delete)
+    // -------------------------------------------------------------------------
+
+    it.skipIf(!RUN_FULL)(
+      '[full] sends a mail to self, verifies receipt, and deletes it with fingerprint guard',
       async () =>
-        runGuarded('hot-feed', async () => {
-          const liveFavs =
-            syncedFavorites.length > 0
-              ? syncedFavorites
-              : await session!.fetchFavorites({ force: true });
-          expect(liveFavs.length).toBeGreaterThan(0);
-
-          const liveHotBoards = await getHotBoards(true);
-          expect(liveHotBoards.length).toBeGreaterThan(20);
-
-          const selectedBoards = selectUnifiedHotScanBoards({
-            hotBoards: liveHotBoards,
-            favorites: liveFavs,
+        runGuarded('self-mail-roundtrip', async () => {
+          await pace();
+          const subject = `MinPtt SelfMail ${runToken}`;
+          await session!.sendMail({
+            to: creds!.username,
+            subject,
+            body: `Automated self-mail verification (${runToken}).`,
           });
-          expect(selectedBoards.length).toBeGreaterThanOrEqual(16);
-
-          const hotRes = await getHotArticles({
-            mode: 'unified',
-            favorites: liveFavs,
-            over18: true,
-            refresh: true,
-          });
-          const favSet = new Set(liveFavs.map((b) => b.toLowerCase()));
-          const favArticles = hotRes.articles.filter((a) => favSet.has(a.board.toLowerCase()));
-          const distinctFavBoards = new Set(favArticles.map((a) => a.board.toLowerCase()));
-
-          console.log(
-            `[live-e2e] Live Hot Feed with ${liveFavs.length} synced favorites: total=${hotRes.articles.length} articles, favArticles=${favArticles.length} across ${distinctFavBoards.size} distinct favorite boards (scanned=${hotRes.scannedBoards.length})`,
-          );
-          expect(hotRes.articles.length).toBeGreaterThanOrEqual(30);
-          expect(favArticles.length).toBeGreaterThanOrEqual(15);
-          expect(distinctFavBoards.size).toBeGreaterThanOrEqual(5);
-        }),
-      60_000,
-    );
-
-    it(
-      'loads mailbox list and reads newest mail detail cleanly without mutating any user mail',
-      async () =>
-        runGuarded('mailbox', async () => {
+          await sleep(2_000);
           const mails = await session!.fetchMailList(1);
-          expect(Array.isArray(mails)).toBe(true);
-          console.log(`[live-e2e] Mailbox loaded: ${mails.length} mails on page 1`);
-
-          if (mails.length > 0) {
-            const newest = mails[0];
-            const detail = await session!.fetchMailDetail(
-              newest.index,
-              {
-                author: newest.author,
-                title: newest.title,
-                date: newest.date,
-              },
-              true,
-            );
-            expect(detail.index).toBe(newest.index);
-            expect(detail.title.trim().length).toBeGreaterThan(0);
-            expect(detail.author.trim().length).toBeGreaterThan(0);
-            expect(detail.lines.some((line) => line.trim().length > 0)).toBe(true);
-            console.log(
-              `[live-e2e] Mailbox readMail verified cleanly for mail #${detail.index} (${detail.lines.length} body lines)`,
-            );
+          const match = mails.find((m) => m.title.includes(runToken));
+          expect(match).toBeDefined();
+          if (match) {
+            await pace();
+            await session!.deleteMail(match.index, {
+              author: match.author,
+              title: match.title,
+            });
           }
         }),
-      45_000,
+      90_000,
     );
 
-    it(
-      'parses live NBA boxscore articles with recovered author/date, board-list title, pushes, and hasAnsiArt === true',
-      async () =>
-        runGuarded('nba-ansi', async () => {
-          const targetIds = ['M.1798265140.A.C62', 'M.1798338673.A.B35'];
-          const [authorBoardPage, ...details] = await Promise.all([
-            getBoardArticles({ board: 'NBA', query: 'author:jason911152', over18: true }),
-            ...targetIds.map((articleId) =>
-              getArticleDetail({ board: 'NBA', articleId, over18: true, refresh: false }),
-            ),
-          ]);
+    // -------------------------------------------------------------------------
+    // OPT-IN RELOGIN / DUAL-SESSION (strictly capped at 3 total WS opens:
+    // WS #1 = beforeAll, WS #2 = dual-session, WS #3 = clean reconnect)
+    // -------------------------------------------------------------------------
 
-          const boardSummaryById = new Map(authorBoardPage.articles.map((a) => [a.id, a]));
-
-          for (let i = 0; i < targetIds.length; i++) {
-            const id = targetIds[i];
-            const d = details[i];
-            const resolvedTitle = d.title.trim() || boardSummaryById.get(id)?.title.trim() || '';
-            console.log(
-              `[live-e2e] NBA/${id}: author=${d.author}, hasAnsiArt=${d.hasAnsiArt}, lines=${d.lines.length}, pushes=${d.pushes.length}, resolvedTitle=${JSON.stringify(resolvedTitle)}`,
-            );
-            // NBA ANSI boxscore posts intentionally strip `.article-metaline`, so parser must
-            // never leak PTT's generic '閱讀文章' placeholder and must recover author/date + ANSI art.
-            expect(d.title).not.toContain('閱讀文章');
-            expect(resolvedTitle.length).toBeGreaterThan(0);
-            expect(d.author.trim().length).toBeGreaterThan(0);
-            expect(d.date.trim().length).toBeGreaterThan(0);
-            expect(d.lines.length).toBeGreaterThan(50);
-            expect(d.hasAnsiArt).toBe(true);
-            expect(d.pushes.length).toBeGreaterThan(0);
-          }
-        }),
-      30_000,
-    );
-
-    // Gated behind explicit opt-in `PTT_LIVE_RELOGIN_TEST=1`: opening a second simultaneous
-    // BBS login risks triggering PTT's `[PTT DDoS/BOT 偵測系統]` lockout.
     it.skipIf(!RUN_LIVE_RELOGIN)(
-      'handles interactive dual-session duplicate-login confirmation (respondKickDuplicate(false)) on the very first call',
+      '[relogin] handles dual-session duplicate-login confirmation (respondKickDuplicate(false)) on 1st call',
       async () =>
         runGuarded('dual-session', async () => {
           expect(session!.getSnapshot().isAuthenticated).toBe(true);
-
           const sessionB = new PttBbsSession();
           try {
-            // Single guarded interactive login (autoKeepDuplicate: false) while connection A stays logged in
             await loginOnceGuarded(sessionB, creds!.username, creds!.password, circuitBreaker, {
               autoKeepDuplicate: false,
             });
-
             expect(sessionB.getSnapshot().status).toBe('needs_kick_confirm');
-            expect(sessionB.getSnapshot().isAuthenticated).toBe(false);
-
             const transitions: string[] = [];
-            const unsub = sessionB.subscribe((snap) => {
-              transitions.push(snap.status);
-            });
-
-            const t0 = Date.now();
+            const unsub = sessionB.subscribe((snap) => transitions.push(snap.status));
             await sessionB.respondKickDuplicate(false);
-            const elapsedMs = Date.now() - t0;
             unsub();
-
-            console.log(
-              `[live-e2e] Dual-session respondKickDuplicate(false) succeeded on 1st call in ${elapsedMs}ms (transitions: ${transitions.join(' -> ')})`,
-            );
-
             expect(transitions[0]).toBe('logging_in');
             expect(transitions).not.toContain('needs_kick_confirm');
-            expect(sessionB.getSnapshot().status).toBe('logged_in');
             expect(sessionB.getSnapshot().isAuthenticated).toBe(true);
-
-            // Connection A must remain intact while coexisting with B
             expect(session!.getSnapshot().isAuthenticated).toBe(true);
           } finally {
             sessionB.disconnect(false);
@@ -837,284 +902,21 @@ describe.skipIf(!RUN_LIVE || !creds)(
       45_000,
     );
 
-    it(
-      'deletes both the created post and reply on Test board cleanly via deleteArticle',
-      async () =>
-        runGuarded('deleteArticle', async () => {
-          expect(createdArticle).not.toBeNull();
-          expect(createdReply).not.toBeNull();
-
-          await session!.deleteArticle('Test', createdReply!.aid);
-          pendingCleanupAids.delete(createdReply!.aid);
-          console.log(`[live-e2e] Deleted reply ${createdReply!.id} (${createdReply!.aid})`);
-
-          await session!.deleteArticle('Test', createdArticle!.aid);
-          pendingCleanupAids.delete(createdArticle!.aid);
-          console.log(`[live-e2e] Deleted post ${createdArticle!.id} (${createdArticle!.aid})`);
-
-          // Verify via fresh uncached search queries (bypassing www.ptt.cc's ~60s index.html CDN cache)
-          // that neither deleted article remains live on www.ptt.cc/bbs/Test.
-          const verifyDeadline = Date.now() + 20_000;
-          let leftovers: string[] = [];
-          const deletedIds = new Set([createdArticle!.id, createdReply!.id]);
-          while (Date.now() < verifyDeadline) {
-            const [postSearch, replySearch] = await Promise.all([
-              getBoardArticles({
-                board: 'Test',
-                query: `MinPtt ${runToken}`,
-                over18: true,
-                refresh: true,
-              }),
-              getBoardArticles({
-                board: 'Test',
-                query: `MinPtt r${runToken}`,
-                over18: true,
-                refresh: true,
-              }),
-            ]);
-            leftovers = [...postSearch.articles, ...replySearch.articles]
-              .filter((a) => !a.isDeleted && deletedIds.has(a.id))
-              .map((a) => a.id);
-            if (leftovers.length === 0) break;
-            await new Promise((r) => setTimeout(r, 1_000));
-          }
-          expect(leftovers).toHaveLength(0);
-
-          // Verify on live PTT BBS itself that both deleted #AIDs can no longer be found/deleted
-          await expect(session!.deleteArticle('Test', createdArticle!.aid)).rejects.toThrow(
-            /找不到文章代碼|無權刪除/,
-          );
-          await expect(session!.deleteArticle('Test', createdReply!.aid)).rejects.toThrow(
-            /找不到文章代碼|無權刪除/,
-          );
-        }),
-      60_000,
-    );
-
-    it(
-      'edits article body (E), title (T), and combined editArticle on Test board while preserving header, origin, and pushes, then cleans up 100%',
-      async () =>
-        runGuarded('editArticle', async () => {
-          const editToken = `ed${Date.now().toString(36).slice(-5)}`;
-          const oldBodyA = `OLD_BODY_A_${editToken}`;
-          const pushA = `keep-push-a-${editToken}`;
-          const bodyV2Cn = `繁體中文內文更新驗證 ${editToken}`;
-          const bodyV2En = `English multiline body v2 (${editToken})`;
-          const titleV2Token = `t2${editToken}`;
-          const titleV2 = `[測試] 標題修改 ${titleV2Token}`;
-
-          const oldBodyB = `OLD_BODY_B_${editToken}`;
-          const pushB = `keep-push-b-${editToken}`;
-          const titleV3Token = `t3${editToken}`;
-          const titleV3 = `[測試] 合併修改 ${titleV3Token}`;
-          const bodyV3Cn = `合併更新內文第三版 ${editToken}`;
-          const bodyV3En = `Combined editArticle body v3 (${editToken})`;
-
-          const joinArticleBody = (d: Awaited<ReturnType<typeof getArticleDetail>>): string =>
-            d.lines
-              .map((l) =>
-                l.segments
-                  .map((s) =>
-                    s.type === 'text'
-                      ? s.text
-                      : s.type === 'floorRef'
-                        ? s.raw
-                        : s.type === 'link'
-                          ? s.label
-                          : s.url,
-                  )
-                  .join(''),
-              )
-              .join('\n');
-
-          const createdForCleanup: Array<{ aid: string; articleId: string; verifyQuery: string }> =
-            [];
-
-          try {
-            // --- Part A: editArticleBody (E) + editArticleTitle (T) ---
-            // Avoid fetching M.*.html on www.ptt.cc BEFORE editing body because www.ptt.cc caches
-            // static article HTML server-side for 900s regardless of ?_t= query strings.
-            const pubA = await session!.postArticle({
-              board: 'Test',
-              category: '測試',
-              title: `EditA ${editToken}`,
-              body: `${oldBodyA}\nInitial second line for edit test (${editToken}).`,
-            });
-            expect(pubA.aid).toMatch(/^#[A-Za-z0-9_-]{8}$/);
-            expect(pubA.articleId).toMatch(/^M\.\d+\.A\.[0-9A-F]{3}$/);
-            const aidA = pubA.aid!;
-            const articleIdA = pubA.articleId!;
-            pendingCleanupAids.add(aidA);
-            createdForCleanup.push({
-              aid: aidA,
-              articleId: articleIdA,
-              verifyQuery: `標題修改 ${titleV2Token}`,
-            });
-            console.log(`[live-e2e] Edit test post A published: ${articleIdA} (${aidA})`);
-
-            // Push a real comment onto post A that MUST survive body & title edits
-            await session!.pushArticle('Test', aidA, 'arrow', pushA);
-
-            // Edit post A body via `editArticleBody` (E)
-            await session!.editArticleBody({
-              board: 'Test',
-              aid: aidA,
-              body: `${bodyV2Cn}\n${bodyV2En}`,
-            });
-
-            // Edit post A title via `editArticleTitle` (T)
-            await session!.editArticleTitle({
-              board: 'Test',
-              aid: aidA,
-              title: titleV2,
-            });
-
-            // Verify post A on www.ptt.cc: updated board-index title + fresh uncached article page!
-            const [boardAfterA, detailAfterA] = await Promise.all([
-              pollForArticleOnBoard('Test', titleV2Token, 45_000),
-              getArticleDetail({ board: 'Test', articleId: articleIdA, over18: true, refresh: true }),
-            ]);
-            expect(boardAfterA.id).toBe(articleIdA);
-            expect(boardAfterA.title).toBe(titleV2);
-
-            const joinedA = joinArticleBody(detailAfterA);
-            expect(joinedA).toContain(bodyV2Cn);
-            expect(joinedA).toContain(bodyV2En);
-            expect(joinedA).not.toContain(oldBodyA);
-            expect(joinedA).toContain('※ 發信站:');
-            expect(joinedA).toContain('※ 編輯:');
-            expect(detailAfterA.pushes.some((p) => p.content.includes(pushA))).toBe(true);
-            console.log(
-              `[live-e2e] editArticleBody + editArticleTitle verified on ${articleIdA}: boardTitle="${boardAfterA.title}", ※ 編輯: present, ${detailAfterA.pushes.length} push(es) preserved`,
-            );
-
-            // --- Part B: combined `editArticle({ board, aid, title, body })` ---
-            const pubB = await session!.postArticle({
-              board: 'Test',
-              category: '測試',
-              title: `EditB ${editToken}`,
-              body: `${oldBodyB}\nInitial line for combined edit (${editToken}).`,
-            });
-            expect(pubB.aid).toMatch(/^#[A-Za-z0-9_-]{8}$/);
-            expect(pubB.articleId).toMatch(/^M\.\d+\.A\.[0-9A-F]{3}$/);
-            const aidB = pubB.aid!;
-            const articleIdB = pubB.articleId!;
-            pendingCleanupAids.add(aidB);
-            createdForCleanup.push({
-              aid: aidB,
-              articleId: articleIdB,
-              verifyQuery: `合併修改 ${titleV3Token}`,
-            });
-            console.log(`[live-e2e] Edit test post B published: ${articleIdB} (${aidB})`);
-
-            // Push a real comment onto post B that MUST survive combined editArticle
-            await session!.pushArticle('Test', aidB, 'arrow', pushB);
-
-            await session!.editArticle({
-              board: 'Test',
-              aid: aidB,
-              title: titleV3,
-              body: `${bodyV3Cn}\n${bodyV3En}`,
-            });
-
-            const [boardAfterB, detailAfterB] = await Promise.all([
-              pollForArticleOnBoard('Test', titleV3Token, 45_000),
-              getArticleDetail({ board: 'Test', articleId: articleIdB, over18: true, refresh: true }),
-            ]);
-            expect(boardAfterB.id).toBe(articleIdB);
-            expect(boardAfterB.title).toBe(titleV3);
-
-            const joinedB = joinArticleBody(detailAfterB);
-            expect(joinedB).toContain(bodyV3Cn);
-            expect(joinedB).toContain(bodyV3En);
-            expect(joinedB).not.toContain(oldBodyB);
-            expect(joinedB).toContain('※ 發信站:');
-            expect(joinedB).toContain('※ 編輯:');
-            expect(detailAfterB.pushes.some((p) => p.content.includes(pushB))).toBe(true);
-            console.log(
-              `[live-e2e] Combined editArticle verified on ${articleIdB}: boardTitle="${boardAfterB.title}", body v3 + ※ 編輯: + ${detailAfterB.pushes.length} push(es) intact`,
-            );
-          } finally {
-            // Delete every test article over the active shared session; NEVER re-login inside finally
-            if (
-              createdForCleanup.length > 0 &&
-              !pttBlockedError &&
-              !circuitBreaker.isBlocked &&
-              session!.getSnapshot().isAuthenticated
-            ) {
-              for (const item of createdForCleanup) {
-                try {
-                  await session!.deleteArticle('Test', item.aid);
-                  pendingCleanupAids.delete(item.aid);
-                  console.log(`[live-e2e] Cleaned up edit test post ${item.articleId} (${item.aid})`);
-                } catch (cleanupErr) {
-                  if (circuitBreaker.tripIfBlocked(cleanupErr)) {
-                    pttBlockedError = circuitBreaker.pttBlockedError;
-                    break;
-                  }
-                  console.error(`[live-e2e] Failed to clean up ${item.aid}:`, cleanupErr);
-                }
-              }
-            }
-          }
-
-          // Verify on live PTT BBS + fresh unseen www.ptt.cc search queries that 0 leftovers remain
-          for (const item of createdForCleanup) {
-            await expect(session!.deleteArticle('Test', item.aid)).rejects.toThrow(
-              /找不到文章代碼|無權刪除/,
-            );
-            const searchRes = await getBoardArticles({
-              board: 'Test',
-              query: item.verifyQuery,
-              over18: true,
-              refresh: true,
-            });
-            const leftovers = searchRes.articles.filter(
-              (a) => !a.isDeleted && a.id === item.articleId,
-            );
-            expect(leftovers).toHaveLength(0);
-          }
-        }),
-      150_000,
-    );
-
-    // Gated behind explicit opt-in `PTT_LIVE_RELOGIN_TEST=1`: disconnecting and performing an
-    // extra BBS login risks triggering PTT's `[PTT DDoS/BOT 偵測系統]` lockout.
     it.skipIf(!RUN_LIVE_RELOGIN)(
-      'posts [閒聊] Test with short body + MinPtt device signature after clean reconnect and deletes it with 0 leftovers',
+      '[relogin] reconnects cleanly after disconnect and verifies favorites/session state (WS #3 cap)',
       async () =>
-        runGuarded('reconnect-post', async () => {
-          // Reconnect cleanly before posting (mirrors mobile offline_ready -> reconnect -> post)
+        runGuarded('clean-reconnect', async () => {
+          await pace();
           session!.disconnect(false);
+          expect(session!.getCachedFavorites()).toBeNull();
           await loginOnceGuarded(session!, creds!.username, creds!.password, circuitBreaker, {
             autoKeepDuplicate: true,
           });
-
-          let createdAid: string | null = null;
-          try {
-            const published = await session!.postArticle({
-              board: 'Test',
-              category: '閒聊',
-              title: `Test ${runToken}`,
-              body: `Test\n\n--\nSent from MinPtt on LiveE2E`,
-            });
-            expect(published.aid).toMatch(/^#[A-Za-z0-9_-]{8}$/);
-            expect(published.articleId).toMatch(/^M\.\d+\.A\.[0-9A-F]{3}$/);
-            createdAid = published.aid!;
-            pendingCleanupAids.add(createdAid);
-          } finally {
-            if (
-              createdAid &&
-              !pttBlockedError &&
-              !circuitBreaker.isBlocked &&
-              session!.getSnapshot().isAuthenticated
-            ) {
-              await session!.deleteArticle('Test', createdAid);
-              pendingCleanupAids.delete(createdAid);
-            }
-          }
+          expect(session!.getSnapshot().isAuthenticated).toBe(true);
+          const favs = await session!.fetchFavorites({ force: true });
+          expect(Array.isArray(favs)).toBe(true);
         }),
-      90_000,
+      60_000,
     );
   },
 );

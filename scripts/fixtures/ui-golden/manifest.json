@@ -236,12 +236,153 @@
       "board": "Gossiping",
       "articleId": "M.1798530555.A.1AA",
       "over18Confirmed": true,
-      "purpose": "Trimmed/anonymized Gossiping/M.1798530555.A.1AA markup whose signature contains 4 ANSI push-formatted <div class=\"push\"> lines before `--` + `※ 發信站:`; must stay in signature body lines and NOT count as 1F..4F or emit a bogus `--` OP inline reply.",
+      "purpose": "Minimal Gossiping/M.1798530555.A.1AA markup whose signature contains 4 ANSI push-formatted <div class=\"push\"> lines before `--` + `※ 發信站:`; must stay in signature body lines and NOT count as 1F..4F or emit a bogus `--` OP inline reply.",
       "expected": {
         "hasAnsiArt": false,
         "commentMode": "legacy",
         "pushCount": 3,
-        "score": 2
+        "score": 2,
+        "firstPushUserId": "real01",
+        "forbiddenPushUserIds": [
+          "siguser1",
+          "siguser2"
+        ],
+        "minSignatureLines": 5,
+        "inlineReplyCount": 0
+      }
+    },
+    {
+      "id": "html-signature-push-format-real",
+      "file": "html/signature-push-format-real.html",
+      "kind": "article",
+      "board": "Gossiping",
+      "articleId": "M.1798530555.A.1AA",
+      "over18Confirmed": true,
+      "includeInGoldenArticles": true,
+      "purpose": "Verbatim public www.ptt.cc HTML of Gossiping/M.1798530555.A.1AA (794 raw push divs: 4 inside signature before origin, 790 real pushes).",
+      "expected": {
+        "hasAnsiArt": false,
+        "commentMode": "legacy",
+        "pushCount": 790,
+        "score": 252,
+        "firstPushUserId": "angel902037",
+        "forbiddenPushUserIds": [
+          "shukevin",
+          "pusufu"
+        ],
+        "minSignatureLines": 9,
+        "inlineReplyCount": 0
+      }
+    },
+    {
+      "id": "html-nba-metaline-stripped-real",
+      "file": "html/nba-metaline-stripped-real.html",
+      "kind": "article",
+      "board": "NBA",
+      "articleId": "M.1798265140.A.C62",
+      "over18Confirmed": true,
+      "purpose": "Verbatim public www.ptt.cc HTML of metaline-stripped NBA [BOX ] Nuggets vs Warriors (215 real pushes); verifies no 閱讀文章 leak and hasAnsiArt=true.",
+      "expected": {
+        "hasAnsiArt": true,
+        "commentMode": "legacy",
+        "pushCount": 215,
+        "score": 122,
+        "titleNotContains": "閱讀文章",
+        "firstPushUserId": "blackheart33"
+      }
+    },
+    {
+      "id": "html-uncategorized-stock-real",
+      "file": "html/uncategorized-stock-real.html",
+      "kind": "article",
+      "board": "Stock",
+      "articleId": "M.1798335323.A.0C8",
+      "over18Confirmed": true,
+      "includeInGoldenArticles": true,
+      "purpose": "Verbatim public www.ptt.cc HTML of an uncategorized Stock article (no [分類] prefix) with 108 real pushes.",
+      "expected": {
+        "hasAnsiArt": false,
+        "commentMode": "legacy",
+        "category": null,
+        "pushCount": 108,
+        "score": 44,
+        "firstPushUserId": "ck326"
+      }
+    },
+    {
+      "id": "html-photo-heavy-real",
+      "file": "html/photo-heavy-real.html",
+      "kind": "article",
+      "board": "C_Chat",
+      "articleId": "M.1798340569.A.F34",
+      "over18Confirmed": true,
+      "purpose": "Verbatim public www.ptt.cc HTML of photo-heavy C_Chat post (47 media items, 133 pushes, 16 real OP inline replies); MUST stay in Reading Mode.",
+      "expected": {
+        "hasAnsiArt": false,
+        "commentMode": "legacy",
+        "pushCount": 133,
+        "score": 125,
+        "imageCount": 47,
+        "inlineReplyCount": 16
+      }
+    },
+    {
+      "id": "html-gossiping-reply-real",
+      "file": "html/gossiping-reply-real.html",
+      "kind": "article",
+      "board": "Gossiping",
+      "articleId": "M.1798343629.A.45A",
+      "over18Confirmed": true,
+      "includeInGoldenArticles": true,
+      "purpose": "Verbatim public www.ptt.cc HTML of Gossiping Re: reply containing 8 real OP inline replies and 6 pushes.",
+      "expected": {
+        "hasAnsiArt": false,
+        "commentMode": "legacy",
+        "pushCount": 6,
+        "score": 5,
+        "inlineReplyCount": 8,
+        "firstPushUserId": "ralfeistein"
+      }
+    },
+    {
+      "id": "html-same-ip-and-quote-pushes",
+      "file": "html/same-ip-and-quote-pushes.html",
+      "kind": "article",
+      "board": "Test",
+      "articleId": "M.1798000503.A.004",
+      "over18Confirmed": true,
+      "includeInGoldenArticles": true,
+      "purpose": "Corner-case HTML: Re: quote with 2 pre-origin copied <div class=\"push\"> lines, 12-char userId + long nickname, same-IPv4 pair (acctAlpha & acctBeta on 203.0.113.42), and OP inline reply on 1F.",
+      "expected": {
+        "hasAnsiArt": false,
+        "commentMode": "legacy",
+        "pushCount": 3,
+        "score": 2,
+        "firstPushUserId": "acctAlpha",
+        "forbiddenPushUserIds": [
+          "quoteduser1",
+          "quoteduser2"
+        ],
+        "inlineReplyCount": 1
+      }
+    },
+    {
+      "id": "html-nest-deleted-floors",
+      "file": "html/nest-deleted-floors.html",
+      "kind": "article",
+      "board": "Test",
+      "articleId": "M.1798000504.A.005",
+      "over18Confirmed": true,
+      "includeInGoldenArticles": true,
+      "purpose": "Corner-case CONFIG_NEST HTML with deleted 3F gap (floors 1, 2, 4, 5 -> pushes.length=4, maxFloor=5); verifies parser parity and prevents tracked-thread refetch thrash.",
+      "expected": {
+        "hasAnsiArt": false,
+        "commentMode": "nest",
+        "pushCount": 4,
+        "maxFloor": 5,
+        "ratingScore": 13,
+        "ratingUpvotes": 15,
+        "ratingDownvotes": 2
       }
     }
   ]

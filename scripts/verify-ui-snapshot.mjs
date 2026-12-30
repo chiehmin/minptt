@@ -36,7 +36,7 @@ const DEMO_DIR = join(REPO_ROOT, 'dist-demo');
 const DEMO_SNAPSHOT_PATH = join(REPO_ROOT, 'site/demo-snapshot.json');
 const GOLDEN_ARTICLES_PATH = join(REPO_ROOT, 'scripts/fixtures/ui-golden/articles.json');
 const BASE_PATH = '/minptt/demo/';
-const FIXTURE_ORIGIN_TOKEN = '__FIXTURE_ORIGIN__';
+import { FIXTURE_ORIGIN_TOKEN } from './build-ui-golden-fixtures.mjs';
 
 // Valid 1x1 dark-slate PNG for deterministic offline external-image fulfillment.
 const STUB_PNG_BASE64 =
@@ -78,34 +78,44 @@ function buildMergedSnapshotJson(origin) {
   const mergedArticles = { ...(demo.articles || {}), ...goldenArticles };
   const mergedBoards = { ...(demo.boards || {}) };
 
-  const testSummaries = Object.values(goldenArticles)
-    .filter((a) => a.board.toLowerCase() === 'test')
-    .map((a) => ({
-      id: a.id,
-      board: a.board,
-      title: a.title,
-      category: a.category,
-      cleanTitle: a.cleanTitle,
-      isReply: false,
-      author: a.authorId,
-      date: '12/29',
-      pushRaw: a.stats.score >= 100 ? '爆' : String(a.stats.score || ''),
-      pushScore: a.stats.score,
-      url: a.url,
-      aid: a.aid,
-      isPinned: false,
-      isDeleted: false,
-    }));
+  const toSummary = (a) => ({
+    id: a.id,
+    board: a.board,
+    title: a.title || a.cleanTitle || a.id,
+    category: a.category,
+    cleanTitle: a.cleanTitle || a.title || a.id,
+    isReply: Boolean(a.title && /^Re:/i.test(a.title)),
+    author: a.authorId,
+    date: '12/29',
+    pushRaw: a.stats.score >= 100 ? '爆' : String(a.stats.score || ''),
+    pushScore: a.stats.score,
+    url: a.url,
+    aid: a.aid,
+    isPinned: false,
+    isDeleted: false,
+  });
 
-  mergedBoards.test = {
-    board: 'Test',
-    page: 1,
-    prevPage: null,
-    nextPage: null,
-    query: null,
-    articles: testSummaries,
-    pinnedArticles: [],
-  };
+  for (const a of Object.values(goldenArticles)) {
+    const bKey = a.board.toLowerCase();
+    if (!mergedBoards[bKey]) {
+      mergedBoards[bKey] = {
+        board: a.board,
+        page: 1,
+        prevPage: null,
+        nextPage: null,
+        query: null,
+        articles: [],
+        pinnedArticles: [],
+      };
+    }
+    const exists = mergedBoards[bKey].articles.some((x) => x.id === a.id);
+    if (!exists) {
+      mergedBoards[bKey] = {
+        ...mergedBoards[bKey],
+        articles: [toSummary(a), ...mergedBoards[bKey].articles],
+      };
+    }
+  }
 
   return JSON.stringify({
     ...demo,
@@ -662,6 +672,88 @@ async function main() {
       await saveShot(cdp, opts.outDir, 'mobile-nest-dark.png');
     });
 
+    await runCheck('Mobile Dark: Real signature with push-formatted lines stays in body, not 1F..4F', async () => {
+      await navigateHash(cdp, '#/Gossiping/M.1798530555.A.1AA');
+      await waitForArticleTitle(cdp, '45.8萬戶籍謄本');
+      const state = await evalJs(
+        cdp,
+        `(() => {
+          const pushText = document.querySelector('[data-testid="push-list-container"]')?.textContent || '';
+          const artText = document.querySelector('article')?.textContent || '';
+          const reading = document.querySelector('[data-testid="reader-mode-reading"]')?.getAttribute('aria-pressed');
+          const firstRow = document.querySelector('#minptt-floor-1')?.textContent || '';
+          return {
+            reading,
+            firstHasReal: firstRow.includes('angel902037'),
+            pushHasShukevin: pushText.includes('shukevin'),
+            pushHasPusufu: pushText.includes('pusufu'),
+            artHasSig: artText.includes('shukevin') || artText.includes('三明治'),
+          };
+        })()`,
+      );
+      assert(state.reading === 'true', `Signature post should stay Reading Mode: ${JSON.stringify(state)}`);
+      assert(state.firstHasReal, `Expected 1F to be angel902037: ${JSON.stringify(state)}`);
+      assert(!state.pushHasShukevin && !state.pushHasPusufu, `Signature fake pushes leaked into push list: ${JSON.stringify(state)}`);
+      assert(state.artHasSig, `Expected signature content inside article body: ${JSON.stringify(state)}`);
+      await assertNoHorizontalOverflow(cdp, 'mobile-signature-push-real');
+      await saveShot(cdp, opts.outDir, 'mobile-signature-push-real.png');
+    });
+
+    await runCheck('Mobile Dark: Quoted pre-origin pushes, same-IP pair & OP inline reply', async () => {
+      await navigateHash(cdp, '#/Test/M.1798000503.A.004');
+      await waitForArticleTitle(cdp, '同 IP 群組');
+      const state = await evalJs(
+        cdp,
+        `(() => {
+          const pushText = document.querySelector('[data-testid="push-list-container"]')?.textContent || '';
+          const floorEls = document.querySelectorAll('[id^="minptt-floor-"]');
+          const firstRow = document.querySelector('#minptt-floor-1')?.textContent || '';
+          return {
+            floorCount: floorEls.length,
+            firstHasAlpha: firstRow.includes('acctAlpha'),
+            hasQuoted1: pushText.includes('quoteduser1'),
+            hasQuoted2: pushText.includes('quoteduser2'),
+            hasInline: pushText.includes('原 PO 在一樓底下直接插行回覆'),
+          };
+        })()`,
+      );
+      assert(state.floorCount === 3 && state.firstHasAlpha, `Expected 3 real pushes starting with acctAlpha: ${JSON.stringify(state)}`);
+      assert(!state.hasQuoted1 && !state.hasQuoted2, `Quoted pre-origin pushes leaked: ${JSON.stringify(state)}`);
+      assert(state.hasInline, `Expected OP inline reply rendered: ${JSON.stringify(state)}`);
+      await assertNoHorizontalOverflow(cdp, 'mobile-same-ip-quote');
+    });
+
+    await runCheck('Mobile Dark: Real uncategorized Stock article & Gossiping reply with inline replies', async () => {
+      await navigateHash(cdp, '#/Stock/M.1798335323.A.0C8');
+      await waitForArticleTitle(cdp, '槓桿少年');
+      const stockFirst = await evalJs(cdp, `document.querySelector('#minptt-floor-1')?.textContent || ''`);
+      assert(stockFirst.includes('ck326'), `Expected Stock 1F ck326, got ${stockFirst.slice(0, 80)}`);
+      await assertNoHorizontalOverflow(cdp, 'mobile-uncategorized-stock');
+
+      await navigateHash(cdp, '#/Gossiping/M.1798343629.A.45A');
+      await waitForArticleTitle(cdp, '陳奕迅');
+      const replyFirst = await evalJs(cdp, `document.querySelector('#minptt-floor-1')?.textContent || ''`);
+      assert(replyFirst.includes('ralfeistein'), `Expected Gossiping reply 1F ralfeistein, got ${replyFirst.slice(0, 80)}`);
+      await assertNoHorizontalOverflow(cdp, 'mobile-gossiping-reply-real');
+    });
+
+    await runCheck('Mobile Dark: Nest deleted floor gap (1,2,4,5 -> 4 rows, score 13)', async () => {
+      await navigateHash(cdp, '#/Test/M.1798000504.A.005');
+      await waitForArticleTitle(cdp, '刪樓缺號');
+      const state = await evalJs(
+        cdp,
+        `({
+          score: document.querySelector('[data-testid="rating-score"]')?.textContent || '',
+          hasF4: Boolean(document.querySelector('#minptt-floor-4')),
+          hasF5: Boolean(document.querySelector('#minptt-floor-5')),
+          hasF3: Boolean(document.querySelector('#minptt-floor-3')),
+          tailHint: Boolean(document.querySelector('[data-testid="bbs-tail-sync-hint"]')),
+        })`,
+      );
+      assert(state.score.includes('13') && state.hasF4 && state.hasF5 && !state.hasF3 && !state.tailHint, `Nest gap mismatch: ${JSON.stringify(state)}`);
+      await assertNoHorizontalOverflow(cdp, 'mobile-nest-gap');
+    });
+
     await runCheck('Mobile: Reader More sheet Escape dismiss + 4-tab nav + Light theme', async () => {
       await clickSelector(cdp, '[data-testid="reader-bottom-more"]');
       await waitUntil(cdp, `Boolean(document.querySelector('[data-testid="reader-more-bookmark"]'))`, 5_000, 'reader more sheet');
@@ -676,6 +768,31 @@ async function main() {
       await clickButtonByText(cdp, '[data-testid="mobile-bottom-nav"]', '看板');
       await delay(200);
       await assertNoHorizontalOverflow(cdp, 'mobile-boards-dark');
+
+      // BoardsPanel scroll persistence, filter isolation & tab-switch zero-flash
+      await clickButtonByText(cdp, '[data-testid="boards-pane"]', '熱門');
+      await delay(180);
+      const scrollOk = await evalJs(
+        cdp,
+        `(() => {
+          const sc = document.querySelector('[data-testid="boards-list-scroll"]');
+          if (!sc || sc.scrollHeight <= sc.clientHeight + 300) return { skipped: true, sh: sc?.scrollHeight, ch: sc?.clientHeight };
+          sc.scrollTop = 360;
+          sc.dispatchEvent(new Event('scroll'));
+          return { skipped: false, top: sc.scrollTop };
+        })()`,
+      );
+      if (!scrollOk.skipped) {
+        await delay(100);
+        // Switch away to 最愛 -> must reset scrollTop to 0 synchronously
+        await clickButtonByText(cdp, '[data-testid="boards-pane"]', '最愛');
+        await delay(120);
+        const afterTabTop = await evalJs(
+          cdp,
+          `document.querySelector('[data-testid="boards-list-scroll"]')?.scrollTop ?? -1`,
+        );
+        assert(afterTabTop === 0, `Expected BoardsPanel tab switch to reset scrollTop to 0, got ${afterTabTop}`);
+      }
 
       await clickButtonByText(cdp, '[data-testid="mobile-bottom-nav"]', '信箱');
       await delay(200);

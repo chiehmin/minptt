@@ -7,7 +7,7 @@
 // Run only when intentionally updating the golden UI corpus:
 //   node scripts/build-ui-golden-fixtures.mjs
 
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -302,8 +302,19 @@ function buildAnsiFalsePositivesArticle() {
   };
 }
 
-function main() {
-  const demo = JSON.parse(readFileSync(DEMO_SNAPSHOT_PATH, 'utf8'));
+async function main() {
+  const refreshReal = process.argv.includes('--refresh-real');
+  const existingArticlesPath = join(OUT_DIR, 'articles.json');
+  const existingManifestPath = join(OUT_DIR, 'manifest.json');
+  const existingArticles = existsSync(existingArticlesPath)
+    ? JSON.parse(readFileSync(existingArticlesPath, 'utf8'))
+    : {};
+  const existingManifest = existsSync(existingManifestPath)
+    ? JSON.parse(readFileSync(existingManifestPath, 'utf8'))
+    : { version: 1, pttFormatVersion: 1, htmlFixtures: [] };
+  const demo = existsSync(DEMO_SNAPSHOT_PATH)
+    ? JSON.parse(readFileSync(DEMO_SNAPSHOT_PATH, 'utf8'))
+    : { articles: {} };
   const demoArticles = demo.articles || {};
 
   const realSpecs = [
@@ -349,11 +360,14 @@ function main() {
   const manifestArticles = [];
 
   for (const spec of realSpecs) {
-    const art = demoArticles[spec.key];
+    const art = refreshReal
+      ? demoArticles[spec.key] || existingArticles[spec.key]
+      : existingArticles[spec.key] || demoArticles[spec.key];
     if (!art) {
-      throw new Error(`Missing pinned article ${spec.key} in site/demo-snapshot.json`);
+      throw new Error(`Missing pinned article ${spec.key} in articles.json and site/demo-snapshot.json`);
     }
     articlesOut[spec.key] = art;
+    const prevMeta = (existingManifest.articles || []).find((a) => a.id === spec.id);
     manifestArticles.push({
       id: spec.id,
       kind: 'real-snapshot',
@@ -361,7 +375,7 @@ function main() {
       board: art.board,
       articleId: art.id,
       title: art.title,
-      capturedAt: demo.generatedAt || CORPUS_CAPTURED_AT,
+      capturedAt: (!refreshReal && prevMeta?.capturedAt) || demo.generatedAt || CORPUS_CAPTURED_AT,
       purpose: spec.purpose,
       expected: spec.expected,
     });
@@ -404,85 +418,52 @@ function main() {
     });
   }
 
+  // Preserve manifest.json htmlFixtures (so manually added fixtures like signature-push-format
+  // are never wiped out) and parse entries flagged `includeInGoldenArticles: true` into articles.json.
+  const htmlFixtures = Array.isArray(existingManifest.htmlFixtures)
+    ? existingManifest.htmlFixtures
+    : [];
+  const toInject = htmlFixtures.filter(
+    (fx) => fx.kind === 'article' && fx.includeInGoldenArticles === true,
+  );
+  if (toInject.length > 0) {
+    const { parseArticle } = await import('../server/pttParser.ts');
+    for (const fx of toInject) {
+      const html = readFileSync(join(OUT_DIR, fx.file), 'utf8');
+      const parsed = parseArticle(html, fx.board, fx.articleId, fx.over18Confirmed !== false);
+      if (fx.fallbackTitle && !parsed.title.trim()) {
+        parsed.title = fx.fallbackTitle;
+        parsed.cleanTitle = fx.fallbackTitle;
+      }
+      const key = `${fx.board.toLowerCase()}:${fx.articleId}`;
+      articlesOut[key] = parsed;
+    }
+  }
+
   const manifest = {
-    version: 1,
-    pttFormatVersion: 1,
-    capturedAt: CORPUS_CAPTURED_AT,
-    note: 'Deterministic UI & parser golden corpus. Do NOT overwrite on routine runs; see .agents/skills/ui-verify/SKILL.md for when to add or refresh fixtures.',
+    version: existingManifest.version ?? 1,
+    pttFormatVersion: existingManifest.pttFormatVersion ?? 1,
+    capturedAt: existingManifest.capturedAt || CORPUS_CAPTURED_AT,
+    note:
+      existingManifest.note ||
+      'Deterministic UI & parser golden corpus. Do NOT overwrite on routine runs; see .agents/skills/ui-verify/SKILL.md for when to add or refresh fixtures.',
     articles: manifestArticles,
-    htmlFixtures: [
-      {
-        id: 'html-ansi-boxscore',
-        file: 'html/ansi-boxscore.html',
-        kind: 'article',
-        board: 'NBA',
-        articleId: 'M.1798265140.A.C62',
-        over18Confirmed: true,
-        purpose: 'Raw HTML 80-col ANSI boxscore + classic pushes; verifies DOMParser === Cheerio parity and hasAnsiArt=true.',
-        expected: { hasAnsiArt: true, commentMode: 'legacy', pushCount: 3, score: 0 },
-      },
-      {
-        id: 'html-prose-ansi-highlight',
-        file: 'html/prose-ansi-highlight.html',
-        kind: 'article',
-        board: 'Boy-Girl',
-        articleId: 'M.1798512441.A.E01',
-        over18Confirmed: false,
-        purpose: 'Raw HTML prose with b1/b4 highlights, divider, /ask/over18 text link (must NOT trigger over18 gate), balanced-paren Wikipedia URL, image, YouTube, and prev= non-YouTube URL.',
-        expected: {
-          hasAnsiArt: false,
-          commentMode: 'legacy',
-          requiresOver18: false,
-          pushCount: 1,
-          imageCount: 1,
-          youtubeCount: 1,
-          includesUrl: 'https://en.wikipedia.org/wiki/Rust_(programming_language)',
-        },
-      },
-      {
-        id: 'html-nest-comments-2026',
-        file: 'html/nest-comments-2026.html',
-        kind: 'article',
-        board: 'Test',
-        articleId: 'M.1798372886.A.FE7',
-        over18Confirmed: true,
-        purpose: 'Raw HTML 2026 Nest multiline comment containers + #article-rating; verifies DOMParser === Cheerio parity.',
-        expected: {
-          hasAnsiArt: false,
-          commentMode: 'nest',
-          pushCount: 3,
-          ratingScore: 37,
-          ratingUpvotes: 42,
-          ratingDownvotes: 5,
-        },
-      },
-      {
-        id: 'html-over18-gate',
-        file: 'html/over18-gate.html',
-        kind: 'board',
-        board: 'Gossiping',
-        over18Confirmed: false,
-        purpose: 'Authentic /ask/over18 form gate; verifies requiresOver18=true on both parsers.',
-        expected: { requiresOver18: true, articleCount: 0 },
-      },
-      {
-        id: 'html-board-index-mixed',
-        file: 'html/board-index-mixed.html',
-        kind: 'board',
-        board: 'Boy-Girl',
-        over18Confirmed: true,
-        purpose: 'Hyphenated board index with 爆, XX, deleted row, and pinned notice after .r-list-sep.',
-        expected: { requiresOver18: false, articleCount: 3, pinnedCount: 1, deletedCount: 1, prevPage: 6500 },
-      },
-    ],
+    htmlFixtures,
   };
 
   mkdirSync(OUT_DIR, { recursive: true });
   writeFileSync(join(OUT_DIR, 'articles.json'), `${JSON.stringify(articlesOut)}\n`, 'utf8');
   writeFileSync(join(OUT_DIR, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
   console.log(
-    `Built golden UI corpus: ${manifest.articles.length} articles, ${manifest.htmlFixtures.length} HTML fixtures.`,
+    `Built golden UI corpus: ${manifest.articles.length} articles, ${toInject.length} injected HTML fixtures, ${manifest.htmlFixtures.length} total HTML fixtures.`,
   );
 }
 
-main();
+const isDirectRun =
+  process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isDirectRun) {
+  main().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}

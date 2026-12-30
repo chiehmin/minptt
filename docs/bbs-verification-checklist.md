@@ -50,12 +50,15 @@ Run through this checklist whenever changing any of the following:
 Only when modifying low-level `src/bbs/` protocol/state-machine code or when explicitly requested by the user — **at most once per session, NEVER in CI or retry loops**:
 
 ```bash
-npm run test:live
+npm run test:live:status   # inspect cooldown/lockout & 1h/24h budget (0 network)
+npm run test:live:http     # stateless www.ptt.cc HTML/polling smoke (0 BBS logins)
+npm run test:live          # defaults to PTT_LIVE_SCOPE=readonly (0 writes)
+PTT_LIVE_SCOPE=standard npm run test:live  # 1-post + 1-reply consolidated Test-board writes
 ```
 
-- Capped by `src/bbs/liveGuard.ts` to **1 shared BBS login** and a **5-minute cooldown** (`os.tmpdir()/minptt-ptt-live-cooldown.json`).
-- **Hard stop**: if ANY output contains `[PTT DDoS/BOT 偵測系統]`, `暫停連線`, `PTT 防護系統`, or `登入太頻繁`, **abort immediately and do NOT retry** (60-minute circuit breaker writes automatically).
-- Pass `PTT_LIVE_RELOGIN_TEST=1` **only** when specifically verifying reconnect, `.fav` reload across sessions, or duplicate-login handling.
+- Capped by `src/bbs/liveGuard.ts` to **1 shared BBS login**, an atomic cross-process lockfile (`minptt-ptt-live.lock`), a **15-minute cooldown**, and a rolling **2/hour, 5/24h** budget (`os.tmpdir()/minptt-ptt-live-cooldown.json`).
+- **Hard stop**: if ANY raw pre-auth frame, HTTP upgrade (`403`/`429`/`503`), or error contains `[PTT DDoS/BOT 偵測系統]`, `暫停連線`, `PTT 防護系統`, `登入太頻繁`, account warnings/bans, or password failures, **abort immediately and do NOT retry** (sockets are terminated synchronously and lockout is persisted: `max(60m, parsed recovery × 1.25)` for DDoS/BOT, `24h` for account/auth warnings; `PTT_LIVE_FORCE=1` cannot override lockouts).
+- Pass `PTT_LIVE_RELOGIN_TEST=1` (hard-capped at **3** total WS opens) **only** when specifically verifying reconnect or duplicate-login handling.
 - See `docs/manual-qa.md` for full device QA procedures when testing on iOS/Android.
 
 ---

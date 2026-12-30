@@ -39,7 +39,10 @@ npm run typecheck     # Strict TypeScript check (web + server; noUnusedLocals + 
 npm run test          # Run offline Vitest unit, contract & native-bridge E2E suite (1,080+ tests; default!)
 npm run verify:ui     # Run deterministic offline Chrome CDP UI/layout verification against golden snapshot
 npm run fixture:fetch # Fetch one public www.ptt.cc HTTPS HTML page into scripts/fixtures/ui-golden/html/
-npm run test:live     # Live PTT Test-board BBS E2E (1 shared login, 5m cooldown guard; NEVER run in CI/loops)
+npm run test:live     # Live PTT BBS E2E (default readonly; 1 shared login, 15m cooldown + 2/h & 5/24h budget; NEVER in CI/loops)
+npm run test:live:http # Stateless www.ptt.cc HTTPS-only smoke (0 BBS logins, 0 credentials, 0 writes)
+npm run test:live:dry # Dry-run liveGuard lockfile/cooldown/budget check (0 network calls)
+npm run test:live:status # Print current PTT live cooldown/lockout state and rolling budget
 npm run build:mobile  # Build standalone mobile web bundle (VITE_MOBILE_BUILD=1)
 npm run build:mobile:appstore  # Build App Store mobile bundle (disables in-app self-update)
 npm run build:mobile:playstore # Build Play Store mobile bundle (disables in-app self-update)
@@ -69,12 +72,12 @@ PTT enforces strict server-side rate-limiting and `[PTT DDoS/BOT 偵測系統]` 
    - **NEVER** run `npm run test:live` in CI, retry loops, watch mode, or after non-BBS changes.
 2. **Strict gate for `npm run test:live`**:
    - Run `npm run test:live` **ONLY** when explicitly requested by the user OR after modifying low-level `src/bbs/` protocol/state-machine code — and at most **once per session**.
-   - Standard `npm run test:live` is mechanically capped by `src/bbs/liveGuard.ts` to **1 single shared BBS login** in `beforeAll` (reused across post/push/reply/edit/delete/favorites/mail tests) and a **5-minute minimum cooldown** stored in `os.tmpdir()/minptt-ptt-live-cooldown.json`.
-   - Tests that require extra logins, disconnect-and-relogin, or dual simultaneous sessions are gated behind explicit opt-in **`PTT_LIVE_RELOGIN_TEST=1`**. Use it only when specifically verifying reconnect or duplicate-login flows.
-   - Only pass `PTT_LIVE_FORCE=1` to override the cooldown file when you have confirmed the account/IP is not under PTT lockout.
+   - Standard `npm run test:live` defaults to `PTT_LIVE_SCOPE=readonly` (pass `standard` for the consolidated 1-post + 1-reply `Test` board write suite, or `full` to include self-mail) and is mechanically capped by `src/bbs/liveGuard.ts` to **1 single shared BBS login** in `beforeAll`, an atomic cross-process lockfile (`minptt-ptt-live.lock`), a **15-minute minimum cooldown**, and a rolling **2/hour, 5/24h** budget stored in `os.tmpdir()/minptt-ptt-live-cooldown.json`. Use `npm run test:live:http` for stateless `www.ptt.cc` HTML/polling checks (0 BBS logins).
+   - Tests that require extra logins, disconnect-and-relogin, or dual simultaneous sessions are gated behind explicit opt-in **`PTT_LIVE_RELOGIN_TEST=1`** (hard-capped at `MAX_RELOGIN_WS_CONNECTIONS = 3`). Use it only when specifically verifying reconnect or duplicate-login flows.
+   - `PTT_LIVE_FORCE=1` only overrides the **normal** 15m cooldown; active lockouts (`ddos_bot`, `rate_limit`, `account_warning`, `auth_failure`, `http_block`, `overload`, `maintenance`) and rolling budgets cannot be bypassed without `PTT_LIVE_OVERRIDE_LOCKOUT=I_VERIFIED_UNLOCKED` after confirming the account/IP is unlocked.
 3. **Immediate hard stop on DDoS/BOT or rate-limit errors**:
    - If `beforeAll` or ANY live test sees `[PTT DDoS/BOT 偵測系統]`, `暫停連線`, `PTT 防護系統`, or `登入太頻繁`, **abort immediately** and **DO NOT retry or probe again** — retries extend PTT's lockout timer.
-   - `LiveCircuitBreaker` in `src/bbs/liveGuard.ts` enforces this automatically: it records `pttBlockedError`, skips all remaining tests without opening another WebSocket or attempting teardown re-logins, and writes an immediate **60-minute lockout** to `minptt-ptt-live-cooldown.json`.
+   - `LiveCircuitBreaker` in `src/bbs/liveGuard.ts` enforces this automatically (including raw pre-auth WebSocket frames and HTTP 403/429/503 upgrade responses): it immediately terminates active sockets, records `pttBlockedError`, skips all remaining tests without opening another WebSocket or attempting teardown re-logins, and writes an immediate lockout (`max(60m, parsed recovery × 1.25)` for DDoS/BOT, `24h` for account warnings or auth failures, `10m` for overload/maintenance) to `minptt-ptt-live-cooldown.json`.
 4. **App-side anti-storm invariants (do not weaken in `src/bbs/` or `src/api/`)**:
    - **Stateless HTTPS reading**: Browsing boards, reading articles, hot feeds, and live push polling always run over `www.ptt.cc` HTTPS — never require a BBS WebSocket just to read.
    - **Fast block detection (`detectPttLoginBlock` in `src/bbs/prompts.ts`)**: Detect `[PTT DDoS/BOT 偵測系統]` / `暫停連線` / `登入太頻繁` immediately on the initial screen, after username, and post-login (before waiting for 9s timeouts), parse PTT's recovery duration (clamped 5m–60m, default 15m), and tear down transport cleanly.

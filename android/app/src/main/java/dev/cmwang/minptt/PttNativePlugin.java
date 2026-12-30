@@ -32,6 +32,7 @@ public class PttNativePlugin extends Plugin {
     private final PttNativeCredentialVault credentialVault = new PttNativeCredentialVault(this);
     private final PttNativeWebSocketManager webSocketManager = new PttNativeWebSocketManager(this);
     private final PttNativeSystemHelper systemHelper = new PttNativeSystemHelper(this);
+    private final PttNativeBillingManager billingManager = new PttNativeBillingManager(this);
     private final Object listenerLock = new Object();
     private final Map<String, List<PluginCall>> safeListeners = new HashMap<>();
 
@@ -39,6 +40,12 @@ public class PttNativePlugin extends Plugin {
     public void load() {
         super.load();
         webSocketManager.closeSocketInternal(false);
+    }
+
+    @Override
+    protected void handleOnResume() {
+        super.handleOnResume();
+        billingManager.onResume();
     }
 
     @Override
@@ -228,6 +235,16 @@ public class PttNativePlugin extends Plugin {
     }
 
     @PluginMethod
+    public void getTipProducts(PluginCall call) {
+        billingManager.getTipProducts(call);
+    }
+
+    @PluginMethod
+    public void purchaseTip(PluginCall call) {
+        billingManager.purchaseTip(call);
+    }
+
+    @PluginMethod
     public void setSystemBarBackground(PluginCall call) {
         systemHelper.setSystemBarBackground(call);
     }
@@ -253,6 +270,7 @@ public class PttNativePlugin extends Plugin {
         mediaManager.cancelAllActiveUploads();
         mediaManager.cancelAllActiveImageDownloads();
         webSocketManager.destroy();
+        billingManager.destroy();
         super.handleOnDestroy();
     }
 }

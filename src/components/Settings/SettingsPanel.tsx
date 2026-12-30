@@ -80,6 +80,7 @@ import {
 import { SettingsAccountSection } from './SettingsAccountSection';
 import { SettingsAppearanceSection } from './SettingsAppearanceSection';
 import { SettingsBugReportSheet } from './SettingsBugReportSheet';
+import { SettingsTipJarSection } from './SettingsTipJarSection';
 
 const APP_VERSION = import.meta.env.VITE_APP_VERSION || '0.5.2';
 
@@ -1373,6 +1374,9 @@ export const SettingsPanel = React.memo(function SettingsPanel({
             )}
           </section>
         )}
+
+        {/* Voluntary in-app consumable tip jar (App Store / Play Store builds only, hidden when no products exist) */}
+        <SettingsTipJarSection />
 
         {/* About MinPtt — Always displays current version; self-update & GitHub Star CTA hidden on Play Store / App Store builds */}
         {(() => {

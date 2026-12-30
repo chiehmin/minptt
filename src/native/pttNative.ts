@@ -104,6 +104,26 @@ export interface AppLinkStatus {
   enabledDomains: string[];
 }
 
+export interface NativeTipProduct {
+  id: string;
+  title: string;
+  description: string;
+  displayPrice: string;
+  priceMicros?: number;
+  currencyCode?: string;
+}
+
+export interface NativeTipProductsResult {
+  available: boolean;
+  products: NativeTipProduct[];
+}
+
+export interface NativeTipPurchaseResult {
+  status: 'purchased' | 'pending' | 'cancelled';
+  productId: string;
+  transactionId?: string;
+}
+
 export interface PttNativePluginInterface {
   httpGet(options: PttHttpGetOptions): Promise<PttHttpResponse>;
   cancelHttpRequest(options: { requestId: string }): Promise<void>;
@@ -123,6 +143,8 @@ export interface PttNativePluginInterface {
   saveImage?(options: { url: string; filename?: string }): Promise<{ saved?: boolean; filename?: string }>;
   setSystemBarBackground?(options: { color: string }): Promise<void>;
   getDeviceInfo(): Promise<NativeDeviceInfo>;
+  getTipProducts?(options: { productIds: string[] }): Promise<NativeTipProductsResult>;
+  purchaseTip?(options: { productId: string }): Promise<NativeTipPurchaseResult>;
   wsConnect(options: PttWsConnectOptions): Promise<PttWsConnectResult>;
   wsSend(options: { dataBase64: string }): Promise<void>;
   wsClose(): Promise<void>;

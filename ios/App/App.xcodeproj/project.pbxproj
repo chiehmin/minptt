@@ -23,6 +23,7 @@
 		A1B2C3D42FE9940D00112233 /* PttNativePlugin+Vault.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42FE9940E00112233 /* PttNativePlugin+Vault.swift */; };
 		A1B2C3D42FE9940F00112233 /* PttNativePlugin+WebSocket.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42FE9941000112233 /* PttNativePlugin+WebSocket.swift */; };
 		A1B2C3D42FE9941100112233 /* PttNativePlugin+System.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42FE9941200112233 /* PttNativePlugin+System.swift */; };
+		A1B2C3D42FE9941300112233 /* PttNativePlugin+Billing.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42FE9941400112233 /* PttNativePlugin+Billing.swift */; };
 		A1B2C3D42FE9940300112233 /* AppBridgeViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42FE9940400112233 /* AppBridgeViewController.swift */; };
 		A1B2C3D42FE9940500112233 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42FE9940600112233 /* PrivacyInfo.xcprivacy */; };
 /* End PBXBuildFile section */
@@ -46,6 +47,7 @@
 		A1B2C3D42FE9940E00112233 /* PttNativePlugin+Vault.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PttNativePlugin+Vault.swift"; sourceTree = "<group>"; };
 		A1B2C3D42FE9941000112233 /* PttNativePlugin+WebSocket.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PttNativePlugin+WebSocket.swift"; sourceTree = "<group>"; };
 		A1B2C3D42FE9941200112233 /* PttNativePlugin+System.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PttNativePlugin+System.swift"; sourceTree = "<group>"; };
+		A1B2C3D42FE9941400112233 /* PttNativePlugin+Billing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PttNativePlugin+Billing.swift"; sourceTree = "<group>"; };
 		A1B2C3D42FE9940400112233 /* AppBridgeViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppBridgeViewController.swift; sourceTree = "<group>"; };
 		A1B2C3D42FE9940600112233 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -90,6 +92,7 @@
 				A1B2C3D42FE9940E00112233 /* PttNativePlugin+Vault.swift */,
 				A1B2C3D42FE9941000112233 /* PttNativePlugin+WebSocket.swift */,
 				A1B2C3D42FE9941200112233 /* PttNativePlugin+System.swift */,
+				A1B2C3D42FE9941400112233 /* PttNativePlugin+Billing.swift */,
 				A1B2C3D42FE9940400112233 /* AppBridgeViewController.swift */,
 				50379B222058CBB4000EE86E /* capacitor.config.json */,
 				504EC3071FED79650016851F /* AppDelegate.swift */,
@@ -196,6 +199,7 @@
 				A1B2C3D42FE9940D00112233 /* PttNativePlugin+Vault.swift in Sources */,
 				A1B2C3D42FE9940F00112233 /* PttNativePlugin+WebSocket.swift in Sources */,
 				A1B2C3D42FE9941100112233 /* PttNativePlugin+System.swift in Sources */,
+				A1B2C3D42FE9941300112233 /* PttNativePlugin+Billing.swift in Sources */,
 				A1B2C3D42FE9940300112233 /* AppBridgeViewController.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

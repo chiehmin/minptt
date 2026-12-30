@@ -1407,5 +1407,32 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     // Reader push filter tablist must not vertically scroll or extend underline below border
     expect(readerTsx).toContain('overflow-x-auto overflow-y-hidden overscroll-x-contain border-b');
     expect(readerTsx).not.toContain('inset-x-0 -bottom-px h-0.5');
+
+    // Native consumable tip jar (StoreKit 2 + Google Play Billing 9.x) parity & store-channel gate
+    const iosBilling = readIosPlugin('PttNativePlugin+Billing.swift');
+    expect(iosPlugin).toContain('name: "getTipProducts"');
+    expect(iosPlugin).toContain('name: "purchaseTip"');
+    expect(iosBilling).toContain('import StoreKit');
+    expect(iosBilling).toContain('dev.cmwang.minptt.tip.');
+    expect(iosBilling).toContain('Transaction.updates');
+    expect(iosBilling).toContain('Transaction.unfinished');
+    expect(iosBilling).toContain('product.type == .consumable');
+
+    const androidBilling = readAndroidPlugin('PttNativeBillingManager.java');
+    expect(androidPlugin).toContain('public void getTipProducts(PluginCall call)');
+    expect(androidPlugin).toContain('public void purchaseTip(PluginCall call)');
+    expect(androidPlugin).toContain('billingManager.destroy()');
+    expect(androidBilling).toContain('dev.cmwang.minptt.tip.');
+    expect(androidBilling).toContain('enableAutoServiceReconnection()');
+    expect(androidBilling).toContain('enablePendingPurchases(');
+    expect(androidBilling).toContain('consumeAsync(');
+    expect(androidBilling).toContain('consumingTokens');
+
+    const androidGradle = readFileSync(join(root, 'android/app/build.gradle'), 'utf8');
+    expect(androidGradle).toContain('com.android.billingclient:billing:9.2.1');
+
+    const tipJarTs = readFileSync(join(root, 'src/lib/tipJar.ts'), 'utf8');
+    expect(tipJarTs).toContain("channel === 'appstore' && platform === 'ios'");
+    expect(tipJarTs).toContain("channel === 'playstore' && platform === 'android'");
   });
 });

@@ -3,6 +3,7 @@ import UIKit
 import Security
 import SafariServices
 import Photos
+import StoreKit
 import Capacitor
 
 /// Zero-server native plugin for MinPtt on iOS / iPadOS:
@@ -30,6 +31,8 @@ public class PttNativePlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "copyToClipboard", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "saveImage", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getDeviceInfo", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "getTipProducts", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "purchaseTip", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "wsConnect", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "wsSend", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "wsClose", returnType: CAPPluginReturnPromise)
@@ -45,6 +48,12 @@ public class PttNativePlugin: CAPPlugin, CAPBridgedPlugin {
 
     let httpLock = NSLock()
     var activeHttpTasks: [String: URLSessionDataTask] = [:]
+
+    let billingLock = NSLock()
+    var billingTransactionTask: Task<Void, Never>?
+    var billingPurchaseInFlight = false
+    var cachedTipProducts: [String: Product] = [:]
+    var finishingTipTransactionIds: Set<UInt64> = []
 
     static let pttWsOrigin = "https://term.ptt.cc"
     static let maxHttpRedirects = 5
@@ -255,6 +264,7 @@ public class PttNativePlugin: CAPPlugin, CAPBridgedPlugin {
         wsQueue.async { [weak self] in
             self?.teardownSocketLocked()
         }
+        startBillingTransactionObserverIfNeeded()
     }
 
     deinit {
@@ -289,5 +299,11 @@ public class PttNativePlugin: CAPPlugin, CAPBridgedPlugin {
         wsTask = nil
         wsSession?.invalidateAndCancel()
         wsSession = nil
+        billingLock.lock()
+        billingTransactionTask?.cancel()
+        billingTransactionTask = nil
+        cachedTipProducts.removeAll()
+        finishingTipTransactionIds.removeAll()
+        billingLock.unlock()
     }
 }

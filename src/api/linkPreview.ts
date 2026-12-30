@@ -151,10 +151,50 @@ async function performPreviewRequest(
       throw createAbortError();
     }
     if (isNativeApp()) {
-      const res = await PttNative.fetchLinkPreview({
+      const nativePromise = PttNative.fetchLinkPreview({
         url: normalizedUrl,
         timeoutMs: FETCH_TIMEOUT_MS,
         maxBytes: LINK_PREVIEW_MAX_BYTES,
+      });
+      // Prevent a stalled native DNS call or aborted navigation from holding a concurrency slot indefinitely.
+      const res = await new Promise<Awaited<typeof nativePromise> | null>((resolve, reject) => {
+        if (signal.aborted) {
+          void nativePromise.catch(() => null);
+          reject(createAbortError());
+          return;
+        }
+        let settled = false;
+        const onAbort = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          void nativePromise.catch(() => null);
+          reject(createAbortError());
+        };
+        const timer = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          signal.removeEventListener('abort', onAbort);
+          void nativePromise.catch(() => null);
+          resolve(null);
+        }, FETCH_TIMEOUT_MS + 2_500);
+        signal.addEventListener('abort', onAbort, { once: true });
+        nativePromise.then(
+          (value) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            signal.removeEventListener('abort', onAbort);
+            resolve(value);
+          },
+          (err) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            signal.removeEventListener('abort', onAbort);
+            reject(err);
+          },
+        );
       });
       if (signal.aborted) {
         throw createAbortError();

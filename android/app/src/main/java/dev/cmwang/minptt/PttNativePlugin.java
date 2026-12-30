@@ -1,6 +1,7 @@
 package dev.cmwang.minptt;
 
 import android.content.Intent;
+import android.content.res.Configuration;
 import androidx.activity.result.ActivityResult;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -10,6 +11,11 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 
 /**
  * Zero-server native plugin for MinPtt on Android:
@@ -26,11 +32,101 @@ public class PttNativePlugin extends Plugin {
     private final PttNativeCredentialVault credentialVault = new PttNativeCredentialVault(this);
     private final PttNativeWebSocketManager webSocketManager = new PttNativeWebSocketManager(this);
     private final PttNativeSystemHelper systemHelper = new PttNativeSystemHelper(this);
+    private final Object listenerLock = new Object();
+    private final Map<String, List<PluginCall>> safeListeners = new HashMap<>();
 
     @Override
     public void load() {
         super.load();
         webSocketManager.closeSocketInternal(false);
+    }
+
+    @Override
+    protected void handleOnConfigurationChanged(Configuration newConfig) {
+        super.handleOnConfigurationChanged(newConfig);
+        // Re-apply theme decorView background after Capacitor SystemBars resets it to windowBackground.
+        systemHelper.reapplySystemBarBackground();
+    }
+
+    @Override
+    @PluginMethod(returnType = PluginMethod.RETURN_NONE)
+    public void addListener(PluginCall call) {
+        String eventName = call.getString("eventName");
+        if (eventName == null || eventName.isEmpty()) return;
+        call.setKeepAlive(true);
+        synchronized (listenerLock) {
+            List<PluginCall> listeners = safeListeners.get(eventName);
+            if (listeners == null) {
+                listeners = new ArrayList<>();
+                safeListeners.put(eventName, listeners);
+            }
+            listeners.add(call);
+        }
+    }
+
+    @Override
+    @PluginMethod(returnType = PluginMethod.RETURN_NONE)
+    public void removeListener(PluginCall call) {
+        String eventName = call.getString("eventName");
+        String callbackId = call.getString("callbackId");
+        PluginCall savedCall = bridge != null ? bridge.getSavedCall(callbackId) : null;
+        if (savedCall != null) {
+            synchronized (listenerLock) {
+                List<PluginCall> listeners = eventName != null ? safeListeners.get(eventName) : null;
+                if (listeners != null) {
+                    listeners.remove(savedCall);
+                }
+            }
+            bridge.releaseCall(savedCall);
+        }
+    }
+
+    @Override
+    @PluginMethod(returnType = PluginMethod.RETURN_PROMISE)
+    public void removeAllListeners(PluginCall call) {
+        synchronized (listenerLock) {
+            safeListeners.clear();
+        }
+        webSocketManager.closeSocketInternal(false);
+        call.resolve();
+    }
+
+    @Override
+    public void removeAllListeners() {
+        synchronized (listenerLock) {
+            safeListeners.clear();
+        }
+        // Close orphaned BBS WebSocket on WebView reload (Bridge.reset()).
+        webSocketManager.closeSocketInternal(false);
+    }
+
+    @Override
+    public boolean hasListeners(String eventName) {
+        synchronized (listenerLock) {
+            List<PluginCall> listeners = safeListeners.get(eventName);
+            return listeners != null && !listeners.isEmpty();
+        }
+    }
+
+    @Override
+    protected void notifyListeners(String eventName, JSObject data, boolean retainUntilConsumed) {
+        List<PluginCall> snapshot;
+        synchronized (listenerLock) {
+            List<PluginCall> listeners = safeListeners.get(eventName);
+            if (listeners == null || listeners.isEmpty()) {
+                snapshot = Collections.emptyList();
+                if (retainUntilConsumed) {
+                    super.notifyListeners(eventName, data, true);
+                }
+            } else {
+                snapshot = new ArrayList<>(listeners);
+            }
+        }
+        for (PluginCall call : snapshot) {
+            if (call != null) {
+                call.resolve(data);
+            }
+        }
     }
 
     void startSaveImageDocumentPicker(@NonNull PluginCall call, @NonNull Intent intent) {

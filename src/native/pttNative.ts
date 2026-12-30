@@ -232,6 +232,7 @@ export async function openExternalUrl(url: string): Promise<void> {
       if (
         code === 'NO_BROWSER' ||
         code === 'INVALID_URL' ||
+        code === 'PRESENTATION_BUSY' ||
         (getNativePlatform() === 'android' && isPttWebUrl(url))
       ) {
         return;

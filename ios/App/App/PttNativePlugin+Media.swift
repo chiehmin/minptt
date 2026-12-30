@@ -486,8 +486,20 @@ extension PttNativePlugin {
                 call.reject("Plugin unavailable", "SAVE_FAILED")
                 return
             }
-            guard Self.validateLinkPreviewUrlAndDns(url) else {
+            let deadline = Date().addingTimeInterval(Self.imageSaveTimeoutSeconds)
+            switch Self.validateLinkPreviewUrlAndDns(url, timeoutSeconds: deadline.timeIntervalSinceNow) {
+            case .blocked:
                 call.reject("Invalid or blocked image URL", "INVALID_URL")
+                return
+            case .timedOut:
+                call.reject("Image download DNS resolution timed out", "REQUEST_TIMEOUT")
+                return
+            case .allowed:
+                break
+            }
+            let remainingTimeout = deadline.timeIntervalSinceNow
+            guard remainingTimeout > 0.1 else {
+                call.reject("Image download timed out", "REQUEST_TIMEOUT")
                 return
             }
             guard let delegate = self.imageDownloadDelegate else {
@@ -512,7 +524,7 @@ extension PttNativePlugin {
                 task: task,
                 maxBytes: Self.maxImageSaveBytes,
                 maxRedirects: Self.maxImageSaveRedirects,
-                timeoutSeconds: Self.imageSaveTimeoutSeconds
+                timeoutSeconds: remainingTimeout
             ) { result in
                 switch result {
                 case .failure(let failure):

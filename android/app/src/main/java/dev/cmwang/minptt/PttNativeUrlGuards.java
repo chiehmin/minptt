@@ -90,9 +90,8 @@ final class PttNativeUrlGuards {
     }
 
     static String classifyIoErrorCode(@Nullable Throwable e, @Nullable Call httpCall) {
-        if (httpCall != null && httpCall.isCanceled()) {
-            return ERR_REQUEST_CANCELLED;
-        }
+        // Check specific limit/policy/timeout exceptions before `httpCall.isCanceled()`, because
+        // `readBoundedBytesWithCap` and OkHttp's `callTimeout` both call `cancel()` before throwing.
         if (e instanceof ResponseTooLargeException) {
             return ERR_RESPONSE_TOO_LARGE;
         }
@@ -113,6 +112,9 @@ final class PttNativeUrlGuards {
             if (msg != null && msg.toLowerCase(Locale.ROOT).contains("timeout")) {
                 return ERR_REQUEST_TIMEOUT;
             }
+        }
+        if (httpCall != null && httpCall.isCanceled()) {
+            return ERR_REQUEST_CANCELLED;
         }
         return ERR_NETWORK_ERROR;
     }

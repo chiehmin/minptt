@@ -426,6 +426,27 @@ final class PttNativeSystemHelper {
         call.resolve(out);
     }
 
+    @Nullable
+    private volatile Integer lastSystemBarColor = null;
+
+    void reapplySystemBarBackground() {
+        final Integer color = lastSystemBarColor;
+        if (color == null) return;
+        Activity activity = plugin.getActivity();
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+        activity.runOnUiThread(() -> {
+            if (activity.isFinishing() || activity.isDestroyed() || activity.getWindow() == null) return;
+            // Post so this runs after Capacitor's SystemBars.handleOnConfigurationChanged regardless of plugin order.
+            activity.getWindow().getDecorView().post(() -> {
+                if (activity.isFinishing() || activity.isDestroyed() || activity.getWindow() == null) return;
+                Integer latest = lastSystemBarColor;
+                if (latest != null) {
+                    activity.getWindow().getDecorView().setBackgroundColor(latest);
+                }
+            });
+        });
+    }
+
     public void setSystemBarBackground(PluginCall call) {
         String raw = call.getString("color", "");
         String trimmed = raw != null ? raw.trim() : "";
@@ -440,6 +461,7 @@ final class PttNativeSystemHelper {
             call.reject("Invalid hex color", "INVALID_ARGUMENT", ex);
             return;
         }
+        lastSystemBarColor = color;
         Activity activity = plugin.getActivity();
         if (activity == null) {
             call.resolve();

@@ -56,6 +56,11 @@ extension PttNativePlugin {
                 call.reject("No active view controller")
                 return
             }
+            if let top = self.topMostViewController(),
+               top is SFSafariViewController || top.presentedViewController is SFSafariViewController {
+                call.reject("In-app browser is already open", "PRESENTATION_BUSY")
+                return
+            }
             let safari = SFSafariViewController(url: url)
             safari.preferredBarTintColor = UIColor(red: 17.0 / 255.0, green: 23.0 / 255.0, blue: 34.0 / 255.0, alpha: 1.0)
             safari.preferredControlTintColor = UIColor(red: 52.0 / 255.0, green: 211.0 / 255.0, blue: 153.0 / 255.0, alpha: 1.0)

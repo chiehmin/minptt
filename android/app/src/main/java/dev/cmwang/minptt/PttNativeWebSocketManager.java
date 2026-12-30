@@ -215,6 +215,10 @@ final class PttNativeWebSocketManager {
             call.reject("Missing dataBase64", "INVALID_ARGUMENT");
             return;
         }
+        if (!dataBase64.isEmpty() && !PttNativeUrlGuards.isValidStandardBase64(dataBase64)) {
+            call.reject("Invalid dataBase64", "INVALID_ARGUMENT");
+            return;
+        }
         byte[] bytes;
         try {
             bytes = Base64.decode(dataBase64, Base64.DEFAULT);
@@ -303,10 +307,14 @@ final class PttNativeWebSocketManager {
         payload.put("token", token);
         try {
             wsEventExecutor.execute(() -> {
-                synchronized (wsLock) {
-                    if (connectionToken != token) return;
+                try {
+                    synchronized (wsLock) {
+                        if (connectionToken != token) return;
+                    }
+                    plugin.emitPluginEvent(eventName, payload);
+                } catch (RuntimeException ex) {
+                    android.util.Log.w("PttNativeWS", "Failed emitting WS event " + eventName, ex);
                 }
-                plugin.emitPluginEvent(eventName, payload);
             });
         } catch (RejectedExecutionException ignored) {
             // Plugin is shutting down (handleOnDestroy already shut down wsEventExecutor).

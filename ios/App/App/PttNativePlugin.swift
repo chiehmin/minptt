@@ -184,12 +184,68 @@ public class PttNativePlugin: CAPPlugin, CAPBridgedPlugin {
     )
 
     let wsQueue = DispatchQueue(label: "dev.cmwang.minptt.ws")
+    let listenerLock = NSRecursiveLock()
     var wsSession: URLSession?
     var wsTask: URLSessionWebSocketTask?
     var connectTimer: DispatchSourceTimer?
     var pingTimer: DispatchSourceTimer?
     var pongTimer: DispatchSourceTimer?
     var connectionToken: Int = 0
+
+    override public func addEventListener(_ eventName: String, listener: CAPPluginCall) {
+        listenerLock.lock()
+        super.addEventListener(eventName, listener: listener)
+        listenerLock.unlock()
+    }
+
+    override public func removeEventListener(_ eventName: String, listener: CAPPluginCall) {
+        listenerLock.lock()
+        super.removeEventListener(eventName, listener: listener)
+        listenerLock.unlock()
+    }
+
+    override public func removeAllListeners(_ call: CAPPluginCall?) {
+        listenerLock.lock()
+        eventListeners?.removeAllObjects()
+        listenerLock.unlock()
+        // Close orphaned BBS WebSocket on WebView reload / WKWebContent recovery.
+        wsQueue.async { [weak self] in
+            self?.teardownSocketLocked()
+        }
+        call?.resolve()
+    }
+
+    override public func getListeners(_ eventName: String) -> [CAPPluginCall]? {
+        listenerLock.lock()
+        defer { listenerLock.unlock() }
+        guard let list = eventListeners?[eventName] as? [CAPPluginCall] else { return nil }
+        return list
+    }
+
+    override public func hasListeners(_ eventName: String) -> Bool {
+        listenerLock.lock()
+        defer { listenerLock.unlock() }
+        guard let list = eventListeners?[eventName] as? [CAPPluginCall] else { return false }
+        return !list.isEmpty
+    }
+
+    override public func notifyListeners(_ eventName: String, data: [String: Any]?, retainUntilConsumed retain: Bool) {
+        listenerLock.lock()
+        let snapshot: [CAPPluginCall]
+        if let list = eventListeners?[eventName] as? [CAPPluginCall], !list.isEmpty {
+            snapshot = list
+        } else {
+            snapshot = []
+            if retain {
+                super.notifyListeners(eventName, data: data, retainUntilConsumed: true)
+            }
+        }
+        listenerLock.unlock()
+        for call in snapshot {
+            let result = CAPPluginCallResult(data)
+            call.successHandler(result, call)
+        }
+    }
 
     override public func load() {
         super.load()

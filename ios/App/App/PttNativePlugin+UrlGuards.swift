@@ -179,6 +179,30 @@ extension PttNativePlugin {
         return true
     }
 
+    enum DnsValidationResult {
+        case allowed
+        case blocked
+        case timedOut
+    }
+
+    static func validateLinkPreviewUrlAndDns(_ url: URL, timeoutSeconds: TimeInterval) -> DnsValidationResult {
+        guard isAllowedLinkPreviewUrlSyntax(url), let rawHost = url.host,
+              !rawHost.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return .blocked
+        }
+        let boundedTimeout = max(0.5, timeoutSeconds)
+        let semaphore = DispatchSemaphore(value: 0)
+        var allowed = false
+        DispatchQueue.global(qos: .utility).async {
+            allowed = validateLinkPreviewUrlAndDns(url)
+            semaphore.signal()
+        }
+        if semaphore.wait(timeout: .now() + boundedTimeout) == .timedOut {
+            return .timedOut
+        }
+        return allowed ? .allowed : .blocked
+    }
+
     static func validateLinkPreviewUrlAndDns(_ url: URL) -> Bool {
         guard isAllowedLinkPreviewUrlSyntax(url), let rawHost = url.host else {
             return false

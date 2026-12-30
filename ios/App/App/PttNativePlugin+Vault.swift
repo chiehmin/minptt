@@ -22,17 +22,18 @@ extension PttNativePlugin {
     /// Upgrade-safe reinstall cleanup: iOS preserves Keychain items across uninstalls,
     /// so on first launch (sentinel absent) wipe residual Keychain entries ONLY when
     /// `Library/WebKit/WebsiteData` does not already exist (in-place upgrades keep data).
-    func ensureFreshInstallKeychainCleanupLocked() {
+    @discardableResult
+    func ensureFreshInstallKeychainCleanupLocked() -> OSStatus {
         if vaultInitialized {
-            return
+            return errSecSuccess
         }
         let defaults = UserDefaults.standard
         if defaults.bool(forKey: keychainInstallSentinelKey) {
             vaultInitialized = true
-            return
+            return errSecSuccess
         }
         guard let libraryUrl = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first else {
-            return
+            return errSecIO
         }
         let websiteDataUrl = libraryUrl.appendingPathComponent("WebKit/WebsiteData", isDirectory: true)
         var isDir: ObjCBool = false
@@ -43,12 +44,13 @@ extension PttNativePlugin {
             defaults.set(true, forKey: keychainPendingCleanupKey)
             let delStatus = deleteKeychainVaultLocked()
             guard Self.isKeychainDeleteOk(delStatus) else {
-                return
+                return delStatus
             }
             defaults.removeObject(forKey: keychainPendingCleanupKey)
         }
         defaults.set(true, forKey: keychainInstallSentinelKey)
         vaultInitialized = true
+        return errSecSuccess
     }
 
     private func readCredentialVaultLocked() -> VaultReadResult {
@@ -171,7 +173,11 @@ extension PttNativePlugin {
 
         vaultLock.lock()
         defer { vaultLock.unlock() }
-        ensureFreshInstallKeychainCleanupLocked()
+        let initStatus = ensureFreshInstallKeychainCleanupLocked()
+        guard initStatus == errSecSuccess else {
+            call.reject("Keychain 初始化清理失敗 (OSStatus \(initStatus))", "KEYCHAIN_ERROR")
+            return
+        }
 
         var vault: CredentialVault
         switch readCredentialVaultLocked() {
@@ -215,7 +221,11 @@ extension PttNativePlugin {
 
         vaultLock.lock()
         defer { vaultLock.unlock() }
-        ensureFreshInstallKeychainCleanupLocked()
+        let initStatus = ensureFreshInstallKeychainCleanupLocked()
+        guard initStatus == errSecSuccess else {
+            call.reject("Keychain 初始化清理失敗 (OSStatus \(initStatus))", "KEYCHAIN_ERROR")
+            return
+        }
 
         let vault: CredentialVault
         switch readCredentialVaultLocked() {
@@ -279,7 +289,11 @@ extension PttNativePlugin {
 
         vaultLock.lock()
         defer { vaultLock.unlock() }
-        ensureFreshInstallKeychainCleanupLocked()
+        let initStatus = ensureFreshInstallKeychainCleanupLocked()
+        guard initStatus == errSecSuccess else {
+            call.reject("Keychain 初始化清理失敗 (OSStatus \(initStatus))", "KEYCHAIN_ERROR")
+            return
+        }
 
         if !deactivateOnly && (requestedUsername == nil || requestedUsername!.isEmpty) {
             let delStatus = deleteKeychainVaultLocked()
@@ -332,7 +346,11 @@ extension PttNativePlugin {
     @objc public func listSavedAccounts(_ call: CAPPluginCall) {
         vaultLock.lock()
         defer { vaultLock.unlock() }
-        ensureFreshInstallKeychainCleanupLocked()
+        let initStatus = ensureFreshInstallKeychainCleanupLocked()
+        guard initStatus == errSecSuccess else {
+            call.reject("Keychain 初始化清理失敗 (OSStatus \(initStatus))", "KEYCHAIN_ERROR")
+            return
+        }
 
         let vault: CredentialVault
         switch readCredentialVaultLocked() {

@@ -116,8 +116,20 @@ extension PttNativePlugin {
                 call.reject("Plugin deallocated", "NETWORK_ERROR")
                 return
             }
-            guard Self.validateLinkPreviewUrlAndDns(url) else {
+            let deadline = Date().addingTimeInterval(timeoutSeconds + 1.0)
+            switch Self.validateLinkPreviewUrlAndDns(url, timeoutSeconds: deadline.timeIntervalSinceNow) {
+            case .blocked:
                 call.reject("Blocked non-public link preview URL", "INVALID_URL")
+                return
+            case .timedOut:
+                call.reject("Link preview DNS resolution timed out", "REQUEST_TIMEOUT")
+                return
+            case .allowed:
+                break
+            }
+            let remainingTimeout = deadline.timeIntervalSinceNow
+            guard remainingTimeout > 0.1 else {
+                call.reject("Link preview timed out", "REQUEST_TIMEOUT")
                 return
             }
             guard let delegate = self.linkPreviewDelegate else {
@@ -145,7 +157,7 @@ extension PttNativePlugin {
                 maxBytes: maxBytes,
                 maxRedirects: 4,
                 fallbackUrl: url.absoluteString,
-                timeoutSeconds: timeoutSeconds + 1.0,
+                timeoutSeconds: remainingTimeout,
                 call: call
             )
             task.resume()

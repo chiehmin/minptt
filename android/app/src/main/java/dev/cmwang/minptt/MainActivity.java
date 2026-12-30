@@ -6,10 +6,10 @@ import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
 
-    private static void stripHistoryDeepLinkIntent(Intent intent) {
+    private static void stripStaleDeepLinkIntent(Intent intent, boolean isRecreated) {
         if (
             intent != null &&
-            (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0 &&
+            (isRecreated || (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) &&
             Intent.ACTION_VIEW.equals(intent.getAction()) &&
             intent.getData() != null
         ) {
@@ -20,15 +20,16 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
-        // Prevent Android Recents from replaying a stale ACTION_VIEW deep link after process death.
-        stripHistoryDeepLinkIntent(getIntent());
+        // Prevent Android Recents and Activity recreation (e.g. fontScale change) from replaying a stale ACTION_VIEW deep link.
+        stripStaleDeepLinkIntent(getIntent(), savedInstanceState != null);
         registerPlugin(PttNativePlugin.class);
         super.onCreate(savedInstanceState);
     }
 
     @Override
     protected void onNewIntent(Intent intent) {
-        stripHistoryDeepLinkIntent(intent);
+        stripStaleDeepLinkIntent(intent, false);
+        setIntent(intent);
         super.onNewIntent(intent);
     }
 }

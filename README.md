@@ -13,7 +13,6 @@
 [![Mobile CI](https://img.shields.io/github/actions/workflow/status/chiehmin/minptt/mobile.yml?style=flat-square&label=Build)](https://github.com/chiehmin/minptt/actions/workflows/mobile.yml)
 [![Google Play](https://img.shields.io/badge/Google%20Play-Coming%20Soon-f59e0b?style=flat-square&logo=googleplay&logoColor=white)](#android)
 [![App Store](https://img.shields.io/badge/App%20Store-Coming%20Soon-f59e0b?style=flat-square&logo=apple&logoColor=white)](#ios)
-[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-PayPal-f59e0b?style=flat-square&logo=paypal&logoColor=white)](https://www.paypal.com/ncp/payment/4TUQJT2GZZYGQ)
 [![License: MIT](https://img.shields.io/badge/License-MIT-6b7280?style=flat-square)](LICENSE)
 
 <br />
@@ -169,11 +168,9 @@ Android / iOS 原生 App（零開發者伺服器）
 
 ## 支持 MinPtt
 
-MinPtt 完全免費、沒有任何廣告。如果這個 App 讓你滑 PTT 更順手，或你正在等商店上架，歡迎透過以下方式支持我們：
+MinPtt 完全免費、沒有任何廣告。如果這個 App 讓你滑 PTT 更順手，或你正在等商店上架，歡迎點擊頁面右上角的 **`★ Star`** 支持我們——這不只是持續維護的最大動力，也能讓更多人看到這個專案，並方便你之後隨時回來追蹤上架進度與新版本。
 
-- ⭐ **點擊頁面右上角 `★ Star`**：不只是持續維護的最大動力，也能讓更多人看到專案並追蹤新版本
-- ☕ **[透過 PayPal 請我喝杯咖啡](https://www.paypal.com/ncp/payment/4TUQJT2GZZYGQ)** *（選配贊助 — 用於分攤 App Store / Google Play 開發者帳號上架維護費；MinPtt 所有功能皆 100% 免費開源、無廣告）*
-- 💬 **分享給身邊的朋友**，或在 **[Issues](https://github.com/chiehmin/minptt/issues)** 許願功能與回報問題
+也歡迎把 MinPtt 分享給身邊的朋友，或在 **[Issues](https://github.com/chiehmin/minptt/issues)** 許願功能與回報問題。
 
 ## 開發與貢獻
 

@@ -1535,7 +1535,7 @@ export const ArticleReader = React.memo(function ArticleReader({
       return;
     }
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
+      if (e.key !== 'Escape' || e.defaultPrevented || lightboxIdx !== null) return;
       if (copyFallbackText !== null) {
         setCopyFallbackText(null);
         return;
@@ -1556,7 +1556,7 @@ export const ArticleReader = React.memo(function ArticleReader({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isVisible, pushUserSheet, showMoreMenu, showAuthorMenu, showRatingDetails, deletingArticle, copyFallbackText, floorPreview]);
+  }, [isVisible, lightboxIdx, pushUserSheet, showMoreMenu, showAuthorMenu, showRatingDetails, deletingArticle, copyFallbackText, floorPreview]);
 
   // Track article transitions & record baseline floor for "new pushes" highlight
   useEffect(() => {

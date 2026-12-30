@@ -97,12 +97,14 @@ function readPersistedDdosBlockedUntil(
         if (normalizeUserKey(rawKey) !== userKey || !rawEntry || typeof rawEntry !== 'object') {
           continue;
         }
-        const rec = rawEntry as { until?: unknown; kind?: unknown };
+        const rec = rawEntry as { until?: unknown; kind?: unknown; reason?: unknown };
         if (
           (rec.kind === undefined || rec.kind === 'ddos_bot') &&
           typeof rec.until === 'number' &&
           Number.isFinite(rec.until) &&
-          rec.until > now
+          rec.until > now &&
+          typeof rec.reason === 'string' &&
+          rec.reason.trim().length > 0
         ) {
           until = Math.max(until, Math.min(rec.until, now + MAX_PERSISTED_COOLDOWN_MS));
         }

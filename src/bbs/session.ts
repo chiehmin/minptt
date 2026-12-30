@@ -9721,6 +9721,9 @@ export class PttBbsSession {
             const nextFooter = nextLines[23] ?? '';
             if (afterNext !== beforePageText || nextFooter !== footer) {
               if (!isMailReaderScreen(nextLines)) {
+                if (retry === 0 && !isKnownNonReader(nextLines)) {
+                  continue;
+                }
                 throw new Error('讀取信件翻頁時意外離開閱讀畫面，請重新開啟');
               }
               const progressed =
@@ -10258,7 +10261,9 @@ export class PttBbsSession {
             (l) => isBoardListScreen(l) || isMainMenuScreen(l),
             1_500,
           ).catch(() =>
-            this.isEpochActive(opEpoch) ? this.waitForScreenUpdate(beforeLeave, 350) : '',
+            this.isEpochActive(opEpoch)
+              ? this.waitForScreenUpdate(beforeLeave, 350).catch(() => '')
+              : '',
           );
         }
         if (

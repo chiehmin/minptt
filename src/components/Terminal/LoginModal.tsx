@@ -543,7 +543,9 @@ export function LoginModal({ open, onClose, initialMode = 'default' }: LoginModa
                     : accountState === 'reconnecting'
                       ? '正在自動重連 PTT…'
                       : accountState === 'offline_ready'
-                        ? '已離線 · 操作時自動重連'
+                        ? isDdosBlocked
+                          ? '已離線 · 冷卻保護中'
+                          : '已離線 · 操作時自動重連'
                         : '登入後即可推文與收發站內信'}
               </p>
             </div>
@@ -568,7 +570,7 @@ export function LoginModal({ open, onClose, initialMode = 'default' }: LoginModa
               data-testid="login-cooldown-banner"
               className="mb-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs leading-relaxed text-amber-300"
             >
-              自動登入冷卻保護中，剩餘{' '}
+              {isDdosBlocked ? 'PTT 防護系統冷卻保護中' : '自動登入冷卻保護中'}，剩餘{' '}
               <span className="font-mono-num font-semibold">
                 {formatCooldownRemaining((blockedUntil - nowMs) / 1000)}
               </span>
@@ -797,7 +799,7 @@ export function LoginModal({ open, onClose, initialMode = 'default' }: LoginModa
               <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-4 text-center">
                 <div className="inline-flex items-center gap-1.5 text-xs text-amber-300">
                   <span aria-hidden="true" className="h-2 w-2 rounded-full bg-amber-400" />
-                  <span>已離線 · 操作時自動重連</span>
+                  <span>{isDdosBlocked ? '已離線 · 冷卻保護中' : '已離線 · 操作時自動重連'}</span>
                 </div>
                 <div className="mt-1.5 text-lg font-bold text-[var(--text-primary)]">
                   {displayUser}

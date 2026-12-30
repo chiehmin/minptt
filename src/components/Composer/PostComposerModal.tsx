@@ -1370,11 +1370,13 @@ export function PostComposerModal({
                   <button
                     key={cat}
                     type="button"
+                    disabled={submitting}
                     onClick={() => {
+                      if (submitting) return;
                       skipFlushOnUnmountRef.current = false;
                       setCategory((cur) => (cur === cat ? '' : cat));
                     }}
-                    className={`inline-flex min-h-[2.125rem] shrink-0 items-center rounded-full px-3 py-1.5 font-medium transition ${
+                    className={`inline-flex min-h-[2.125rem] shrink-0 items-center rounded-full px-3 py-1.5 font-medium transition disabled:opacity-50 ${
                       category === cat
                         ? 'bg-[var(--accent)] font-semibold text-[var(--accent-fg)]'
                         : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -1431,18 +1433,23 @@ export function PostComposerModal({
           {isReply && (
             <div
               onClick={() => {
+                if (submitting) return;
                 skipFlushOnUnmountRef.current = false;
                 setQuoteOriginal((v) => !v);
               }}
-              className="flex cursor-pointer items-center justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-app)]/70 px-3.5 py-2.5 transition active:bg-[var(--bg-hover)]"
+              className={`flex items-center justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-app)]/70 px-3.5 py-2.5 transition ${
+                submitting ? 'cursor-default opacity-60' : 'cursor-pointer active:bg-[var(--bg-hover)]'
+              }`}
             >
               <span className="text-xs text-[var(--text-secondary)]">
                 送出時自動附加原文引文
               </span>
               <ToggleSwitch
                 checked={quoteOriginal}
+                disabled={submitting}
                 ariaLabel="送出時自動附加原文引文"
                 onChange={(next) => {
+                  if (submitting) return;
                   skipFlushOnUnmountRef.current = false;
                   setQuoteOriginal(next);
                 }}

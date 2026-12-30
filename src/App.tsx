@@ -1857,10 +1857,14 @@ function MinPttAppShell() {
   }, [openLoginModal]);
 
   const handleOpenBoardsDrawer = useCallback(() => {
+    const leavingReader = !isDesktopViewportRef.current && mobileViewRef.current === 'reader';
     setActiveSection('boards');
     setBoardDrillOpen(false);
     setMobileView('list');
-  }, []);
+    if (leavingReader) {
+      clearArticleSelection();
+    }
+  }, [clearArticleSelection]);
 
   const handleToggleMasterPane = useCallback(() => {
     setMasterPaneCollapsed((v) => !v);
@@ -3731,17 +3735,22 @@ function MinPttAppShell() {
     if (activeSection === 'hot' && selectedBoard === HOT_ARTICLES_BOARD) {
       if (!isDesktopViewportRef.current && mobileViewRef.current === 'reader') {
         setMobileView('list');
+        clearArticleSelection();
       } else if (!needsDeferredLoad && !wasCollapsed) {
         setListScrollTopTick((n) => n + 1);
       }
     } else if (selectedBoard !== HOT_ARTICLES_BOARD) {
       handleSelectBoard(HOT_ARTICLES_BOARD);
     } else {
+      const leavingReader = !isDesktopViewportRef.current && mobileViewRef.current === 'reader';
       setActiveSection('hot');
       setBoardDrillOpen(false);
       setMobileView('list');
+      if (leavingReader) {
+        clearArticleSelection();
+      }
     }
-  }, [activeSection, selectedBoard, handleSelectBoard, resetBoardFeedState, loadBoard]);
+  }, [activeSection, selectedBoard, handleSelectBoard, resetBoardFeedState, loadBoard, clearArticleSelection]);
 
   const handleBrandClick = useCallback(() => {
     setMasterPaneCollapsed(false);
@@ -3753,12 +3762,16 @@ function MinPttAppShell() {
     if (selectedBoard !== HOT_ARTICLES_BOARD) {
       handleSelectBoard(HOT_ARTICLES_BOARD);
     } else {
+      const leavingReader = !isDesktopViewportRef.current && mobileViewRef.current === 'reader';
       setActiveSection('hot');
       setBoardDrillOpen(false);
       setMobileView('list');
+      if (leavingReader) {
+        clearArticleSelection();
+      }
       setListScrollTopTick((n) => n + 1);
     }
-  }, [selectedBoard, handleSelectBoard, resetBoardFeedState, loadBoard]);
+  }, [selectedBoard, handleSelectBoard, resetBoardFeedState, loadBoard, clearArticleSelection]);
 
   const hasSettingsUpdateBadge =
     !demoMode && appUpdate.enabled && Boolean(appUpdate.hasUpdate ?? appUpdate.update);
@@ -3788,6 +3801,7 @@ function MinPttAppShell() {
           if (activeSection === 'boards' && !boardDrillOpen) {
             if (!isDesktopViewportRef.current && mobileViewRef.current === 'reader') {
               setMobileView('list');
+              clearArticleSelection();
             } else if (!wasCollapsed) {
               boardsScrollTopByTabRef.current[boardTab] = 0;
               boardsContainerRef.current
@@ -3797,9 +3811,13 @@ function MinPttAppShell() {
           } else if (activeSection === 'boards' && wasCollapsed) {
             // Un-collapse back to the active drilled board instead of throwing away board context
           } else {
+            const leavingReader = !isDesktopViewportRef.current && mobileViewRef.current === 'reader';
             setActiveSection('boards');
             setBoardDrillOpen(false);
             setMobileView('list');
+            if (leavingReader) {
+              clearArticleSelection();
+            }
           }
         },
       },

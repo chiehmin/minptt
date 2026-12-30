@@ -1282,8 +1282,10 @@ export function ImageLightbox({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') closeImmediately();
-      else if (e.key === 'ArrowRight' && media.length > 1) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeImmediately();
+      } else if (e.key === 'ArrowRight' && media.length > 1) {
         goNext();
       } else if (e.key === 'ArrowLeft' && media.length > 1) {
         goPrev();

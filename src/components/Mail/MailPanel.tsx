@@ -111,6 +111,11 @@ export const MailPanel = React.memo(function MailPanel({
   const isSignedIn = accountState !== 'logged_out';
   const isReconnecting = accountState === 'reconnecting';
   const isOfflineReady = accountState === 'offline_ready';
+  const inboxRefreshBlocked =
+    isOfflineReady &&
+    isDdosBlocked &&
+    bbs.status !== 'needs_2fa' &&
+    bbs.status !== 'needs_kick_confirm';
   const displayUsername = bbs.effectiveUsername || bbs.username;
   const currentOwner =
     accountState === 'logged_out'
@@ -651,7 +656,14 @@ export const MailPanel = React.memo(function MailPanel({
     onRefresh: () => loadInbox(true),
     refreshing: loadingList,
     enabled:
-      isVisible && !isTrackedTab && isSignedIn && !selectedMail && !composeOpen && !selectionMode && !batchDeleting,
+      isVisible &&
+      !isTrackedTab &&
+      isSignedIn &&
+      !selectedMail &&
+      !composeOpen &&
+      !selectionMode &&
+      !batchDeleting &&
+      !inboxRefreshBlocked,
   });
 
   const tabSwipe = useHorizontalSwipe({
@@ -1375,9 +1387,11 @@ export const MailPanel = React.memo(function MailPanel({
                           {isReconnecting
                             ? ' · 自動重連中…'
                             : isOfflineReady
-                              ? bbs.lastError
-                                ? ' · 已離線'
-                                : ' · 待命中'
+                              ? isDdosBlocked
+                                ? ' · 冷卻保護中'
+                                : bbs.lastError
+                                  ? ' · 已離線'
+                                  : ' · 待命中'
                               : ''}
                         </p>
                       )
@@ -1448,10 +1462,10 @@ export const MailPanel = React.memo(function MailPanel({
                         <button
                           type="button"
                           onClick={() => void loadInbox(true)}
-                          disabled={loadingList || isReconnecting}
-                          title="重新整理信箱"
+                          disabled={loadingList || isReconnecting || inboxRefreshBlocked}
+                          title={inboxRefreshBlocked ? 'PTT 防護系統冷卻保護中' : '重新整理信箱'}
                           aria-label="重新整理信箱"
-                          className="hidden h-9 w-9 items-center justify-center rounded-xl text-[var(--text-secondary)] transition active:scale-95 hover:bg-[var(--bg-hover)] sm:flex"
+                          className="hidden h-9 w-9 items-center justify-center rounded-xl text-[var(--text-secondary)] transition active:scale-95 hover:bg-[var(--bg-hover)] disabled:opacity-40 sm:flex"
                         >
                           <RefreshCw className={`h-4 w-4 ${loadingList || isReconnecting ? 'animate-spin' : ''}`} />
                         </button>
@@ -1791,10 +1805,11 @@ export const MailPanel = React.memo(function MailPanel({
                   <p>{listError}</p>
                   <button
                     type="button"
+                    disabled={inboxRefreshBlocked}
                     onClick={() => void loadInbox(true)}
-                    className="mt-2 min-h-[2.25rem] rounded-lg bg-rose-500/20 px-3.5 py-1.5 font-medium"
+                    className="mt-2 min-h-[2.25rem] rounded-lg bg-rose-500/20 px-3.5 py-1.5 font-medium disabled:opacity-40"
                   >
-                    重試
+                    {inboxRefreshBlocked ? '冷卻保護中' : '重試'}
                   </button>
                 </div>
               )}

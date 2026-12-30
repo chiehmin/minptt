@@ -529,6 +529,14 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     const demoModeSrc = readFileSync(join(root, 'src/lib/demoMode.ts'), 'utf8');
     expect(demoModeSrc).toContain("import.meta.env.VITE_NATIVE_SMOKE === '1'");
 
+    expect(androidPlugin).toContain('public void setSystemBarBackground(PluginCall call)');
+    expect(androidPlugin).toContain('getDecorView().setBackgroundColor(color)');
+    const androidStyles = readFileSync(
+      join(root, 'android/app/src/main/res/values/styles.xml'),
+      'utf8',
+    );
+    expect(androidStyles).toContain('<item name="android:windowBackground">#0b0f17</item>');
+
     // Release Android manifest keeps cleartext disabled; loopback-only config lives strictly under src/debug/
     expect(manifest).not.toContain('usesCleartextTraffic');
     expect(manifest).not.toContain('networkSecurityConfig');

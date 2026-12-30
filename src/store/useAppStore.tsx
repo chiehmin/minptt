@@ -16,6 +16,7 @@ import {
 } from '../../shared/types';
 import { isValidBoardName, parseArticleTimestamp } from '../../shared/aid';
 import { safeStorageSet } from '../lib/safeStorage';
+import { PttNative } from '../native/pttNative';
 
 export type AppTheme = 'dark' | 'oled' | 'light';
 export type FontSizeScale = 'sm' | 'md' | 'lg' | 'xl';
@@ -1571,26 +1572,40 @@ export function AppStoreProvider({
     root.setAttribute('data-platform', detectPlatformAttr());
     root.setAttribute('data-theme', state.settings.theme);
     safeStorageSet(THEME_STORAGE_KEY, state.settings.theme);
+    const barColor =
+      state.settings.theme === 'oled'
+        ? '#000000'
+        : state.settings.theme === 'light'
+          ? '#f4f6fa'
+          : '#0b0f17';
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      const color =
-        state.settings.theme === 'oled'
-          ? '#000000'
-          : state.settings.theme === 'light'
-            ? '#ffffff'
-            : '#0b0f17';
-      metaTheme.setAttribute('content', color);
+      metaTheme.setAttribute('content', state.settings.theme === 'light' ? '#ffffff' : barColor);
     }
     if (Capacitor.isNativePlatform()) {
+      const syncAndroidBarBg = () => {
+        if (Capacitor.getPlatform() !== 'android') return;
+        try {
+          void Promise.resolve(PttNative.setSystemBarBackground?.({ color: barColor })).catch(() => {});
+        } catch {
+          // Ignore on unsupported web/test environments
+        }
+      };
       try {
-        void SystemBars.setStyle({
-          style:
-            state.settings.theme === 'light'
-              ? SystemBarsStyle.Light
-              : SystemBarsStyle.Dark,
-        }).catch(() => {});
+        // Run after SystemBars.setStyle because Capacitor 8 resets decorView to windowBackground
+        // on Android WebView < 140 (leaving white status/nav bars behind white icons in Dark mode).
+        void Promise.resolve(
+          SystemBars.setStyle({
+            style:
+              state.settings.theme === 'light'
+                ? SystemBarsStyle.Light
+                : SystemBarsStyle.Dark,
+          }),
+        )
+          .catch(() => {})
+          .finally(syncAndroidBarBg);
       } catch {
-        // Ignore on unsupported web/test environments
+        syncAndroidBarBg();
       }
     }
   }, [state.settings.theme]);

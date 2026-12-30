@@ -278,6 +278,10 @@ async function main() {
 
     runCmd(tc.adb, ['-s', serial, 'shell', 'am', 'force-stop', APP_ID], { env, allowFail: true });
     runCmd(tc.adb, ['-s', serial, 'install', '-r', apkPath], { env });
+    // Reset persisted app state on emulators (matches iOS uninstall+install); never wipe real USB devices.
+    if (serial.startsWith('emulator-')) {
+      runCmd(tc.adb, ['-s', serial, 'shell', 'pm', 'clear', APP_ID], { env, allowFail: true });
+    }
     runCmd(tc.adb, ['-s', serial, 'logcat', '-c'], { env, allowFail: true });
     runCmd(tc.adb, ['-s', serial, 'shell', 'am', 'start', '-n', `${APP_ID}/.MainActivity`], { env });
 

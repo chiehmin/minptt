@@ -110,6 +110,7 @@ export interface PttNativePluginInterface {
   share(options: { title?: string; text?: string; url?: string }): Promise<void>;
   copyToClipboard?(options: { text: string }): Promise<{ copied?: boolean }>;
   saveImage?(options: { url: string; filename?: string }): Promise<{ saved?: boolean; filename?: string }>;
+  setSystemBarBackground?(options: { color: string }): Promise<void>;
   getDeviceInfo(): Promise<NativeDeviceInfo>;
   wsConnect(options: PttWsConnectOptions): Promise<PttWsConnectResult>;
   wsSend(options: { dataBase64: string }): Promise<void>;

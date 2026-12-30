@@ -2544,6 +2544,34 @@ public class PttNativePlugin extends Plugin {
     }
 
     @PluginMethod
+    public void setSystemBarBackground(PluginCall call) {
+        String raw = call.getString("color", "");
+        String trimmed = raw != null ? raw.trim() : "";
+        if (!trimmed.matches("^#[0-9A-Fa-f]{6}$")) {
+            call.reject("Invalid hex color", "INVALID_ARGUMENT");
+            return;
+        }
+        final int color;
+        try {
+            color = Color.parseColor(trimmed);
+        } catch (IllegalArgumentException ex) {
+            call.reject("Invalid hex color", "INVALID_ARGUMENT", ex);
+            return;
+        }
+        Activity activity = getActivity();
+        if (activity == null) {
+            call.resolve();
+            return;
+        }
+        activity.runOnUiThread(() -> {
+            if (activity.getWindow() != null) {
+                activity.getWindow().getDecorView().setBackgroundColor(color);
+            }
+            call.resolve();
+        });
+    }
+
+    @PluginMethod
     public void wsConnect(PluginCall call) {
         String url = call.getString("url", "wss://ws.ptt.cc/bbs");
         if (url == null || !isAllowedWsUrl(url)) {

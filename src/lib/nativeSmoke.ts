@@ -162,10 +162,11 @@ function findNavButton(label: string): HTMLButtonElement | null {
 }
 
 async function requestScreenshot(name: string): Promise<void> {
-  await delay(350);
+  await delay(600);
+  await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
   console.log(`MINPTT_NATIVE_SMOKE_SHOT:${name}`);
   // Give the host simctl/adb driver time to capture before navigating away.
-  await delay(1_400);
+  await delay(1_800);
 }
 
 function resolveMode(): NativeSmokeMode {
@@ -353,13 +354,6 @@ export async function runNativeSmokeSuite(): Promise<void> {
       }
     });
 
-    await runCheck('ptt-native-clipboard', async () => {
-      if (!PttNative.copyToClipboard) return 'not exposed (skipped)';
-      const res = await PttNative.copyToClipboard({ text: 'minptt-smoke' });
-      assert(res && res.copied !== false, `copyToClipboard returned ${JSON.stringify(res)}`);
-      return 'copied OK';
-    });
-
     if (isLiveHttp) {
       await runCheck('live-http-ptt-hotboards', async () => {
         const res = await PttNative.httpGet({ url: 'https://www.ptt.cc/bbs/hotboards.html' });
@@ -510,6 +504,14 @@ export async function runNativeSmokeSuite(): Promise<void> {
       darkBtn?.click();
       findNavButton('熱門')?.click();
       return overflowSettings;
+    });
+
+    // Run clipboard check after UI screenshots so Android's system clipboard overlay doesn't cover the nav bar.
+    await runCheck('ptt-native-clipboard', async () => {
+      if (!PttNative.copyToClipboard) return 'not exposed (skipped)';
+      const res = await PttNative.copyToClipboard({ text: 'minptt-smoke' });
+      assert(res && res.copied !== false, `copyToClipboard returned ${JSON.stringify(res)}`);
+      return 'copied OK';
     });
 
     if (mode === 'live-bbs') {

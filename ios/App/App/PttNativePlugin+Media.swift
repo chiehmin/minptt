@@ -481,13 +481,13 @@ extension PttNativePlugin {
         }
         let requestedFilename = call.getString("filename")
 
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+        let deadline = Date().addingTimeInterval(Self.imageSaveTimeoutSeconds)
+        Self.validateLinkPreviewUrlAndDns(url, timeoutSeconds: deadline.timeIntervalSinceNow) { [weak self] dnsResult in
             guard let self = self else {
                 call.reject("Plugin unavailable", "SAVE_FAILED")
                 return
             }
-            let deadline = Date().addingTimeInterval(Self.imageSaveTimeoutSeconds)
-            switch Self.validateLinkPreviewUrlAndDns(url, timeoutSeconds: deadline.timeIntervalSinceNow) {
+            switch dnsResult {
             case .blocked:
                 call.reject("Invalid or blocked image URL", "INVALID_URL")
                 return
@@ -693,6 +693,7 @@ final class ImageDownloadSessionDelegate: NSObject, URLSessionDataDelegate {
     private final class TaskState {
         let maxBytes: Int
         let maxRedirects: Int
+        let deadline: Date
         let completion: (Result<DownloadPayload, DownloadFailure>) -> Void
         var redirectCount = 0
         var resolvedMime = ""
@@ -705,10 +706,12 @@ final class ImageDownloadSessionDelegate: NSObject, URLSessionDataDelegate {
         init(
             maxBytes: Int,
             maxRedirects: Int,
+            deadline: Date,
             completion: @escaping (Result<DownloadPayload, DownloadFailure>) -> Void
         ) {
             self.maxBytes = maxBytes
             self.maxRedirects = maxRedirects
+            self.deadline = deadline
             self.completion = completion
         }
     }
@@ -725,7 +728,12 @@ final class ImageDownloadSessionDelegate: NSObject, URLSessionDataDelegate {
         completion: @escaping (Result<DownloadPayload, DownloadFailure>) -> Void
     ) {
         let taskId = task.taskIdentifier
-        let state = TaskState(maxBytes: maxBytes, maxRedirects: maxRedirects, completion: completion)
+        let state = TaskState(
+            maxBytes: maxBytes,
+            maxRedirects: maxRedirects,
+            deadline: Date().addingTimeInterval(timeoutSeconds),
+            completion: completion
+        )
         let timeoutItem = DispatchWorkItem { [weak self, weak task] in
             guard let self = self else { return }
             self.failOnce(taskId: taskId, code: "REQUEST_TIMEOUT", message: "Image download timed out")
@@ -769,6 +777,7 @@ final class ImageDownloadSessionDelegate: NSObject, URLSessionDataDelegate {
         }
         state.redirectCount += 1
         let exceeded = state.redirectCount > state.maxRedirects
+        let remainingTimeout = state.deadline.timeIntervalSinceNow
         lock.unlock()
         if exceeded {
             failOnce(taskId: taskId, code: "TOO_MANY_REDIRECTS", message: "Too many redirects")
@@ -782,16 +791,24 @@ final class ImageDownloadSessionDelegate: NSObject, URLSessionDataDelegate {
             completionHandler(nil)
             return
         }
-        DispatchQueue.global(qos: .userInitiated).async { [weak self, weak task] in
+        PttNativePlugin.validateLinkPreviewUrlAndDns(targetUrl, timeoutSeconds: remainingTimeout) { [weak self, weak task] result in
             guard let self = self, let task = task else {
                 completionHandler(nil)
                 return
             }
-            guard PttNativePlugin.validateLinkPreviewUrlAndDns(targetUrl) else {
+            switch result {
+            case .blocked:
                 self.failOnce(taskId: taskId, code: "FORBIDDEN_REDIRECT", message: "Redirect to blocked host")
                 task.cancel()
                 completionHandler(nil)
                 return
+            case .timedOut:
+                self.failOnce(taskId: taskId, code: "REQUEST_TIMEOUT", message: "Image download DNS resolution timed out")
+                task.cancel()
+                completionHandler(nil)
+                return
+            case .allowed:
+                break
             }
             self.lock.lock()
             let stillActive = self.states[taskId] != nil

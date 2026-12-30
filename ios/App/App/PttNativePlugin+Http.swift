@@ -111,13 +111,13 @@ extension PttNativePlugin {
         let rawMaxBytes = call.getInt("maxBytes") ?? 98304
         let maxBytes = max(8192, min(rawMaxBytes, 131072))
 
-        DispatchQueue.global(qos: .utility).async { [weak self] in
+        let deadline = Date().addingTimeInterval(timeoutSeconds + 1.0)
+        Self.validateLinkPreviewUrlAndDns(url, timeoutSeconds: deadline.timeIntervalSinceNow) { [weak self] dnsResult in
             guard let self = self else {
                 call.reject("Plugin deallocated", "NETWORK_ERROR")
                 return
             }
-            let deadline = Date().addingTimeInterval(timeoutSeconds + 1.0)
-            switch Self.validateLinkPreviewUrlAndDns(url, timeoutSeconds: deadline.timeIntervalSinceNow) {
+            switch dnsResult {
             case .blocked:
                 call.reject("Blocked non-public link preview URL", "INVALID_URL")
                 return
@@ -415,6 +415,7 @@ final class LinkPreviewSessionDelegate: NSObject, URLSessionDataDelegate {
         let maxBytes: Int
         let maxRedirects: Int
         let fallbackUrl: String
+        let deadline: Date
         let call: CAPPluginCall
         var buffer = Data()
         var statusCode = 200
@@ -423,10 +424,11 @@ final class LinkPreviewSessionDelegate: NSObject, URLSessionDataDelegate {
         var redirectCount = 0
         var timeoutItem: DispatchWorkItem?
 
-        init(maxBytes: Int, maxRedirects: Int, fallbackUrl: String, call: CAPPluginCall) {
+        init(maxBytes: Int, maxRedirects: Int, fallbackUrl: String, deadline: Date, call: CAPPluginCall) {
             self.maxBytes = maxBytes
             self.maxRedirects = maxRedirects
             self.fallbackUrl = fallbackUrl
+            self.deadline = deadline
             self.finalUrl = fallbackUrl
             self.call = call
         }
@@ -462,6 +464,7 @@ final class LinkPreviewSessionDelegate: NSObject, URLSessionDataDelegate {
             maxBytes: maxBytes,
             maxRedirects: maxRedirects,
             fallbackUrl: fallbackUrl,
+            deadline: Date().addingTimeInterval(timeoutSeconds),
             call: call
         )
         let timeoutItem = DispatchWorkItem { [weak self, weak task] in
@@ -539,6 +542,7 @@ final class LinkPreviewSessionDelegate: NSObject, URLSessionDataDelegate {
         }
         state.redirectCount += 1
         let exceeded = state.redirectCount > state.maxRedirects
+        let remainingTimeout = state.deadline.timeIntervalSinceNow
         lock.unlock()
         if exceeded {
             rejectOnce(taskId: taskId, message: "Too many redirects", code: "TOO_MANY_REDIRECTS")
@@ -552,16 +556,24 @@ final class LinkPreviewSessionDelegate: NSObject, URLSessionDataDelegate {
             completionHandler(nil)
             return
         }
-        DispatchQueue.global(qos: .utility).async { [weak self, weak task] in
+        PttNativePlugin.validateLinkPreviewUrlAndDns(targetUrl, timeoutSeconds: remainingTimeout) { [weak self, weak task] result in
             guard let self = self, let task = task else {
                 completionHandler(nil)
                 return
             }
-            guard PttNativePlugin.validateLinkPreviewUrlAndDns(targetUrl) else {
+            switch result {
+            case .blocked:
                 self.rejectOnce(taskId: taskId, message: "Redirect to blocked host", code: "FORBIDDEN_REDIRECT")
                 task.cancel()
                 completionHandler(nil)
                 return
+            case .timedOut:
+                self.rejectOnce(taskId: taskId, message: "Link preview DNS resolution timed out", code: "REQUEST_TIMEOUT")
+                task.cancel()
+                completionHandler(nil)
+                return
+            case .allowed:
+                break
             }
             self.lock.lock()
             let stillActive = self.states[taskId] != nil

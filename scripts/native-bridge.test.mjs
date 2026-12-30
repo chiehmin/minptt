@@ -1302,7 +1302,11 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     expect(iosPlugin).toContain('PERMISSION_DENIED');
     expect(iosPlugin).toContain('sniffImageMime(');
     expect(iosPlugin).toContain('let code = state.needsSniff ? "UNSUPPORTED_CONTENT_TYPE" : "INVALID_IMAGE_DATA"');
-    expect(iosPlugin).toContain('validateLinkPreviewUrlAndDns(targetUrl)');
+    expect(iosPlugin).toContain('validateLinkPreviewUrlAndDns(targetUrl, timeoutSeconds: remainingTimeout)');
+    expect(iosPlugin).toContain('dev.cmwang.minptt.dns');
+    expect(iosPlugin).toContain('maxConcurrentDnsLookups = 16');
+    expect(iosPlugin).not.toContain('DispatchSemaphore(value: 0)');
+    expect(iosPlugin).not.toContain('top.presentedViewController is SFSafariViewController');
     expect(iosPlugin).toContain('mediaShortenSession.invalidateAndCancel()');
     expect(iosPlugin).toContain('min(Int(http.expectedContentLength), 1_048_576)');
     expect(iosPlugin).toContain('if PttNativePlugin.isCancelledError(error) {');

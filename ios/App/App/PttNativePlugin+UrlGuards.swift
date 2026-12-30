@@ -185,22 +185,76 @@ extension PttNativePlugin {
         case timedOut
     }
 
-    static func validateLinkPreviewUrlAndDns(_ url: URL, timeoutSeconds: TimeInterval) -> DnsValidationResult {
+    private static let dnsQueue = DispatchQueue(
+        label: "dev.cmwang.minptt.dns",
+        qos: .utility,
+        attributes: .concurrent
+    )
+    private static let dnsTimeoutQueue = DispatchQueue(
+        label: "dev.cmwang.minptt.dns.timeout",
+        qos: .utility
+    )
+    private static let dnsLock = NSLock()
+    private static var activeDnsLookups = 0
+    private static let maxConcurrentDnsLookups = 16
+
+    static func validateLinkPreviewUrlAndDns(
+        _ url: URL,
+        timeoutSeconds: TimeInterval,
+        completion: @escaping (DnsValidationResult) -> Void
+    ) {
         guard isAllowedLinkPreviewUrlSyntax(url), let rawHost = url.host,
               !rawHost.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            return .blocked
+            completion(.blocked)
+            return
         }
-        let boundedTimeout = max(0.5, timeoutSeconds)
-        let semaphore = DispatchSemaphore(value: 0)
-        var allowed = false
-        DispatchQueue.global(qos: .utility).async {
-            allowed = validateLinkPreviewUrlAndDns(url)
-            semaphore.signal()
+        guard timeoutSeconds > 0 else {
+            completion(.timedOut)
+            return
         }
-        if semaphore.wait(timeout: .now() + boundedTimeout) == .timedOut {
-            return .timedOut
+        dnsLock.lock()
+        guard activeDnsLookups < maxConcurrentDnsLookups else {
+            dnsLock.unlock()
+            completion(.timedOut)
+            return
         }
-        return allowed ? .allowed : .blocked
+        activeDnsLookups += 1
+        dnsLock.unlock()
+
+        let boundedTimeout = max(0.25, timeoutSeconds)
+        let settleLock = NSLock()
+        var settled = false
+        var timeoutItem: DispatchWorkItem?
+
+        let finish: (DnsValidationResult) -> Void = { result in
+            settleLock.lock()
+            if settled {
+                settleLock.unlock()
+                return
+            }
+            settled = true
+            let item = timeoutItem
+            timeoutItem = nil
+            settleLock.unlock()
+            item?.cancel()
+            completion(result)
+        }
+
+        let item = DispatchWorkItem {
+            finish(.timedOut)
+        }
+        settleLock.lock()
+        timeoutItem = item
+        settleLock.unlock()
+        dnsTimeoutQueue.asyncAfter(deadline: .now() + boundedTimeout, execute: item)
+
+        dnsQueue.async {
+            let allowed = validateLinkPreviewUrlAndDns(url)
+            dnsLock.lock()
+            activeDnsLookups = max(0, activeDnsLookups - 1)
+            dnsLock.unlock()
+            finish(allowed ? .allowed : .blocked)
+        }
     }
 
     static func validateLinkPreviewUrlAndDns(_ url: URL) -> Bool {

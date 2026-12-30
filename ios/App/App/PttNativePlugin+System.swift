@@ -57,7 +57,7 @@ extension PttNativePlugin {
                 return
             }
             if let top = self.topMostViewController(),
-               top is SFSafariViewController || top.presentedViewController is SFSafariViewController {
+               top is SFSafariViewController {
                 call.reject("In-app browser is already open", "PRESENTATION_BUSY")
                 return
             }

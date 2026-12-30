@@ -1,4 +1,4 @@
-import { isAbortError as isHttpAbortError } from './http';
+import { createAbortError, isAbortError as isHttpAbortError } from './http';
 import {
   DEFAULT_SHORTEN_MIN_LENGTH,
   extractShortenableUrls,
@@ -249,12 +249,6 @@ async function decodeImageForCanvas(
 
 function canUseCanvas(): boolean {
   return typeof document !== 'undefined' && typeof document.createElement === 'function';
-}
-
-function createAbortError(message: string): Error {
-  const err = new Error(message);
-  err.name = 'AbortError';
-  return err;
 }
 
 function createTimeoutError(message: string): Error {

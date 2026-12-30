@@ -21,9 +21,12 @@
     <script>
       (function () {
         try {
-          var raw = window.localStorage.getItem('minptt_state_v1');
-          var parsed = raw ? JSON.parse(raw) : null;
-          var theme = parsed && parsed.settings && parsed.settings.theme;
+          var theme = window.localStorage.getItem('minptt_theme_v1');
+          if (theme !== 'light' && theme !== 'oled' && theme !== 'dark') {
+            var raw = window.localStorage.getItem('minptt_state_v1');
+            var parsed = raw ? JSON.parse(raw) : null;
+            theme = parsed && parsed.settings && parsed.settings.theme;
+          }
           if (theme === 'light' || theme === 'oled' || theme === 'dark') {
             document.documentElement.setAttribute('data-theme', theme);
             var meta = document.querySelector('meta[name="theme-color"]');

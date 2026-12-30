@@ -213,7 +213,7 @@ describe('App Store UGC moderation, legal links, and platform compliance', () =>
     let storeApi!: ReturnType<typeof useAppStore>;
     function StoreProbe() {
       storeApi = useAppStore();
-      return <SettingsPanel open={true} />;
+      return <SettingsPanel />;
     }
 
     const view = mount(
@@ -231,7 +231,7 @@ describe('App Store UGC moderation, legal links, and platform compliance', () =>
       });
 
       expect(storeApi.isHiddenArticle('nba', 'M.1760000001.A.123')).toBe(true);
-      expect(storeApi.isHiddenPush('nba', 'M.1760000001.A.123', 12)).toBe(true);
+      expect(storeApi.hiddenPushKeys).toContain('nba:M.1760000001.A.123:12');
 
       const restoreRow = view.container.querySelector('[data-testid="settings-restore-hidden-row"]');
       expect(restoreRow).not.toBeNull();
@@ -243,7 +243,7 @@ describe('App Store UGC moderation, legal links, and platform compliance', () =>
       });
 
       expect(storeApi.isHiddenArticle('NBA', 'M.1760000001.A.123')).toBe(false);
-      expect(storeApi.isHiddenPush('NBA', 'M.1760000001.A.123', 12)).toBe(false);
+      expect(storeApi.hiddenPushKeys).not.toContain('nba:M.1760000001.A.123:12');
     } finally {
       view.unmount();
     }
@@ -252,9 +252,7 @@ describe('App Store UGC moderation, legal links, and platform compliance', () =>
   it('exposes Privacy Policy, Terms of Use, and Support links inside SettingsPanel without re-enabling updates', () => {
     const view = mount(
       <AppStoreProvider>
-        <SettingsPanel
-          open={true}
-          appUpdate={{
+        <SettingsPanel appUpdate={{
             enabled: false,
             status: 'idle',
             update: null,

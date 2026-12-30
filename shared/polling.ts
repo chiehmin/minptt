@@ -32,6 +32,8 @@ export function formatUtc8ArticleDate(now = new Date()): string {
   return `${month}/${String(day).padStart(2, '0')}`;
 }
 
+import { createAbortError } from './abort.js';
+
 export interface ArticlePollingMeta {
   pollUrl: string;
   longPollUrl: string;
@@ -349,15 +351,6 @@ export interface CoalescedPollEntry<TSession, TResult> {
   promise: Promise<TResult>;
 }
 
-function defaultCreateAbortError(): Error {
-  if (typeof DOMException !== 'undefined') {
-    return new DOMException('The operation was aborted.', 'AbortError');
-  }
-  const err = new Error('The operation was aborted.');
-  err.name = 'AbortError';
-  return err;
-}
-
 /**
  * Joins an in-flight upstream poll with ref-counted cancellation and an optional shorter
  * per-waiter timeout. Cancelling or timing out one waiter never aborts the shared upstream
@@ -370,7 +363,7 @@ export function awaitCoalescedPoll<TSession, TResult>(
   timeoutResult: TResult,
 ): Promise<TResult> {
   if (signal?.aborted) {
-    return Promise.reject(defaultCreateAbortError());
+    return Promise.reject(createAbortError());
   }
   entry.waiters++;
   return new Promise<TResult>((resolve, reject) => {
@@ -396,7 +389,7 @@ export function awaitCoalescedPoll<TSession, TResult>(
 
     const onAbort = () => {
       if (detach(true)) {
-        reject(defaultCreateAbortError());
+        reject(createAbortError());
       }
     };
 

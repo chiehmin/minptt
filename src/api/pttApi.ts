@@ -43,6 +43,7 @@ import {
   parsePushDeltaDom,
 } from '../lib/pttHtmlParser';
 import { fetchJson, isAbortError, raceWithSignal, throwIfAborted } from './http';
+import { readSwrCache, writeSwrCache } from '../lib/safeStorage';
 import { invalidateHotFeedArticle } from './hotFeed';
 
 export { extractArticlePollingMeta, splicePollingContentHtml };
@@ -52,7 +53,6 @@ export {
   fetchHotArticles,
   fetchMissingFavoriteHotBoards,
   getStaleHotArticles,
-  invalidateHotFeedArticle,
 } from './hotFeed';
 
 const PTT_BASE = 'https://www.ptt.cc';
@@ -63,24 +63,11 @@ const SWR_MAX_AGE_MS = 24 * 60 * 60_000;
 let nextNativeHttpRequestId = 0;
 
 function swrRead<T>(key: string): T | null {
-  try {
-    const raw = window.localStorage.getItem(key);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as { savedAt?: number; data?: T };
-    if (!parsed || typeof parsed.savedAt !== 'number' || !parsed.data) return null;
-    if (Date.now() - parsed.savedAt > SWR_MAX_AGE_MS) return null;
-    return parsed.data;
-  } catch {
-    return null;
-  }
+  return readSwrCache<T>(key, SWR_MAX_AGE_MS);
 }
 
 function swrWrite<T>(key: string, data: T): void {
-  try {
-    window.localStorage.setItem(key, JSON.stringify({ savedAt: Date.now(), data }));
-  } catch {
-    // Ignore quota errors
-  }
+  writeSwrCache(key, data);
 }
 
 export function getStaleHotBoards(): BoardInfo[] {
@@ -106,7 +93,6 @@ interface NativeArticlePollingSession {
 }
 
 const nativeCache = new LruTtlCache<string, unknown>({ maxEntries: 120 });
-const nativeCacheKeys = new Set<string>();
 const MAX_NATIVE_POLLING_SESSIONS = 120;
 const NATIVE_POLLING_SESSION_IDLE_TTL_MS = 20 * 60_000;
 const nativePollingSessions = new LruTtlCache<string, NativeArticlePollingSession>({
@@ -183,19 +169,14 @@ function evictNativeArticleEntry(board: string, cleanId: string, evictHotFeed: b
   const key0 = getNativeArticleCacheKey(trimmedBoard, normalizedId, false);
   nativeCache.delete(key1);
   nativeCache.delete(key0);
-  nativeCacheKeys.delete(key1);
-  nativeCacheKeys.delete(key0);
 
   const encodedBoardLower = encodeURIComponent(trimmedBoard.toLowerCase());
   const encodedIdLower = encodeURIComponent(normalizedId.toLowerCase());
   const articlePrefix = `native:article:/bbs/${encodedBoardLower}/${encodedIdLower}.html`;
-  for (const key of Array.from(nativeCacheKeys)) {
+  nativeCache.deleteWhere((key) => {
     const keyLower = key.toLowerCase();
-    if (keyLower === articlePrefix || keyLower.startsWith(`${articlePrefix}:`)) {
-      nativeCache.delete(key);
-      nativeCacheKeys.delete(key);
-    }
-  }
+    return keyLower === articlePrefix || keyLower.startsWith(`${articlePrefix}:`);
+  });
 
   for (const over18 of [true, false]) {
     const sessionKey = getNativePollingKey(trimmedBoard, normalizedId, over18);
@@ -227,7 +208,6 @@ export function hasNativePollingSession(
 
 export function clearPttApiCacheForTests(): void {
   nativeCache.clear();
-  nativeCacheKeys.clear();
   nativePollingSessions.clear();
   nativePollingSessionGen.clear();
   nativePollingEpoch = nextNativePollingGen++;
@@ -257,13 +237,10 @@ export function invalidateArticleCache(
   const boardIndexPrefix = `native:board:/bbs/${encodedBoardLower}/index`;
   const boardSearchPrefix = `native:board:/bbs/${encodedBoardLower}/search`;
 
-  for (const key of Array.from(nativeCacheKeys)) {
+  nativeCache.deleteWhere((key) => {
     const keyLower = key.toLowerCase();
-    if (keyLower.startsWith(boardIndexPrefix) || keyLower.startsWith(boardSearchPrefix)) {
-      nativeCache.delete(key);
-      nativeCacheKeys.delete(key);
-    }
-  }
+    return keyLower.startsWith(boardIndexPrefix) || keyLower.startsWith(boardSearchPrefix);
+  });
 
   const cleanId = articleId?.replace(/\.html$/i, '').trim() || '';
   if (cleanId) {
@@ -281,23 +258,11 @@ export function invalidateBoardCache(board: string): void {
 
 function cacheGet<T>(key: string): T | null {
   const value = nativeCache.get(key);
-  if (value === undefined) {
-    nativeCacheKeys.delete(key);
-    return null;
-  }
-  return value as T;
+  return value === undefined ? null : (value as T);
 }
 
 function cacheSet<T>(key: string, value: T, ttlMs: number): void {
   nativeCache.set(key, value, ttlMs);
-  nativeCacheKeys.add(key);
-  if (nativeCacheKeys.size > nativeCache.size + 32) {
-    for (const tracked of nativeCacheKeys) {
-      if (!nativeCache.has(tracked)) {
-        nativeCacheKeys.delete(tracked);
-      }
-    }
-  }
 }
 
 function countArticleInlineReplies(detail: ArticleDetail): number {
@@ -686,7 +651,6 @@ export async function fetchBoardPage(params: {
     const { status, body } = await nativeFetchHtml(path, over18, { noCache: refresh, signal });
     if (status === 404) {
       nativeCache.delete(key);
-      nativeCacheKeys.delete(key);
       throw new Error(`找不到看板「${board}」或該頁不存在`);
     }
     if (status >= 400) throw new Error(`PTT 回傳錯誤狀態碼 (${status})`);
@@ -940,8 +904,6 @@ function markNativeSessionPendingRefetch(
   const key0 = getNativeArticleCacheKey(board, cleanId, false);
   nativeCache.delete(key1);
   nativeCache.delete(key0);
-  nativeCacheKeys.delete(key1);
-  nativeCacheKeys.delete(key0);
 }
 
 async function runNativeUpstreamPoll(params: {

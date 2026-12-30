@@ -24,17 +24,17 @@ export class LruTtlCache<K, V> {
   constructor(options: LruTtlCacheOptions) {
     this.maxEntries = Math.max(1, Math.floor(options.maxEntries));
     this.defaultTtlMs = options.defaultTtlMs;
-    this.now = options.now ?? Date.now;
+    this.now = options.now ?? (() => Date.now());
   }
 
   get size(): number {
     return this.map.size;
   }
 
-  get(key: K): V | undefined {
+  get(key: K, now = this.now()): V | undefined {
     const entry = this.map.get(key);
     if (!entry) return undefined;
-    if (this.now() > entry.expiresAt) {
+    if (now > entry.expiresAt) {
       this.map.delete(key);
       return undefined;
     }
@@ -44,18 +44,17 @@ export class LruTtlCache<K, V> {
     return entry.value;
   }
 
-  has(key: K): boolean {
+  has(key: K, now = this.now()): boolean {
     const entry = this.map.get(key);
     if (!entry) return false;
-    if (this.now() > entry.expiresAt) {
+    if (now > entry.expiresAt) {
       this.map.delete(key);
       return false;
     }
     return true;
   }
 
-  set(key: K, value: V, ttlMs?: number): void {
-    const now = this.now();
+  set(key: K, value: V, ttlMs?: number, now = this.now()): void {
     const effectiveTtl = ttlMs ?? this.defaultTtlMs;
     const expiresAt =
       effectiveTtl !== undefined && Number.isFinite(effectiveTtl)
@@ -77,8 +76,23 @@ export class LruTtlCache<K, V> {
     }
   }
 
+  keys(): IterableIterator<K> {
+    return this.map.keys();
+  }
+
   delete(key: K): boolean {
     return this.map.delete(key);
+  }
+
+  deleteWhere(predicate: (key: K, value: V) => boolean): number {
+    let removed = 0;
+    for (const [key, entry] of Array.from(this.map.entries())) {
+      if (predicate(key, entry.value)) {
+        this.map.delete(key);
+        removed++;
+      }
+    }
+    return removed;
   }
 
   clear(): void {

@@ -118,7 +118,6 @@ export function LoginModal({ open, onClose, initialMode = 'default' }: LoginModa
         if (last) setUsername(last);
       }
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, initialMode]);
 
   // Auto-close immediately once login succeeds, switches to a DIFFERENT user, or re-authenticates the same user

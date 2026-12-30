@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { prefersReducedMotion } from '../lib/motion';
+import { EASE_OUT_EXPO, prefersReducedMotion } from '../lib/motion';
 import { isInteractiveControl, resolveTargetElement } from './gestureTargets';
 
 export const SHEET_DISMISS_THRESHOLD_PX = 84;
@@ -8,7 +8,7 @@ export const SHEET_DISMISS_VELOCITY_THRESHOLD = 0.45; // px/ms
 export const SHEET_SWIPE_LOCK_DY = 6;
 export const SHEET_SNAP_BACK_MS = 200;
 export const SHEET_DISMISS_OUT_MS = 160;
-export const SHEET_SNAP_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)';
+export const SHEET_SNAP_EASING = EASE_OUT_EXPO;
 const VELOCITY_WINDOW_MS = 110;
 const RELEASE_PAUSE_CUTOFF_MS = 100;
 

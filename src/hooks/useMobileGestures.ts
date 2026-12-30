@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { prefersReducedMotion } from '../lib/motion';
+import { EASE_OUT_EXPO, prefersReducedMotion } from '../lib/motion';
 import {
   isInsideHorizontallyScrollableChild,
   isInteractiveControl,
@@ -16,7 +16,7 @@ export const SWIPE_BACK_COMMIT_RATIO = 0.34;
 export const SWIPE_BACK_CANCEL_VELOCITY = -0.35; // px/ms
 export const SWIPE_BACK_PARALLAX_RATIO = 0.24;
 export const SWIPE_BACK_SCRIM_MAX_OPACITY = 0.28;
-export const SWIPE_BACK_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)';
+export const SWIPE_BACK_EASING = EASE_OUT_EXPO;
 
 /**
  * True when a scroll container is within `tolerance` px of its bottom edge.

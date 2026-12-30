@@ -704,7 +704,7 @@ describe('Hot Articles Grouped-by-Board View', () => {
       favorites: ['Tech_Job', 'Soft_Job'],
     });
 
-    const view = renderWithStore(<SettingsPanel open={true} />);
+    const view = renderWithStore(<SettingsPanel />);
 
     expect(view.container.querySelector('[data-testid="settings-hot-layout-mixed"]')).toBeNull();
     expect(view.container.querySelector('[data-testid="settings-hot-layout-by-board"]')).toBeNull();
@@ -719,7 +719,7 @@ describe('Hot Articles Grouped-by-Board View', () => {
       favorites: ['Tech_Job', 'Soft_Job'],
     });
 
-    const view = renderWithStore(<SettingsPanel open={true} />);
+    const view = renderWithStore(<SettingsPanel />);
 
     expect(view.container.textContent).toContain('熱門分區看板排序');
     expect(view.container.textContent).toContain('分區檢視下各看板區塊的排列順序');
@@ -771,7 +771,7 @@ describe('Hot Articles Grouped-by-Board View', () => {
     view.unmount();
 
     // Hydrates cleanly on fresh mount
-    const view2 = renderWithStore(<SettingsPanel open={true} />);
+    const view2 = renderWithStore(<SettingsPanel />);
     const popBtn2 = view2.container.querySelector(
       '[data-testid="settings-hot-group-sort-popularity"]',
     ) as HTMLButtonElement;
@@ -849,7 +849,7 @@ describe('Hot Articles Grouped-by-Board View', () => {
 
   it('SettingsPanel renders continuous font-scale sliders with live preview, pushColorStyle selector, and 3-tier listDensity with nested ultra thumbnail toggle', () => {
     seedPersistedState({ favorites: ['Tech_Job'] });
-    const view = renderWithStore(<SettingsPanel open={true} />);
+    const view = renderWithStore(<SettingsPanel />);
 
     // 1. Font scale slider & reset button visibility
     const slider = view.container.querySelector<HTMLInputElement>(
@@ -1034,7 +1034,7 @@ describe('Hot Articles Grouped-by-Board View', () => {
       settings?: { highlightSameIpPushes?: boolean };
     };
     expect(persisted.settings?.highlightSameIpPushes).toBe(true);
-    const rehydrated = renderWithStore(<SettingsPanel open={true} />);
+    const rehydrated = renderWithStore(<SettingsPanel />);
     expect(
       rehydrated.container
         .querySelector('[data-testid="settings-highlight-same-ip-pushes"]')

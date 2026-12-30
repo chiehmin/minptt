@@ -792,6 +792,39 @@ async function main() {
           `document.querySelector('[data-testid="boards-list-scroll"]')?.scrollTop ?? -1`,
         );
         assert(afterTabTop === 0, `Expected BoardsPanel tab switch to reset scrollTop to 0, got ${afterTabTop}`);
+      } else {
+        await clickButtonByText(cdp, '[data-testid="boards-pane"]', '最愛');
+        await delay(120);
+      }
+
+      // D1: BoardsPanel favorite shortcut sheet uses shared BottomSheet (sets data-sheet-open="true" & dismisses on Escape)
+      const openedBoardSheet = await evalJs(
+        cdp,
+        `(() => {
+          const row = document.querySelector('[data-favorite-board]');
+          if (!row) return false;
+          row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+          return true;
+        })()`,
+      );
+      if (openedBoardSheet) {
+        await waitUntil(
+          cdp,
+          `Boolean(document.querySelector('[data-testid="board-action-sheet"]'))`,
+          5_000,
+          'BoardsPanel shortcut BottomSheet',
+        );
+        const sheetOpenFlag = await evalJs(cdp, `document.documentElement.dataset.sheetOpen || ''`);
+        assert(sheetOpenFlag === 'true', `Expected data-sheet-open="true" on BoardsPanel sheet, got "${sheetOpenFlag}"`);
+        await pressEscape(cdp);
+        await waitUntil(
+          cdp,
+          `!document.querySelector('[data-testid="board-action-sheet"]')`,
+          5_000,
+          'BoardsPanel shortcut BottomSheet dismiss',
+        );
+        const sheetCleared = await evalJs(cdp, `document.documentElement.dataset.sheetOpen || ''`);
+        assert(sheetCleared === '', `Expected data-sheet-open cleared after Escape, got "${sheetCleared}"`);
       }
 
       await clickButtonByText(cdp, '[data-testid="mobile-bottom-nav"]', '信箱');
@@ -823,6 +856,8 @@ async function main() {
       await delay(200);
       const theme = await evalJs(cdp, `document.documentElement.dataset.theme`);
       assert(theme === 'light', `Expected light theme after toggle, got ${theme}`);
+      const themeKey = await evalJs(cdp, `window.localStorage.getItem('minptt_theme_v1')`);
+      assert(themeKey === 'light', `Expected minptt_theme_v1="light", got ${themeKey}`);
       await assertNoHorizontalOverflow(cdp, 'mobile-settings-light');
       await saveShot(cdp, opts.outDir, 'mobile-settings-light.png');
 
@@ -1104,6 +1139,37 @@ async function main() {
         5_000,
         'tablet single-pane back to list',
       );
+    });
+
+    await runCheck('iOS Regular & Duo outer root font-size scales with Dynamic Type (D6)', async () => {
+      const sizes = await evalJs(
+        cdp,
+        `(() => {
+          const root = document.documentElement;
+          const prevPlatform = root.getAttribute('data-platform');
+          const prevH = root.getAttribute('data-ios-h-size-class');
+          const prevVbar = root.getAttribute('data-ios-vertical-bar-edge');
+          const prevVar = root.style.getPropertyValue('--ios-root-font-size');
+          try {
+            root.setAttribute('data-platform', 'ios');
+            root.style.setProperty('--ios-root-font-size', '20px');
+            root.setAttribute('data-ios-h-size-class', 'regular');
+            root.removeAttribute('data-ios-vertical-bar-edge');
+            const regularPx = parseFloat(getComputedStyle(root).fontSize);
+            root.removeAttribute('data-ios-h-size-class');
+            root.setAttribute('data-ios-vertical-bar-edge', 'trailing');
+            const duoOuterPx = parseFloat(getComputedStyle(root).fontSize);
+            return { regularPx, duoOuterPx };
+          } finally {
+            if (prevPlatform === null) root.removeAttribute('data-platform'); else root.setAttribute('data-platform', prevPlatform);
+            if (prevH === null) root.removeAttribute('data-ios-h-size-class'); else root.setAttribute('data-ios-h-size-class', prevH);
+            if (prevVbar === null) root.removeAttribute('data-ios-vertical-bar-edge'); else root.setAttribute('data-ios-vertical-bar-edge', prevVbar);
+            if (prevVar) root.style.setProperty('--ios-root-font-size', prevVar); else root.style.removeProperty('--ios-root-font-size');
+          }
+        })()`,
+      );
+      assert(sizes.regularPx > 16 && sizes.regularPx <= 19.5, `Expected iOS regular fontSize in (16, 19.5], got ${JSON.stringify(sizes)}`);
+      assert(sizes.duoOuterPx > 17 && sizes.duoOuterPx <= 19, `Expected iOS Duo outer fontSize in (17, 19], got ${JSON.stringify(sizes)}`);
     });
 
     await runCheck('Zero runtime console.error & uncaught page exceptions', async () => {

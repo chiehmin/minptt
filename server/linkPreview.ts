@@ -14,6 +14,8 @@ import {
   type LinkPreviewData,
 } from '../shared/linkPreview.js';
 
+import { LruTtlCache } from '../shared/ttlCache.js';
+
 const MAX_CACHE_ENTRIES = 300;
 const POSITIVE_TTL_MS = 30 * 60_000;
 const NEGATIVE_TTL_MS = 5 * 60_000;
@@ -36,11 +38,6 @@ const PREVIEW_HEADERS: Record<string, string> = {
     'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
 };
 
-interface CacheEntry {
-  value: LinkPreviewData | null;
-  expiresAt: number;
-}
-
 export interface LinkPreviewServerDeps {
   lookup?: (hostname: string) => Promise<Array<{ address: string; family?: number }>>;
   fetchFn?: typeof fetch;
@@ -49,33 +46,18 @@ export interface LinkPreviewServerDeps {
   timeoutMs?: number;
 }
 
-const serverCache = new Map<string, CacheEntry>();
+const serverCache = new LruTtlCache<string, LinkPreviewData | null>({
+  maxEntries: MAX_CACHE_ENTRIES,
+  defaultTtlMs: POSITIVE_TTL_MS,
+});
 const serverInflight = new Map<string, Promise<LinkPreviewData | null>>();
 
 function getCached(key: string, nowFn: () => number): LinkPreviewData | null | undefined {
-  const entry = serverCache.get(key);
-  if (!entry) return undefined;
-  if (nowFn() > entry.expiresAt) {
-    serverCache.delete(key);
-    return undefined;
-  }
-  serverCache.delete(key);
-  serverCache.set(key, entry);
-  return entry.value;
+  return serverCache.get(key, nowFn());
 }
 
 function setCached(key: string, value: LinkPreviewData | null, nowFn: () => number): void {
-  const ttl = value ? POSITIVE_TTL_MS : NEGATIVE_TTL_MS;
-  serverCache.delete(key);
-  serverCache.set(key, {
-    value,
-    expiresAt: nowFn() + ttl,
-  });
-  while (serverCache.size > MAX_CACHE_ENTRIES) {
-    const oldestKey = serverCache.keys().next().value;
-    if (oldestKey === undefined) break;
-    serverCache.delete(oldestKey);
-  }
+  serverCache.set(key, value, value ? POSITIVE_TTL_MS : NEGATIVE_TTL_MS, nowFn());
 }
 
 export function clearServerLinkPreviewCache(): void {

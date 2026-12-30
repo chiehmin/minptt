@@ -417,7 +417,7 @@ describe('SettingsPanel conditional 檢查更新 row', () => {
   function renderSettings(appUpdate?: SettingsAppUpdateOption) {
     return mount(
       <AppStoreProvider>
-        <SettingsPanel open={true} appUpdate={appUpdate} />
+        <SettingsPanel appUpdate={appUpdate} />
       </AppStoreProvider>,
     );
   }
@@ -499,9 +499,7 @@ describe('SettingsPanel conditional 檢查更新 row', () => {
       // 2. checking
       mounted.rerender(
         <AppStoreProvider>
-          <SettingsPanel
-            open={true}
-            appUpdate={{
+          <SettingsPanel appUpdate={{
               enabled: true,
               status: 'checking',
               update: null,
@@ -521,9 +519,7 @@ describe('SettingsPanel conditional 檢查更新 row', () => {
       // 3. up-to-date (verifies clean 2-row layout with long nightly version string without repeating version!)
       mounted.rerender(
         <AppStoreProvider>
-          <SettingsPanel
-            open={true}
-            appUpdate={{
+          <SettingsPanel appUpdate={{
               enabled: true,
               status: 'up-to-date',
               update: null,
@@ -545,9 +541,7 @@ describe('SettingsPanel conditional 檢查更新 row', () => {
       // 4. available
       mounted.rerender(
         <AppStoreProvider>
-          <SettingsPanel
-            open={true}
-            appUpdate={{
+          <SettingsPanel appUpdate={{
               enabled: true,
               status: 'available',
               update: makeUpdateInfo({ latestVersion: '0.4.0' }),
@@ -578,9 +572,7 @@ describe('SettingsPanel conditional 檢查更新 row', () => {
       // 5. error
       mounted.rerender(
         <AppStoreProvider>
-          <SettingsPanel
-            open={true}
-            appUpdate={{
+          <SettingsPanel appUpdate={{
               enabled: true,
               status: 'error',
               update: null,

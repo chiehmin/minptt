@@ -1,3 +1,4 @@
+import { createAbortError } from '../../../../shared/abort';
 import { DEFAULT_FETCH_TIMEOUT_MS } from '../config';
 import { compareSemver, formatAssetSize, hasNewerUpdate, isValidSemver, parseSemver } from '../semver';
 import type {
@@ -224,19 +225,14 @@ export async function fetchJsonWithTimeout(
     const jsonPromise = res.json();
     const payload = controller
       ? await new Promise<unknown>((resolve, reject) => {
-          const makeAbortError = () => {
-            const abortErr = new Error('The operation was aborted.');
-            abortErr.name = 'AbortError';
-            return abortErr;
-          };
           if (controller.signal.aborted) {
             jsonPromise.catch(() => {});
-            reject(makeAbortError());
+            reject(createAbortError());
             return;
           }
           const onAbort = () => {
             jsonPromise.catch(() => {});
-            reject(makeAbortError());
+            reject(createAbortError());
           };
           controller.signal.addEventListener('abort', onAbort, { once: true });
           jsonPromise.then(

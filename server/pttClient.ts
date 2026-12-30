@@ -1,3 +1,4 @@
+import { createAbortError, isAbortError } from '../shared/abort.js';
 import { isValidArticleId, isValidBoardName } from '../shared/aid.js';
 import { LruTtlCache } from '../shared/ttlCache.js';
 import {
@@ -258,18 +259,8 @@ export function clearServerPttCacheForTests(): void {
   inFlightServerPolls.clear();
 }
 
-function createServerAbortError(): Error {
-  if (typeof DOMException !== 'undefined') {
-    return new DOMException('The operation was aborted.', 'AbortError');
-  }
-  const err = new Error('The operation was aborted.');
-  err.name = 'AbortError';
-  return err;
-}
-
-function isAbortLikeError(err: unknown): boolean {
-  return Boolean(err && typeof err === 'object' && (err as { name?: unknown }).name === 'AbortError');
-}
+const createServerAbortError = createAbortError;
+const isAbortLikeError = isAbortError;
 
 async function fetchPttHtml(
   path: string,

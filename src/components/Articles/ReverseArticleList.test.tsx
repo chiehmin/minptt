@@ -921,7 +921,7 @@ describe('Reverse Article List (classic PTT bottom-newest order)', () => {
   it('SettingsPanel displays updated font-size hint and toggles + persists reverseArticleList in localStorage', () => {
     vi.useFakeTimers();
 
-    const view = renderWithStore(<SettingsPanel open={true} />);
+    const view = renderWithStore(<SettingsPanel />);
 
     // Font size section clarifies it applies to 看板列表、文章列表與內文
     expect(view.container.textContent).toContain('看板列表、文章列表與內文');
@@ -959,7 +959,7 @@ describe('Reverse Article List (classic PTT bottom-newest order)', () => {
     view.unmount();
 
     // Re-mount fresh AppStoreProvider and verify persisted value hydrates cleanly
-    const view2 = renderWithStore(<SettingsPanel open={true} />);
+    const view2 = renderWithStore(<SettingsPanel />);
     const toggle2 = view2.container.querySelector(
       '[data-testid="settings-reverse-article-list"]',
     ) as HTMLButtonElement;

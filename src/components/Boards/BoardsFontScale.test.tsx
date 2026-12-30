@@ -228,7 +228,6 @@ describe('BoardsPanel font scaling (BOARD_FONT_SCALE_CLASSES)', () => {
       configurable: true,
       writable: true,
     });
-    document.documentElement.style.removeProperty('--font-scale');
     document.documentElement.style.removeProperty('--list-font-scale');
     document.documentElement.style.removeProperty('--article-font-scale');
     vi.clearAllMocks();
@@ -459,7 +458,6 @@ describe('BoardsPanel font scaling (BOARD_FONT_SCALE_CLASSES)', () => {
       update?.({ fontScale: 120, articleFontScale: 95 });
     });
     expect(document.documentElement.style.getPropertyValue('--list-font-scale')).toBe('1.2');
-    expect(document.documentElement.style.getPropertyValue('--font-scale')).toBe('1.2');
     expect(document.documentElement.style.getPropertyValue('--article-font-scale')).toBe('0.95');
 
     // Re-link articleFontScale (null) -> tracks fontScale again

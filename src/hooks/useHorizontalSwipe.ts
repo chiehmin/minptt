@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { prefersReducedMotion } from '../lib/motion';
+import { EASE_OUT_EXPO, prefersReducedMotion } from '../lib/motion';
 import {
   isInsideHorizontallyScrollableChild,
   isInteractiveControl,
@@ -408,7 +408,7 @@ export function useHorizontalSwipe(
     if (isSnappingBack) {
       return {
         transform: 'translate3d(0, 0, 0)',
-        transition: `transform ${HORIZONTAL_SWIPE_SNAP_BACK_MS}ms cubic-bezier(0.22, 1, 0.36, 1)`,
+        transition: `transform ${HORIZONTAL_SWIPE_SNAP_BACK_MS}ms ${EASE_OUT_EXPO}`,
         willChange: 'transform',
       };
     }

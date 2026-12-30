@@ -1,4 +1,5 @@
 import type { ArticleDetail, ArticleSummary } from '../../shared/types';
+import { RefCountedInFlight } from '../../shared/inFlight';
 import { LruTtlCache } from '../../shared/ttlCache';
 import { fetchArticlePreviewDetail } from '../api/pttApi';
 
@@ -9,18 +10,10 @@ const thumbCache = new LruTtlCache<string, string | null>({
   maxEntries: MAX_CACHE_ENTRIES,
   defaultTtlMs: THUMB_TTL_MS,
 });
-interface InFlightThumbEntry {
-  promise: Promise<string | null | undefined>;
-  controller: AbortController;
-  waiters: number;
-}
-const inFlightFetches = new Map<string, InFlightThumbEntry>();
+const inFlightFetches = new RefCountedInFlight<string, string | null | undefined>();
 
 export function clearThumbnailCache(): void {
   thumbCache.clear();
-  for (const entry of inFlightFetches.values()) {
-    entry.controller.abort();
-  }
   inFlightFetches.clear();
 }
 
@@ -79,77 +72,28 @@ function fetchThumbnailDeduped(
   over18: boolean,
   signal?: AbortSignal,
 ): Promise<string | null | undefined> {
-  if (signal?.aborted) return Promise.resolve(undefined);
   const flightKey = getThumbStorageKey(board, articleId, over18);
-  let entry = inFlightFetches.get(flightKey);
-  if (!entry) {
-    const controller = new AbortController();
-    const created: InFlightThumbEntry = {
-      controller,
-      waiters: 0,
-      promise: Promise.resolve(undefined),
-    };
-    created.promise = fetchArticlePreviewDetail({
-      board,
-      articleId,
-      over18,
-      signal: controller.signal,
-    })
-      .then((detail) => {
-        if (controller.signal.aborted || inFlightFetches.get(flightKey) !== created) {
-          return undefined;
-        }
-        if (detail.requiresOver18) return undefined;
-        const thumb = extractBestThumbnail(detail);
-        setCachedThumbnail(board, articleId, thumb, over18);
-        return thumb;
+  return inFlightFetches.run(
+    flightKey,
+    (controller, created) =>
+      fetchArticlePreviewDetail({
+        board,
+        articleId,
+        over18,
+        signal: controller.signal,
       })
-      .catch(() => undefined)
-      .finally(() => {
-        if (inFlightFetches.get(flightKey) === created) {
-          inFlightFetches.delete(flightKey);
-        }
-      });
-    inFlightFetches.set(flightKey, created);
-    entry = created;
-  }
-
-  const activeEntry = entry;
-  activeEntry.waiters += 1;
-  return new Promise<string | null | undefined>((resolve) => {
-    let settled = false;
-    const detach = (mayAbort: boolean) => {
-      if (settled) return false;
-      settled = true;
-      signal?.removeEventListener('abort', onAbort);
-      activeEntry.waiters = Math.max(0, activeEntry.waiters - 1);
-      if (mayAbort && activeEntry.waiters === 0) {
-        // Defer abort by one microtask so overlapping synchronous cancel + restart
-        // (e.g. progressive onProgress or React effect re-runs) still shares the request.
-        queueMicrotask(() => {
-          if (activeEntry.waiters === 0 && !activeEntry.controller.signal.aborted) {
-            if (inFlightFetches.get(flightKey) === activeEntry) {
-              inFlightFetches.delete(flightKey);
-            }
-            activeEntry.controller.abort();
+        .then((detail) => {
+          if (controller.signal.aborted || !inFlightFetches.isCurrent(flightKey, created)) {
+            return undefined;
           }
-        });
-      }
-      return true;
-    };
-    const onAbort = () => {
-      if (detach(true)) resolve(undefined);
-    };
-    signal?.addEventListener('abort', onAbort, { once: true });
-    activeEntry.promise.then(
-      (thumb) => {
-        if (detach(false)) resolve(thumb);
-      },
-      () => {
-        if (detach(false)) resolve(undefined);
-      },
-    );
-  });
+          if (detail.requiresOver18) return undefined;
+          const thumb = extractBestThumbnail(detail);
+          setCachedThumbnail(board, articleId, thumb, over18);
+          return thumb;
+        })
+        .catch(() => undefined),
+    { signal, abortedValue: undefined },
+  );
 }
 
 /**

@@ -119,7 +119,6 @@ export function useAppUpdate(options: UseAppUpdateOptions = {}): UseAppUpdateRes
       snoozedUntil: active && record ? record.snoozedUntil : null,
     };
     // Initial state snapshot on mount/config key change only
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabled, initialCache?.update?.latestVersion]);
   const [dismissed, setDismissed] = useState<boolean>(() => initialSnoozeState.dismissed);
   const [snoozedUntil, setSnoozedUntil] = useState<number | null>(

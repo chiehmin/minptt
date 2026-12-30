@@ -11,6 +11,7 @@ class AppBridgeViewController: CAPBridgeViewController {
     private var keyboardObserversRegistered = false
     private var traitRegistrationStorage: AnyObject?
     private var lastSyncedLayoutSignature: String?
+    private var lastInstalledScriptSignature: String?
 
     deinit {
         scrollOffsetObservation?.invalidate()
@@ -105,8 +106,12 @@ class AppBridgeViewController: CAPBridgeViewController {
         let vBarOccBottomPx: String
         let boundsSummary: String
 
+        var scriptSignature: String {
+            "\(rootFontPx)|\(horizontalSizeClass)|\(verticalSizeClass)|\(verticalBarEdge)|\(foldAxis)|\(foldStartPx)|\(foldSizePx)|\(vBarInsetPx)|\(vBarOccBottomPx)"
+        }
+
         var signature: String {
-            "\(rootFontPx)|\(horizontalSizeClass)|\(verticalSizeClass)|\(verticalBarEdge)|\(foldAxis)|\(foldStartPx)|\(foldSizePx)|\(vBarInsetPx)|\(vBarOccBottomPx)|\(boundsSummary)"
+            "\(scriptSignature)|\(boundsSummary)"
         }
     }
 
@@ -193,6 +198,7 @@ class AppBridgeViewController: CAPBridgeViewController {
         }
         ucc.addUserScript(newScript)
         dynamicTypeUserScript = newScript
+        lastInstalledScriptSignature = snapshot.scriptSignature
     }
 
     private func syncLayoutTraitsToWebView(force: Bool) {
@@ -201,8 +207,13 @@ class AppBridgeViewController: CAPBridgeViewController {
             return
         }
         lastSyncedLayoutSignature = snapshot.signature
-        installLayoutTraitsUserScript(for: snapshot)
-        webView?.evaluateJavaScript(layoutTraitsScriptSource(for: snapshot), completionHandler: nil)
+        let scriptChanged = snapshot.scriptSignature != lastInstalledScriptSignature
+        if ((force && dynamicTypeUserScript == nil) || scriptChanged) {
+            installLayoutTraitsUserScript(for: snapshot)
+        }
+        if force || scriptChanged {
+            webView?.evaluateJavaScript(layoutTraitsScriptSource(for: snapshot), completionHandler: nil)
+        }
 
         #if DEBUG
         if isViewLoaded {

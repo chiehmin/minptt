@@ -1,4 +1,5 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
+import { isAbortError } from '../../shared/abort';
 
 export interface PttHttpGetOptions {
   url: string;
@@ -9,34 +10,6 @@ export interface PttHttpGetOptions {
   /** Optional caller-generated identifier used with `cancelHttpRequest` to abort in-flight native calls */
   requestId?: string;
 }
-
-export type PttNativeErrorCode =
-  | 'REQUEST_CANCELLED'
-  | 'REQUEST_TIMEOUT'
-  | 'INVALID_URL'
-  | 'NETWORK_ERROR'
-  | 'RESPONSE_TOO_LARGE'
-  | 'TOO_MANY_REDIRECTS'
-  | 'FORBIDDEN_REDIRECT'
-  | 'INVALID_RESPONSE'
-  | 'UNSUPPORTED_CONTENT_TYPE'
-  | 'INVALID_HEADER'
-  | 'INVALID_ARGUMENT'
-  | 'NOT_CONNECTED'
-  | 'SEND_FAILED'
-  | 'SHORTEN_FAILED'
-  | 'UPLOAD_CANCELLED'
-  | 'UPLOAD_FAILED'
-  | 'INVALID_MIME_TYPE'
-  | 'INVALID_IMAGE_DATA'
-  | 'IMAGE_TOO_LARGE'
-  | 'KEYCHAIN_ERROR'
-  | 'KEYSTORE_ERROR'
-  | 'ENCODE_ERROR'
-  | 'PRESENTATION_BUSY'
-  | 'PERMISSION_DENIED'
-  | 'DOWNLOAD_FAILED'
-  | 'SAVE_FAILED';
 
 export interface PttHttpResponse {
   status: number;
@@ -249,7 +222,7 @@ export async function shareArticleNative(opts: {
       await navigator.share({ title: opts.title, text: opts.text, url: opts.url });
       return 'shared';
     } catch (err) {
-      if (err instanceof Error && err.name === 'AbortError') return 'cancelled';
+      if (isAbortError(err)) return 'cancelled';
     }
   }
   return (await copyTextNative(`${opts.title}\n${opts.url}`)) ? 'copied' : 'cancelled';

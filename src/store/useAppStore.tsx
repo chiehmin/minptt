@@ -15,6 +15,7 @@ import {
   type FavoriteTreeNode,
 } from '../../shared/types';
 import { isValidBoardName, parseArticleTimestamp } from '../../shared/aid';
+import { safeStorageSet } from '../lib/safeStorage';
 
 export type AppTheme = 'dark' | 'oled' | 'light';
 export type FontSizeScale = 'sm' | 'md' | 'lg' | 'xl';
@@ -593,6 +594,7 @@ function applyBoardMove(list: readonly string[], board: string, toIndex: number)
 }
 
 const STORAGE_KEY = 'minptt_state_v1';
+const THEME_STORAGE_KEY = 'minptt_theme_v1';
 const LAST_VISITED_BOARD_STORAGE_KEY = 'minptt_last_board_v1';
 const LAST_READ_FLOORS_STORAGE_KEY = 'minptt_read_floors_v1';
 export const MAX_BLOCKED_AUTHORS = 500;
@@ -1181,8 +1183,6 @@ interface AppStoreValue extends PersistedState {
   unhideArticle: (board: string, id: string) => void;
   isHiddenArticle: (board: string, id: string) => boolean;
   hidePush: (board: string, id: string, floor: number) => void;
-  unhidePush: (board: string, id: string, floor: number) => void;
-  isHiddenPush: (board: string, id: string, floor: number) => boolean;
   clearHiddenContent: () => void;
   updateSettings: (patch: Partial<AppSettings>) => void;
   clearReadHistory: () => void;
@@ -1570,6 +1570,7 @@ export function AppStoreProvider({
     const root = document.documentElement;
     root.setAttribute('data-platform', detectPlatformAttr());
     root.setAttribute('data-theme', state.settings.theme);
+    safeStorageSet(THEME_STORAGE_KEY, state.settings.theme);
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
       const color =
@@ -1604,7 +1605,6 @@ export function AppStoreProvider({
     const articleScale = String(
       (state.settings.articleFontScale ?? state.settings.fontScale) / 100,
     );
-    rootStyle.setProperty('--font-scale', listScale);
     rootStyle.setProperty('--list-font-scale', listScale);
     rootStyle.setProperty('--article-font-scale', articleScale);
   }, [state.settings.fontScale, state.settings.articleFontScale]);
@@ -2887,29 +2887,6 @@ export function AppStoreProvider({
     });
   }, []);
 
-  const unhidePush = useCallback((board: string, id: string, floor: number) => {
-    const key = makePushKey(board.trim(), id.trim(), Math.trunc(floor));
-    setState((prev) => ({
-      ...prev,
-      hiddenPushKeys: prev.hiddenPushKeys.filter((k) => k !== key),
-    }));
-  }, []);
-
-  const hiddenPushKeySet = useMemo(
-    () => new Set(state.hiddenPushKeys),
-    [state.hiddenPushKeys],
-  );
-
-  const isHiddenPush = useCallback(
-    (board: string, id: string, floor: number) => {
-      const cleanBoard = board.trim();
-      const cleanId = id.trim();
-      if (!cleanBoard || !cleanId || !Number.isFinite(floor) || floor <= 0) return false;
-      return hiddenPushKeySet.has(makePushKey(cleanBoard, cleanId, Math.trunc(floor)));
-    },
-    [hiddenPushKeySet],
-  );
-
   const clearHiddenContent = useCallback(() => {
     setState((prev) => ({
       ...prev,
@@ -3049,8 +3026,6 @@ export function AppStoreProvider({
       unhideArticle,
       isHiddenArticle,
       hidePush,
-      unhidePush,
-      isHiddenPush,
       clearHiddenContent,
       updateSettings,
       clearReadHistory,
@@ -3088,8 +3063,6 @@ export function AppStoreProvider({
       unhideArticle,
       isHiddenArticle,
       hidePush,
-      unhidePush,
-      isHiddenPush,
       clearHiddenContent,
       updateSettings,
       clearReadHistory,

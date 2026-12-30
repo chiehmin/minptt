@@ -1444,7 +1444,7 @@ describe('Web Demo mode static snapshot routing (zero proxy, zero /api)', () => 
       };
       memStorage.setItem('minptt_swr_hotarticles_v2:unified:over18=1', JSON.stringify(swrPayload));
       invalidateArticleCache('Test', 'M.1798303652.A.123');
-      expect(getStaleHotArticles('all', true)?.articles).toHaveLength(2);
+      expect(getStaleHotArticles(true)?.articles).toHaveLength(2);
 
       phase = 4;
       await expect(

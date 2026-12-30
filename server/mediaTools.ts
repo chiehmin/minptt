@@ -7,6 +7,8 @@ import {
   type AllowedImageMimeType,
 } from '../shared/mediaTools.js';
 
+import { LruTtlCache } from '../shared/ttlCache.js';
+
 const FREEIMAGE_API_KEY = '6d207e02198a847aa98d0a2a901485a5';
 const FREEIMAGE_UPLOAD_ENDPOINT = 'https://freeimage.host/api/1/upload';
 const CATBOX_UPLOAD_ENDPOINT = 'https://catbox.moe/user/api.php';
@@ -123,25 +125,14 @@ export class MediaToolsError extends Error {
   }
 }
 
-interface ShortenCacheEntry {
-  value: ShortenUrlServerResult;
-  expiresAt: number;
-}
-
-const shortenCache = new Map<string, ShortenCacheEntry>();
+const shortenCache = new LruTtlCache<string, ShortenUrlServerResult>({
+  maxEntries: MAX_SHORTEN_CACHE_ENTRIES,
+  defaultTtlMs: SHORTEN_CACHE_TTL_MS,
+});
 const shortenInflight = new Map<string, Promise<ShortenUrlServerResult>>();
 
 function getCachedShorten(key: string, nowFn: () => number): ShortenUrlServerResult | undefined {
-  const entry = shortenCache.get(key);
-  if (!entry) return undefined;
-  if (nowFn() > entry.expiresAt) {
-    shortenCache.delete(key);
-    return undefined;
-  }
-  // Refresh LRU order
-  shortenCache.delete(key);
-  shortenCache.set(key, entry);
-  return entry.value;
+  return shortenCache.get(key, nowFn());
 }
 
 function setCachedShorten(
@@ -149,16 +140,7 @@ function setCachedShorten(
   value: ShortenUrlServerResult,
   nowFn: () => number,
 ): void {
-  shortenCache.delete(key);
-  shortenCache.set(key, {
-    value,
-    expiresAt: nowFn() + SHORTEN_CACHE_TTL_MS,
-  });
-  while (shortenCache.size > MAX_SHORTEN_CACHE_ENTRIES) {
-    const oldestKey = shortenCache.keys().next().value;
-    if (oldestKey === undefined) break;
-    shortenCache.delete(oldestKey);
-  }
+  shortenCache.set(key, value, SHORTEN_CACHE_TTL_MS, nowFn());
 }
 
 export function clearServerMediaToolsCache(): void {

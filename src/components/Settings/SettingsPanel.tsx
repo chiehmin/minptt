@@ -77,6 +77,7 @@ import {
   isAnalyticsOptedOut,
   setAnalyticsOptOut,
 } from '../../lib/analytics';
+import { safeStorageGet, safeStorageRemove, safeStorageSet } from '../../lib/safeStorage';
 import {
   getCachedDeviceSignatureLine,
   resolveDeviceSignatureLine,
@@ -107,8 +108,6 @@ export interface SettingsAppUpdateOption {
 }
 
 interface SettingsPanelProps {
-  open: boolean;
-  onClose?: () => void;
   onOpenLogin?: () => void;
   onAddAccount?: () => void;
   appUpdate?: SettingsAppUpdateOption;
@@ -119,8 +118,6 @@ interface SettingsPanelProps {
 }
 
 export function SettingsPanel({
-  open,
-  onClose,
   onOpenLogin,
   onAddAccount,
   appUpdate,
@@ -145,13 +142,7 @@ export function SettingsPanel({
 
   const [authorInput, setAuthorInput] = useState('');
   const [kwInput, setKwInput] = useState('');
-  const [wsUrl, setWsUrl] = useState(() => {
-    try {
-      return window.localStorage.getItem('minptt_ws_url') || '';
-    } catch {
-      return '';
-    }
-  });
+  const [wsUrl, setWsUrl] = useState(() => safeStorageGet('minptt_ws_url') || '');
   const [savedWs, setSavedWs] = useState(false);
   const [wsUrlError, setWsUrlError] = useState<string | null>(null);
   const [clearedHistory, setClearedHistory] = useState(false);
@@ -181,16 +172,9 @@ export function SettingsPanel({
     };
   }, []);
 
-  React.useEffect(() => {
-    if (!open) return;
-    setAnalyticsEnabled(!analyticsDisabledByBuild && !isAnalyticsOptedOut());
-  }, [open, analyticsDisabledByBuild]);
-
   useEffect(() => {
-    setAccountActionError(null);
-    setConfirmingRemoveAccount(null);
-    setConfirmingClearHistory(false);
-  }, [open]);
+    setAnalyticsEnabled(!analyticsDisabledByBuild && !isAnalyticsOptedOut());
+  }, [analyticsDisabledByBuild]);
 
   const topLevelAccountState = resolveBbsAccountState(bbs);
   const savedAccountsKey = (bbs.savedAccounts ?? []).join('\0');
@@ -206,15 +190,13 @@ export function SettingsPanel({
   }, [bbs.isAuthenticated, bbs.username]);
 
   useEffect(() => {
-    if (!open || !accountActionUser) return;
+    if (!accountActionUser) return;
     if (bbs.status === 'needs_2fa' || bbs.status === 'needs_kick_confirm') {
-      onClose?.();
       onOpenLogin?.();
     }
-  }, [open, accountActionUser, bbs.status, onClose, onOpenLogin]);
+  }, [accountActionUser, bbs.status, onOpenLogin]);
 
   useEffect(() => {
-    if (!open) return;
     let active = true;
     setDeviceSignatureLine(getCachedDeviceSignatureLine());
     void resolveDeviceSignatureLine().then((line) => {
@@ -223,9 +205,7 @@ export function SettingsPanel({
     return () => {
       active = false;
     };
-  }, [open]);
-
-  if (!open) return null;
+  }, []);
 
   const handleToggleAnalytics = (nextEnabled: boolean) => {
     if (analyticsDisabledByBuild) return;
@@ -242,14 +222,10 @@ export function SettingsPanel({
       return;
     }
     setWsUrlError(null);
-    try {
-      if (trimmed) {
-        window.localStorage.setItem('minptt_ws_url', trimmed);
-      } else {
-        window.localStorage.removeItem('minptt_ws_url');
-      }
-    } catch {
-      // ignore storage errors in restricted WebViews / private mode
+    if (trimmed) {
+      safeStorageSet('minptt_ws_url', trimmed);
+    } else {
+      safeStorageRemove('minptt_ws_url');
     }
     setSavedWs(true);
     if (savedWsTimerRef.current) clearTimeout(savedWsTimerRef.current);
@@ -282,7 +258,6 @@ export function SettingsPanel({
   };
 
   const handleOpenAddAccount = () => {
-    onClose?.();
     (onAddAccount ?? onOpenLogin)?.();
   };
 
@@ -294,7 +269,6 @@ export function SettingsPanel({
       await pttBbsSession.loginSavedAccount(acc);
       const snap = pttBbsSession.getSnapshot();
       if (snap.status === 'needs_2fa' || snap.status === 'needs_kick_confirm') {
-        onClose?.();
         onOpenLogin?.();
       }
     } catch (err) {
@@ -313,7 +287,6 @@ export function SettingsPanel({
       await pttBbsSession.switchAccount(acc);
       const snap = pttBbsSession.getSnapshot();
       if (snap.status === 'needs_2fa' || snap.status === 'needs_kick_confirm') {
-        onClose?.();
         onOpenLogin?.();
       }
     } catch (err) {
@@ -349,16 +322,6 @@ export function SettingsPanel({
             <h2 className="text-base font-bold">個人化設定</h2>
             <p className="text-[0.6875rem] text-[var(--text-muted)]">所有設定皆儲存於你的裝置本機</p>
           </div>
-          {onClose && (
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="關閉設定"
-              className="flex h-10 w-10 items-center justify-center rounded-xl text-[var(--text-muted)] transition active:scale-95 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-            >
-              <X className="h-4.5 w-4.5" />
-            </button>
-          )}
         </div>
       </div>
 
@@ -521,7 +484,6 @@ export function SettingsPanel({
                           if (!ok) {
                             const snap = pttBbsSession.getSnapshot();
                             if (snap.status === 'needs_2fa' || snap.status === 'needs_kick_confirm') {
-                              onClose?.();
                               onOpenLogin?.();
                             }
                           }
@@ -548,7 +510,6 @@ export function SettingsPanel({
                     <button
                       type="button"
                       onClick={() => {
-                        onClose?.();
                         onOpenLogin?.();
                       }}
                       className="inline-flex min-h-[2.25rem] shrink-0 items-center gap-1 whitespace-nowrap rounded-xl bg-[var(--accent)] px-3.5 py-2 text-xs font-bold text-[var(--accent-fg)] transition active:scale-95 hover:brightness-110"

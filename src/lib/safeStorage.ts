@@ -43,3 +43,24 @@ export function safeStorageRemove(key: string): void {
     // Ignore storage errors
   }
 }
+
+export function readSwrCache<T>(key: string, maxAgeMs: number): T | null {
+  const raw = safeStorageGet(key);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as { savedAt?: number; data?: T } | null;
+    if (!parsed || typeof parsed.savedAt !== 'number' || !parsed.data) return null;
+    if (Date.now() - parsed.savedAt > maxAgeMs) return null;
+    return parsed.data;
+  } catch {
+    return null;
+  }
+}
+
+export function writeSwrCache<T>(key: string, data: T): void {
+  try {
+    safeStorageSet(key, JSON.stringify({ savedAt: Date.now(), data }));
+  } catch {
+    // Ignore serialization errors
+  }
+}

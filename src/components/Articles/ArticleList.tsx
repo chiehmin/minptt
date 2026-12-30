@@ -57,6 +57,7 @@ import {
 } from '../../store/useAppStore';
 import { useBbsSession } from '../../hooks/useBbsSession';
 import { BottomSheet } from '../UI/BottomSheet';
+import { EASE_OUT_EXPO } from '../../lib/motion';
 import { resolveBbsAccountState } from '../../lib/bbsAccountState';
 import { clearWindowSelection, useGhostClickGuard } from '../../hooks/useGhostClickGuard';
 import { pttBbsSession } from '../../bbs/session';
@@ -825,7 +826,7 @@ const HotGroupedSection = React.memo(function HotGroupedSection({
     if (targetHeight <= 0) return;
 
     const durationMs = Math.min(260, Math.max(190, Math.round(170 + targetHeight * 0.12)));
-    const easing = 'cubic-bezier(0.22, 1, 0.36, 1)';
+    const easing = EASE_OUT_EXPO;
     wrap.style.overflow = 'hidden';
     wrap.style.height = '0px';
     wrap.style.opacity = '0';
@@ -3292,7 +3293,7 @@ export function ArticleList({
                       : {}),
                     transition: pullUp.isDragging
                       ? 'none'
-                      : 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1)',
+                      : `transform 200ms ${EASE_OUT_EXPO}`,
                   }
                 : undefined
             }
@@ -3707,7 +3708,7 @@ export function ArticleList({
               }px, 0)`,
               transition: pullUp.isDragging
                 ? 'none'
-                : 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1)',
+                : `transform 200ms ${EASE_OUT_EXPO}`,
             }}
             className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex items-center justify-center overflow-hidden bg-[var(--bg-app)]/95 backdrop-blur-xs"
           >

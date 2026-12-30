@@ -104,4 +104,16 @@ describe('LruTtlCache', () => {
     expect(cache.size).toBe(0);
     expect(cache.get('img-thumb')).toBeUndefined();
   });
+
+  it('supports keys(), deleteWhere(), and explicit per-call now overrides', () => {
+    const cache = new LruTtlCache<string, number>({ maxEntries: 5 });
+    cache.set('board:nba', 1, 100, 1000);
+    cache.set('board:stock', 2, 100, 1000);
+    cache.set('article:nba:1', 3, 100, 1000);
+    expect(Array.from(cache.keys())).toEqual(['board:nba', 'board:stock', 'article:nba:1']);
+    expect(cache.get('board:nba', 1050)).toBe(1);
+    expect(cache.get('board:nba', 1101)).toBeUndefined();
+    expect(cache.deleteWhere((k) => k.startsWith('board:'))).toBe(1);
+    expect(Array.from(cache.keys())).toEqual(['article:nba:1']);
+  });
 });

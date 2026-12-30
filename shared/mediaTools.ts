@@ -29,7 +29,7 @@ const ALREADY_SHORT_HOSTS: ReadonlySet<string> = new Set([
 ]);
 
 // Match http(s) URLs while stopping at whitespace, quotes, angle brackets, and fullwidth CJK punctuation.
-const URL_CANDIDATE_RE =
+export const URL_CANDIDATE_RE =
   /https?:\/\/[^\s<>"'\u3000\u3001\u3002\u3008-\u3011\uff01\uff08\uff09\uff0c\uff1a\uff1b\uff1f]+/gi;
 
 const MIME_TO_EXT: Record<AllowedImageMimeType, string> = {
@@ -126,7 +126,7 @@ export function isShortenableUrl(raw: string, minLength = DEFAULT_SHORTEN_MIN_LE
   return true;
 }
 
-function stripTrailingUrlPunctuation(raw: string): string {
+export function stripTrailingUrlPunctuation(raw: string): string {
   let url = raw;
   while (url.length > 0) {
     const last = url[url.length - 1];

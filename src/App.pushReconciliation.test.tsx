@@ -1,10 +1,9 @@
 // @vitest-environment happy-dom
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { ArticleDetail, PushItem } from '../shared/types';
 import {
   applyRecentlyPushedArticle,
   formatOptimisticArticleDate,
-  mergePolledPushDelta,
   preserveSyncedPushesOnRefresh,
   RECENTLY_PUSHED_TTL_MS,
   resolvePolledPushDelta,
@@ -401,13 +400,12 @@ describe('App push reconciliation & duplicate prevention', () => {
     });
   });
 
-  it('refuses to append across a gap in mergePolledPushDelta/resolvePolledPushDelta and preserves duplicate same-minute pushes when aligned', () => {
+  it('refuses to append across a gap in resolvePolledPushDelta and preserves duplicate same-minute pushes when aligned', () => {
     const base = makeDetail([
       makePush(1, 'alice', '+1', '12/28 07:47', { tag: '→' }),
     ]);
 
     // Gap: cur has 1 push, delta starts at basePushCount=2 -> must NOT append across gap!
-    const onGap = vi.fn();
     const gapDelta = {
       status: 'updated' as const,
       basePushCount: 2,
@@ -418,17 +416,15 @@ describe('App push reconciliation & duplicate prevention', () => {
     const resolvedGap = resolvePolledPushDelta(base, gapDelta);
     expect(resolvedGap.needsRefetch).toBe(true);
     expect(resolvedGap.detail).toBe(base);
-    expect(mergePolledPushDelta(base, gapDelta, { onGap })).toBe(base);
-    expect(onGap).toHaveBeenCalledTimes(1);
 
     // Aligned: cur has 1 push, delta starts at basePushCount=1 with identical same-minute `+1` -> preserved!
-    const aligned = mergePolledPushDelta(base, {
+    const aligned = resolvePolledPushDelta(base, {
       status: 'updated',
       basePushCount: 1,
       pushes: [makePush(2, 'alice', '+1', '12/28 07:47', { tag: '→' })],
       media: [],
       totalPushes: 2,
-    });
+    }).detail;
     expect(aligned.pushes).toHaveLength(2);
     expect(aligned.pushes.map((p) => p.content)).toEqual(['+1', '+1']);
   });
@@ -441,7 +437,7 @@ describe('App push reconciliation & duplicate prevention', () => {
       ]),
       commentMode: 'nest',
     };
-    const merged = mergePolledPushDelta(nestBase, {
+    const merged = resolvePolledPushDelta(nestBase, {
       status: 'updated',
       basePushCount: 1,
       pushes: [
@@ -449,7 +445,7 @@ describe('App push reconciliation & duplicate prevention', () => {
         makePush(4, 'alice', '+1', '12/28/2026 07:47', { tag: '→', mode: 'nest' }),
       ],
       media: [],
-    });
+    }).detail;
     expect(merged.pushes.map((p) => p.floor)).toEqual([1, 2, 4]);
 
     // Fixed UTC+8 across midnight boundary

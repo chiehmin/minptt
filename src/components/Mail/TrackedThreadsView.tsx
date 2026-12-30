@@ -50,7 +50,6 @@ interface TrackedThreadsViewProps {
   isPeeking?: boolean;
   onOpenArticle: OpenTrackedArticleHandler;
   onNotify?: (kind: 'ok' | 'err', message: string) => void;
-  onScrollElChange?: (el: HTMLDivElement | null) => void;
 }
 
 const LONG_PRESS_DELAY_MS = 450;
@@ -365,7 +364,6 @@ export function TrackedThreadsView({
   isPeeking = false,
   onOpenArticle,
   onNotify,
-  onScrollElChange,
 }: TrackedThreadsViewProps) {
   const { threads, checking, checkingManual, lastCheckedAt } = useTrackedThreads(ownerKey);
   const [filter, setFilter] = useState<TrackedFilter>('all');
@@ -378,13 +376,7 @@ export function TrackedThreadsView({
   const demoReadOnly = !isNativeApp() && isDemoMode();
   const ghostGuard = useGhostClickGuard();
 
-  const handleScrollRef = useCallback(
-    (node: HTMLDivElement | null) => {
-      setScrollEl(node);
-      onScrollElChange?.(node);
-    },
-    [onScrollElChange],
-  );
+  const handleScrollRef = setScrollEl;
 
   const actionThread = useMemo(() => {
     if (!actionThreadKey) return null;

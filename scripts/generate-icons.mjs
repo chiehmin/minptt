@@ -177,7 +177,6 @@ try {
   await renderSvgToPng(cdp, svgSource, 512, 'public/icons/icon-512.png', { transparent: true });
   await renderSvgToPng(cdp, svgSource, 192, 'public/icons/icon-192.png', { transparent: true });
   await renderSvgToPng(cdp, fullBleedSvg, 180, 'public/icons/apple-touch-icon.png', { transparent: false });
-  await renderSvgToPng(cdp, fullBleedSvg, 180, 'public/apple-touch-icon.png', { transparent: false });
   await renderSvgToPng(cdp, fullBleedSvg, 512, 'public/icons/icon-maskable-512.png', {
     transparent: false,
     paddingPct: 8,

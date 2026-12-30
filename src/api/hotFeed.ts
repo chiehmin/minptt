@@ -1,7 +1,6 @@
 import type {
   ArticleSummary,
   BoardInfo,
-  HotArticlesMode,
   HotArticlesResponse,
 } from '../../shared/types';
 import {
@@ -15,6 +14,7 @@ import { LruTtlCache } from '../../shared/ttlCache';
 import { isNativeApp } from '../native/pttNative';
 import { isDemoMode } from '../lib/demoMode';
 import { getDemoHotArticles } from '../lib/demoSnapshot';
+import { readSwrCache, safeStorageGet, safeStorageRemove, safeStorageSet, writeSwrCache } from '../lib/safeStorage';
 import { fetchJson, isAbortError, throwIfAborted } from './http';
 import { fetchBoardPage, fetchHotBoards } from './pttApi';
 
@@ -38,28 +38,14 @@ const hotFeedCache = new LruTtlCache<string, HotArticlesResponse>({
   maxEntries: 40,
   defaultTtlMs: HOT_ARTICLES_TTL_MS,
 });
-const hotFeedCacheKeys = new Set<string>();
 let hotFeedGeneration = 0;
 
 function cacheGet(key: string): HotArticlesResponse | null {
-  const value = hotFeedCache.get(key);
-  if (value === undefined) {
-    hotFeedCacheKeys.delete(key);
-    return null;
-  }
-  return value;
+  return hotFeedCache.get(key) ?? null;
 }
 
 function cacheSet(key: string, value: HotArticlesResponse, ttlMs = HOT_ARTICLES_TTL_MS): void {
   hotFeedCache.set(key, value, ttlMs);
-  hotFeedCacheKeys.add(key);
-  if (hotFeedCacheKeys.size > hotFeedCache.size + 16) {
-    for (const tracked of hotFeedCacheKeys) {
-      if (!hotFeedCache.has(tracked)) {
-        hotFeedCacheKeys.delete(tracked);
-      }
-    }
-  }
 }
 
 function getHotFeedSwrKeys(): string[] {
@@ -76,20 +62,13 @@ function getHotFeedSwrKeys(): string[] {
 export function clearHotFeedCacheForTests(): void {
   hotFeedGeneration += 1;
   hotFeedCache.clear();
-  hotFeedCacheKeys.clear();
 }
 
 export function clearHotFeedSwrCache(): void {
   hotFeedGeneration += 1;
   hotFeedCache.clear();
-  hotFeedCacheKeys.clear();
-  if (typeof window === 'undefined') return;
   for (const swrKey of getHotFeedSwrKeys()) {
-    try {
-      window.localStorage.removeItem(swrKey);
-    } catch {
-      // Ignore storage removal errors
-    }
+    safeStorageRemove(swrKey);
   }
 }
 
@@ -106,7 +85,7 @@ export function invalidateHotFeedArticle(board: string, articleId: string): void
     item.board.trim().toLowerCase() === boardLower &&
     item.id.replace(/\.html$/i, '').trim().toLowerCase() === cleanIdLower;
 
-  for (const key of Array.from(hotFeedCacheKeys)) {
+  for (const key of Array.from(hotFeedCache.keys())) {
     const entry = cacheGet(key);
     if (!entry || !entry.articles.some(isTarget)) continue;
     hotFeedCache.set(key, {
@@ -115,15 +94,14 @@ export function invalidateHotFeedArticle(board: string, articleId: string): void
     });
   }
 
-  if (typeof window === 'undefined') return;
   for (const swrKey of getHotFeedSwrKeys()) {
     try {
-      const raw = window.localStorage.getItem(swrKey);
+      const raw = safeStorageGet(swrKey);
       if (!raw) continue;
       const parsed = JSON.parse(raw) as { savedAt?: number; data?: HotArticlesResponse };
       if (!parsed?.data?.articles || !Array.isArray(parsed.data.articles)) continue;
       if (!parsed.data.articles.some(isTarget)) continue;
-      window.localStorage.setItem(
+      safeStorageSet(
         swrKey,
         JSON.stringify({
           savedAt: typeof parsed.savedAt === 'number' ? parsed.savedAt : Date.now(),
@@ -140,24 +118,12 @@ export function invalidateHotFeedArticle(board: string, articleId: string): void
 }
 
 function swrRead(key: string): HotArticlesResponse | null {
-  try {
-    const raw = window.localStorage.getItem(key);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as { savedAt?: number; data?: HotArticlesResponse };
-    if (!parsed || typeof parsed.savedAt !== 'number' || !parsed.data || !Array.isArray(parsed.data.articles)) return null;
-    if (Date.now() - parsed.savedAt > SWR_MAX_AGE_MS) return null;
-    return parsed.data;
-  } catch {
-    return null;
-  }
+  const data = readSwrCache<HotArticlesResponse>(key, SWR_MAX_AGE_MS);
+  return data && Array.isArray(data.articles) ? data : null;
 }
 
 function swrWrite(key: string, data: HotArticlesResponse): void {
-  try {
-    window.localStorage.setItem(key, JSON.stringify({ savedAt: Date.now(), data }));
-  } catch {
-    // Ignore storage quota errors
-  }
+  writeSwrCache(key, data);
 }
 
 function getUnifiedSwrKey(over18: boolean): string {
@@ -168,10 +134,7 @@ function getUnifiedSwrKey(over18: boolean): string {
  * Instant SWR hydrate for the unified Hot Articles pool.
  * Falls back cleanly to legacy v1 cache on first launch after upgrade.
  */
-export function getStaleHotArticles(
-  _mode: HotArticlesMode = 'all',
-  over18 = true,
-): HotArticlesResponse | null {
+export function getStaleHotArticles(over18 = true): HotArticlesResponse | null {
   if (!isNativeApp() && isDemoMode()) return null;
   return (
     swrRead(getUnifiedSwrKey(over18)) ??
@@ -217,8 +180,6 @@ function mergeUniqueBoardNames(...lists: string[][]): string[] {
 }
 
 export interface FetchHotArticlesParams {
-  /** Retained for backwards compatibility; the pool always scans unified global + active favorites. */
-  mode?: HotArticlesMode;
   hotBoards?: BoardInfo[];
   favorites?: string[];
   over18?: boolean;

@@ -3045,7 +3045,6 @@ describe('useAppStore', () => {
         expect(fresh.store.settings.listDensity).toBe('comfortable');
         expect(fresh.store.settings.compactList).toBe(false);
         expect(fresh.store.settings.hideHotThumbnailsInUltra).toBe(true);
-        expect(document.documentElement.style.getPropertyValue('--font-scale')).toBe('1');
         expect(document.documentElement.style.getPropertyValue('--list-font-scale')).toBe('1');
         expect(document.documentElement.style.getPropertyValue('--article-font-scale')).toBe('1');
       } finally {

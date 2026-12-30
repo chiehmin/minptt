@@ -45,6 +45,7 @@ import { isNativeApp } from '../../native/pttNative';
 import { useHorizontalSwipe, useTabSlideAnimation } from '../../hooks/useHorizontalSwipe';
 import { resolveTrackedOwnerKey } from '../../lib/trackedThreads';
 import { trackedThreadsStore, useTrackedThreads } from '../../lib/trackedThreadsStore';
+import { stripTrailingUrlPunctuation, URL_CANDIDATE_RE } from '../../../shared/mediaTools';
 import { TrackedThreadsView, type OpenTrackedArticleHandler } from './TrackedThreadsView';
 
 export type MailSubTab = 'inbox' | 'tracked';
@@ -58,7 +59,6 @@ export interface MailComposePrefill {
 interface MailPanelProps {
   onOpenLogin: () => void;
   onUnreadCountChange?: (count: number) => void;
-  onClose?: () => void;
   composePrefill?: MailComposePrefill | null;
   onConsumePrefill?: () => void;
   initialTab?: MailSubTab;
@@ -71,7 +71,7 @@ interface MailPanelProps {
   onOpenTrackedArticle?: OpenTrackedArticleHandler;
 }
 
-const URL_SPLIT_RE = /(https?:\/\/[^\s<>"'()[\]{}]+)/gi;
+const URL_SPLIT_RE = new RegExp(`(${URL_CANDIDATE_RE.source})`, 'gi');
 const MAIL_STALE_MS = 60_000;
 const MAIL_PAGE_SIZE = 20;
 const MAIL_DRAFT_KEY_PREFIX = 'minptt_mail_draft_';
@@ -369,7 +369,7 @@ function renderMailLine(line: string) {
     <div className="min-h-[1.35em] break-words">
       {parts.map((part, i) => {
         if (/^https?:\/\//i.test(part)) {
-          const clean = part.replace(/[.,;:!?)]+$/, '');
+          const clean = stripTrailingUrlPunctuation(part);
           const trail = part.slice(clean.length);
           const safeUrl = safeHttpUrl(clean);
           if (!safeUrl) {
@@ -402,7 +402,6 @@ function renderMailLine(line: string) {
 export function MailPanel({
   onOpenLogin,
   onUnreadCountChange,
-  onClose,
   composePrefill = null,
   onConsumePrefill,
   initialTab = 'inbox',
@@ -1880,19 +1879,6 @@ export function MailPanel({
                         </button>
                       </>
                     )
-                  )}
-                  {onClose && (
-                    <button
-                      type="button"
-                      disabled={deleting || batchDeleting || sending}
-                      onClick={() => {
-                        if (!deleting && !batchDeleting && !sending) onClose();
-                      }}
-                      aria-label="關閉信箱"
-                      className="flex h-9 w-9 items-center justify-center rounded-xl text-[var(--text-muted)] transition active:scale-95 hover:bg-[var(--bg-hover)] disabled:opacity-40"
-                    >
-                      <X className="h-4.5 w-4.5" />
-                    </button>
                   )}
                 </div>
               </>

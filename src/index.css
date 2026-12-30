@@ -1,7 +1,6 @@
 @import "tailwindcss";
 
 :root {
-  --font-scale: 1;
   --list-font-scale: 1;
   --article-font-scale: 1;
 }
@@ -376,16 +375,16 @@
   }
 
   /* iPhone Duo outer display (466×678pt, vertical bar on edge) is shorter vertically
-     than candy-bar iPhones; tune root scale slightly so feeds & pushes breathe. */
+     than candy-bar iPhones; tune root scale slightly while still scaling with Dynamic Type. */
   html[data-platform="ios"][data-ios-vertical-bar-edge="trailing"],
   html[data-platform="ios"][data-ios-vertical-bar-edge="leading"] {
-    font-size: min(var(--ios-root-font-size, 17px), 17px);
+    font-size: clamp(15px, calc(var(--ios-root-font-size, 18.5px) - 1px), 19px);
   }
 
   /* iPhone Duo unfolded inner display (669×951pt / 951×669pt, Regular width) & iPad:
-     crisp desktop-class 16px root scale so 2-pane Master + Reader stay roomy and untruncated. */
+     start compact at 16.5px (17pt body) while still honoring system Dynamic Type scaling. */
   html[data-platform="ios"][data-ios-h-size-class="regular"] {
-    font-size: min(var(--ios-root-font-size, 16px), 16px);
+    font-size: clamp(15px, calc(var(--ios-root-font-size, 18.5px) - 2px), 19.5px);
   }
 
   /* When iPhone Duo is unfolded sideways (951×669, Regular + vertical bar, safe-area-top=0),

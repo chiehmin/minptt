@@ -72,7 +72,7 @@ vi.mock('../../native/pttNative', async () => {
 });
 
 import { AppStoreProvider } from '../../store/useAppStore';
-import { mergePolledPushDelta, preserveSyncedPushesOnRefresh } from '../../App';
+import { preserveSyncedPushesOnRefresh, resolvePolledPushDelta } from '../../App';
 import { ArticleReader } from './ArticleReader';
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
@@ -761,23 +761,23 @@ describe('ArticleReader live-bottom-footer BBS tail push sync', () => {
 
     // 2. Live nchan delta arrives with stale basePushCount=10 containing brand-new push #14
     const push14 = makeTimedPush(14, 14);
-    const afterLive = mergePolledPushDelta(refreshed.detail, {
+    const afterLive = resolvePolledPushDelta(refreshed.detail, {
       status: 'updated',
       basePushCount: 10,
       pushes: [push14],
       media: [],
-    });
+    }).detail;
     expect(afterLive.pushes).toHaveLength(14);
     expect(afterLive.pushes[13].floor).toBe(14);
     expect(afterLive.pushes[13].content).toBe('推文內容 14');
 
     // 3. Replaying overlapping Live delta (#12, #13, #14) produces 0 duplicates
-    const afterReplay = mergePolledPushDelta(afterLive, {
+    const afterReplay = resolvePolledPushDelta(afterLive, {
       status: 'updated',
       basePushCount: 11,
       pushes: [makeTimedPush(12, 12), makeTimedPush(13, 13), push14],
       media: [],
-    });
+    }).detail;
     expect(afterReplay).toBe(afterLive);
     expect(afterReplay.pushes).toHaveLength(14);
   });

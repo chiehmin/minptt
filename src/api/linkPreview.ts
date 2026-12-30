@@ -6,6 +6,8 @@ import {
   parseLinkPreviewHtml,
   type LinkPreviewData,
 } from '../../shared/linkPreview';
+import { RefCountedInFlight } from '../../shared/inFlight';
+import { LruTtlCache } from '../../shared/ttlCache';
 import { isDemoMode } from '../lib/demoMode';
 import { isNativeApp, PttNative } from '../native/pttNative';
 import { createAbortError, isAbortError } from './http';
@@ -17,25 +19,17 @@ const MAX_CONCURRENT_REQUESTS = 3;
 const MAX_WAIT_QUEUE = 64;
 const FETCH_TIMEOUT_MS = 4500;
 
-interface CacheEntry {
-  value: LinkPreviewData | null;
-  expiresAt: number;
-}
-
 interface WaitQueueEntry {
   resolve: () => void;
   reject: (err: unknown) => void;
   cleanup: () => void;
 }
 
-interface InFlightEntry {
-  promise: Promise<LinkPreviewData | null>;
-  waiters: number;
-  controller: AbortController;
-}
-
-const previewCache = new Map<string, CacheEntry>();
-const inflightRequests = new Map<string, InFlightEntry>();
+const previewCache = new LruTtlCache<string, LinkPreviewData | null>({
+  maxEntries: MAX_CACHE_ENTRIES,
+  defaultTtlMs: POSITIVE_TTL_MS,
+});
+const inflightRequests = new RefCountedInFlight<string, LinkPreviewData | null>();
 
 let activeRequests = 0;
 const waitQueue: WaitQueueEntry[] = [];
@@ -51,17 +45,7 @@ function normalizeCacheKey(rawUrl: string): string | null {
 }
 
 function setCachedPreview(key: string, value: LinkPreviewData | null): void {
-  const ttl = value ? POSITIVE_TTL_MS : NEGATIVE_TTL_MS;
-  previewCache.delete(key);
-  previewCache.set(key, {
-    value,
-    expiresAt: Date.now() + ttl,
-  });
-  while (previewCache.size > MAX_CACHE_ENTRIES) {
-    const oldestKey = previewCache.keys().next().value;
-    if (oldestKey === undefined) break;
-    previewCache.delete(oldestKey);
-  }
+  previewCache.set(key, value, value ? POSITIVE_TTL_MS : NEGATIVE_TTL_MS);
 }
 
 function acquireSlot(signal: AbortSignal): Promise<void> | null {
@@ -227,18 +211,7 @@ export function getCachedLinkPreview(url: string): LinkPreviewData | null | unde
   if (!isPreviewableUrl(url)) return null;
   const key = normalizeCacheKey(url);
   if (!key) return null;
-
-  const entry = previewCache.get(key);
-  if (!entry) return undefined;
-  if (Date.now() > entry.expiresAt) {
-    previewCache.delete(key);
-    return undefined;
-  }
-
-  // Refresh LRU recency
-  previewCache.delete(key);
-  previewCache.set(key, entry);
-  return entry.value;
+  return previewCache.get(key);
 }
 
 export async function fetchLinkPreview(
@@ -255,87 +228,33 @@ export async function fetchLinkPreview(
     return cached;
   }
 
-  if (signal?.aborted) {
-    return null;
-  }
-
-  let entry = inflightRequests.get(key);
-  if (!entry) {
-    const controller = new AbortController();
-    const created: InFlightEntry = {
-      controller,
-      waiters: 0,
-      promise: Promise.resolve(null),
-    };
-    created.promise = performPreviewRequest(key, controller.signal)
-      .then((result) => {
-        if (!controller.signal.aborted && inflightRequests.get(key) === created) {
-          setCachedPreview(key, result);
-        }
-        return result;
-      })
-      .catch((err) => {
-        if (
-          !controller.signal.aborted &&
-          !isAbortError(err) &&
-          inflightRequests.get(key) === created
-        ) {
-          setCachedPreview(key, null);
-        }
-        return null;
-      })
-      .finally(() => {
-        if (inflightRequests.get(key) === created) {
-          inflightRequests.delete(key);
-        }
-      });
-    inflightRequests.set(key, created);
-    entry = created;
-  }
-
-  const activeEntry = entry;
-  activeEntry.waiters += 1;
-  return new Promise<LinkPreviewData | null>((resolve) => {
-    let settled = false;
-    const detach = (mayAbort: boolean) => {
-      if (settled) return false;
-      settled = true;
-      signal?.removeEventListener('abort', onAbort);
-      activeEntry.waiters = Math.max(0, activeEntry.waiters - 1);
-      if (mayAbort && activeEntry.waiters === 0) {
-        queueMicrotask(() => {
-          if (activeEntry.waiters === 0 && !activeEntry.controller.signal.aborted) {
-            if (inflightRequests.get(key) === activeEntry) {
-              inflightRequests.delete(key);
-            }
-            activeEntry.controller.abort();
+  return inflightRequests.run(
+    key,
+    (controller, created) =>
+      performPreviewRequest(key, controller.signal)
+        .then((result) => {
+          if (!controller.signal.aborted && inflightRequests.isCurrent(key, created)) {
+            setCachedPreview(key, result);
           }
-        });
-      }
-      return true;
-    };
-    const onAbort = () => {
-      if (detach(true)) resolve(null);
-    };
-    signal?.addEventListener('abort', onAbort, { once: true });
-    activeEntry.promise.then(
-      (value) => {
-        if (detach(false)) resolve(value);
-      },
-      () => {
-        if (detach(false)) resolve(null);
-      },
-    );
-  });
+          return result;
+        })
+        .catch((err) => {
+          if (
+            !controller.signal.aborted &&
+            !isAbortError(err) &&
+            inflightRequests.isCurrent(key, created)
+          ) {
+            setCachedPreview(key, null);
+          }
+          return null;
+        }),
+    { signal, abortedValue: null },
+  );
 }
 
 export function clearLinkPreviewCache(): void {
   previewCache.clear();
-  const pending = Array.from(inflightRequests.values());
   inflightRequests.clear();
-  for (const entry of pending) {
-    entry.controller.abort();
-  }
   while (waitQueue.length > 0) {
     const waiter = waitQueue.shift();
     if (waiter) {

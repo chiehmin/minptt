@@ -358,7 +358,7 @@ describe('hotFeed unified board selection & 55-favorites prioritization', () => 
     expect(distinctFavBoards.has('Japan_Travel')).toBe(true);
 
     // Unified SWR cache persisted
-    const stale = getStaleHotArticles('all', true);
+    const stale = getStaleHotArticles(true);
     expect(stale?.articles.length).toBe(res.articles.length);
   });
 
@@ -483,7 +483,7 @@ describe('hotFeed unified board selection & 55-favorites prioritization', () => 
       JSON.stringify(legacyPayload),
     );
 
-    const hydrated = getStaleHotArticles('all', true);
+    const hydrated = getStaleHotArticles(true);
     expect(hydrated?.scannedBoards).toEqual(['Stock']);
     expect(hydrated?.articles).toHaveLength(1);
   });
@@ -518,7 +518,7 @@ describe('hotFeed unified board selection & 55-favorites prioritization', () => 
       'minptt_swr_hotarticles_v2:unified:over18=1',
       JSON.stringify({ savedAt: Date.now(), data: { articles: 'not-an-array' } }),
     );
-    expect(getStaleHotArticles('all', true)).toBeNull();
+    expect(getStaleHotArticles(true)).toBeNull();
 
     const keys = [
       'minptt_swr_hotarticles_v2:unified:over18=1',

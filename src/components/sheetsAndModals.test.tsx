@@ -1046,7 +1046,7 @@ describe('Bottom sheets, modals & UI audit regression tests', () => {
 
   it('SettingsPanel disables blank blacklist submissions and adds valid blocked IDs cleanly', () => {
     const { container, unmount } = renderWithStore(
-      <SettingsPanel open />,
+      <SettingsPanel />,
     );
 
     const panel = container.querySelector('[data-testid="settings-panel-root"]') as HTMLElement;
@@ -1081,7 +1081,7 @@ describe('Bottom sheets, modals & UI audit regression tests', () => {
     });
 
     const { container, unmount } = renderWithStore(
-      <SettingsPanel open />,
+      <SettingsPanel />,
     );
 
     await act(async () => {
@@ -1328,7 +1328,7 @@ describe('Bottom sheets, modals & UI audit regression tests', () => {
     };
     const onOpenLogin = vi.fn();
     const { container, rerender, unmount } = renderWithStore(
-      <SettingsPanel open onOpenLogin={onOpenLogin} />,
+      <SettingsPanel onOpenLogin={onOpenLogin} />,
     );
     const getCard = () =>
       container.querySelector('[data-testid="settings-ptt-account-card"]') as HTMLElement;
@@ -1353,7 +1353,7 @@ describe('Bottom sheets, modals & UI audit regression tests', () => {
       isBusy: false,
       lastError: null,
     };
-    rerender(<SettingsPanel open onOpenLogin={onOpenLogin} />);
+    rerender(<SettingsPanel onOpenLogin={onOpenLogin} />);
     expect(getCard().dataset.accountState).toBe('reconnecting');
     expect(getCard().textContent).toContain('cmturtle');
     expect(getCard().textContent).toContain('正在自動重連 PTT…');
@@ -1375,7 +1375,7 @@ describe('Bottom sheets, modals & UI audit regression tests', () => {
       isBusy: false,
       lastError: null,
     };
-    rerender(<SettingsPanel open onOpenLogin={onOpenLogin} />);
+    rerender(<SettingsPanel onOpenLogin={onOpenLogin} />);
     expect(getCard().dataset.accountState).toBe('offline_ready');
     expect(getCard().textContent).toContain('cmturtle');
     expect(getCard().textContent).toContain('待命中 · 操作時自動連線');
@@ -1402,7 +1402,7 @@ describe('Bottom sheets, modals & UI audit regression tests', () => {
       isBusy: false,
       lastError: null,
     };
-    rerender(<SettingsPanel open onOpenLogin={onOpenLogin} />);
+    rerender(<SettingsPanel onOpenLogin={onOpenLogin} />);
     expect(getCard().dataset.accountState).toBe('connected');
     expect(getCard().textContent).toContain('cmturtle');
     expect(getCard().textContent).toContain('已連線 · 按需連線保護中');
@@ -2332,13 +2332,11 @@ describe('Bottom sheets, modals & UI audit regression tests', () => {
     ];
     mocks.fetchMailList.mockResolvedValue(mocks.cachedMails);
     const onUnread = vi.fn();
-    const onCloseModal = vi.fn();
 
     const mailView = renderWithStore(
       <MailPanel
         onOpenLogin={() => {}}
         onUnreadCountChange={onUnread}
-        onClose={onCloseModal}
       />,
     );
     expect(onUnread).toHaveBeenLastCalledWith(1);
@@ -2373,7 +2371,6 @@ describe('Bottom sheets, modals & UI audit regression tests', () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
       dispatchBackButton();
     });
-    expect(onCloseModal).not.toHaveBeenCalled();
     expect(mailView.container.textContent).toContain('刪除中…');
 
     await act(async () => {
@@ -2923,9 +2920,7 @@ describe('Bottom sheets, modals & UI audit regression tests', () => {
     };
 
     const { container, rerender, unmount } = renderWithStore(
-      <SettingsPanel
-        open
-        onOpenLogin={onOpenLogin}
+      <SettingsPanel onOpenLogin={onOpenLogin}
         onAddAccount={onAddAccount}
       />,
     );
@@ -2980,9 +2975,7 @@ describe('Bottom sheets, modals & UI audit regression tests', () => {
       accountState: 'connected',
     };
     rerender(
-      <SettingsPanel
-        open
-        onOpenLogin={onOpenLogin}
+      <SettingsPanel onOpenLogin={onOpenLogin}
         onAddAccount={onAddAccount}
       />,
     );
@@ -3045,9 +3038,7 @@ describe('Bottom sheets, modals & UI audit regression tests', () => {
       lastError: null,
     };
     rerender(
-      <SettingsPanel
-        open
-        onOpenLogin={onOpenLogin}
+      <SettingsPanel onOpenLogin={onOpenLogin}
         onAddAccount={onAddAccount}
       />,
     );
@@ -3116,9 +3107,7 @@ describe('Bottom sheets, modals & UI audit regression tests', () => {
       lastError: 'PTT 暫時限制連線，約 1440 小時後再試',
     };
     rerender(
-      <SettingsPanel
-        open
-        onOpenLogin={onOpenLogin}
+      <SettingsPanel onOpenLogin={onOpenLogin}
         onAddAccount={onAddAccount}
       />,
     );
@@ -3157,7 +3146,7 @@ describe('Bottom sheets, modals & UI audit regression tests', () => {
     };
 
     const { container, rerender, unmount } = renderWithStore(
-      <SettingsPanel open onOpenLogin={vi.fn()} onAddAccount={vi.fn()} />,
+      <SettingsPanel onOpenLogin={vi.fn()} onAddAccount={vi.fn()} />,
     );
 
     mocks.switchAccount.mockImplementationOnce(async () => {
@@ -3188,7 +3177,7 @@ describe('Bottom sheets, modals & UI audit regression tests', () => {
       await Promise.resolve();
       await Promise.resolve();
     });
-    rerender(<SettingsPanel open onOpenLogin={vi.fn()} onAddAccount={vi.fn()} />);
+    rerender(<SettingsPanel onOpenLogin={vi.fn()} onAddAccount={vi.fn()} />);
 
     // Inline error clearly identifies cmturtle and survives isAuthenticated true->false transition!
     const actionErr = container.querySelector('[data-testid="settings-account-action-error"]');
@@ -3358,7 +3347,7 @@ describe('Bottom sheets, modals & UI audit regression tests', () => {
 
   it('SettingsPanel and MailPanel enforce min-h-0 flex-1 overflow-y-auto scroll geometry', () => {
     // 1. SettingsPanel: root has min-h-0 flex-1, scroll body has min-h-0 flex-1 overflow-y-auto, centered max-w-2xl
-    const settingsInline = renderWithStore(<SettingsPanel open />);
+    const settingsInline = renderWithStore(<SettingsPanel />);
     const inlineRoot = settingsInline.container.querySelector(
       '[data-testid="settings-panel-root"]',
     ) as HTMLElement;

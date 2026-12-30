@@ -1038,22 +1038,6 @@ export function resolvePolledPushDelta(
   };
 }
 
-/**
- * Merges a polled Live push delta onto `cur`. When `cur.pushes.length < baseCount`,
- * refuses to append across the gap (returning `cur` unchanged) and invokes `opts?.onGap`.
- */
-export function mergePolledPushDelta(
-  cur: ArticleDetail,
-  result: PollArticlePushesResult,
-  opts?: { onGap?: () => void },
-): ArticleDetail {
-  const resolved = resolvePolledPushDelta(cur, result);
-  if (resolved.needsRefetch) {
-    opts?.onGap?.();
-  }
-  return resolved.detail;
-}
-
 function safeDecodeURIComponent(raw: string): string {
   try {
     return decodeURIComponent(raw);
@@ -1199,7 +1183,6 @@ function MinPttAppShell() {
         favorites,
       }),
     // Evaluate startup destination once on initial mount so changing settings doesn't jump away.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   );
   const deferInitialHotFetchRef = useRef<boolean>(initialLaunch.skipInitialBoardFetch);
@@ -1236,9 +1219,8 @@ function MinPttAppShell() {
   const initialStaleHot = useMemo(
     () =>
       !initialLaunch.skipInitialBoardFetch && initialLaunch.board === HOT_ARTICLES_BOARD
-        ? getStaleHotArticles('all', settings.over18Confirmed)
+        ? getStaleHotArticles(settings.over18Confirmed)
         : null,
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   );
   const [selectedBoard, setSelectedBoard] = useState<string>(initialLaunch.board);
@@ -1885,7 +1867,7 @@ function MinPttAppShell() {
       setPendingHotUpdate(null);
       feedScrollTopRef.current = 0;
       if (nextBoard === HOT_ARTICLES_BOARD) {
-        const staleHot = getStaleHotArticles('all', settings.over18Confirmed);
+        const staleHot = getStaleHotArticles(settings.over18Confirmed);
         setArticles(staleHot ? applyRecentArticleOverrides(staleHot.articles, true) : []);
         setHotMeta(
           staleHot
@@ -5202,7 +5184,6 @@ function MinPttAppShell() {
             <ErrorBoundary variant="panel" title="設定畫面載入失敗" resetKey="settings-panel">
               <Suspense fallback={<LazyPanelFallback />}>
                 <SettingsPanel
-                  open={true}
                   onOpenLogin={() => openLoginModal('default')}
                   onAddAccount={() => openLoginModal('add_account')}
                   appUpdate={settingsAppUpdate}

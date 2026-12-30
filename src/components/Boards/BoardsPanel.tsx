@@ -31,6 +31,7 @@ import type {
 } from '../../../shared/types';
 import { isValidBoardName, parseArticleJumpTarget } from '../../../shared/aid';
 import { formatRelativeAge } from '../../../shared/hotRank';
+import { isAbortError } from '../../api/http';
 import { fetchBoardPage } from '../../api/pttApi';
 import { getDirectoryBoard, searchAllBoards } from '../../data/pttBoardDirectory';
 import { isDemoMode } from '../../lib/demoMode';
@@ -48,6 +49,7 @@ import { usePullToRefresh } from '../../hooks/useMobileGestures';
 import { useHorizontalSwipe, useTabSlideAnimation } from '../../hooks/useHorizontalSwipe';
 import { useSheetSwipeDismiss } from '../../hooks/useSheetSwipeDismiss';
 import { PullToRefreshIndicator } from '../Layout/PullToRefreshIndicator';
+import { BottomSheet } from '../UI/BottomSheet';
 
 export type BoardTab = 'favorites' | 'hot' | 'bookmarks' | 'history';
 
@@ -1296,7 +1298,7 @@ export function BoardsPanel({
           cancelled ||
           controller.signal.aborted ||
           seq !== probeSeqRef.current ||
-          (err instanceof Error && err.name === 'AbortError')
+          isAbortError(err)
         ) {
           return;
         }
@@ -2978,33 +2980,12 @@ export function BoardsPanel({
         const showBatchReorder = reorderableFavorites.length > 1 || hasFavoriteSeparators;
 
         return (
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="看板快捷選單"
-            className="no-touch-callout fixed inset-x-0 top-0 keyboard-inset-overlay pt-safe pl-safe pr-safe z-50 flex select-none items-end justify-center sm:items-center sm:pt-[max(1rem,env(safe-area-inset-top,0px))] sm:pb-[max(1rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))] sm:pl-[max(1rem,env(safe-area-inset-left,0px))] sm:pr-[max(1rem,env(safe-area-inset-right,0px))]"
-            onClick={closeActionSheet}
-            onContextMenu={(e) => e.preventDefault()}
+          <BottomSheet
+            ariaLabel="看板快捷選單"
+            testId="board-action-sheet"
+            onClose={closeActionSheet}
+            swipe={boardActionSwipe}
           >
-            <div
-              aria-hidden="true"
-              style={boardActionSwipe.backdropStyle}
-              className="minptt-fade-in pointer-events-none absolute inset-0 bg-black/60 backdrop-blur-xs"
-            />
-            <div
-              ref={boardActionSwipe.sheetRef}
-              style={boardActionSwipe.sheetStyle}
-              onClick={(e) => e.stopPropagation()}
-              className="minptt-sheet-up pb-sheet-safe no-touch-callout relative z-10 flex max-h-[85dvh] w-full max-w-md select-none flex-col rounded-t-3xl border-t border-[var(--border-strong)] bg-[var(--bg-surface)] px-4 shadow-2xl sm:rounded-2xl sm:border sm:pt-3.5 sm:pb-4"
-            >
-              <div
-                {...boardActionSwipe.handleProps}
-                data-sheet-grabber="true"
-                className="no-touch-callout -mx-4 flex shrink-0 cursor-grab select-none items-center justify-center py-3 touch-none active:cursor-grabbing sm:hidden"
-              >
-                <div className="h-1 w-10 rounded-full bg-[var(--border-strong)]" />
-              </div>
-
               {/* Header */}
               <div
                 {...boardActionSwipe.handleProps}
@@ -3130,39 +3111,18 @@ export function BoardsPanel({
                   </button>
                 </div>
               </div>
-            </div>
-          </div>
+          </BottomSheet>
         );
       })()}
 
       {/* Long-Press / Right-Click Favorite Separator Action Bottom Sheet */}
       {actionSheetSeparator !== null && canManageSeparators && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="分隔線選單"
-          className="no-touch-callout fixed inset-x-0 top-0 keyboard-inset-overlay pt-safe pl-safe pr-safe z-50 flex select-none items-end justify-center sm:items-center sm:pt-[max(1rem,env(safe-area-inset-top,0px))] sm:pb-[max(1rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))] sm:pl-[max(1rem,env(safe-area-inset-left,0px))] sm:pr-[max(1rem,env(safe-area-inset-right,0px))]"
-          onClick={closeSeparatorSheet}
-          onContextMenu={(e) => e.preventDefault()}
+        <BottomSheet
+          ariaLabel="分隔線選單"
+          testId="favorite-separator-action-sheet"
+          onClose={closeSeparatorSheet}
+          swipe={separatorActionSwipe}
         >
-          <div
-            aria-hidden="true"
-            style={separatorActionSwipe.backdropStyle}
-            className="minptt-fade-in pointer-events-none absolute inset-0 bg-black/60 backdrop-blur-xs"
-          />
-          <div
-            ref={separatorActionSwipe.sheetRef}
-            style={separatorActionSwipe.sheetStyle}
-            onClick={(e) => e.stopPropagation()}
-            className="minptt-sheet-up pb-sheet-safe no-touch-callout relative z-10 flex w-full max-w-md select-none flex-col rounded-t-3xl border-t border-[var(--border-strong)] bg-[var(--bg-surface)] px-4 shadow-2xl sm:rounded-2xl sm:border sm:pt-3.5 sm:pb-4"
-          >
-            <div
-              {...separatorActionSwipe.handleProps}
-              data-sheet-grabber="true"
-              className="no-touch-callout -mx-4 flex shrink-0 cursor-grab select-none items-center justify-center py-3 touch-none active:cursor-grabbing sm:hidden"
-            >
-              <div className="h-1 w-10 rounded-full bg-[var(--border-strong)]" />
-            </div>
             <div
               {...separatorActionSwipe.handleProps}
               className="no-touch-callout flex shrink-0 cursor-grab items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-3 active:cursor-grabbing"
@@ -3205,8 +3165,7 @@ export function BoardsPanel({
                 移除分隔線
               </button>
             </div>
-          </div>
-        </div>
+        </BottomSheet>
       )}
     </div>
   );

@@ -479,4 +479,75 @@ describe('src/backend/bbsSessionProxy & bbsErrors (F1)', () => {
       vi.resetModules();
     }
   });
+
+  it('rejects pre-load queued actions while an explicit saved-account login is awaiting bbs-core load', async () => {
+    vi.resetModules();
+    let resolveImport!: (mod: { pttBbsSession: typeof sessionLoadMocks.session }) => void;
+    const importPromise = new Promise<{ pttBbsSession: typeof sessionLoadMocks.session }>(
+      (resolve) => {
+        resolveImport = resolve;
+      },
+    );
+    const freshSession = {
+      ...sessionLoadMocks.session,
+      loginSavedAccount: vi.fn(async () => {}),
+      fetchMailList: vi.fn(async () => []),
+      subscribe: vi.fn(() => () => true),
+    };
+    vi.doMock('../bbs/session', () => importPromise);
+    try {
+      const mod = await import('./bbsSessionProxy');
+      nativeMocks.isNative = true;
+      const loginPromise = mod.pttBbsSession.loginSavedAccount('bob');
+      await expect(mod.pttBbsSession.fetchMailList(1)).rejects.toThrow('操作已取消');
+      resolveImport({ pttBbsSession: freshSession });
+      await loginPromise;
+      expect(freshSession.loginSavedAccount).toHaveBeenCalledWith('bob');
+      expect(freshSession.fetchMailList).not.toHaveBeenCalled();
+    } finally {
+      vi.doUnmock('../bbs/session');
+      vi.resetModules();
+    }
+  });
+
+  it('anchors standby 14-day DDoS clamp across advancing reads so useCooldownNow cannot spin', async () => {
+    const mod = await import('./bbsSessionProxy');
+    mod.__resetBbsSessionProxyForTests();
+    const t0 = 1_700_000_000_000;
+    const fourteenDays = 14 * 24 * 60 * 60_000;
+    // Simulate a persisted timestamp beyond now + 14d (e.g., backward NTP clock skew)
+    window.localStorage.setItem(
+      'minptt_bbs_login_cooldown_v2',
+      JSON.stringify({
+        alice: {
+          until: t0 + fourteenDays + 3 * 24 * 60 * 60_000,
+          kind: 'ddos_bot',
+          reason: 'PTT 防護系統暫停連線',
+        },
+      }),
+    );
+    const first = mod.pttBbsSession.getDdosBlockedUntil('alice', t0);
+    const second = mod.pttBbsSession.getDdosBlockedUntil('alice', t0 + 50);
+    const third = mod.pttBbsSession.getDdosBlockedUntil('alice', t0 + 5_000);
+    expect(first).toBe(t0 + fourteenDays);
+    expect(second).toBe(first);
+    expect(third).toBe(first);
+    // Expires cleanly once now crosses the anchored 14-day ceiling
+    expect(mod.pttBbsSession.getDdosBlockedUntil('alice', t0 + fourteenDays + 1)).toBeNull();
+    // Updating the persisted payload re-anchors cleanly
+    window.localStorage.setItem(
+      'minptt_bbs_login_cooldown_v2',
+      JSON.stringify({
+        alice: {
+          until: t0 + fourteenDays + 4 * 24 * 60 * 60_000,
+          kind: 'ddos_bot',
+          reason: 'PTT 防護系統暫停連線（更新）',
+        },
+      }),
+    );
+    expect(mod.pttBbsSession.getDdosBlockedUntil('alice', t0 + 1_000)).toBe(
+      t0 + 1_000 + fourteenDays,
+    );
+    mod.__resetBbsSessionProxyForTests();
+  });
 });

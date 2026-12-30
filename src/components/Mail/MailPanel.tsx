@@ -226,6 +226,7 @@ export const MailPanel = React.memo(function MailPanel({
   const ownerEpochRef = useRef(0);
   const inboxReqSeqRef = useRef(0);
   const olderReqSeqRef = useRef(0);
+  const pendingShiftRefreshRef = useRef(false);
   const detailReqSeqRef = useRef(0);
   const didInitialEmptyConnectRef = useRef(false);
   const mailsCountRef = useRef(mails.length);
@@ -265,6 +266,7 @@ export const MailPanel = React.memo(function MailPanel({
     ownerEpochRef.current++;
     inboxReqSeqRef.current++;
     olderReqSeqRef.current++;
+    pendingShiftRefreshRef.current = false;
     detailReqSeqRef.current++;
     trackedManualAbortRef.current?.abort();
     trackedManualAbortRef.current = null;
@@ -379,6 +381,7 @@ export const MailPanel = React.memo(function MailPanel({
         Date.now() - cached.updatedAt < MAIL_STALE_MS
       ) {
         if (batchDeletingRef.current) return;
+        pendingShiftRefreshRef.current = false;
         setMails(cached.mails);
         if (!preserveError) setListError(null);
         setOlderError(null);
@@ -424,6 +427,7 @@ export const MailPanel = React.memo(function MailPanel({
               : items;
           });
         } else {
+          pendingShiftRefreshRef.current = false;
           setMails(items);
         }
         if (!preserveError) setListError(null);
@@ -443,12 +447,28 @@ export const MailPanel = React.memo(function MailPanel({
   );
 
   const handleLoadOlder = async () => {
-    if (loadingOlder || batchDeletingRef.current || mails.length === 0) return;
+    if (
+      loadingOlder ||
+      loadingList ||
+      batchDeletingRef.current ||
+      mails.length === 0 ||
+      inboxRefreshBlocked
+    ) {
+      return;
+    }
+    if (pendingShiftRefreshRef.current) {
+      clearSelectionState();
+      void loadInbox(true, { pages: 1 });
+      return;
+    }
     const minIndex = mails[mails.length - 1]?.index ?? 1;
     if (minIndex <= 1) return;
     const inboxSeq = inboxReqSeqRef.current;
     const olderSeq = ++olderReqSeqRef.current;
-    const wasStaleBefore = pttBbsSession.getCachedMailList().updatedAt === 0;
+    const cachedBefore = pttBbsSession.getCachedMailList();
+    const wasStaleBefore = cachedBefore.updatedAt === 0;
+    const prevCachedMaxIdx = cachedBefore.mails[0]?.index ?? 0;
+    const prevByIndex = new Map(mails.map((m) => [m.index, m]));
     setLoadingOlder(true);
     setOlderError(null);
     try {
@@ -463,14 +483,32 @@ export const MailPanel = React.memo(function MailPanel({
       const cacheUpdatedAt = pttBbsSession.getCachedMailList().updatedAt;
       if (updated.length === 0 && cacheUpdatedAt === 0) {
         // Inbox became empty on server; clear list without claiming an index shift.
+        pendingShiftRefreshRef.current = false;
         clearSelectionState();
         setMails([]);
         return;
       }
-      const didShift = !wasStaleBefore && updated.length > 0 && cacheUpdatedAt === 0;
+      const hasIndexConflict = updated.some((item) => {
+        const existing = prevByIndex.get(item.index);
+        return Boolean(
+          existing &&
+            (existing.title.trim() !== item.title.trim() ||
+              existing.author !== item.author ||
+              existing.date !== item.date),
+        );
+      });
+      const droppedCachedHead =
+        prevCachedMaxIdx >= minIndex && !updated.some((item) => item.index === prevCachedMaxIdx);
+      const didShift =
+        updated.length > 0 &&
+        cacheUpdatedAt === 0 &&
+        (!wasStaleBefore || hasIndexConflict || droppedCachedHead);
       if (didShift) {
         // Keep current visible rows until the fresh page 1 finishes loading so a failed
         // refresh never silently strands the user on an older slice without the newest mails.
+        // Remember the pending shift so a subsequent tap after a failed refresh retries page 1
+        // instead of merging stale pre-shift rows when cachedUpdatedAt is already 0.
+        pendingShiftRefreshRef.current = true;
         clearSelectionState();
         showScopedToast({
           kind: 'ok',
@@ -960,6 +998,7 @@ export const MailPanel = React.memo(function MailPanel({
     const opEpoch = ownerEpochRef.current;
     inboxReqSeqRef.current++;
     olderReqSeqRef.current++;
+    setLoadingList(false);
     setLoadingOlder(false);
     batchDeleteCancelledRef.current = false;
     batchDeletingRef.current = true;
@@ -1859,20 +1898,24 @@ export const MailPanel = React.memo(function MailPanel({
                           <button
                             type="button"
                             onClick={handleLoadOlder}
-                            disabled={loadingOlder || batchDeleting}
+                            disabled={loadingOlder || loadingList || batchDeleting || inboxRefreshBlocked}
                             className="min-h-[2rem] rounded-lg bg-rose-500/20 px-3 py-1 font-medium transition active:scale-95 disabled:opacity-50"
                           >
-                            重試
+                            {inboxRefreshBlocked ? '冷卻保護中' : '重試'}
                           </button>
                         </div>
                       )}
                       <button
                         type="button"
                         onClick={handleLoadOlder}
-                        disabled={loadingOlder || batchDeleting}
+                        disabled={loadingOlder || loadingList || batchDeleting || inboxRefreshBlocked}
                         className="min-h-[2.5rem] w-full max-w-xs rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-2 text-xs font-semibold text-[var(--text-primary)] transition active:scale-[0.98] hover:bg-[var(--bg-elevated)] disabled:opacity-50"
                       >
-                        {loadingOlder ? '載入中…' : '載入更早信件'}
+                        {loadingOlder || loadingList
+                          ? '載入中…'
+                          : inboxRefreshBlocked
+                            ? '冷卻保護中'
+                            : '載入更早信件'}
                       </button>
                     </div>
                   )}

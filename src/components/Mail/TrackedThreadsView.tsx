@@ -331,10 +331,16 @@ export function TrackedThreadsView({
 
   const closeActions = useCallback(() => setActionThreadKey(null), []);
   const sheetSwipe = useSheetSwipeDismiss({
-    enabled: Boolean(actionThread),
+    enabled: isVisible && Boolean(actionThread),
     onClose: closeActions,
   });
   useBackHandler(isVisible && Boolean(actionThread), closeActions);
+
+  useEffect(() => {
+    if (!isVisible) {
+      setActionThreadKey(null);
+    }
+  }, [isVisible]);
 
   useEffect(() => {
     if (!isVisible || !actionThread) return;

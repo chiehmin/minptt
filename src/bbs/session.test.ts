@@ -3568,8 +3568,10 @@ describe('PttBbsSession protocol state machine', () => {
       const session = new PttBbsSession();
       const loginPromise = session.loginSavedAccount('alphaUser');
 
-      // User disconnects while Keychain read is still pending
+      // User disconnects while Keychain read is still pending; activeLogin must clear synchronously.
       session.disconnect(false);
+      expect((session as unknown as { activeLoginPromise: unknown }).activeLoginPromise).toBeNull();
+      expect((session as unknown as { activeLoginUser: unknown }).activeLoginUser).toBeNull();
       resolveCreds({ username: 'alphaUser', password: 'secret' });
 
       await expect(loginPromise).rejects.toThrow('登入已取消');
@@ -3581,6 +3583,69 @@ describe('PttBbsSession protocol state machine', () => {
         username: null,
         hasSavedCredentials: false,
       });
+    });
+
+    it('guards loginSavedAccount during loadCredentials so concurrent tryAutoLogin does not cancel it', async () => {
+      const env = installNativeEnv({
+        initialStorage: { minptt_bbs_saved_user: 'alphaUser' },
+      });
+      cleanup = env.restore;
+
+      let resolveCreds!: (creds: { username: string | null; password: string | null }) => void;
+      nativeBridge.loadCredentials.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveCreds = resolve;
+          }),
+      );
+
+      const session = new PttBbsSession();
+      const loginSpy = vi.spyOn(session, 'login').mockResolvedValueOnce(undefined);
+      const savedPromise = session.loginSavedAccount('betaUser');
+
+      // Concurrent non-silent tryAutoLogin for alphaUser must yield instead of bumping authEpoch
+      await expect(session.tryAutoLogin(false)).resolves.toBe(false);
+
+      resolveCreds({ username: 'betaUser', password: 'secret' });
+      await expect(savedPromise).resolves.toBeUndefined();
+      expect(loginSpy).toHaveBeenCalledWith('betaUser', 'secret', {
+        remember: true,
+        autoKeepDuplicate: false,
+        fromSavedAccount: true,
+      });
+      expect((session as unknown as { activeLoginPromise: unknown }).activeLoginPromise).toBeNull();
+      expect((session as unknown as { activeLoginUser: unknown }).activeLoginUser).toBeNull();
+    });
+
+    it('preserves a longer existing ddos_bot kind and reason when a shorter overload block arrives', () => {
+      const env = installNativeEnv({});
+      cleanup = env.restore;
+      const session = new PttBbsSession();
+      const internal = session as unknown as {
+        recordLoginBlockCooldown: (
+          block: { kind: 'ddos_bot' | 'overload' | 'rate_limit'; cooldownMs: number; message: string },
+          targetUsername?: string | null,
+        ) => void;
+        loginBlocks: Map<string, { kind: string; reason: string; until: number }>;
+      };
+      const fourteenDays = 14 * 24 * 60 * 60_000;
+      internal.recordLoginBlockCooldown(
+        {
+          kind: 'ddos_bot',
+          cooldownMs: fourteenDays,
+          message: 'PTT 防護系統暫停連線（約 335 小時後恢復）',
+        },
+        'alphaUser',
+      );
+      const before = internal.loginBlocks.get('alphauser')!;
+      internal.recordLoginBlockCooldown(
+        { kind: 'overload', cooldownMs: 10 * 60_000, message: '系統過載' },
+        'alphaUser',
+      );
+      const after = internal.loginBlocks.get('alphauser')!;
+      expect(after.until).toBe(before.until);
+      expect(after.kind).toBe('ddos_bot');
+      expect(after.reason).toContain('335 小時');
     });
 
     it('does not leave stale username populated when non-silent tryAutoLogin fails while unauthenticated', async () => {

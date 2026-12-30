@@ -1889,4 +1889,186 @@ describe('MailPanel reply, composePrefill handoff, iOS keyboard inset, and error
     expect(mocks.reconnectNow).not.toHaveBeenCalled();
     view2.unmount();
   });
+
+  it('clears loadingList when batch delete supersedes an in-flight refresh and exits with zero deletions', async () => {
+    mocks.bbsSnapshot = {
+      status: 'logged_in',
+      statusMessage: '已連線',
+      username: 'cmturtle',
+      savedUsername: 'cmturtle',
+      effectiveUsername: 'cmturtle',
+      isAuthenticated: true,
+      isReconnecting: false,
+      accountState: 'connected',
+      hasSavedCredentials: true,
+      savedAccounts: ['cmturtle'],
+      isBusy: false,
+      lastError: null,
+      autoLoginBlockedUntil: null,
+      ddosBlockedUntil: null,
+    };
+    mocks.fetchMailList
+      .mockResolvedValueOnce([makeMail(2, '信件二', false), makeMail(1, '信件一', false)])
+      .mockImplementationOnce(() => new Promise<MailSummary[]>(() => {}));
+    mocks.deleteMail.mockRejectedValueOnce(new Error('刪除失敗'));
+
+    const view = renderMailPanel(<MailPanel onOpenLogin={vi.fn()} />);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const row = view.container.querySelector<HTMLButtonElement>('[data-testid="mail-row-2"]')!;
+    expect(row).toBeTruthy();
+
+    // Start an in-flight inbox refresh that will never resolve
+    const refreshBtn = view.container.querySelector(
+      'button[aria-label="重新整理信箱"]',
+    ) as HTMLButtonElement;
+    await act(async () => {
+      refreshBtn.click();
+      await Promise.resolve();
+    });
+    expect(refreshBtn.disabled).toBe(true);
+
+    // Enter selection mode via contextmenu and run batch delete whose first delete fails (deletedCount === 0)
+    await act(async () => {
+      row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+      await Promise.resolve();
+    });
+    const deleteTrigger = view.container.querySelector<HTMLButtonElement>(
+      '[data-testid="mail-batch-delete-btn"]',
+    )!;
+    expect(deleteTrigger).toBeTruthy();
+    await act(async () => {
+      deleteTrigger.click();
+      await Promise.resolve();
+    });
+    const confirmBtn = view.container.querySelector<HTMLButtonElement>(
+      '[data-testid="mail-batch-delete-confirm"]',
+    )!;
+    expect(confirmBtn).toBeTruthy();
+    await act(async () => {
+      confirmBtn.click();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Refresh button must no longer be permanently stuck disabled
+    const refreshBtnAfter = view.container.querySelector(
+      'button[aria-label="重新整理信箱"]',
+    ) as HTMLButtonElement;
+    expect(refreshBtnAfter.disabled).toBe(false);
+    view.unmount();
+  });
+
+  it('retries page-1 refresh on a second load-older tap after a failed shifted refresh and detects shift when cachedUpdatedAt was already 0', async () => {
+    mocks.cachedUpdatedAt = Date.now();
+    mocks.fetchMailList
+      .mockResolvedValueOnce([
+        makeMail(22, '最新信件 A', false),
+        makeMail(21, '最新信件 B', false),
+      ])
+      .mockRejectedValueOnce(new Error('網路暫時中斷'))
+      .mockResolvedValueOnce([
+        makeMail(21, '重整後 A', false),
+        makeMail(20, '重整後 B', false),
+      ]);
+    const shiftedOlder = [makeMail(10, '較舊信件 X', false)];
+    mocks.fetchOlderMails.mockImplementation(async () => {
+      mocks.cachedMails = shiftedOlder;
+      mocks.cachedUpdatedAt = 0;
+      return shiftedOlder;
+    });
+
+    const view = renderMailPanel(<MailPanel onOpenLogin={vi.fn()} />);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const getLoadOlderBtn = () =>
+      Array.from(view.container.querySelectorAll('button')).find((b) =>
+        b.textContent?.includes('載入更早信件'),
+      ) as HTMLButtonElement;
+
+    // First tap detects shift; refresh fails, leaving cachedUpdatedAt === 0
+    await act(async () => {
+      getLoadOlderBtn().click();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(mocks.fetchMailList).toHaveBeenCalledTimes(2);
+    expect(mocks.fetchOlderMails).toHaveBeenCalledTimes(1);
+
+    // Second tap must retry page-1 refresh instead of calling fetchOlderMails & merging stale rows
+    await act(async () => {
+      getLoadOlderBtn().click();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(mocks.fetchMailList).toHaveBeenCalledTimes(3);
+    expect(mocks.fetchOlderMails).toHaveBeenCalledTimes(1);
+    expect(view.container.textContent).toContain('重整後 A');
+    expect(view.container.textContent).not.toContain('較舊信件 X');
+    view.unmount();
+
+    // Also when cachedUpdatedAt was already 0 (e.g. post-delete) and fetchOlderMails drops cached head
+    mocks.fetchMailList.mockReset();
+    mocks.fetchOlderMails.mockReset();
+    const initial = [makeMail(22, '舊頭 A', false), makeMail(21, '舊頭 B', false)];
+    mocks.cachedMails = initial;
+    mocks.cachedUpdatedAt = 0;
+    mocks.fetchMailList
+      .mockResolvedValueOnce(initial)
+      .mockResolvedValueOnce([makeMail(20, '新頭 C', false)]);
+    mocks.fetchOlderMails.mockImplementationOnce(async () => {
+      mocks.cachedUpdatedAt = 0;
+      return [makeMail(19, '舊頁 D', false)];
+    });
+    const view2 = renderMailPanel(<MailPanel onOpenLogin={vi.fn()} />);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const btn2 = Array.from(view2.container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('載入更早信件'),
+    ) as HTMLButtonElement;
+    await act(async () => {
+      btn2.click();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(mocks.fetchMailList).toHaveBeenCalledTimes(2);
+    expect(view2.container.textContent).toContain('新頭 C');
+    expect(view2.container.textContent).not.toContain('舊頭 A');
+    view2.unmount();
+
+    // Load-older button is disabled during DDoS cooldown in offline_ready state
+    mocks.cachedMails = [makeMail(5, '快取信', false)];
+    mocks.cachedUpdatedAt = Date.now();
+    mocks.fetchOlderMails.mockReset();
+    mocks.bbsSnapshot = {
+      ...mocks.bbsSnapshot,
+      status: 'disconnected',
+      isAuthenticated: false,
+      accountState: 'offline_ready',
+      ddosBlockedUntil: Date.now() + 600_000,
+    };
+    const view3 = renderMailPanel(<MailPanel onOpenLogin={vi.fn()} />);
+    const blockedBtn = Array.from(view3.container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('冷卻保護中'),
+    ) as HTMLButtonElement;
+    expect(blockedBtn).toBeTruthy();
+    expect(blockedBtn.disabled).toBe(true);
+    await act(async () => {
+      blockedBtn.click();
+      await Promise.resolve();
+    });
+    expect(mocks.fetchOlderMails).not.toHaveBeenCalled();
+    view3.unmount();
+  });
 });

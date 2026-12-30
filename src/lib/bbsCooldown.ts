@@ -29,20 +29,22 @@ export function useCooldownNow(nextExpiryMs: number | null): number {
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
-    const sync = () => setNowMs(Date.now());
+    const updateNow = (now: number) => setNowMs((prev) => (prev === now ? prev : now));
     const current = Date.now();
-    setNowMs(current);
+    updateNow(current);
     if (nextExpiryMs === null || nextExpiryMs <= current) return;
 
     let timer: number | null = null;
-    const arm = () => {
+    const clearTimer = () => {
       if (timer !== null) {
         window.clearTimeout(timer);
         timer = null;
       }
-      const now = Date.now();
+    };
+    const arm = (now = Date.now()) => {
+      clearTimer();
       if (now >= nextExpiryMs) {
-        setNowMs(now);
+        updateNow(now);
         return;
       }
       const delay = Math.min(nextExpiryMs - now + WAKE_BUFFER_MS, MAX_TIMEOUT_MS);
@@ -51,22 +53,29 @@ export function useCooldownNow(nextExpiryMs: number | null): number {
         arm();
       }, delay);
     };
-
-    const onVisible = () => {
-      if (document.visibilityState === 'visible') {
-        arm();
+    const refresh = () => {
+      const now = Date.now();
+      updateNow(now);
+      if (now >= nextExpiryMs) {
+        clearTimer();
+      } else {
+        arm(now);
       }
     };
 
-    arm();
-    document.addEventListener('visibilitychange', onVisible);
-    window.addEventListener('focus', sync);
-    return () => {
-      if (timer !== null) {
-        window.clearTimeout(timer);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        refresh();
       }
+    };
+
+    arm(current);
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', refresh);
+    return () => {
+      clearTimer();
       document.removeEventListener('visibilitychange', onVisible);
-      window.removeEventListener('focus', sync);
+      window.removeEventListener('focus', refresh);
     };
   }, [nextExpiryMs]);
 

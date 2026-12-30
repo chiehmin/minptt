@@ -31,6 +31,8 @@ let standbyVersion = 0;
 let standbyAuthEpoch = 0;
 let standbyPendingAuthSeq = 0;
 let standbyExplicitAuthPending = false;
+let standbyCooldownRaw: string | null = null;
+let standbyCooldownClampNow: number | null = null;
 const listeners = new Set<SnapshotListener>();
 
 function normalizeSavedAccounts(raw: unknown): string[] {
@@ -88,7 +90,23 @@ function readPersistedDdosBlockedUntil(
   const userKey = normalizeUserKey(username);
   if (!userKey) return null;
   const rawCooldown = readStorageItem(LOGIN_COOLDOWN_STORAGE_KEY);
-  if (!rawCooldown) return null;
+  if (!rawCooldown) {
+    standbyCooldownRaw = null;
+    standbyCooldownClampNow = null;
+    return null;
+  }
+  // Anchor the 14-day clamp to the first read of each persisted payload (matching
+  // PttBbsSession.hydratePersistedLoginCooldown) so a backward clock jump cannot shift
+  // the returned expiry upward on every render and spin useCooldownNow().
+  if (
+    rawCooldown !== standbyCooldownRaw ||
+    standbyCooldownClampNow === null ||
+    now < standbyCooldownClampNow
+  ) {
+    standbyCooldownRaw = rawCooldown;
+    standbyCooldownClampNow = now;
+  }
+  const clampNow = standbyCooldownClampNow;
   let until = 0;
   try {
     const parsed = JSON.parse(rawCooldown) as unknown;
@@ -106,7 +124,7 @@ function readPersistedDdosBlockedUntil(
           typeof rec.reason === 'string' &&
           rec.reason.trim().length > 0
         ) {
-          until = Math.max(until, Math.min(rec.until, now + MAX_PERSISTED_COOLDOWN_MS));
+          until = Math.max(until, Math.min(rec.until, clampNow + MAX_PERSISTED_COOLDOWN_MS));
         }
       }
     }
@@ -340,6 +358,9 @@ async function loadForAuthAction(supersedeEpoch: boolean): Promise<PttBbsSession
 
 async function loadForQueuedAction(): Promise<PttBbsSession> {
   if (loadedSession) return loadedSession;
+  if (standbyExplicitAuthPending) {
+    throw new Error('操作已取消');
+  }
   const epoch = standbyAuthEpoch;
   const session = await loadBbsSession();
   if (epoch !== standbyAuthEpoch) {
@@ -496,6 +517,8 @@ export const pttBbsSession: BbsSessionFacade = {
     let nextAccounts = snap.savedAccounts;
     if (clearSavedCredentials) {
       nextAccounts = [];
+      standbyCooldownRaw = null;
+      standbyCooldownClampNow = null;
       writeStorageItem(SAVED_ACCOUNTS_STORAGE_KEY, null);
       writeStorageItem(LEGACY_LOGIN_COOLDOWN_STORAGE_KEY, null);
       writeStorageItem(LOGIN_COOLDOWN_STORAGE_KEY, null);
@@ -701,5 +724,7 @@ export function __resetBbsSessionProxyForTests(): void {
   standbyAuthEpoch = 0;
   standbyPendingAuthSeq = 0;
   standbyExplicitAuthPending = false;
+  standbyCooldownRaw = null;
+  standbyCooldownClampNow = null;
   listeners.clear();
 }

@@ -281,4 +281,68 @@ describe('liveGuard — PTT anti-DDoS cooldown, budget, lockfile & circuit-break
     expect(formatRemainingDuration(335 * 60 * 60_000)).toBe('13d 23h');
     expect(formatRemainingDuration(48 * 60 * 60_000)).toBe('2d');
   });
+
+  it('never shrinks a 24h normal cooldown when recording a shorter overload or ddos_bot block', () => {
+    const t0 = 1_700_000_000_000;
+    const started = recordLiveRunStart({ now: t0, filePath: cooldownFile });
+    expect(started.blockedUntil).toBe(t0 + DEFAULT_LIVE_COOLDOWN_MS);
+
+    const afterOverload = recordLiveRunBlocked('系統過載，請稍後再來', {
+      now: t0 + 1_000,
+      filePath: cooldownFile,
+      kind: 'overload',
+      blockMs: OVERLOAD_LIVE_COOLDOWN_MS,
+    });
+    expect(afterOverload.blockedUntil).toBe(t0 + DEFAULT_LIVE_COOLDOWN_MS);
+    expect(afterOverload.kind).toBe('overload');
+    expect(afterOverload.reason).toContain('系統過載');
+    expect(
+      checkLiveCooldown({
+        now: t0 + 2 * 60 * 60_000,
+        filePath: cooldownFile,
+        maxRunsPerHour: 10,
+        maxRunsPerDay: 10,
+      }),
+    ).toMatchObject({ allowed: false, kind: 'overload' });
+
+    // A 14-day DDoS lockout supersedes both timestamp and metadata, and a later shorter block preserves it.
+    const fourteenDays = 14 * 24 * 60 * 60_000;
+    const ddos = recordLiveRunBlocked('[PTT DDoS/BOT 偵測系統] 約 335 小時後恢復', {
+      now: t0 + 2_000,
+      filePath: cooldownFile,
+      kind: 'ddos_bot',
+      blockMs: fourteenDays,
+    });
+    expect(ddos.blockedUntil).toBe(t0 + 2_000 + fourteenDays);
+    expect(ddos.kind).toBe('ddos_bot');
+
+    const afterShortDdos = recordLiveRunBlocked('系統過載', {
+      now: t0 + 3_000,
+      filePath: cooldownFile,
+      kind: 'overload',
+      blockMs: OVERLOAD_LIVE_COOLDOWN_MS,
+    });
+    expect(afterShortDdos.blockedUntil).toBe(ddos.blockedUntil);
+    expect(afterShortDdos.kind).toBe('ddos_bot');
+    expect(afterShortDdos.reason).toContain('335 小時');
+
+    // Legacy state file without runTimestamps still preserves its lastRunAt when normal.
+    writeFileSync(
+      cooldownFile,
+      JSON.stringify({
+        lastRunAt: t0,
+        blockedUntil: t0 + DEFAULT_LIVE_COOLDOWN_MS,
+        kind: 'normal',
+      }),
+      'utf8',
+    );
+    const legacyBlocked = recordLiveRunBlocked('暫停連線', {
+      now: t0 + 1_000,
+      filePath: cooldownFile,
+      kind: 'ddos_bot',
+      blockMs: DDOS_LIVE_COOLDOWN_MS,
+    });
+    expect(legacyBlocked.blockedUntil).toBe(t0 + DEFAULT_LIVE_COOLDOWN_MS);
+    expect(legacyBlocked.runTimestamps).toEqual([t0]);
+  });
 });

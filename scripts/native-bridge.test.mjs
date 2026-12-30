@@ -1427,6 +1427,17 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     expect(androidBilling).toContain('enablePendingPurchases(');
     expect(androidBilling).toContain('consumeAsync(');
     expect(androidBilling).toContain('consumingTokens');
+    expect(androidBilling).toContain('prefsLock');
+    expect(androidBilling).toContain('reconcileGeneration');
+    expect(androidBilling).toContain('clearPendingTipReconciliationIfClean(');
+    expect(androidBilling).toContain('BillingClient.ConnectionState.CONNECTING');
+    expect(androidBilling).toContain('client != billingClient');
+    const onResumeIdx = androidBilling.indexOf('void onResume()');
+    const onResumeSlice = androidBilling.slice(onResumeIdx, onResumeIdx + 1200);
+    expect(onResumeSlice.indexOf('scheduleResumeFallback(')).toBeGreaterThan(-1);
+    expect(onResumeSlice.indexOf('scheduleResumeFallback(')).toBeLessThan(
+      onResumeSlice.indexOf('reconcileUnconsumedTipPurchases('),
+    );
 
     const androidGradle = readFileSync(join(root, 'android/app/build.gradle'), 'utf8');
     expect(androidGradle).toContain('com.android.billingclient:billing:9.2.1');

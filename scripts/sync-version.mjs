@@ -37,8 +37,8 @@ const FALLBACK_VERSION_TARGETS = [
   },
   {
     file: 'scripts/build-site.mjs',
-    label: 'JSON-LD fallback version',
-    pattern: /(String\(version \|\| ')([^']+)('\))/g,
+    label: 'JSON-LD / landing fallback version',
+    pattern: /(String\((?:pkg\.)?version \|\| ')([^']+)('\))/g,
   },
 ];
 

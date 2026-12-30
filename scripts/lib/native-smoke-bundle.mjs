@@ -115,17 +115,28 @@ export function prepareNativeSmokeBundle(platform, options = {}) {
   let backupRoot = null;
   let hadDist = false;
   let hadNativePublic = false;
-  if (existsSync(DIST_DIR)) {
-    hadDist = true;
-    backupRoot = mkdtempSync(join(tmpdir(), 'minptt-dist-backup-'));
-    cpSync(DIST_DIR, join(backupRoot, 'dist'), { recursive: true });
-  }
-  if (nativePublicDir && existsSync(nativePublicDir)) {
-    hadNativePublic = true;
-    if (!backupRoot) {
+  try {
+    if (existsSync(DIST_DIR)) {
+      hadDist = true;
       backupRoot = mkdtempSync(join(tmpdir(), 'minptt-dist-backup-'));
+      cpSync(DIST_DIR, join(backupRoot, 'dist'), { recursive: true });
     }
-    cpSync(nativePublicDir, join(backupRoot, 'native-public'), { recursive: true });
+    if (nativePublicDir && existsSync(nativePublicDir)) {
+      hadNativePublic = true;
+      if (!backupRoot) {
+        backupRoot = mkdtempSync(join(tmpdir(), 'minptt-dist-backup-'));
+      }
+      cpSync(nativePublicDir, join(backupRoot, 'native-public'), { recursive: true });
+    }
+  } catch (err) {
+    if (backupRoot) {
+      try {
+        rmSync(backupRoot, { recursive: true, force: true });
+      } catch {
+        // Ignore cleanup failure while propagating the backup error.
+      }
+    }
+    throw err;
   }
 
   try {
@@ -180,30 +191,62 @@ export function prepareNativeSmokeBundle(platform, options = {}) {
   }
 }
 
-export function restoreNativeSmokeBundle(handle) {
-  if (!handle) return;
+function restoreBackedUpDir(targetDir, hadBackup, backupPath, label) {
   try {
-    rmSync(DIST_DIR, { recursive: true, force: true });
-    if (handle.hadDist && handle.backupRoot && existsSync(join(handle.backupRoot, 'dist'))) {
-      cpSync(join(handle.backupRoot, 'dist'), DIST_DIR, { recursive: true });
+    if (hadBackup && (!backupPath || !existsSync(backupPath))) {
+      console.error(
+        `[native-smoke-bundle] Backup for ${label} is missing (${backupPath ?? 'none'}); refusing to delete ${targetDir}.`,
+      );
+      return false;
     }
-    if (handle.nativePublicDir) {
-      rmSync(handle.nativePublicDir, { recursive: true, force: true });
-      if (
-        handle.hadNativePublic &&
-        handle.backupRoot &&
-        existsSync(join(handle.backupRoot, 'native-public'))
-      ) {
-        cpSync(join(handle.backupRoot, 'native-public'), handle.nativePublicDir, {
-          recursive: true,
-        });
+    rmSync(targetDir, { recursive: true, force: true });
+    if (hadBackup && backupPath) {
+      cpSync(backupPath, targetDir, { recursive: true });
+    }
+    return true;
+  } catch (err) {
+    console.error(`[native-smoke-bundle] Failed to restore ${label} (${targetDir}):`, err);
+    return false;
+  }
+}
+
+export function restoreNativeSmokeBundle(handle) {
+  if (!handle) return true;
+  const distOk = restoreBackedUpDir(
+    DIST_DIR,
+    handle.hadDist,
+    handle.backupRoot ? join(handle.backupRoot, 'dist') : null,
+    'dist',
+  );
+  const nativeOk = handle.nativePublicDir
+    ? restoreBackedUpDir(
+        handle.nativePublicDir,
+        handle.hadNativePublic,
+        handle.backupRoot ? join(handle.backupRoot, 'native-public') : null,
+        'native public',
+      )
+    : true;
+  const allOk = distOk && nativeOk;
+  if (handle.backupRoot) {
+    if (allOk) {
+      try {
+        rmSync(handle.backupRoot, { recursive: true, force: true });
+      } catch (err) {
+        console.error(
+          `[native-smoke-bundle] Failed to remove temp backup (${handle.backupRoot}):`,
+          err,
+        );
       }
-    }
-  } finally {
-    if (handle.backupRoot) {
-      rmSync(handle.backupRoot, { recursive: true, force: true });
+    } else {
+      console.error(
+        `[native-smoke-bundle] Keeping backup at ${handle.backupRoot} because restoration was incomplete.`,
+      );
     }
   }
+  if (!allOk) {
+    process.exitCode = process.exitCode || 1;
+  }
+  return allOk;
 }
 
 export function extractSmokeMarker(line, marker) {

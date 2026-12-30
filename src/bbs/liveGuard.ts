@@ -562,13 +562,19 @@ export function recordLiveRunBlocked(
         : DDOS_LIVE_COOLDOWN_MS;
   const blockMs = opts?.blockMs ?? defaultBlockMs;
   const existing = readLiveCooldownState(opts?.filePath);
-  const runTimestamps = pruneRunTimestamps(existing?.runTimestamps, now);
+  const rawTimestamps =
+    existing?.runTimestamps !== undefined
+      ? existing.runTimestamps
+      : existing && Number.isFinite(existing.lastRunAt) && existing.lastRunAt > 0
+        ? [existing.lastRunAt]
+        : undefined;
+  const runTimestamps = pruneRunTimestamps(rawTimestamps, now);
   const candidateUntil = now + blockMs;
   const keepExistingLockout =
     existing !== null && isLockoutKind(existing.kind) && existing.blockedUntil > candidateUntil;
   const state: LiveCooldownState = {
     lastRunAt: now,
-    blockedUntil: keepExistingLockout ? existing.blockedUntil : candidateUntil,
+    blockedUntil: Math.max(existing?.blockedUntil ?? 0, candidateUntil),
     kind: keepExistingLockout ? existing.kind : kind,
     reason: keepExistingLockout ? (existing.reason ?? reason) : reason,
     runTimestamps,

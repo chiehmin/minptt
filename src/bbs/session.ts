@@ -1213,7 +1213,10 @@ export class PttBbsSession {
     const userKey = this.normalizeUserKey(targetUsername);
     if (!userKey) return;
     const existing = this.loginBlocks.get(userKey);
-    const nextUntil = Math.max(existing?.until ?? 0, now + block.cooldownMs);
+    const candidateUntil = now + block.cooldownMs;
+    const keepExistingDdos =
+      existing !== undefined && existing.kind === 'ddos_bot' && existing.until > candidateUntil;
+    const nextUntil = Math.max(existing?.until ?? 0, candidateUntil);
     const nextHardGuardUntil =
       block.kind === 'ddos_bot'
         ? Math.max(
@@ -1224,8 +1227,8 @@ export class PttBbsSession {
     this.loginBlocks.set(userKey, {
       until: nextUntil,
       hardGuardUntil: nextHardGuardUntil,
-      reason: block.message,
-      kind: block.kind,
+      reason: keepExistingDdos ? existing.reason : block.message,
+      kind: keepExistingDdos ? existing.kind : block.kind,
     });
     if (block.kind === 'ddos_bot') {
       this.persistLoginCooldowns();
@@ -1805,6 +1808,23 @@ export class PttBbsSession {
       throw new Error('找不到該帳號的已儲存密碼，請重新輸入密碼登入');
     }
     this.assertNotInDdosCooldown(cleanId);
+    // Expose the pending explicit login immediately before awaiting native Keychain/Keystore
+    // IPC so concurrent tryAutoLogin() / reconnectNow() / queued ensureAuthenticated() calls
+    // yield instead of bumping authEpoch and cancelling the saved-account login.
+    const pendingPromise = this.runLoginSavedAccount(cleanId);
+    this.activeLoginPromise = pendingPromise;
+    this.activeLoginUser = cleanId;
+    try {
+      return await pendingPromise;
+    } finally {
+      if (this.activeLoginPromise === pendingPromise) {
+        this.activeLoginPromise = null;
+        this.activeLoginUser = null;
+      }
+    }
+  }
+
+  private async runLoginSavedAccount(cleanId: string): Promise<void> {
     const epoch = this.authEpoch;
     const credsEpoch = this.savedCredsLoadEpoch;
     const creds = await PttNative.loadCredentials({ username: cleanId });
@@ -1892,6 +1912,8 @@ export class PttBbsSession {
       this.bumpAuthEpoch('帳號已移除');
       this.autoLoginSuppressed = true;
       this.autoLoginPromise = null;
+      this.activeLoginPromise = null;
+      this.activeLoginUser = null;
       this.pendingRememberCreds = null;
       this.username = null;
       this.hasSavedCredentials = false;
@@ -2100,6 +2122,8 @@ export class PttBbsSession {
   cancelPendingAuth(): void {
     this.savedCredsLoadEpoch++;
     if (this.authenticated && this.isTransportOpen()) {
+      this.activeLoginPromise = null;
+      this.activeLoginUser = null;
       return;
     }
     const versionBefore = this.version;
@@ -2588,11 +2612,14 @@ export class PttBbsSession {
       this.savedUsername !== null ||
       this.username !== null ||
       this.autoLoginPromise !== null ||
+      this.activeLoginPromise !== null ||
       (clearSavedCredentials && this.savedAccounts.length > 0);
     this.disconnectSeq++;
     this.bumpAuthEpoch('與 PTT 的連線已中斷');
     this.autoLoginSuppressed = true;
     this.autoLoginPromise = null;
+    this.activeLoginPromise = null;
+    this.activeLoginUser = null;
     this.pendingRememberCreds = null;
     this.username = null;
     this.hasSavedCredentials = false;

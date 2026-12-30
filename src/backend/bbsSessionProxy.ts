@@ -30,6 +30,7 @@ let standbySnapshot: BbsSnapshot | null = null;
 let standbyVersion = 0;
 let standbyAuthEpoch = 0;
 let standbyPendingAuthSeq = 0;
+let standbyExplicitAuthPending = false;
 const listeners = new Set<SnapshotListener>();
 
 function normalizeSavedAccounts(raw: unknown): string[] {
@@ -227,6 +228,26 @@ function buildInitialStandbySnapshot(): BbsSnapshot {
 function ensureStandbySnapshot(): BbsSnapshot {
   if (!standbySnapshot) {
     standbySnapshot = buildInitialStandbySnapshot();
+    return standbySnapshot;
+  }
+  const now = Date.now();
+  const cachedBlocked = standbySnapshot.autoLoginBlockedUntil ?? null;
+  const cachedDdos = standbySnapshot.ddosBlockedUntil ?? null;
+  if (
+    (cachedBlocked !== null && cachedBlocked <= now) ||
+    (cachedDdos !== null && cachedDdos <= now)
+  ) {
+    const nextBlocked = readPersistedBlockedUntil(standbySnapshot.effectiveUsername, now);
+    const nextDdos = readPersistedDdosBlockedUntil(standbySnapshot.effectiveUsername, now);
+    if (nextBlocked !== cachedBlocked || nextDdos !== cachedDdos) {
+      standbyVersion += 1;
+      standbySnapshot = {
+        ...standbySnapshot,
+        autoLoginBlockedUntil: nextBlocked,
+        ddosBlockedUntil: nextDdos,
+        version: standbyVersion,
+      };
+    }
   }
   return standbySnapshot;
 }
@@ -264,6 +285,7 @@ export function loadBbsSession(): Promise<PttBbsSession> {
     .then((mod) => {
       const session = mod.pttBbsSession;
       loadedSession = session;
+      standbyExplicitAuthPending = false;
       if (pendingAllowOver18 !== null) {
         session.setAllowOver18(pendingAllowOver18);
       }
@@ -284,6 +306,7 @@ export function loadBbsSession(): Promise<PttBbsSession> {
     })
     .catch((err) => {
       pendingAuthSuppressesDisconnect = false;
+      standbyExplicitAuthPending = false;
       if (loadingPromise === promise) {
         loadingPromise = null;
       }
@@ -295,9 +318,13 @@ export function loadBbsSession(): Promise<PttBbsSession> {
 
 async function loadForAuthAction(supersedeEpoch: boolean): Promise<PttBbsSession | null> {
   if (loadedSession) return loadedSession;
+  if (!supersedeEpoch && standbyExplicitAuthPending) {
+    return null;
+  }
   if (supersedeEpoch) {
     standbyAuthEpoch += 1;
     standbyPendingAuthSeq += 1;
+    standbyExplicitAuthPending = true;
   }
   const epoch = standbyAuthEpoch;
   const authSeq = standbyPendingAuthSeq;
@@ -347,6 +374,12 @@ export const pttBbsSession: BbsSessionFacade = {
   getLastUsername() {
     if (loadedSession) return loadedSession.getLastUsername();
     return readStorageItem(LAST_USER_STORAGE_KEY) || '';
+  },
+
+  getDdosBlockedUntil(username, now) {
+    if (loadedSession) return loadedSession.getDdosBlockedUntil(username, now);
+    const target = username !== undefined ? username : ensureStandbySnapshot().effectiveUsername;
+    return readPersistedDdosBlockedUntil(target, now);
   },
 
   setAllowOver18(allow) {
@@ -442,6 +475,7 @@ export const pttBbsSession: BbsSessionFacade = {
     }
     standbyAuthEpoch += 1;
     standbyPendingAuthSeq += 1;
+    standbyExplicitAuthPending = false;
     pendingAuthSuppressesDisconnect = false;
     standbyAutoLoginSuppressed = true;
     // Always queue disconnect replay so `autoLoginSuppressed` is carried over whenever
@@ -517,6 +551,7 @@ export const pttBbsSession: BbsSessionFacade = {
       return;
     }
     standbyPendingAuthSeq += 1;
+    standbyExplicitAuthPending = false;
     pendingAuthSuppressesDisconnect = false;
   },
 
@@ -663,5 +698,6 @@ export function __resetBbsSessionProxyForTests(): void {
   standbyVersion = 0;
   standbyAuthEpoch = 0;
   standbyPendingAuthSeq = 0;
+  standbyExplicitAuthPending = false;
   listeners.clear();
 }

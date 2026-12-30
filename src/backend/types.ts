@@ -38,6 +38,7 @@ export type AuthPort = Pick<
   | 'getSnapshot'
   | 'subscribe'
   | 'getLastUsername'
+  | 'getDdosBlockedUntil'
   | 'setAllowOver18'
   | 'refreshSavedAccounts'
   | 'handleAppResume'

@@ -138,7 +138,7 @@ export function parseMailPagerFooter(footerLine: string): MailPagerStatus {
   const startLine = rangeMatch ? parseInt(rangeMatch[1], 10) : null;
   const endLine = rangeMatch ? parseInt(rangeMatch[2], 10) : null;
   const percent = pctMatch ? parseInt(pctMatch[1], 10) : null;
-  const hasUnclosedParen = /\(\s*\d*$/.test(footerLine.trimEnd());
+  const hasUnclosedParen = /\([^)]*$/.test(footerLine.trimEnd());
   const atLastPageWithoutPct =
     percent === null &&
     !hasUnclosedParen &&

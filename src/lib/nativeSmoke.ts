@@ -61,6 +61,15 @@ const BBS_PACE_MS = 1_200;
 const TELNET_NOP = new Uint8Array([0xff, 0xf1]);
 
 const EXTRA_BLOCK_MARKERS = [
+  'DDoS/BOT',
+  'PTT 防護系統',
+  '暫停連線',
+  '暫時限制連線',
+  '暫停登入',
+  '疑似不當連續登入',
+  '偵測到頻繁連線',
+  '登入太頻繁',
+  '請勿頻繁登入',
   '帳號已被砍除',
   '帳號已停權',
   '已被停權',
@@ -117,6 +126,9 @@ function getErrorMessage(err: unknown): string {
   return String(err);
 }
 
+const HTTP_BLOCK_STATUS_RE =
+  /(?:Unexpected server response|HTTP(?:\s+status)?|狀態碼)\s*:?\s*\(?\s*(403|429|503)\b/i;
+
 function detectBlockMessage(text: string): string | null {
   if (!text) return null;
   const hit = detectPttLoginBlock(text);
@@ -124,6 +136,8 @@ function detectBlockMessage(text: string): string | null {
   for (const marker of EXTRA_BLOCK_MARKERS) {
     if (text.includes(marker)) return marker;
   }
+  const httpMatch = HTTP_BLOCK_STATUS_RE.exec(text);
+  if (httpMatch) return httpMatch[0];
   return null;
 }
 

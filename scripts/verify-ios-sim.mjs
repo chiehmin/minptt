@@ -155,7 +155,7 @@ function stripAnsi(s) {
   return s.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\r/g, '');
 }
 
-function runSmokeOnDevice(sim, appPath, outDir, xcodeEnv, { keepBooted, grantPhotos, timeoutMs, redact }) {
+function runSmokeOnDevice(sim, appPath, outDir, xcodeEnv, { keepBooted, grantPhotos, timeoutMs, redact, recordIfBlocked }) {
   const deviceOutDir = join(outDir, slugifyDeviceName(sim.name));
   mkdirSync(deviceOutDir, { recursive: true });
   const wasBooted = sim.state === 'Booted';
@@ -208,9 +208,16 @@ function runSmokeOnDevice(sim, appPath, outDir, xcodeEnv, { keepBooted, grantPho
         runCmd('xcrun', ['simctl', 'shutdown', sim.udid], { env: xcodeEnv, allowFail: true });
       }
       const safeLogs = logLines.map((l) => (redact ? redact(l) : l));
-      writeFileSync(join(deviceOutDir, 'console.log'), `${safeLogs.join('\n')}\n`, 'utf8');
-      if (err) rejectPromise(err);
-      else resolvePromise({ report, deviceOutDir, shots: Array.from(takenShots), logsText: safeLogs.join('\n') });
+      const logsText = safeLogs.join('\n');
+      writeFileSync(join(deviceOutDir, 'console.log'), `${logsText}\n`, 'utf8');
+      if (err) {
+        if (recordIfBlocked) {
+          recordIfBlocked(logsText);
+        }
+        rejectPromise(err);
+      } else {
+        resolvePromise({ report, deviceOutDir, shots: Array.from(takenShots), logsText });
+      }
     };
 
     const handleLine = (rawLine) => {
@@ -415,6 +422,7 @@ async function main() {
           grantPhotos: mode !== 'offline',
           timeoutMs,
           redact: liveBbsGuard?.redact,
+          recordIfBlocked: liveBbsGuard?.recordIfBlocked,
         },
       );
       if (liveBbsGuard) {

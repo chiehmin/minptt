@@ -2960,6 +2960,74 @@ describe('PttBbsSession protocol state machine', () => {
       session.disconnect(false);
     });
 
+    it('settles split-packet DDoS/BOT duration after username and enforces rate_limit + in-flight login dedup in tryAutoLogin', async () => {
+      let wsCount = 0;
+      const env = installNativeEnv({
+        onConnect: (c) => {
+          wsCount += 1;
+          c.emitOpen();
+          c.emitScreen({ 20: '請輸入代號，或以 guest 參觀：' });
+        },
+        onSend: (text, emitScreen) => {
+          if (text.includes('splituser,')) {
+            emitScreen({
+              5: '[PTT DDoS/BOT 偵測系統] 帳號 splituser 有疑似不當連續登入行為所以暫停連線，約 33',
+            });
+            setTimeout(() => {
+              emitScreen({
+                5: '[PTT DDoS/BOT 偵測系統] 帳號 splituser 有疑似不當連續登入行為所以暫停連線，約 33',
+                6: '5 小時後恢復。',
+              });
+            }, 30);
+          } else if (text.includes('rateuser,')) {
+            emitScreen({ 10: '登入太頻繁，請稍候再試' });
+          } else if (text.includes('bob,')) {
+            emitScreen({ 20: '請輸入代號，或以 guest 參觀：bob,', 21: '請輸入您的密碼：' });
+          } else if (text.includes('bobpw')) {
+            setTimeout(() => {
+              emitScreen(MAIN_MENU_SCREEN);
+            }, 40);
+          }
+        },
+      });
+      const session = new PttBbsSession();
+      try {
+        // 1. Split-packet 335h duration after username must NOT fall back to 15m
+        await expect(session.login('splituser', 'pw', { remember: false })).rejects.toThrow(
+          /335 小時後恢復/,
+        );
+        const until = session.getDdosBlockedUntil('splituser');
+        expect(until).not.toBeNull();
+        expect(until! - Date.now()).toBeGreaterThan(330 * 3_600_000);
+
+        // 2. Active rate_limit (登入太頻繁) blocks tryAutoLogin(false) / reconnectNow()
+        window.localStorage.setItem('minptt_bbs_saved_user', 'rateuser');
+        nativeBridge.storedCreds = { username: 'rateuser', password: 'pw' };
+        await expect(session.login('rateuser', 'pw', { remember: true })).rejects.toThrow(
+          /登入太頻繁/,
+        );
+        const wsBeforeReconnect = wsCount;
+        await expect(session.reconnectNow()).resolves.toBe(false);
+        expect(wsCount).toBe(wsBeforeReconnect);
+
+        // 3. tryAutoLogin(false) while an explicit login() is in flight does NOT abort it or open a 2nd WS
+        window.localStorage.setItem('minptt_bbs_saved_user', 'alice');
+        (session as unknown as { savedUsername: string | null; hasSavedCredentials: boolean }).savedUsername = 'alice';
+        (session as unknown as { savedUsername: string | null; hasSavedCredentials: boolean }).hasSavedCredentials = true;
+        const wsBeforeBob = wsCount;
+        const bobLogin = session.login('bob', 'bobpw', { remember: true });
+        await new Promise((r) => setTimeout(r, 15));
+        const differentUserAuto = await session.tryAutoLogin(false);
+        expect(differentUserAuto).toBe(false);
+        await bobLogin;
+        expect(wsCount).toBe(wsBeforeBob + 1);
+        expect(session.getSnapshot().username).toBe('bob');
+      } finally {
+        session.disconnect(false);
+        env.restore();
+      }
+    });
+
     it('preserves savedAccounts on logout (disconnect / disconnect(false)), supports 1-tap loginSavedAccount re-login, and suppresses auto-login until re-selected', async () => {
       let stage: 'login_user' | 'login_pass' | 'main' = 'login_user';
       let connectCount = 0;
@@ -3240,9 +3308,21 @@ describe('PttBbsSession protocol state machine', () => {
         accountState: 'connected',
         username: 'userB',
       });
-      // Once userA's 60s hard guard expires, loginSavedAccount('userA') proceeds and fails on wrong password (fromSavedAccount -> removes userA only)
-      const nowAfterUserAGuard = Date.now() + 61_000;
-      const nowSpyMulti = vi.spyOn(Date, 'now').mockReturnValue(nowAfterUserAGuard);
+      // Even after the 60s hard guard expires, 1-tap loginSavedAccount('userA') MUST remain
+      // blocked during userA's full 30m ddos_bot cooldown without disconnecting userB.
+      const nowSpy61s = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 61_000);
+      await expect(coldSessionB.loginSavedAccount('userA')).rejects.toThrow(
+        /PTT 防護系統暫停連線/,
+      );
+      expect(coldSessionB.getSnapshot()).toMatchObject({
+        accountState: 'connected',
+        username: 'userB',
+      });
+      nowSpy61s.mockRestore();
+
+      // Once userA's full 30m ddos_bot cooldown expires, loginSavedAccount('userA') proceeds and fails on wrong password (fromSavedAccount -> removes userA only)
+      const nowAfterUserACooldown = Date.now() + 31 * 60_000;
+      const nowSpyMulti = vi.spyOn(Date, 'now').mockReturnValue(nowAfterUserACooldown);
       await expect(coldSessionB.loginSavedAccount('userA')).rejects.toThrow('密碼不對');
       nowSpyMulti.mockRestore();
       expect(coldSessionB.getSnapshot().savedAccounts).toEqual(['userB']);

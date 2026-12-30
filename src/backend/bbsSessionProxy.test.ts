@@ -42,6 +42,7 @@ const sessionLoadMocks = vi.hoisted(() => {
     reconnectNow: vi.fn(async () => true),
     refreshSavedAccounts: vi.fn(async () => ['alice']),
     getLastUsername: vi.fn(() => 'alice'),
+    getDdosBlockedUntil: vi.fn<(u?: string | null) => number | null>(() => null),
     getCachedFavorites: vi.fn(() => ['NBA']),
     getCachedFavoriteTree: vi.fn(() => []),
     getCachedMailList: vi.fn(() => ({ mails: [], updatedAt: 42 })),
@@ -220,7 +221,23 @@ describe('src/backend/bbsSessionProxy & bbsErrors (F1)', () => {
     const carolSnap = pttBbsSession.getSnapshot();
     expect(carolSnap.ddosBlockedUntil).toBeNull();
     expect(carolSnap.autoLoginBlockedUntil).not.toBeNull();
+    expect(pttBbsSession.getDdosBlockedUntil('alice')).toBe(now + hours335);
+    expect(pttBbsSession.getDdosBlockedUntil('carol')).toBeNull();
     expect(getLoadedBbsSession()).toBeNull();
+
+    // Expired standby cooldown timestamp is invalidated on getSnapshot()
+    storageMap.set('minptt_bbs_saved_user', 'dave');
+    storageMap.set(
+      'minptt_bbs_login_cooldown_v2',
+      JSON.stringify({
+        dave: { until: now + 50, kind: 'ddos_bot', reason: 'short' },
+      }),
+    );
+    __resetBbsSessionProxyForTests();
+    expect(pttBbsSession.getSnapshot().ddosBlockedUntil).toBe(now + 50);
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(now + 5_000);
+    expect(pttBbsSession.getSnapshot().ddosBlockedUntil).toBeNull();
+    nowSpy.mockRestore();
   });
 
   it('lazily loads bbs/session once on concurrent async calls, replays over18, and forwards updates', async () => {
@@ -426,6 +443,37 @@ describe('src/backend/bbsSessionProxy & bbsErrors (F1)', () => {
       vi.resetModules();
       await expect(mod.loadBbsSession()).resolves.toBeDefined();
       expect(freshSession.disconnect).toHaveBeenCalledWith(false);
+    } finally {
+      vi.doUnmock('../bbs/session');
+      vi.resetModules();
+    }
+  });
+
+  it('yields pre-load reconnectNow() to a concurrent explicit login() before bbs-core finishes loading', async () => {
+    vi.resetModules();
+    let resolveImport!: (mod: { pttBbsSession: typeof sessionLoadMocks.session }) => void;
+    const importPromise = new Promise<{ pttBbsSession: typeof sessionLoadMocks.session }>(
+      (resolve) => {
+        resolveImport = resolve;
+      },
+    );
+    const freshSession = {
+      ...sessionLoadMocks.session,
+      login: vi.fn(async () => {}),
+      reconnectNow: vi.fn(async () => true),
+      subscribe: vi.fn(() => () => true),
+    };
+    vi.doMock('../bbs/session', () => importPromise);
+    try {
+      const mod = await import('./bbsSessionProxy');
+      nativeMocks.isNative = true;
+      const loginPromise = mod.pttBbsSession.login('bob', 'pw');
+      const reconnectPromise = mod.pttBbsSession.reconnectNow();
+      resolveImport({ pttBbsSession: freshSession });
+      await loginPromise;
+      await expect(reconnectPromise).resolves.toBe(false);
+      expect(freshSession.login).toHaveBeenCalledTimes(1);
+      expect(freshSession.reconnectNow).not.toHaveBeenCalled();
     } finally {
       vi.doUnmock('../bbs/session');
       vi.resetModules();

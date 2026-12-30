@@ -178,6 +178,10 @@ describe('PTT mailParser', () => {
       percent: null,
       isEnd: false,
     });
+    expect(parseMailPagerFooter('  瀏覽 第 2/2 頁 ( 80%')).toMatchObject({
+      percent: null,
+      isEnd: false,
+    });
   });
 
   it('parseMailContent stops header parsing after divider or body and does not overwrite date', () => {

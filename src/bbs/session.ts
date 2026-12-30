@@ -725,6 +725,8 @@ export class PttBbsSession {
     null;
   private keepaliveTimer: ReturnType<typeof setInterval> | null = null;
   private autoLoginPromise: Promise<boolean> | null = null;
+  private activeLoginPromise: Promise<void> | null = null;
+  private activeLoginUser: string | null = null;
 
   // In-memory favorites cache (cleared on logout/disconnect/account switch)
   private cachedFavorites: string[] | null = null;
@@ -1157,6 +1159,50 @@ export class PttBbsSession {
       this.setStatus('error', 'PTT 暫時限制連線', msg, targetUsername);
     }
     throw new Error(msg);
+  }
+
+  private assertNotInDdosCooldown(targetUsername: string, now = Date.now()): void {
+    this.assertNotInDdosHardGuard(targetUsername, now);
+    const block = this.getActiveLoginBlock(targetUsername, now);
+    if (!block || block.kind !== 'ddos_bot' || block.until <= now) return;
+    const msg =
+      block.reason ||
+      'PTT 防護系統偵測到頻繁連線而暫停登入，已暫停自動重連以避免延長限制，請稍後再試';
+    const isForeign =
+      (this.authenticated &&
+        Boolean(this.username) &&
+        !this.isSameUser(this.username, targetUsername)) ||
+      (this.hasSavedCredentials &&
+        Boolean(this.savedUsername) &&
+        !this.isSameUser(this.savedUsername, targetUsername));
+    if (!isForeign) {
+      this.setStatus('error', 'PTT 暫時限制連線', msg, targetUsername);
+    }
+    throw new Error(msg);
+  }
+
+  private async settleDdosLoginBlock(
+    block: PttLoginBlockInfo,
+    epoch: number,
+  ): Promise<PttLoginBlockInfo> {
+    if (
+      block.kind !== 'ddos_bot' ||
+      block.message.includes('後恢復') ||
+      !this.isTransportOpen()
+    ) {
+      return block;
+    }
+    try {
+      const settled = await this.waitForCondition(
+        (t) => t.replace(/\r?\n/g, '').includes('後恢復'),
+        300,
+      );
+      this.assertAuthEpoch(epoch);
+      return detectPttLoginBlock(settled) ?? block;
+    } catch {
+      this.assertAuthEpoch(epoch);
+      return detectPttLoginBlock(this.screen.getPlainText()) ?? block;
+    }
   }
 
   private recordLoginBlockCooldown(
@@ -1758,7 +1804,7 @@ export class PttBbsSession {
     if (!cleanId || !isNativeApp()) {
       throw new Error('找不到該帳號的已儲存密碼，請重新輸入密碼登入');
     }
-    this.assertNotInDdosHardGuard(cleanId);
+    this.assertNotInDdosCooldown(cleanId);
     const epoch = this.authEpoch;
     const credsEpoch = this.savedCredsLoadEpoch;
     const creds = await PttNative.loadCredentials({ username: cleanId });
@@ -1771,7 +1817,7 @@ export class PttBbsSession {
     if (!storedUser || !storedPass) {
       throw new Error('找不到該帳號的已儲存密碼，請重新輸入密碼登入');
     }
-    this.assertNotInDdosHardGuard(storedUser);
+    this.assertNotInDdosCooldown(storedUser);
 
     const prevUser = this.getEffectiveUser();
     const isSwitchingUser = Boolean(prevUser && !this.isSameUser(prevUser, storedUser));
@@ -1874,11 +1920,25 @@ export class PttBbsSession {
   async tryAutoLogin(silent = true): Promise<boolean> {
     if (!isNativeApp() || this.autoLoginSuppressed) return false;
     if (this.authenticated && this.isTransportOpen()) return true;
+    if (this.getInteractiveAuthPromptError() !== null) return false;
     if (this.autoLoginPromise) {
       if (!silent) {
         this.autoLoginSilent = false;
       }
       return this.autoLoginPromise;
+    }
+    if (this.activeLoginPromise) {
+      const pending = this.activeLoginPromise;
+      const expectedUser = this.savedUsername || this.username;
+      if (
+        expectedUser &&
+        this.activeLoginUser &&
+        !this.isSameUser(expectedUser, this.activeLoginUser)
+      ) {
+        return false;
+      }
+      await pending.catch(() => {});
+      return Boolean(this.authenticated && this.isTransportOpen());
     }
 
     const now = Date.now();
@@ -1888,7 +1948,10 @@ export class PttBbsSession {
       expectedUser ? this.autoLoginGuards.get(this.normalizeUserKey(expectedUser) ?? '') : undefined,
       now,
     );
-    if (expectedBlock && expectedBlock.kind === 'ddos_bot') {
+    if (
+      expectedBlock &&
+      (expectedBlock.kind === 'ddos_bot' || expectedBlock.kind === 'rate_limit')
+    ) {
       const reason =
         expectedBlock.reason ||
         'PTT 防護系統偵測到頻繁連線而暫停登入，已暫停自動重連以避免延長限制，請稍後再試';
@@ -1940,7 +2003,10 @@ export class PttBbsSession {
           this.autoLoginGuards.get(this.normalizeUserKey(savedUser) ?? ''),
           nowAfterLoad,
         );
-        if (savedBlock && savedBlock.kind === 'ddos_bot') {
+        if (
+          savedBlock &&
+          (savedBlock.kind === 'ddos_bot' || savedBlock.kind === 'rate_limit')
+        ) {
           const reason =
             savedBlock.reason ||
             'PTT 防護系統偵測到頻繁連線而暫停登入，已暫停自動重連以避免延長限制，請稍後再試';
@@ -2037,9 +2103,12 @@ export class PttBbsSession {
       return;
     }
     const versionBefore = this.version;
-    const hadPending = this.autoLoginPromise !== null || this.username !== null;
+    const hadPending =
+      this.autoLoginPromise !== null || this.activeLoginPromise !== null || this.username !== null;
     this.bumpAuthEpoch('登入已取消');
     this.autoLoginPromise = null;
+    this.activeLoginPromise = null;
+    this.activeLoginUser = null;
     this.pendingRememberCreds = null;
     this.username = null;
     this.teardownTransportOnly();
@@ -2967,6 +3036,7 @@ export class PttBbsSession {
     let accountRemovedByCredsRejection = false;
     this.recordLoginAttempt(cleanId);
 
+    const runLogin = async (): Promise<void> => {
     try {
       await this.connect({ forceReconnect: true, expectedEpoch: epoch, targetUsername: cleanId });
       this.assertAuthEpoch(epoch);
@@ -3055,8 +3125,9 @@ export class PttBbsSession {
         throw new Error('無此帳號');
       }
       if (!afterUser.includes('請輸入您的密碼')) {
-        const userBlock = detectPttLoginBlock(afterUser);
+        let userBlock = detectPttLoginBlock(afterUser);
         if (userBlock) {
+          userBlock = await this.settleDdosLoginBlock(userBlock, epoch);
           this.pendingRememberCreds = null;
           this.recordLoginBlockCooldown(userBlock, cleanId);
           this.teardownTransportOnly();
@@ -3147,6 +3218,22 @@ export class PttBbsSession {
     } finally {
       if (epoch === this.authEpoch) {
         this.decoder.setBig5Fallback(false);
+      }
+    }
+    };
+
+    if (opts.isAutoLogin) {
+      return runLogin();
+    }
+    const loginPromise = runLogin();
+    this.activeLoginPromise = loginPromise;
+    this.activeLoginUser = cleanId;
+    try {
+      return await loginPromise;
+    } finally {
+      if (this.activeLoginPromise === loginPromise) {
+        this.activeLoginPromise = null;
+        this.activeLoginUser = null;
       }
     }
   }
@@ -3762,8 +3849,9 @@ export class PttBbsSession {
           this.setStatus('logged_in', `已登入 PTT（${this.username}）`);
           return;
         }
-        const postBlock = detectPttLoginBlock(text);
+        let postBlock = detectPttLoginBlock(text);
         if (postBlock) {
+          postBlock = await this.settleDdosLoginBlock(postBlock, epoch);
           const blockedUser = loginUser || this.username;
           this.username = null;
           this.pendingRememberCreds = null;
@@ -9537,7 +9625,9 @@ export class PttBbsSession {
             });
           }
         } else {
-          await this.delay(80);
+          await this.waitForScreenQuietSettle(65, 200).catch((err) => {
+            this.rethrowIfDisconnected(err, opEpoch);
+          });
         }
 
         let accumulated: string[] = [];

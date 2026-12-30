@@ -309,9 +309,16 @@ async function main() {
           // ignore
         }
         const safeLogs = logLines.map((l) => (liveBbsGuard ? liveBbsGuard.redact(l) : l));
-        writeFileSync(join(outDir, 'logcat.log'), `${safeLogs.join('\n')}\n`, 'utf8');
-        if (err) rejectPromise(err);
-        else resolvePromise({ report: parsed, logsText: safeLogs.join('\n') });
+        const logsText = safeLogs.join('\n');
+        writeFileSync(join(outDir, 'logcat.log'), `${logsText}\n`, 'utf8');
+        if (err) {
+          if (liveBbsGuard) {
+            liveBbsGuard.recordIfBlocked(logsText);
+          }
+          rejectPromise(err);
+        } else {
+          resolvePromise({ report: parsed, logsText });
+        }
       };
 
       const handleLine = (line) => {

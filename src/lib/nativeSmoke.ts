@@ -49,6 +49,9 @@ const SMOKE_ACCOUNT = '__minptt_smoke__';
 const SMOKE_PASSWORD = 'smoke-test-password-0';
 const LIVE_TEST_IMAGE_URL = 'https://cmwang.dev/minptt/apple-touch-icon.png';
 const LIVE_TEST_HTML_URL = 'https://cmwang.dev/minptt/';
+// Valid 1x1 emerald RGB PNG (69 bytes) for native uploadImage round-trip verification in --live-http.
+const TINY_PNG_BASE64 =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMQ2NkIAAInAUtFCRdxAAAAAElFTkSuQmCC';
 const BBS_PACE_MS = 1_200;
 const TELNET_NOP = new Uint8Array([0xff, 0xf1]);
 
@@ -308,10 +311,14 @@ export async function runNativeSmokeSuite(): Promise<void> {
       for (const url of targets) {
         await expectReject(() => PttNative.fetchLinkPreview({ url }), `fetchLinkPreview(${url})`);
       }
-      await expectReject(
-        () => PttNative.shortenUrl({ url: 'http://127.0.0.1/secret' }),
-        'shortenUrl loopback',
-      );
+      const blockedShortenUrls = [
+        'http://127.0.0.1/secret',
+        'ftp://example.com/x',
+        'https://user:pass@example.com/x',
+      ];
+      for (const url of blockedShortenUrls) {
+        await expectReject(() => PttNative.shortenUrl({ url }), `shortenUrl(${url})`);
+      }
       const blockedImageUrls = [
         'http://127.0.0.1/a.png',
         'http://169.254.169.254/a.png',
@@ -328,7 +335,47 @@ export async function runNativeSmokeSuite(): Promise<void> {
           );
         }
       }
-      return `${targets.length + 1 + blockedImageUrls.length} SSRF/scheme vectors rejected`;
+      await expectReject(
+        () =>
+          PttNative.uploadImage({
+            dataBase64: TINY_PNG_BASE64,
+            filename: 'bad.html',
+            mimeType: 'text/html',
+          }),
+        'uploadImage text/html MIME',
+        ['INVALID_MIME_TYPE'],
+      );
+      await expectReject(
+        () =>
+          PttNative.uploadImage({
+            dataBase64: TINY_PNG_BASE64,
+            filename: 'bad.svg',
+            mimeType: 'image/svg+xml',
+          }),
+        'uploadImage SVG MIME',
+        ['INVALID_MIME_TYPE'],
+      );
+      await expectReject(
+        () =>
+          PttNative.uploadImage({
+            dataBase64: '',
+            filename: 'empty.png',
+            mimeType: 'image/png',
+          }),
+        'uploadImage empty base64',
+        ['INVALID_IMAGE_DATA'],
+      );
+      await expectReject(
+        () =>
+          PttNative.uploadImage({
+            dataBase64: '!!!not-valid-base64!!!',
+            filename: 'bad.png',
+            mimeType: 'image/png',
+          }),
+        'uploadImage invalid base64',
+        ['INVALID_IMAGE_DATA'],
+      );
+      return `${targets.length + blockedShortenUrls.length + blockedImageUrls.length + 4} SSRF/scheme/upload guards rejected`;
     });
 
     await runCheck('ptt-native-credential-vault-roundtrip', async () => {
@@ -384,6 +431,48 @@ export async function runNativeSmokeSuite(): Promise<void> {
           ['UNSUPPORTED_CONTENT_TYPE'],
         );
         return `rejected (${code})`;
+      });
+
+      await runCheck('live-http-shortenUrl', async () => {
+        const res = await PttNative.shortenUrl({ url: LIVE_TEST_HTML_URL });
+        const shortUrl = typeof res?.shortUrl === 'string' ? res.shortUrl.trim() : '';
+        const provider = typeof res?.provider === 'string' ? res.provider.trim() : '';
+        assert(shortUrl.startsWith('https://'), `Expected https shortUrl, got ${shortUrl}`);
+        const host = new URL(shortUrl).hostname.toLowerCase();
+        const allowedHosts = ['is.gd', 'tinyurl.com'];
+        assert(
+          allowedHosts.includes(host),
+          `Unexpected shortenUrl host "${host}" (${shortUrl})`,
+        );
+        assert(
+          allowedHosts.includes(provider),
+          `Unexpected shortenUrl provider "${provider}"`,
+        );
+        return `provider=${provider} url=${shortUrl}`;
+      });
+
+      await runCheck('live-http-uploadImage-png', async () => {
+        const requestId = `smoke-up-${Date.now().toString(36)}`;
+        const res = await PttNative.uploadImage({
+          dataBase64: TINY_PNG_BASE64,
+          filename: 'minptt-smoke.png',
+          mimeType: 'image/png',
+          requestId,
+        });
+        const uploadedUrl = typeof res?.url === 'string' ? res.url.trim() : '';
+        const provider = typeof res?.provider === 'string' ? res.provider.trim() : '';
+        assert(uploadedUrl.startsWith('https://'), `Expected https uploaded url, got ${uploadedUrl}`);
+        const host = new URL(uploadedUrl).hostname.toLowerCase();
+        const allowedHosts = ['iili.io', 'freeimage.host', 'catbox.moe'];
+        assert(
+          allowedHosts.some((h) => host === h || host.endsWith(`.${h}`)),
+          `Unexpected uploadImage host "${host}" (${uploadedUrl})`,
+        );
+        assert(
+          provider === 'freeimage.host' || provider === 'catbox.moe',
+          `Unexpected uploadImage provider "${provider}"`,
+        );
+        return `provider=${provider} url=${uploadedUrl}`;
       });
     }
 
@@ -568,22 +657,38 @@ export async function runNativeSmokeSuite(): Promise<void> {
           return 'handoff OK (single-use)';
         });
 
-        // Hard-cap native wsConnect to strictly 1 allowed call and assert numeric C1 token.
-        const origWsConnect = PttNative.wsConnect.bind(PttNative);
+        // Enforce strictly 1 native BBS connection and assert finite numeric C1 token on wsOpen.
+        // Note: Capacitor 8's `registerPlugin` Proxy has no `set` trap and always builds a fresh
+        // wrapper inside `get`, so intercepting `PttNative.wsConnect` directly silently no-ops.
+        const sessionInternals = pttBbsSession as unknown as {
+          connectNative?: (...args: unknown[]) => unknown;
+        };
+        const origConnectNative =
+          typeof sessionInternals.connectNative === 'function'
+            ? sessionInternals.connectNative.bind(pttBbsSession)
+            : null;
         let wrapped = false;
-        try {
-          (PttNative as unknown as { wsConnect: typeof PttNative.wsConnect }).wsConnect = async (opts) => {
+        let wsOpenCount = 0;
+        let wsOpenHandle: { remove: () => Promise<void> } | null = null;
+        if (origConnectNative) {
+          sessionInternals.connectNative = (...args: unknown[]) => {
             if (wsConnectCount >= 1) {
-              throw new Error('Anti-DDoS hard cap: native wsConnect attempted more than once');
+              throw new Error('Anti-DDoS hard cap: native BBS connect attempted more than once');
             }
             wsConnectCount += 1;
-            const res = await origWsConnect(opts);
-            wsConnectToken = typeof res?.token === 'number' ? res.token : null;
-            return res;
+            return origConnectNative(...args);
           };
           wrapped = true;
+        }
+        try {
+          wsOpenHandle = await PttNative.addListener('wsOpen', (ev) => {
+            wsOpenCount += 1;
+            if (typeof ev?.token === 'number') {
+              wsConnectToken = ev.token;
+            }
+          });
         } catch {
-          // Capacitor Proxy may disallow property assignment; single login() below still enforces 1 call.
+          // ignore listener setup error; login() will surface any bridge failure
         }
 
         try {
@@ -599,12 +704,15 @@ export async function runNativeSmokeSuite(): Promise<void> {
               assert(snap.isAuthenticated, `Expected authenticated, got ${snap.status}`);
               if (wrapped) {
                 assert(wsConnectCount === 1, `Expected wsConnectCount=1, got ${wsConnectCount}`);
+              }
+              if (wsOpenHandle) {
+                assert(wsOpenCount === 1, `Expected wsOpenCount=1, got ${wsOpenCount}`);
                 assert(
                   wsConnectToken !== null && Number.isFinite(wsConnectToken),
-                  `Expected finite numeric C1 wsConnect token, got ${String(wsConnectToken)}`,
+                  `Expected finite numeric C1 wsOpen token, got ${String(wsConnectToken)}`,
                 );
               }
-              return wrapped ? `authenticated (token=${wsConnectToken}, wsOpens=1)` : 'authenticated';
+              return `authenticated (token=${wsConnectToken}, wsOpens=${wsOpenCount || wsConnectCount})`;
             });
 
             await runBbsCheck('live-bbs-readonly-keepalive-favorites-mail', async () => {
@@ -714,12 +822,11 @@ export async function runNativeSmokeSuite(): Promise<void> {
             }
           }
           pttBbsSession.disconnect(false);
+          if (wsOpenHandle) {
+            await wsOpenHandle.remove().catch(() => {});
+          }
           if (wrapped) {
-            try {
-              (PttNative as unknown as { wsConnect: typeof PttNative.wsConnect }).wsConnect = origWsConnect;
-            } catch {
-              // ignore
-            }
+            delete sessionInternals.connectNative;
           }
         }
       } finally {

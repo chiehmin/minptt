@@ -402,7 +402,7 @@ async function main() {
       throw new Error(`Compiled App.app not found at ${appPath} (re-run without --skip-build).`);
     }
 
-    const timeoutMs = mode === 'live-bbs' ? 180_000 : mode === 'live-http' ? 120_000 : 90_000;
+    const timeoutMs = mode === 'live-bbs' ? 240_000 : mode === 'live-http' ? 150_000 : 90_000;
     let totalFailed = 0;
     for (const sim of targets) {
       const { report, deviceOutDir, logsText } = await runSmokeOnDevice(

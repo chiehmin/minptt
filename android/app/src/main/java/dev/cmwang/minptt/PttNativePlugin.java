@@ -1427,6 +1427,32 @@ public class PttNativePlugin extends Plugin {
         call.resolve();
     }
 
+    /**
+     * `android.util.Base64.decode` silently skips invalid characters (unlike iOS `Data(base64Encoded:)`).
+     * Validate standard RFC 4648 alphabet and trailing padding in O(n) with zero regex allocation.
+     */
+    private static boolean isValidStandardBase64(String s) {
+        int len = s.length();
+        if (len == 0 || (len & 3) != 0) return false;
+        int pad = 0;
+        if (s.charAt(len - 1) == '=') {
+            pad++;
+            if (s.charAt(len - 2) == '=') pad++;
+        }
+        int bodyEnd = len - pad;
+        for (int i = 0; i < bodyEnd; i++) {
+            char c = s.charAt(i);
+            boolean ok =
+                (c >= 'A' && c <= 'Z') ||
+                (c >= 'a' && c <= 'z') ||
+                (c >= '0' && c <= '9') ||
+                c == '+' ||
+                c == '/';
+            if (!ok) return false;
+        }
+        return true;
+    }
+
     @PluginMethod
     public void uploadImage(PluginCall call) {
         String rawRequestId = call.getString("requestId");
@@ -1483,6 +1509,11 @@ public class PttNativePlugin extends Plugin {
             }
             if (cleanedBase64.length() > ((MAX_IMAGE_UPLOAD_BYTES * 4) / 3) + 64) {
                 call.reject("圖片超過 10 MB 上限", "IMAGE_TOO_LARGE");
+                return;
+            }
+
+            if (cleanedBase64.length() % 4 != 0 || !isValidStandardBase64(cleanedBase64)) {
+                call.reject("Invalid base64 image data", "INVALID_IMAGE_DATA");
                 return;
             }
 

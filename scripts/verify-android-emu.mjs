@@ -106,6 +106,8 @@ One-time setup (macOS Apple Silicon, ~8-11 GB disk space):
      cp -R /opt/homebrew/share/android-commandlinetools/cmdline-tools/latest "$ANDROID_HOME/cmdline-tools/latest"
      echo "no" | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n MinPtt_API_35 \\
        -k "system-images;android-35;google_apis;arm64-v8a" -d pixel_8 --force
+     sed -i '' 's/^hw\\.gpu\\.enabled=no/hw.gpu.enabled=yes/; s/^hw\\.ramSize=2G/hw.ramSize=4G/' \\
+       "$HOME/.android/avd/MinPtt_API_35.avd/config.ini"
 
 See .agents/skills/native-verify/SKILL.md for full details.
 `);
@@ -285,7 +287,7 @@ async function main() {
     runCmd(tc.adb, ['-s', serial, 'logcat', '-c'], { env, allowFail: true });
     runCmd(tc.adb, ['-s', serial, 'shell', 'am', 'start', '-n', `${APP_ID}/.MainActivity`], { env });
 
-    const timeoutMs = mode === 'live-bbs' ? 180_000 : mode === 'live-http' ? 150_000 : 120_000;
+    const timeoutMs = mode === 'live-bbs' ? 240_000 : mode === 'live-http' ? 150_000 : 120_000;
     const { report, logsText } = await new Promise((resolvePromise, rejectPromise) => {
       const takenShots = new Set();
       const logLines = [];

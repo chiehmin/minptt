@@ -648,6 +648,7 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     );
     expect(androidPlugin).toContain('public void shortenUrl(PluginCall call)');
     expect(androidPlugin).toContain('public void uploadImage(PluginCall call)');
+    expect(androidPlugin).toContain('isValidStandardBase64(cleanedBase64)');
     expect(androidPlugin).toContain('MEDIA_SHORTEN_CLIENT');
     expect(androidPlugin).toContain('MEDIA_UPLOAD_CLIENT');
     expect(androidPlugin).toContain('MAX_IMAGE_UPLOAD_BYTES = 10 * 1024 * 1024');

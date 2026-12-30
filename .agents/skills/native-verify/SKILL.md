@@ -54,7 +54,7 @@ npm run verify:android:live-bbs -- --scope=readonly   # same on Android Emulator
    - `PttNative.getDeviceInfo()` (catches missing `SceneDelegate` / `MainActivity` plugin registration).
    - `httpGet` allowlist (`evil.example`, `http://`, userinfo → `INVALID_URL`).
    - `wsConnect` allowlist & `Origin` pinning (`evil.example`, `ws://`, wrong `Origin` → `INVALID_URL`).
-   - SSRF & scheme guards on `fetchLinkPreview`, `shortenUrl`, and `saveImage` (`127.0.0.1`, `169.254.169.254`, `[::1]`, raw userinfo, `ftp://`, `javascript:`, `file://`).
+   - SSRF, scheme & upload-input guards on `fetchLinkPreview`, `shortenUrl`, `saveImage`, and `uploadImage` (`127.0.0.1`, `169.254.169.254`, `[::1]`, raw userinfo, `ftp://`, `javascript:`, `file://`, invalid MIME `text/html`/`image/svg+xml`, empty/invalid base64).
    - Keychain / `AndroidKeyStore` round-trip (`saveCredentials` / `loadCredentials` / `listSavedAccounts` / `clearCredentials`) with throwaway `__minptt_smoke__` (always cleaned up in `finally`).
    - `copyToClipboard` sanity check.
    - Real WebView rendering & zero horizontal overflow across Hot Articles (Dark), Boards, NBA `[BOX ]` (`M.1798265140.A.C62`) auto 80-col Board Mode (`.ptt-board-mode`), and Settings (Light theme toggle + Bug Report `BottomSheet` open / `Escape` close + restore Dark & Hot root).
@@ -66,6 +66,8 @@ npm run verify:android:live-bbs -- --scope=readonly   # same on Android Emulator
    - Real `PttNative.httpGet('https://www.ptt.cc/bbs/hotboards.html')` → HTTP 200.
    - Real `PttNative.saveImage('https://cmwang.dev/minptt/apple-touch-icon.png')` → `{ saved: true }` (iOS pre-grants `photos-add` via `simctl privacy` to test `PHPhotoLibrary`; Android verifies the PNG was written to `/sdcard/Pictures/MinPtt/` via `adb shell ls` and deletes it afterward).
    - Real `PttNative.saveImage('https://cmwang.dev/minptt/')` → rejects with `UNSUPPORTED_CONTENT_TYPE`.
+   - Real `PttNative.shortenUrl('https://cmwang.dev/minptt/')` → HTTPS URL on pinned `is.gd` or `tinyurl.com` host (`provider` verified).
+   - Real `PttNative.uploadImage` (69-byte 1×1 PNG) → HTTPS URL on pinned `iili.io`, `freeimage.host`, or `catbox.moe` host (`provider` verified).
 3. **Additional in `--live-bbs`**:
    - Single-use ephemeral `127.0.0.1:<port>` credential handoff (Android uses `adb reverse` + debug-only `android/app/src/debug/res/xml/network_security_config_debug.xml`); credentials are **never** baked into `dist/`, `App.app`, `APK`, logs, or `report.json`.
    - Hard-caps native `PttNative.wsConnect` to **1** call and verifies a finite numeric `C1` `token` is returned.
@@ -97,6 +99,9 @@ mkdir -p "$ANDROID_HOME/cmdline-tools"
 cp -R /opt/homebrew/share/android-commandlinetools/cmdline-tools/latest "$ANDROID_HOME/cmdline-tools/latest"
 echo "no" | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n MinPtt_API_35 \
   -k "system-images;android-35;google_apis;arm64-v8a" -d pixel_8 --force
+# Enable hardware GPU & 4 GB RAM (avdmanager defaults to no GPU / 2 GB, causing slow boots & System UI ANRs):
+sed -i '' 's/^hw\.gpu\.enabled=no/hw.gpu.enabled=yes/; s/^hw\.ramSize=2G/hw.ramSize=4G/' \
+  "$HOME/.android/avd/MinPtt_API_35.avd/config.ini"
 ```
 
 `scripts/verify-android-emu.mjs` automatically detects `/opt/homebrew/opt/openjdk@21` and `~/Library/Android/sdk`.

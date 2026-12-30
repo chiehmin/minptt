@@ -75,7 +75,7 @@ vi.mock('../../hooks/useMobileGestures', async () => {
   };
 });
 
-vi.mock('../../bbs/session', async () => {
+vi.mock('../../backend/bbsSessionProxy', async () => {
   const actual = await vi.importActual<typeof import('../../bbs/session')>('../../bbs/session');
   return {
     ...actual,

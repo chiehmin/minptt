@@ -89,7 +89,7 @@ vi.mock('../../hooks/useBbsSession', () => ({
   useBbsSessionSelector: (selector: (snap: unknown) => unknown) => selector(mocks.bbsSnapshot),
 }));
 
-vi.mock('../../bbs/session', async () => {
+vi.mock('../../backend/bbsSessionProxy', async () => {
   const actual = await vi.importActual<typeof import('../../bbs/session')>('../../bbs/session');
   return {
     PushPartialError: actual.PushPartialError,

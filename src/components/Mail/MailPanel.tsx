@@ -18,7 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import type { MailDetail, MailSummary } from '../../../shared/types';
-import { pttBbsSession } from '../../bbs/session';
+import { pttBbsSession } from '../../backend';
 import { useBbsSessionSelector } from '../../hooks/useBbsSession';
 import { ToastHost, useScopedToast } from '../UI/ToastHost';
 import { resolveBbsAccountState } from '../../lib/bbsAccountState';

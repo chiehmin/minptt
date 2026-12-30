@@ -18,7 +18,7 @@ import {
 import { extractShortenableUrls } from '../../../shared/mediaTools';
 import { shortenUrlsInText, uploadImageFile } from '../../api/mediaTools';
 import { fetchArticleDetail } from '../../api/pttApi';
-import { isAnonymousRequiredError, isEditPartialError, pttBbsSession } from '../../bbs/session';
+import { isAnonymousRequiredError, isEditPartialError, pttBbsSession } from '../../backend';
 import { aidToArticleId, articleIdToAid, getBig5ByteLength } from '../../../shared/aid';
 import { useBbsSessionSelector } from '../../hooks/useBbsSession';
 import { ToggleSwitch } from '../UI/ToggleSwitch';

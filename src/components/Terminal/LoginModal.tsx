@@ -15,7 +15,7 @@ import {
   User,
   X,
 } from 'lucide-react';
-import { pttBbsSession } from '../../bbs/session';
+import { pttBbsSession } from '../../backend';
 import { useBbsSession } from '../../hooks/useBbsSession';
 import { ToggleSwitch } from '../UI/ToggleSwitch';
 import { SavedAccountsRows } from '../UI/SavedAccountsRows';

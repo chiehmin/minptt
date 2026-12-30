@@ -68,7 +68,7 @@ import {
   formatDiagnosticsText,
 } from '../../lib/bugReport';
 import { useSheetSwipeDismiss } from '../../hooks/useSheetSwipeDismiss';
-import { pttBbsSession } from '../../bbs/session';
+import { pttBbsSession } from '../../backend';
 import { copyTextNative, isNativeApp, openExternalUrl } from '../../native/pttNative';
 import {
   ARTICLE_BODY_FONT_CLASS,

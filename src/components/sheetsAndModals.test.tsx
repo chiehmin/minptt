@@ -125,7 +125,7 @@ vi.mock('../hooks/useBbsSession', async () => {
   };
 });
 
-vi.mock('../bbs/session', async () => {
+vi.mock('../backend/bbsSessionProxy', async () => {
   const actual = await vi.importActual<typeof import('../bbs/session')>('../bbs/session');
   return {
     EditPartialError: actual.EditPartialError,

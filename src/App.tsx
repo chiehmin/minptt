@@ -29,7 +29,7 @@ import { isNativeApp } from './native/pttNative';
 import { dispatchBackButton } from './lib/backButton';
 import { clearCssAnimation, prefersReducedMotion, replayCssAnimation } from './lib/motion';
 import { trackHeartbeat } from './lib/analytics';
-import { pttBbsSession } from './bbs/session';
+import { pttBbsSession } from './backend';
 import {
   clearHotFeedSwrCache,
   fetchArticleDetail,

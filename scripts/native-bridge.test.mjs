@@ -849,6 +849,30 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     // Demo snapshot partial-failure guard & verification contract (NAT-2)
     const demoGen = readFileSync(join(root, 'scripts/generate-demo-snapshot.mjs'), 'utf8');
     expect(demoGen).toContain('if (!isValidSnapshotData({ hotBoards, hotArticles, boards, articles }))');
+
+    // F1: Keep src/bbs/ out of the eager static runtime import graph so `bbs-core` stays lazy
+    const staticBbsImportViolations = [];
+    const scanSrc = (dir) => {
+      for (const entry of readdirSync(dir)) {
+        const full = join(dir, entry);
+        if (statSync(full).isDirectory()) {
+          if (entry === 'bbs') continue;
+          scanSrc(full);
+          continue;
+        }
+        if (!/\.(ts|tsx)$/.test(entry) || /\.test\.(ts|tsx)$/.test(entry)) continue;
+        const rel = full.slice(root.length + 1);
+        if (rel === 'src/lib/nativeSmoke.ts') continue; // DCE'd unless VITE_ENABLE_NATIVE_SMOKE
+        const content = readFileSync(full, 'utf8');
+        const re = /^\s*import(?!\s+type\b)[^;]*?from\s+['"]([^'"]*bbs\/[^'"]*)['"]/gm;
+        let m;
+        while ((m = re.exec(content)) !== null) {
+          staticBbsImportViolations.push(`${rel}: ${m[1]}`);
+        }
+      }
+    };
+    scanSrc(join(root, 'src'));
+    expect(staticBbsImportViolations).toEqual([]);
   });
 
   it('enforces WebSocket relay Origin validation, maxPayload limit, session cap, and non-wildcard CORS', () => {

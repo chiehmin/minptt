@@ -53,7 +53,7 @@ vi.mock('../../hooks/useBbsSession', () => ({
   useBbsSessionSelector: (selector: (snap: unknown) => unknown) => selector(mocks.bbsSnapshot),
 }));
 
-vi.mock('../../bbs/session', () => ({
+vi.mock('../../backend/bbsSessionProxy', () => ({
   pttBbsSession: {
     getSnapshot: () => mocks.bbsSnapshot,
     disconnect: vi.fn(),

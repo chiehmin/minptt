@@ -167,9 +167,6 @@ export default defineConfig({
           if (id.includes('/src/data/pttBoardDirectory')) {
             return 'board-directory';
           }
-          if (id.includes('/src/bbs/')) {
-            return 'bbs-core';
-          }
         },
       },
     },

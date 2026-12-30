@@ -62,7 +62,7 @@ import { ToastHost, useScopedToast } from '../UI/ToastHost';
 import { EASE_OUT_EXPO } from '../../lib/motion';
 import { resolveBbsAccountState } from '../../lib/bbsAccountState';
 import { clearWindowSelection, useGhostClickGuard } from '../../hooks/useGhostClickGuard';
-import { pttBbsSession } from '../../bbs/session';
+import { pttBbsSession } from '../../backend';
 import { resolveTrackedOwnerKey } from '../../lib/trackedThreads';
 import { trackedThreadsStore, useTrackedThread } from '../../lib/trackedThreadsStore';
 import { shareArticleNative } from '../../native/pttNative';

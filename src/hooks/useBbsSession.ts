@@ -1,9 +1,9 @@
 import { useRef, useSyncExternalStore } from 'react';
-import {
-  pttBbsSession,
-  type BbsAccountState,
-  type BbsSessionSnapshot,
-  type BbsSnapshot,
+import { pttBbsSession } from '../backend';
+import type {
+  BbsAccountState,
+  BbsSessionSnapshot,
+  BbsSnapshot,
 } from '../bbs/session';
 
 export type { BbsAccountState, BbsSessionSnapshot, BbsSnapshot };

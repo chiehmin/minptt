@@ -48,7 +48,7 @@ vi.mock('../../hooks/useBbsSession', () => ({
   useBbsSessionSelector: (selector: (snap: unknown) => unknown) => selector(mocks.bbsSnapshot),
 }));
 
-vi.mock('../../bbs/session', () => ({
+vi.mock('../../backend/bbsSessionProxy', () => ({
   pttBbsSession: {
     getSnapshot: () => mocks.bbsSnapshot,
     getLastUsername: () => '',
@@ -74,7 +74,7 @@ vi.mock('../../native/pttNative', async () => {
   };
 });
 
-import { pttBbsSession } from '../../bbs/session';
+import { pttBbsSession } from '../../backend/bbsSessionProxy';
 import { LoginModal } from './LoginModal';
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;

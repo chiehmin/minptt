@@ -99,11 +99,11 @@ import {
   type ArticleInitialJump,
 } from '../../lib/trackedThreads';
 import { trackedThreadsStore, useTrackedThread } from '../../lib/trackedThreadsStore';
-import {
-  pttBbsSession,
-  type PushArticleResult,
-  type PushPartialError,
-  type PushProgressInfo,
+import { pttBbsSession } from '../../backend';
+import type {
+  PushArticleResult,
+  PushPartialError,
+  PushProgressInfo,
 } from '../../bbs/session';
 import {
   DEMO_APP_DOWNLOAD_URL,

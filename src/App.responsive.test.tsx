@@ -139,7 +139,7 @@ vi.mock('./hooks/useBbsSession', () => ({
   useBbsSessionSelector: (selector: (snap: unknown) => unknown) => selector(appMocks.bbsSnapshot),
 }));
 
-vi.mock('./bbs/session', () => ({
+vi.mock('./backend/bbsSessionProxy', () => ({
   isEditPartialError: () => false,
   pttBbsSession: {
     setAllowOver18: vi.fn(),

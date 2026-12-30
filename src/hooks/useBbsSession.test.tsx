@@ -27,7 +27,7 @@ function emitSnap(patch: Partial<BbsSnapshot>) {
   for (const fn of listeners) fn();
 }
 
-vi.mock('../bbs/session', () => ({
+vi.mock('../backend/bbsSessionProxy', () => ({
   pttBbsSession: {
     subscribe: (fn: () => void) => {
       listeners.add(fn);

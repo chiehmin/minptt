@@ -122,7 +122,6 @@ import {
 } from './prompts';
 import { encodeUtf8Bytes, PttStreamDecoder } from './protocol';
 import { AnsiScreen } from './screen';
-import { classifyBbsError, trackBbsAction } from '../lib/analytics';
 
 export type BbsAccountState = 'logged_out' | 'reconnecting' | 'offline_ready' | 'connected';
 
@@ -2802,7 +2801,6 @@ export class PttBbsSession {
     } = {},
   ): Promise<void> {
     const cleanId = username.trim().replace(/,$/, '');
-    const action = opts.isAutoLogin ? 'auto_login' : 'login';
     if (!cleanId || !password) {
       throw new Error('請輸入帳號與密碼');
     }
@@ -2998,9 +2996,6 @@ export class PttBbsSession {
         this.recordLoginSuccess(cleanId, Boolean(opts.isSilentAutoLogin));
         await this.finalizeSavedCredentials(epoch);
         this.emit();
-        void trackBbsAction(action, 'ok');
-      } else if (this.status === 'needs_2fa') {
-        void trackBbsAction(action, 'error', 'needs_2fa');
       }
     } catch (err) {
       if (epoch === this.authEpoch) {
@@ -3012,7 +3007,6 @@ export class PttBbsSession {
         if (!this.isolateForeignLoginFailure(cleanId)) {
           this.failIfStillLoggingIn(err, '登入失敗，請稍後重試', cleanId);
         }
-        void trackBbsAction(action, 'error', classifyBbsError(err));
       }
       throw err;
     } finally {
@@ -3073,7 +3067,6 @@ export class PttBbsSession {
         this.recordLoginSuccess(attemptingUser, false);
         await this.finalizeSavedCredentials(epoch);
         this.emit();
-        void trackBbsAction('login', 'ok');
       }
     } catch (err) {
       if (epoch === this.authEpoch) {
@@ -3082,7 +3075,6 @@ export class PttBbsSession {
         if (!this.isolateForeignLoginFailure(attemptingUser)) {
           this.failIfStillLoggingIn(err, '處理重複登入失敗，請稍後重試', attemptingUser);
         }
-        void trackBbsAction('login', 'error', classifyBbsError(err));
       }
       throw err;
     }
@@ -3114,9 +3106,6 @@ export class PttBbsSession {
         this.recordLoginSuccess(attemptingUser, false);
         await this.finalizeSavedCredentials(epoch);
         this.emit();
-        void trackBbsAction('login', 'ok');
-      } else if (this.status === 'needs_2fa') {
-        void trackBbsAction('login', 'error', 'needs_2fa');
       }
     } catch (err) {
       if (epoch === this.authEpoch) {
@@ -3125,7 +3114,6 @@ export class PttBbsSession {
         if (!this.isolateForeignLoginFailure(attemptingUser)) {
           this.failIfStillLoggingIn(err, '兩步驟驗證失敗，請稍後重試', attemptingUser);
         }
-        void trackBbsAction('login', 'error', classifyBbsError(err));
       }
       throw err;
     }
@@ -4559,13 +4547,11 @@ export class PttBbsSession {
           this.cachedFavoritesOwner = this.username;
           this.setStatus('logged_in', `已同步 ${boards.length} 個最愛看板`);
         }
-        void trackBbsAction('favorites_sync', 'ok');
         return { boards: [...boards], tree: cloneFavoriteTree(tree) };
       } catch (err) {
         if (this.isEpochActive(opEpoch)) {
           await this.ensureMainMenu().catch(() => {});
         }
-        void trackBbsAction('favorites_sync', 'error', classifyBbsError(err));
         throw err;
       }
     }).finally(() => {
@@ -4776,7 +4762,6 @@ export class PttBbsSession {
           }
           this.setStatus('logged_in', `已將 ${canonicalBoard} 加入我的最愛`);
         }
-        void trackBbsAction('favorites_sync', 'ok');
       } catch (err) {
         if (this.isEpochActive(opEpoch)) {
           if (isAddFavoritePrompt(this.getScreenLines())) {
@@ -4786,7 +4771,6 @@ export class PttBbsSession {
             await this.ensureMainMenu().catch(() => {});
           }
         }
-        void trackBbsAction('favorites_sync', 'error', classifyBbsError(err));
         throw err;
       }
     });
@@ -4840,7 +4824,6 @@ export class PttBbsSession {
             }
             this.setStatus('logged_in', `${cleanBoard} 已不在我的最愛中`);
           }
-          void trackBbsAction('favorites_sync', 'ok');
           return;
         }
 
@@ -4887,7 +4870,6 @@ export class PttBbsSession {
           }
           this.setStatus('logged_in', `已將 ${matchedEntry.board} 移出我的最愛`);
         }
-        void trackBbsAction('favorites_sync', 'ok');
       } catch (err) {
         if (this.isEpochActive(opEpoch)) {
           if (isFavoriteDeleteConfirmPrompt(this.getScreenLines())) {
@@ -4898,7 +4880,6 @@ export class PttBbsSession {
             await this.ensureMainMenu().catch(() => {});
           }
         }
-        void trackBbsAction('favorites_sync', 'error', classifyBbsError(err));
         throw err;
       }
     });
@@ -4954,7 +4935,6 @@ export class PttBbsSession {
             this.syncTopLevelBoardsIntoCache(boards);
             this.setStatus('logged_in', `已登入 PTT（${this.username}）`);
           }
-          void trackBbsAction('favorites_sync', 'ok');
           return [...boards];
         }
 
@@ -5098,7 +5078,6 @@ export class PttBbsSession {
           }
           this.setStatus('logged_in', `已調整最愛看板「${movedBoard}」順序`);
         }
-        void trackBbsAction('favorites_sync', 'ok');
         return [...nextBoards];
       } catch (err) {
         if (this.isEpochActive(opEpoch)) {
@@ -5116,7 +5095,6 @@ export class PttBbsSession {
             await this.ensureMainMenu().catch(() => {});
           }
         }
-        void trackBbsAction('favorites_sync', 'error', classifyBbsError(err));
         throw err;
       }
     });
@@ -5340,7 +5318,6 @@ export class PttBbsSession {
           this.cachedFavoritesOwner = this.username;
           this.setStatus('logged_in', '已在我的最愛新增分隔線');
         }
-        void trackBbsAction('favorites_sync', 'ok');
         return { boards: [...nextBoards], tree: cloneFavoriteTree(nextTree) };
       } catch (err) {
         if (this.isEpochActive(opEpoch)) {
@@ -5355,7 +5332,6 @@ export class PttBbsSession {
             await this.ensureMainMenu().catch(() => {});
           }
         }
-        void trackBbsAction('favorites_sync', 'error', classifyBbsError(err));
         throw err;
       }
     });
@@ -5470,7 +5446,6 @@ export class PttBbsSession {
           this.cachedFavoritesOwner = this.username;
           this.setStatus('logged_in', '已移除我的最愛分隔線');
         }
-        void trackBbsAction('favorites_sync', 'ok');
         return { boards: [...nextBoards], tree: cloneFavoriteTree(nextTree) };
       } catch (err) {
         if (this.isEpochActive(opEpoch)) {
@@ -5482,7 +5457,6 @@ export class PttBbsSession {
             await this.ensureMainMenu().catch(() => {});
           }
         }
-        void trackBbsAction('favorites_sync', 'error', classifyBbsError(err));
         throw err;
       }
     });
@@ -6036,14 +6010,12 @@ export class PttBbsSession {
         if (this.isEpochActive(opEpoch)) {
           this.setStatus('logged_in', `已發表文章至 ${board}`);
         }
-        void trackBbsAction('post', 'ok');
         return published;
       } catch (err) {
         await this.unwindEditBodyEditor(opEpoch);
         if (this.isEpochActive(opEpoch)) {
           await this.ensureMainMenu().catch(() => {});
         }
-        void trackBbsAction('post', 'error', classifyBbsError(err));
         throw err;
       }
     });
@@ -6576,14 +6548,12 @@ export class PttBbsSession {
         if (this.isEpochActive(opEpoch)) {
           this.setStatus('logged_in', `已回文至 ${board}`);
         }
-        void trackBbsAction('reply', 'ok');
         return published;
       } catch (err) {
         await this.unwindEditBodyEditor(opEpoch);
         if (this.isEpochActive(opEpoch)) {
           await this.ensureMainMenu().catch(() => {});
         }
-        void trackBbsAction('reply', 'error', classifyBbsError(err));
         throw err;
       }
     });
@@ -6746,7 +6716,6 @@ export class PttBbsSession {
         if (this.isEpochActive(opEpoch)) {
           this.setStatus('logged_in', `已刪除 ${cleanBoard} 板文章`);
         }
-        void trackBbsAction('delete_post', 'ok');
       } catch (err) {
         if (this.isEpochActive(opEpoch)) {
           if (isDeleteConfirmPrompt(this.getScreenLines())) {
@@ -6760,7 +6729,6 @@ export class PttBbsSession {
             await this.ensureMainMenu().catch(() => {});
           }
         }
-        void trackBbsAction('delete_post', 'error', classifyBbsError(err));
         throw err;
       }
     });
@@ -6971,13 +6939,11 @@ export class PttBbsSession {
         if (this.isEpochActive(opEpoch)) {
           this.setStatus('logged_in', `已更新 ${cleanBoard} 板文章標題`);
         }
-        void trackBbsAction('edit_title', 'ok');
       } catch (err) {
         await this.unwindEditTitlePrompt(opEpoch);
         if (this.isEpochActive(opEpoch)) {
           await this.ensureMainMenu().catch(() => {});
         }
-        void trackBbsAction('edit_title', 'error', classifyBbsError(err));
         throw err;
       }
     });
@@ -7444,13 +7410,11 @@ export class PttBbsSession {
         if (this.isEpochActive(opEpoch)) {
           this.setStatus('logged_in', `已更新 ${cleanBoard} 板文章內文`);
         }
-        void trackBbsAction('edit_body', 'ok');
       } catch (err) {
         await this.unwindEditBodyEditor(opEpoch);
         if (this.isEpochActive(opEpoch)) {
           await this.ensureMainMenu().catch(() => {});
         }
-        void trackBbsAction('edit_body', 'error', classifyBbsError(err));
         throw err;
       }
     });
@@ -7504,9 +7468,7 @@ export class PttBbsSession {
         try {
           await this.performEditArticleBodyOnBoard(params.body!, params.originalBody);
           bodyUpdated = true;
-          void trackBbsAction('edit_body', 'ok');
         } catch (bodyErr) {
-          void trackBbsAction('edit_body', 'error', classifyBbsError(bodyErr));
           throw bodyErr;
         }
 
@@ -7531,9 +7493,7 @@ export class PttBbsSession {
             }
           }
           await this.performEditArticleTitleOnBoard(cleanTitle!);
-          void trackBbsAction('edit_title', 'ok');
         } catch (titleErr) {
-          void trackBbsAction('edit_title', 'error', classifyBbsError(titleErr));
           const detail =
             titleErr instanceof Error && titleErr.message ? titleErr.message : '修改標題失敗';
           throw new EditPartialError(`內文已更新，但標題修改失敗：${detail}`, {
@@ -8102,14 +8062,12 @@ export class PttBbsSession {
         if (this.isEpochActive(opEpoch)) {
           this.setStatus('logged_in', `推文已送出至 ${board}`);
         }
-        void trackBbsAction('push', 'ok');
         options?.onResult?.(pushResult);
         return sentLinesTotal;
       } catch (err) {
         if (this.isEpochActive(opEpoch)) {
           await this.ensureMainMenu().catch(() => {});
         }
-        void trackBbsAction('push', 'error', classifyBbsError(err));
         throw err;
       }
     });
@@ -9193,7 +9151,6 @@ export class PttBbsSession {
             this.cachedMailDetails.clear();
             this.cachedMailOwner = this.username;
           }
-          void trackBbsAction('mail_list', 'ok');
           return [];
         }
 
@@ -9253,13 +9210,11 @@ export class PttBbsSession {
           this.cachedMailUpdatedAt = Date.now();
           this.cachedMailOwner = this.username;
         }
-        void trackBbsAction('mail_list', 'ok');
         return list;
       } catch (err) {
         if (this.isEpochActive(opEpoch)) {
           await this.ensureMainMenu().catch(() => {});
         }
-        void trackBbsAction('mail_list', 'error', classifyBbsError(err));
         throw err;
       }
     }).finally(() => {
@@ -9326,13 +9281,11 @@ export class PttBbsSession {
           this.cachedMailUpdatedAt = Date.now();
           this.cachedMailOwner = this.username;
         }
-        void trackBbsAction('mail_list', 'ok');
         return list;
       } catch (err) {
         if (this.isEpochActive(opEpoch)) {
           await this.ensureMainMenu().catch(() => {});
         }
-        void trackBbsAction('mail_list', 'error', classifyBbsError(err));
         throw err;
       }
     });
@@ -9510,13 +9463,11 @@ export class PttBbsSession {
           this.cachedMailOwner = this.username;
           this.markCachedMailRead(index);
         }
-        void trackBbsAction('mail_read', 'ok');
         return detail;
       } catch (err) {
         if (this.isEpochActive(opEpoch)) {
           await this.ensureMainMenu().catch(() => {});
         }
-        void trackBbsAction('mail_read', 'error', classifyBbsError(err));
         throw err;
       }
     });
@@ -9639,13 +9590,11 @@ export class PttBbsSession {
         if (this.isEpochActive(opEpoch)) {
           this.setStatus('logged_in', `信件已寄出給 ${recipient}`);
         }
-        void trackBbsAction('mail_send', 'ok');
       } catch (err) {
         await this.unwindEditBodyEditor(opEpoch);
         if (this.isEpochActive(opEpoch)) {
           await this.ensureMainMenu().catch(() => {});
         }
-        void trackBbsAction('mail_send', 'error', classifyBbsError(err));
         throw err;
       }
     });
@@ -9750,7 +9699,6 @@ export class PttBbsSession {
         if (this.isEpochActive(opEpoch)) {
           await this.ensureMainMenu().catch(() => {});
         }
-        void trackBbsAction('mail_delete', 'ok');
       } catch (err) {
         if (this.isEpochActive(opEpoch)) {
           if (isMailDeleteConfirmPrompt(this.getScreenLines())) {
@@ -9761,7 +9709,6 @@ export class PttBbsSession {
             await this.ensureMainMenu().catch(() => {});
           }
         }
-        void trackBbsAction('mail_delete', 'error', classifyBbsError(err));
         throw err;
       }
     });

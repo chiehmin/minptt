@@ -193,13 +193,13 @@
             <li>點擊外部連結時會透過系統內建瀏覽器（iOS <code>SFSafariViewController</code> / Android <code>Chrome Custom Tabs</code>）開啟。</li>
           </ul>
 
-          <h2>4. 匿名、無 Cookie 的基本使用與穩定度統計</h2>
+          <h2>4. 匿名、無 Cookie 的每日活躍統計</h2>
           <ul>
             <li>
               MinPtt <strong>不含任何廣告 SDK、跨 App 追蹤或追蹤 Cookie</strong>，亦不會存取 IDFA 或硬體識別碼。
             </li>
             <li>
-              為了瞭解版本分佈與及早察覺 PTT 站台協議異動，App 預設會傳送極簡、無 Cookie 的匿名彙總統計（Umami；若主端點無法連線，會自動切換至備援轉發端點 <code>mp-edge.chiehmin18.workers.dev</code>，該端點同樣不追蹤或儲存個人身分），僅包含：App 版本號、作業系統平台、儲存在本機的隨機安裝識別碼（無法關聯至個人身分）、每日／每月活躍計數，以及登入、推文、發文與信箱操作的粗略成功／失敗代碼（屬非關聯身分之產品互動與診斷資料）。
+              為了瞭解各平台的使用人數，App 預設每天（UTC）最多傳送 <strong>1 次</strong>極簡、無 Cookie 的匿名活躍統計（Umami；若主端點無法連線，會自動切換至備援轉發端點 <code>mp-edge.chiehmin18.workers.dev</code>，該端點同樣不追蹤或儲存個人身分），僅包含：作業系統平台（iOS／Android／Web）與儲存在本機的隨機安裝識別碼（無法關聯至個人身分）。不追蹤登入、推文、發文或信箱等個別操作事件。
             </li>
             <li>
               統計訊號<strong>絕不收集</strong>您的 PTT 帳號、密碼、看板名稱、文章標題或編號、推文內容、站內信或任何可識別個人身分的資訊（零 PII）。
@@ -307,13 +307,12 @@
               cookies</strong>, and never accesses IDFA or hardware identifiers.
             </li>
             <li>
-              To monitor app version distribution and detect PTT protocol changes, MinPtt sends
-              minimal, cookieless aggregate analytics (Umami, falling back to the
-              <code>mp-edge.chiehmin18.workers.dev</code> relay endpoint only if the primary endpoint
-              is unreachable) containing only app version, OS
-              platform, a random per-install UUID stored locally (not linked to user identity),
-              daily/monthly active counts, and coarse success/error codes for BBS actions (classified
-              as non-linked Product Interaction and Diagnostic Data for analytics and reliability).
+              To estimate overall user count and platform split, MinPtt sends at most
+              <strong>once per UTC day</strong> a minimal, cookieless anonymous daily-active ping
+              (Umami, falling back to the <code>mp-edge.chiehmin18.workers.dev</code> relay endpoint
+              only if the primary endpoint is unreachable) containing only the OS platform
+              (iOS/Android/Web) and a random per-install UUID stored locally (not linked to user
+              identity). Individual BBS actions (login, push, post, mail) are not tracked.
             </li>
             <li>
               Analytics <strong>never collect</strong> your PTT username, password, boards visited,

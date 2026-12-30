@@ -1,10 +1,9 @@
 export {
   ANALYTICS_INSTALL_ID_KEY,
   ANALYTICS_LAST_DAY_KEY,
-  ANALYTICS_LAST_MONTH_KEY,
-  ANALYTICS_LAST_VERSION_KEY,
   ANALYTICS_OPT_OUT_KEY,
   ANALYTICS_PROXY_STICKY_KEY,
+  DEFAULT_FALLBACK_VERSION,
   PRIMARY_TIMEOUT_MS,
   PROXY_STICKY_TTL_MS,
   PROXY_TIMEOUT_MS,
@@ -16,11 +15,9 @@ export {
   getAnalyticsTitle,
   getAnalyticsUrl,
   getOrCreateInstallId,
-  getVersionChannel,
   isAnalyticsDisabledByBuild,
   isAnalyticsEnabled,
   isAnalyticsOptedOut,
-  normalizeAppVersion,
   type AnalyticsPlatform,
 } from './config';
 
@@ -33,15 +30,9 @@ export {
 } from './transport';
 
 export {
-  classifyBbsError,
   resetAnalyticsStateForTests,
   setAnalyticsOptOut,
-  trackBbsAction,
   trackHeartbeat,
-  type BbsActionOptions,
-  type BbsTelemetryAction,
-  type BbsTelemetryErrorCode,
-  type BbsTelemetryStatus,
   type HeartbeatOptions,
   type HeartbeatResult,
 } from './events';

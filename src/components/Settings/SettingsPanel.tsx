@@ -1758,7 +1758,7 @@ export function SettingsPanel({
                 <div className="mt-0.5 text-[0.6875rem] leading-relaxed text-[var(--text-muted)]">
                   {analyticsDisabledByBuild
                     ? '此建置版本已於編譯時停用統計傳送'
-                    : '無 Cookie 匿名統計版本分布與互動穩定度，可隨時關閉'}
+                    : '無 Cookie 匿名統計每日活躍人數與平台（每天最多 1 次），可隨時關閉'}
                 </div>
               </div>
               <ToggleSwitch
@@ -1793,7 +1793,7 @@ export function SettingsPanel({
                   <div className="space-y-2 border-t border-[var(--border-subtle)] bg-[var(--bg-app)]/50 px-3.5 py-3 text-[0.6875rem] leading-relaxed text-[var(--text-muted)]">
                     <p>
                       <span className="font-semibold text-[var(--text-secondary)]">僅收集：</span>
-                      App 版本號、作業系統平台、隨機本機安裝識別碼、每日／每月活躍計數，以及登入、推文、發文與信箱操作的粗略成功／失敗代碼。
+                      每天（UTC）最多傳送 1 次的匿名活躍計數、作業系統平台（iOS／Android／Web）與隨機本機安裝識別碼；不追蹤個別操作事件（登入、推文、發文、信箱等）。
                     </p>
                     <p>
                       <span className="font-semibold text-[var(--text-secondary)]">絕不收集：</span>

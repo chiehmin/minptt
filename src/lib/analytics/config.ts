@@ -15,12 +15,11 @@ export const PROXY_STICKY_TTL_MS = 20 * 60 * 1000;
 
 export const ANALYTICS_OPT_OUT_KEY = 'minptt_analytics_opt_out';
 export const ANALYTICS_INSTALL_ID_KEY = 'minptt_analytics_install_id';
-export const ANALYTICS_LAST_VERSION_KEY = 'minptt_analytics_last_version';
 export const ANALYTICS_LAST_DAY_KEY = 'minptt_analytics_last_day';
-export const ANALYTICS_LAST_MONTH_KEY = 'minptt_analytics_last_month';
 export const ANALYTICS_PROXY_STICKY_KEY = 'minptt_analytics_proxy_until';
 
-const DEFAULT_FALLBACK_VERSION = '0.4.11';
+// Kept in sync with package.json by scripts/sync-version.mjs (not emitted in daily ping payload).
+export const DEFAULT_FALLBACK_VERSION = '0.4.11';
 
 let buildDisabledOverride: boolean | null = null;
 
@@ -40,28 +39,6 @@ export function isAnalyticsDisabledByBuild(): boolean {
   return raw === true || raw === 'true' || raw === '1';
 }
 
-export function getRawAppVersion(): string {
-  const raw: unknown = import.meta.env.VITE_APP_VERSION;
-  if (typeof raw === 'string' && raw.trim()) return raw.trim();
-  return DEFAULT_FALLBACK_VERSION;
-}
-
-/**
- * Normalizes build-stamped versions (e.g. `0.3.3-nightly+12.abc` -> `0.3.3-nightly`,
- * `v0.3.3+42` -> `0.3.3`) so Umami groups nightly and release builds cleanly.
- */
-export function normalizeAppVersion(raw: string): string {
-  const cleaned = raw.trim().replace(/^v/i, '');
-  if (!cleaned) return 'unknown';
-  const plusIdx = cleaned.indexOf('+');
-  const withoutBuild = plusIdx >= 0 ? cleaned.slice(0, plusIdx).trim() : cleaned;
-  return withoutBuild || 'unknown';
-}
-
-export function getVersionChannel(normalizedVersion: string): 'nightly' | 'stable' {
-  return normalizedVersion.toLowerCase().includes('nightly') ? 'nightly' : 'stable';
-}
-
 export function detectAnalyticsPlatform(): AnalyticsPlatform {
   try {
     return getNativePlatform();
@@ -78,20 +55,8 @@ export function getAnalyticsTitle(platform: AnalyticsPlatform): string {
   return `MinPtt (${platform})`;
 }
 
-export function safeLocalStorageGet(key: string): string | null {
-  return safeStorageGet(key);
-}
-
-export function safeLocalStorageSet(key: string, value: string): void {
-  safeStorageSet(key, value);
-}
-
-export function safeLocalStorageRemove(key: string): void {
-  safeStorageRemove(key);
-}
-
 export function isAnalyticsOptedOut(): boolean {
-  const raw = safeLocalStorageGet(ANALYTICS_OPT_OUT_KEY);
+  const raw = safeStorageGet(ANALYTICS_OPT_OUT_KEY);
   return raw === '1' || raw === 'true';
 }
 
@@ -127,10 +92,10 @@ function generateRandomUuid(): string {
  * Never derived from hardware IDs, IP, or PTT credentials.
  */
 export function getOrCreateInstallId(): string {
-  const existing = safeLocalStorageGet(ANALYTICS_INSTALL_ID_KEY);
+  const existing = safeStorageGet(ANALYTICS_INSTALL_ID_KEY);
   if (existing && existing.length >= 16) return existing;
   const fresh = generateRandomUuid();
-  safeLocalStorageSet(ANALYTICS_INSTALL_ID_KEY, fresh);
+  safeStorageSet(ANALYTICS_INSTALL_ID_KEY, fresh);
   return fresh;
 }
 
@@ -155,3 +120,5 @@ export function getBrowserLanguage(): string {
   }
   return 'zh-TW';
 }
+
+export { safeStorageGet, safeStorageRemove, safeStorageSet };

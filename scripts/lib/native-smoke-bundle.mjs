@@ -16,6 +16,10 @@ import { resolveNightlyBaseVersion } from '../resolve-nightly-version.mjs';
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = resolve(SCRIPT_DIR, '../..');
 const DIST_DIR = join(REPO_ROOT, 'dist');
+const PLATFORM_PUBLIC_DIRS = {
+  ios: join(REPO_ROOT, 'ios/App/App/public'),
+  android: join(REPO_ROOT, 'android/app/src/main/assets/public'),
+};
 const DEMO_SNAPSHOT_PATH = join(REPO_ROOT, 'site/demo-snapshot.json');
 const GOLDEN_ARTICLES_PATH = join(REPO_ROOT, 'scripts/fixtures/ui-golden/articles.json');
 
@@ -107,12 +111,21 @@ export function prepareNativeSmokeBundle(platform, options = {}) {
   const credsUrl = options.credsUrl || '';
   const isOffline = mode === 'offline';
 
+  const nativePublicDir = PLATFORM_PUBLIC_DIRS[platform] ?? null;
   let backupRoot = null;
   let hadDist = false;
+  let hadNativePublic = false;
   if (existsSync(DIST_DIR)) {
     hadDist = true;
     backupRoot = mkdtempSync(join(tmpdir(), 'minptt-dist-backup-'));
     cpSync(DIST_DIR, join(backupRoot, 'dist'), { recursive: true });
+  }
+  if (nativePublicDir && existsSync(nativePublicDir)) {
+    hadNativePublic = true;
+    if (!backupRoot) {
+      backupRoot = mkdtempSync(join(tmpdir(), 'minptt-dist-backup-'));
+    }
+    cpSync(nativePublicDir, join(backupRoot, 'native-public'), { recursive: true });
   }
 
   try {
@@ -160,9 +173,9 @@ export function prepareNativeSmokeBundle(platform, options = {}) {
     }
 
     runOrThrow('npm', ['run', `cap:sync:${platform}`], { inherit: true });
-    return { backupRoot, hadDist };
+    return { backupRoot, hadDist, nativePublicDir, hadNativePublic };
   } catch (err) {
-    restoreNativeSmokeBundle({ backupRoot, hadDist });
+    restoreNativeSmokeBundle({ backupRoot, hadDist, nativePublicDir, hadNativePublic });
     throw err;
   }
 }
@@ -173,6 +186,18 @@ export function restoreNativeSmokeBundle(handle) {
     rmSync(DIST_DIR, { recursive: true, force: true });
     if (handle.hadDist && handle.backupRoot && existsSync(join(handle.backupRoot, 'dist'))) {
       cpSync(join(handle.backupRoot, 'dist'), DIST_DIR, { recursive: true });
+    }
+    if (handle.nativePublicDir) {
+      rmSync(handle.nativePublicDir, { recursive: true, force: true });
+      if (
+        handle.hadNativePublic &&
+        handle.backupRoot &&
+        existsSync(join(handle.backupRoot, 'native-public'))
+      ) {
+        cpSync(join(handle.backupRoot, 'native-public'), handle.nativePublicDir, {
+          recursive: true,
+        });
+      }
     }
   } finally {
     if (handle.backupRoot) {

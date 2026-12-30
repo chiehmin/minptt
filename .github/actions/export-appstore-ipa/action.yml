@@ -42,6 +42,7 @@ runs:
       shell: bash
       env:
         VITE_APP_VERSION: ${{ inputs.display-version }}
+        VITE_ENABLE_SELF_UPDATE: 'false'
         IOS_MARKETING_VERSION: ${{ inputs.marketing-version }}
         APP_VERSION_CODE: ${{ inputs.build-number }}
       run: |

@@ -269,6 +269,7 @@ jobs:
         env:
           VITE_APP_VERSION: ${{ steps.meta.outputs.playstore_vite_version }}
           VITE_DISTRIBUTION_CHANNEL: playstore
+          VITE_ENABLE_SELF_UPDATE: 'false'
         run: |
           npm run build:mobile:playstore
           npm run cap:sync:android

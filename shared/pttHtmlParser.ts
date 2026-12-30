@@ -795,6 +795,7 @@ export function createPttHtmlParser<TNode, TEl extends TNode>(
   const parseBoardClass = (html: string, classId: number): BoardClassResponse => {
     const doc = parseHtml(html);
     const entries: BoardClassEntry[] = [];
+    const seen = new Set<string>();
 
     for (const el of doc.queryAll(null, '.b-ent')) {
       const anchor = doc.queryOne(el, 'a.board') ?? doc.queryOne(el, 'a[href]');
@@ -805,7 +806,12 @@ export function createPttHtmlParser<TNode, TEl extends TNode>(
         className: queryText(doc, el, '.board-class'),
         title: queryText(doc, el, '.board-title'),
       });
-      if (entry) entries.push(entry);
+      if (!entry) continue;
+      const dedupeKey =
+        entry.kind === 'class' ? `c:${entry.classId}` : `b:${entry.name.toLowerCase()}`;
+      if (seen.has(dedupeKey)) continue;
+      seen.add(dedupeKey);
+      entries.push(entry);
     }
 
     return { classId, entries };

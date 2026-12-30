@@ -594,11 +594,18 @@ export const ArticleList = React.memo(function ArticleList({
   }, [isReversedBoardList, loadingMore, onLoadMore]);
 
   const requestReversedLoadMore = useCallback(
-    (opts?: { countAsAutoFill?: boolean }): boolean => {
+    (opts?: { countAsAutoFill?: boolean; force?: boolean }): boolean => {
       const token = `${scrollKey}:${articles.length}`;
+      if (opts?.force) {
+        reversedAutoLoadTokenRef.current = null;
+        reversedAutoLoadCooldownUntilRef.current = 0;
+      }
       if (reversedAutoLoadTokenRef.current === token) return false;
       if (Date.now() < reversedAutoLoadCooldownUntilRef.current) return false;
       reversedAutoLoadTokenRef.current = token;
+      const prevAutoFillState = opts?.countAsAutoFill
+        ? { ...autoFillCountRef.current }
+        : null;
       if (opts?.countAsAutoFill) {
         const prevCount =
           autoFillCountRef.current.scrollKey === scrollKey
@@ -629,10 +636,17 @@ export const ArticleList = React.memo(function ArticleList({
             scrollKeyRef.current === scrollKey
           ) {
             // Parent dropped/aborted onLoadMore without ever flipping loadingMore to true:
-            // release the dedupe latch (with a brief scroll throttle) and expose a 1-tap retry button
-            // so the reversed list can never stay permanently wedged at the top.
+            // release the dedupe latch (with a brief scroll throttle), roll back any consumed
+            // auto-fill attempt, and expose a 1-tap retry button so the list cannot wedge.
             reversedAutoLoadTokenRef.current = null;
             reversedAutoLoadCooldownUntilRef.current = Date.now() + 300;
+            if (
+              prevAutoFillState &&
+              autoFillCountRef.current.scrollKey === scrollKey &&
+              autoFillCountRef.current.lastAttemptArticleCount === startArticleCount
+            ) {
+              autoFillCountRef.current = prevAutoFillState;
+            }
             if (
               pendingAutoFillAnchorRef.current?.scrollKey === scrollKey &&
               !pendingAutoFillAnchorRef.current.seenLoadingMore
@@ -904,13 +918,15 @@ export const ArticleList = React.memo(function ArticleList({
     [isReversedBoardList, visibleArticles],
   );
 
-  // Reset top auto-load guard once loadingMore finishes or board/list/visibility/error changes
+  // Reset top auto-load guard & dropped-promise cooldown once loadingMore finishes or board/list/visibility/error changes
   useEffect(() => {
     if (loadingMore) {
       reversedLoadMoreSawPendingRef.current = true;
+      reversedAutoLoadCooldownUntilRef.current = 0;
       setReversedManualFallback(false);
     } else {
       reversedAutoLoadTokenRef.current = null;
+      reversedAutoLoadCooldownUntilRef.current = 0;
       setReversedManualFallback(false);
     }
   }, [loadingMore, loading, loadMoreError, scrollKey, articles.length, visibleArticles.length, isVisible, hasMore]);
@@ -2072,7 +2088,9 @@ export const ArticleList = React.memo(function ArticleList({
               <button
                 type="button"
                 data-testid="article-list-load-more-manual"
-                onClick={handleTriggerLoadMore}
+                onClick={() => {
+                  requestReversedLoadMore({ force: true });
+                }}
                 className="min-h-[2rem] rounded-lg bg-[var(--bg-elevated)] px-3 py-1 text-xs font-medium text-[var(--text-secondary)] transition active:scale-95 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
               >
                 載入更舊文章

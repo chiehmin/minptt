@@ -122,11 +122,25 @@ function makeBoardFeedScope(board: string, query: string, over18: boolean): stri
 function mergeFreshBoardHead(
   existing: readonly ArticleSummary[],
   freshHead: readonly ArticleSummary[],
+  boardLower: string,
+  replacedHeadKeys?: ReadonlySet<string>,
 ): ArticleSummary[] {
   const freshKeys = new Set(freshHead.map((a) => `${a.board.toLowerCase()}:${a.id}`));
   return [
     ...freshHead,
-    ...existing.filter((a) => !freshKeys.has(`${a.board.toLowerCase()}:${a.id}`)),
+    ...existing.filter((a) => {
+      const aBoard = a.board.toLowerCase();
+      const key = `${aBoard}:${a.id}`;
+      if (freshKeys.has(key)) return false;
+      if (replacedHeadKeys?.has(key)) return false;
+      if (
+        aBoard === boardLower &&
+        (a.id.startsWith('optimistic-') || a.id.startsWith('deleted-latest-'))
+      ) {
+        return false;
+      }
+      return true;
+    }),
   ];
 }
 
@@ -1176,7 +1190,7 @@ function MinPttAppShell() {
           optimisticArticlesRef.current = remainingOptimistic;
           const hasLoadedOlder = loadedOlderPagesEpochRef.current === feedEpoch;
           if (hasLoadedOlder) {
-            setArticles((prev) => mergeFreshBoardHead(prev, mergedArticles));
+            setArticles((prev) => mergeFreshBoardHead(prev, mergedArticles, board.toLowerCase()));
           } else {
             setArticles(mergedArticles);
             if (!loadingMoreRef.current) {
@@ -1232,13 +1246,36 @@ function MinPttAppShell() {
           optimisticArticlesRef.current = remainingOptimistic;
           const hasLoadedOlder =
             hasSwrCachedBoard && !opts.refresh && loadedOlderPagesEpochRef.current === feedEpoch;
-          if (hasLoadedOlder) {
-            setArticles((prev) => mergeFreshBoardHead(prev, mergedArticles));
-          } else {
+          const cachedPrevPage = cachedBoardPage?.response.prevPage ?? null;
+          const didRollOverPage =
+            hasSwrCachedBoard && !opts.refresh && res.prevPage !== cachedPrevPage;
+          if (didRollOverPage && (hasLoadedOlder || loadingMoreRef.current)) {
+            // Latest index page rolled over (e.g. index100 -> index101) while older pages were
+            // loaded or in flight from the stale prevPage; reset to the fresh head so no page is dropped.
+            loadMoreAbortRef.current?.abort();
+            loadMoreAbortRef.current = null;
+            loadingMoreRef.current = false;
+            boardFeedEpochRef.current += 1;
+            loadedOlderPagesEpochRef.current = null;
+            setLoadingMore(false);
             setArticles(mergedArticles);
-          }
-          if (!hasLoadedOlder && !(hasSwrCachedBoard && !opts.refresh && loadingMoreRef.current)) {
             setPrevPage(res.prevPage);
+          } else {
+            if (hasLoadedOlder) {
+              const replacedHeadKeys = new Set(
+                (cachedBoardPage?.response.articles ?? []).map(
+                  (a) => `${a.board.toLowerCase()}:${a.id}`,
+                ),
+              );
+              setArticles((prev) =>
+                mergeFreshBoardHead(prev, mergedArticles, board.toLowerCase(), replacedHeadKeys),
+              );
+            } else {
+              setArticles(mergedArticles);
+            }
+            if (!hasLoadedOlder && !(hasSwrCachedBoard && !opts.refresh && loadingMoreRef.current)) {
+              setPrevPage(res.prevPage);
+            }
           }
         } else {
           setArticles(nextArticles);
@@ -2353,7 +2390,10 @@ function MinPttAppShell() {
   const handleSelectBoard = useCallback(
     (board: string) => {
       deferInitialHotFetchRef.current = false;
-      if (board.toLowerCase() !== selectedBoardRef.current.toLowerCase()) {
+      if (
+        board.toLowerCase() !== selectedBoardRef.current.toLowerCase() ||
+        activeQueryRef.current !== ''
+      ) {
         resetBoardFeedState(board);
       }
       clearArticleSelection();
@@ -2751,7 +2791,10 @@ function MinPttAppShell() {
 
   const handleSelectBookmark = useCallback(
     (board: string, articleId: string) => {
-      if (board.toLowerCase() !== selectedBoardRef.current.toLowerCase()) {
+      if (
+        board.toLowerCase() !== selectedBoardRef.current.toLowerCase() ||
+        activeQueryRef.current !== ''
+      ) {
         resetBoardFeedState(board);
       }
       if (
@@ -2906,9 +2949,15 @@ function MinPttAppShell() {
   const handleSearchInBoard = useCallback(
     (query: string, targetBoard?: string) => {
       setMasterPaneCollapsed(false);
+      const effectiveBoard = targetBoard ?? selectedBoardRef.current;
+      const boardChanged =
+        Boolean(targetBoard) &&
+        targetBoard!.toLowerCase() !== selectedBoardRef.current.toLowerCase();
+      if (boardChanged || query !== activeQueryRef.current) {
+        resetBoardFeedState(effectiveBoard, query);
+      }
       if (targetBoard) {
-        if (targetBoard.toLowerCase() !== selectedBoardRef.current.toLowerCase()) {
-          resetBoardFeedState(targetBoard, query);
+        if (boardChanged) {
           setSelectedBoard(targetBoard);
         }
         if (targetBoard === HOT_ARTICLES_BOARD) {

@@ -131,6 +131,10 @@ export async function prefetchBoardsUnread(
       circuitTripped: isBoardPrefetchCircuitOpen(startTs),
     };
   }
+  if (circuitOpenUntil > 0 && startTs >= circuitOpenUntil) {
+    circuitOpenUntil = 0;
+    consecutiveErrors = 0;
+  }
 
   const minFreshInterval = force ? forceMinIntervalMs : checkTtlMs;
   const seen = new Set<string>();

@@ -1787,6 +1787,14 @@ describe('transient www.ptt.cc 5xx HTML GET retry (#63)', () => {
             <div class="board-title">&#9678;[軟體] 軟體工程師</div>
           </a>
         </div>
+        <div class="b-ent">
+          <a class="board" href="/cls/802">
+            <div class="board-name">H_Group</div>
+            <div class="board-nuser"></div>
+            <div class="board-class">一一</div>
+            <div class="board-title">&#931;戰略高手     遊戲, 數位, 程設</div>
+          </a>
+        </div>
       </div>
     `;
 
@@ -1823,5 +1831,35 @@ describe('transient www.ptt.cc 5xx HTML GET retry (#63)', () => {
     });
     await expect(fetchBoardClass(999999)).rejects.toThrow('找不到分類目錄 (#999999)');
     expect(mockNativeState.httpGet).toHaveBeenCalledTimes(3);
+
+    // Web mode evicts 20-minute cache entry on 404 refresh
+    mockNativeState.isNative = false;
+    const origFetch = globalThis.fetch;
+    const fetchMock = vi.fn();
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    try {
+      fetchMock.mockResolvedValueOnce(
+        new Response(JSON.stringify({ classId: 77, entries: [{ kind: 'board', name: 'NBA', nuser: 10, nuserRaw: '10', className: '籃球', title: 'NBA' }] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+      expect((await fetchBoardClass(77)).entries).toHaveLength(1);
+
+      fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ error: 'Not Found' }), { status: 404 }));
+      await expect(fetchBoardClass(77, true)).rejects.toThrow('Not Found');
+
+      // Subsequent non-refresh call must hit network again instead of returning evicted cache
+      fetchMock.mockResolvedValueOnce(
+        new Response(JSON.stringify({ classId: 77, entries: [] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+      expect((await fetchBoardClass(77, false)).entries).toHaveLength(0);
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
   });
 });

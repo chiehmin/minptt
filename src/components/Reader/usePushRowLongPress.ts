@@ -48,6 +48,7 @@ export function usePushRowLongPress({
     touchSkipSelector: TOUCH_SKIP_SELECTOR,
     contextMenuSkipSelector: CONTEXT_MENU_SKIP_SELECTOR,
     ignoreDesktopTextSelection: true,
+    resetSuppressOnTouchStart: true,
     onOpen,
     onLongPressTouchEnd,
   });

@@ -540,13 +540,20 @@ export async function fetchBoardClass(
       })()
     : (async () => {
         const qs = refresh ? `?refresh=1&_t=${Date.now()}` : '';
-        const parsed = await fetchJson<BoardClassResponse>(
-          `/api/boards/cls/${classId}${qs}`,
-          refresh,
-          refresh ? signal : undefined,
-        );
-        cacheSet(cacheKey, parsed, parsed.entries.length > 0 ? BOARD_CLASS_CACHE_TTL_MS : 60_000);
-        return parsed;
+        try {
+          const parsed = await fetchJson<BoardClassResponse>(
+            `/api/boards/cls/${classId}${qs}`,
+            refresh,
+            refresh ? signal : undefined,
+          );
+          cacheSet(cacheKey, parsed, parsed.entries.length > 0 ? BOARD_CLASS_CACHE_TTL_MS : 60_000);
+          return parsed;
+        } catch (err) {
+          if ((err as { status?: unknown })?.status === 404) {
+            nativeCache.delete(cacheKey);
+          }
+          throw err;
+        }
       })();
 
   if (!refresh) {

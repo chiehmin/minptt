@@ -914,12 +914,20 @@ export const BoardsPanel = React.memo(function BoardsPanel({
     }
   }, []);
 
+  const scrollTopByTabRefLatest = useRef(scrollTopByTabRef);
+  scrollTopByTabRefLatest.current = scrollTopByTabRef;
+
   useEffect(() => {
     return () => {
       clsAbortRef.current?.abort();
       if (clsScrollRafRef.current !== null) {
         cancelAnimationFrame(clsScrollRafRef.current);
         clsScrollRafRef.current = null;
+      }
+      // clsPath resets to root on remount, so discard a nested subcategory's scroll offset
+      // instead of applying it to the root category list.
+      if (currentClsIdRef.current !== PTT_ROOT_CLASS_ID && scrollTopByTabRefLatest.current) {
+        scrollTopByTabRefLatest.current.current.cls = 0;
       }
     };
   }, []);

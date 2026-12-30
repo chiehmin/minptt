@@ -1195,4 +1195,82 @@ describe('Reverse Article List (classic PTT bottom-newest order)', () => {
 
     view.unmount();
   });
+
+  it('clears the 300ms dropped-promise cooldown on scope change, rolls back dropped auto-fill quota, and restores manual button if a manual tap is also dropped', async () => {
+    vi.useFakeTimers();
+    seedPersistedState({
+      settings: {
+        theme: 'dark',
+        fontSize: 'md',
+        autoLoadImages: true,
+        compactList: false,
+        reverseArticleList: true,
+        over18Confirmed: true,
+      },
+    });
+
+    try {
+      let resolveDropped!: () => void;
+      const onLoadMore = vi.fn(
+        () =>
+          new Promise<void>((resolve) => {
+            resolveDropped = resolve;
+          }),
+      );
+      const shortPage = [makeArticle(2, { title: '[討論] 短文 #2' })];
+      const view = renderWithStore(
+        <ArticleList {...makeDefaultBoardProps({ articles: [], loading: true, onLoadMore })} />,
+      );
+      const scrollEl = view.container.querySelector(
+        '[data-testid="article-list-scroll"]',
+      ) as HTMLDivElement;
+      setScrollMetrics(scrollEl, { scrollHeight: 100, clientHeight: 640, scrollTop: 0 });
+      view.rerender(
+        <ArticleList {...makeDefaultBoardProps({ articles: shortPage, loading: false, onLoadMore })} />,
+      );
+      expect(onLoadMore).toHaveBeenCalledTimes(1);
+
+      // Drop attempt #1 without flipping loadingMore=true -> manual fallback appears
+      await act(async () => {
+        resolveDropped();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      const manualBtn = view.container.querySelector<HTMLButtonElement>(
+        '[data-testid="article-list-load-more-manual"]',
+      );
+      expect(manualBtn).toBeTruthy();
+
+      // Clicking manual button immediately triggers attempt #2; if dropped again, button returns
+      act(() => {
+        manualBtn!.click();
+      });
+      expect(onLoadMore).toHaveBeenCalledTimes(2);
+      await act(async () => {
+        resolveDropped();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(
+        view.container.querySelector('[data-testid="article-list-load-more-manual"]'),
+      ).toBeTruthy();
+
+      // Switching boards within the 300ms cooldown immediately clears cooldown and fires auto-fill
+      view.rerender(
+        <ArticleList
+          {...makeDefaultBoardProps({
+            board: 'Stock',
+            articles: shortPage,
+            loading: false,
+            onLoadMore,
+          })}
+        />,
+      );
+      expect(onLoadMore).toHaveBeenCalledTimes(3);
+
+      view.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

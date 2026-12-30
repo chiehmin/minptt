@@ -832,7 +832,9 @@ export const QuickPushBar = React.memo(
         )) as number | Partial<PushArticleResult> | void;
 
         submitCtx.settled = true;
-        writePushDraft(submitDraftKey, '');
+        if (readPushDraft(submitDraftKey).trim() === content) {
+          writePushDraft(submitDraftKey, '');
+        }
 
         const structured: Partial<PushArticleResult> | null =
           reportedPushResult ?? (rawRes && typeof rawRes === 'object' ? rawRes : null);

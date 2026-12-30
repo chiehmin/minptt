@@ -181,12 +181,18 @@ describe('boardUnreadPrefetch', () => {
     expect(blocked.circuitTripped).toBe(true);
     expect(fetcher).not.toHaveBeenCalled();
 
-    // After 5m cooldown -> resumes cleanly
+    // After 5m cooldown -> resumes cleanly and resets consecutiveErrors (a single transient error does not re-trip)
     fakeNow += BOARD_PREFETCH_CIRCUIT_BREAKER_MS + 1;
-    fetcher.mockResolvedValue(makePageResponse('A'));
+    let calls = 0;
+    fetcher.mockImplementation(async () => {
+      calls += 1;
+      if (calls === 1) throw new Error('single network blip');
+      return makePageResponse('B');
+    });
     const resumed = await prefetchBoardsUnread({
-      boards: ['A'],
+      boards: ['A', 'B'],
       over18: true,
+      concurrency: 1,
       stepDelayMs: 0,
       now: () => fakeNow,
       fetcher,

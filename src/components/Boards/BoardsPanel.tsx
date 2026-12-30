@@ -1149,6 +1149,8 @@ export function BoardsPanel({
   const prevTabRef = useRef(tab);
   const tabRef = useRef(tab);
   tabRef.current = tab;
+  const hasFilterRef = useRef(trimmed.length > 0);
+  hasFilterRef.current = trimmed.length > 0;
   const savedScrollTopRef = useRef(scrollTopByTabRef?.current[tab] ?? 0);
   const pendingRestoreTopRef = useRef<number | null>(null);
   const isVisibleRef = useRef(isVisible);
@@ -1174,7 +1176,11 @@ export function BoardsPanel({
       pendingRestoreTopRef.current = null;
       return;
     }
-    const target = savedScrollTopRef.current;
+    const target =
+      scrollTopByTabRef && !hasFilterRef.current
+        ? (scrollTopByTabRef.current[tab] ?? 0)
+        : savedScrollTopRef.current;
+    savedScrollTopRef.current = target;
     if (target <= 0) {
       pendingRestoreTopRef.current = null;
       return;
@@ -1199,7 +1205,7 @@ export function BoardsPanel({
       listScrollEl.removeEventListener('wheel', cancelRestore);
       listScrollEl.removeEventListener('pointerdown', cancelRestore);
     };
-  }, [isVisible, isPeeking, listScrollEl]);
+  }, [isVisible, isPeeking, listScrollEl, tab, scrollTopByTabRef]);
 
   const siteSearch = useMemo(
     () => (isBoardSearchMode ? searchAllBoards(trimmed, hotBoards, favorites) : null),
@@ -1657,7 +1663,7 @@ export function BoardsPanel({
           // Ignore stale scrollTop=0 events emitted by WebKit right as display:none is lifted
           if (pendingRestoreTopRef.current !== null && nextTop === 0) return;
           savedScrollTopRef.current = nextTop;
-          if (scrollTopByTabRef) {
+          if (scrollTopByTabRef && !hasFilterRef.current) {
             scrollTopByTabRef.current[tabRef.current] = nextTop;
           }
         }}

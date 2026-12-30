@@ -35,23 +35,14 @@ export function setBuildDisabledOverrideForTests(value: boolean | null): void {
 export function isAnalyticsDisabledByBuild(): boolean {
   if (buildDisabledOverride !== null) return buildDisabledOverride;
   if (isDemoMode()) return true;
-  try {
-    const env = (import.meta as { env?: Record<string, unknown> }).env;
-    const raw = env?.VITE_DISABLE_ANALYTICS;
-    return raw === true || raw === 'true' || raw === '1';
-  } catch {
-    return false;
-  }
+  // Read `import.meta.env.VITE_*` directly so Vite can constant-fold in prod builds.
+  const raw: unknown = import.meta.env.VITE_DISABLE_ANALYTICS;
+  return raw === true || raw === 'true' || raw === '1';
 }
 
 export function getRawAppVersion(): string {
-  try {
-    const env = (import.meta as { env?: Record<string, unknown> }).env;
-    const raw = env?.VITE_APP_VERSION;
-    if (typeof raw === 'string' && raw.trim()) return raw.trim();
-  } catch {
-    // ignore
-  }
+  const raw: unknown = import.meta.env.VITE_APP_VERSION;
+  if (typeof raw === 'string' && raw.trim()) return raw.trim();
   return DEFAULT_FALLBACK_VERSION;
 }
 

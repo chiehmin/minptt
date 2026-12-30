@@ -2225,12 +2225,19 @@ public class PttNativePlugin extends Plugin {
                         call.reject("Empty image response", "INVALID_IMAGE_DATA");
                         return;
                     }
-                    if (needsSniff) {
-                        resolved = sniffImageMime(bytes);
-                        if (resolved == null) {
+                    String[] sniffed = sniffImageMime(bytes);
+                    if (sniffed == null) {
+                        if (needsSniff) {
                             call.reject("Unsupported image format", "UNSUPPORTED_CONTENT_TYPE");
-                            return;
+                        } else {
+                            call.reject("Invalid image data", "INVALID_IMAGE_DATA");
                         }
+                        return;
+                    }
+                    if (!(!needsSniff
+                            && "image/heif".equals(sniffed[0])
+                            && ("image/heic".equals(resolved[0]) || "image/avif".equals(resolved[0])))) {
+                        resolved = sniffed;
                     }
                     String filename = resolveDownloadFilename(
                         requestedFilename,

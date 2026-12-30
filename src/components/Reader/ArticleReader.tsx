@@ -4143,10 +4143,19 @@ export function ArticleReader({
           Boolean(opts?.respectUserInteraction && !liveFollowPinnedRef.current);
 
         const checkUpwardEscape = (curTop: number): boolean => {
+          const nextMaxTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
           if (
             curTop < lastObservedScrollTop - 4 ||
             (lastSnappedTop !== null && curTop < lastSnappedTop - 16)
           ) {
+            // Browser shrink-clamping (e.g. keyboard closing or placeholder decoding shorter)
+            // pulls scrollTop down to the new bottom; treat it as staying pinned, not escaping.
+            if (nextMaxTop < lastObservedScrollTop && curTop >= nextMaxTop - 4) {
+              lastObservedScrollTop = curTop;
+              lastSnappedTop = Math.min(lastSnappedTop ?? curTop, curTop);
+              lastObservedScrollHeight = scroller.scrollHeight;
+              return false;
+            }
             cleanup();
             return true;
           }
@@ -4186,11 +4195,15 @@ export function ArticleReader({
           const nextSh = scroller.scrollHeight;
           const nextMaxTop = Math.max(0, nextSh - scroller.clientHeight);
           const grew = nextSh > lastObservedScrollHeight + 2;
-          if (grew) {
+          if (grew || nextSh < lastObservedScrollHeight - 2) {
             lastObservedScrollHeight = nextSh;
           }
           if (usedInstant || hasReachedBottom) {
             if (grew || (fromTick && nextMaxTop - curTop > BOTTOM_NEAR_THRESHOLD_PX)) {
+              if (opts?.markLiveProgrammatic) {
+                programmaticLiveScrollUntilRef.current =
+                  Date.now() + LIVE_PROGRAMMATIC_SCROLL_WINDOW_MS;
+              }
               scroller.scrollTop = nextMaxTop;
               lastScrollTopRef.current = nextMaxTop;
               lastObservedScrollTop = nextMaxTop;
@@ -5903,10 +5916,12 @@ export function ArticleReader({
     resetUserInteraction();
     setLivePausedNewCount(0);
     liveFollowPinnedRef.current = true;
+    const needsExpansion = mergedPushesRef.current.length > visiblePushLimitRef.current;
     setVisiblePushLimit((cur) => Math.max(cur, mergedPushesRef.current.length + 10));
     scheduleScrollToBottom(articleKeyRef.current, {
       markLiveProgrammatic: true,
       allowInstant: true,
+      forceInstant: needsExpansion,
       settle: true,
     });
   }, [cancelActiveScrollAnchor, resetUserInteraction, scheduleScrollToBottom]);
@@ -6376,12 +6391,18 @@ export function ArticleReader({
       setFilterUserId(null);
       setFilterIp(null);
       setOptimisticPushes((prev) => [...prev, ...entries]);
+      const needsExpansion = baseCount + entries.length > visiblePushLimitRef.current;
       setVisiblePushLimit((cur) => Math.max(cur, baseCount + entries.length + 40));
 
       // Reconcile with real PTT pushes (now live-hydrated via /v1/longpoll + /poll)
       clearPostPushTimers();
-      // Scroll immediately to the newly appended optimistic push (instant if far from bottom)
-      scheduleScrollToBottom(payload.articleKey, { allowInstant: true, settle: true });
+      // Scroll immediately to the newly appended optimistic push (instant if far or expanding)
+      scheduleScrollToBottom(payload.articleKey, {
+        markLiveProgrammatic: liveModeRef.current,
+        allowInstant: true,
+        forceInstant: needsExpansion,
+        settle: true,
+      });
       const t1 = setTimeout(() => {
         if (trackedArticleKeyRef.current === payload.articleKey) {
           onRefreshRef.current();
@@ -7975,10 +7996,10 @@ export function ArticleReader({
           aria-modal="true"
           aria-label="文章更多功能"
           data-anchor={moreMenuAnchor}
-          className={`fixed inset-x-0 top-0 keyboard-inset-overlay pt-safe pl-safe pr-safe z-50 flex ${
+          className={`fixed inset-x-0 top-0 keyboard-inset-overlay z-50 flex ${
             moreMenuAnchor === 'bottom'
-              ? 'items-end justify-center'
-              : 'items-start justify-end pt-[calc(env(safe-area-inset-top,0px)+3.5rem)] pr-[calc(env(safe-area-inset-right,0px)+0.75rem)] pl-[max(0.75rem,env(safe-area-inset-left,0px))] pb-[max(0.75rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))]'
+              ? 'pt-safe pl-safe pr-safe items-end justify-center'
+              : 'items-start justify-end pt-[calc(max(env(safe-area-inset-top,0px),var(--ios-duo-top-clearance,0px))+3.5rem)] pr-[calc(env(safe-area-inset-right,0px)+0.75rem)] pl-[max(0.75rem,env(safe-area-inset-left,0px))] pb-[max(0.75rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))]'
           }`}
           onClick={closeMoreMenu}
         >

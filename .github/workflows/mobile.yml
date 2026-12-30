@@ -39,7 +39,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: mobile-${{ github.ref }}
+  group: mobile-${{ github.ref }}-${{ (github.event_name == 'workflow_dispatch' && (inputs.appstore_release || inputs.playstore_release)) && 'store' || 'ci' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -53,6 +53,20 @@ jobs:
         with:
           node-version: "24"
           cache: "npm"
+
+      - name: Verify release tag matches package.json version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          if [[ ! "${GITHUB_REF_NAME}" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Release tag '${GITHUB_REF_NAME}' must match SemVer format vMAJOR.MINOR.PATCH[-prerelease]."
+            exit 1
+          fi
+          TAG_CORE="${BASH_REMATCH[1]}"
+          PKG_VERSION="$(node -p "require('./package.json').version")"
+          if [ "${TAG_CORE}" != "${PKG_VERSION}" ]; then
+            echo "::error::Release tag '${GITHUB_REF_NAME}' (core ${TAG_CORE}) does not match package.json version '${PKG_VERSION}'."
+            exit 1
+          fi
 
       - name: Install dependencies
         run: npm ci
@@ -142,7 +156,7 @@ jobs:
           fi
           ARTIFACT_VERSION="${VERSION_NAME/+/.}"
           PLAYSTORE_ARTIFACT_VERSION="${PLAYSTORE_VERSION_NAME/+/.}"
-          VERSION_CODE=$(( 10#${V_MAJ} * 10000000 + 10#${V_MIN} * 100000 + 10#${V_PAT} * 1000 + 10#${GITHUB_RUN_NUMBER} ))
+          VERSION_CODE=$(( 10#${V_MAJ} * 100000000 + 10#${V_MIN} * 1000000 + 10#${V_PAT} * 10000 + 10#${GITHUB_RUN_NUMBER} ))
           echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
           echo "android_version_name=${ANDROID_VERSION_NAME}" >> "$GITHUB_OUTPUT"
           echo "playstore_version_name=${PLAYSTORE_VERSION_NAME}" >> "$GITHUB_OUTPUT"
@@ -478,8 +492,13 @@ jobs:
             VERSION_NAME="${BASE_VERSION}"
           fi
           IOS_MARKETING_VERSION="${VERSION_NAME%%[-+]*}"
+          if [ "${GITHUB_RUN_ATTEMPT:-1}" -gt 1 ]; then
+            VERSION_CODE="${GITHUB_RUN_NUMBER}.0.${GITHUB_RUN_ATTEMPT}"
+          else
+            VERSION_CODE="${GITHUB_RUN_NUMBER}"
+          fi
           echo "version_name=${IOS_MARKETING_VERSION}" >> "$GITHUB_OUTPUT"
-          echo "version_code=${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
 
       - name: Build App Store web bundle & sync iOS (self-update disabled)
         env:
@@ -508,7 +527,6 @@ jobs:
 
       - name: Archive & export signed App Store IPA
         env:
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           IOS_MARKETING_VERSION: ${{ steps.meta.outputs.version_name }}
@@ -552,6 +570,16 @@ jobs:
             echo "::error::Signed App Store IPA was not produced."
             exit 1
           fi
+          IPA_VERIFY_DIR="${RUNNER_TEMP}/ipa-verify"
+          rm -rf "$IPA_VERIFY_DIR"
+          unzip -q "$IPA_SRC" -d "$IPA_VERIFY_DIR"
+          if [ ! -f "$IPA_VERIFY_DIR/Payload/App.app/embedded.mobileprovision" ]; then
+            echo "::error::Exported IPA is missing embedded.mobileprovision."
+            rm -rf "$IPA_VERIFY_DIR"
+            exit 1
+          fi
+          codesign --verify --deep --strict --verbose=2 "$IPA_VERIFY_DIR/Payload/App.app"
+          rm -rf "$IPA_VERIFY_DIR"
           cp "$IPA_SRC" "artifacts-appstore/minptt-${IOS_MARKETING_VERSION}-${APP_VERSION_CODE}-appstore.ipa"
           ls -lh artifacts-appstore/
 
@@ -591,6 +619,9 @@ jobs:
 
   playstore-draft:
     name: Upload Signed Play Store AAB (Production Draft)
+    concurrency:
+      group: playstore-api-upload
+      cancel-in-progress: false
     needs: [verify, android]
     if: >-
       (github.event_name == 'workflow_dispatch' &&
@@ -668,6 +699,9 @@ jobs:
 
   release:
     name: Publish Mobile Artifacts to GitHub Release
+    concurrency:
+      group: github-release
+      cancel-in-progress: false
     needs: [verify, android, ios]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest

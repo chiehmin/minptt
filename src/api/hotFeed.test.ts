@@ -34,6 +34,7 @@ vi.mock('./pttApi', () => ({
 
 import {
   clearHotFeedCacheForTests,
+  clearHotFeedSwrCache,
   fetchHotArticles,
   fetchMissingFavoriteHotBoards,
   getBoardHotSearchQuery,
@@ -510,5 +511,33 @@ describe('hotFeed unified board selection & 55-favorites prioritization', () => 
     ).rejects.toMatchObject({ name: 'AbortError' });
 
     expect(mocks.fetchBoardPage).not.toHaveBeenCalled();
+  });
+
+  it('rejects malformed non-array SWR articles and clears unified + legacy SWR keys', () => {
+    window.localStorage.setItem(
+      'minptt_swr_hotarticles_v2:unified:over18=1',
+      JSON.stringify({ savedAt: Date.now(), data: { articles: 'not-an-array' } }),
+    );
+    expect(getStaleHotArticles('all', true)).toBeNull();
+
+    const keys = [
+      'minptt_swr_hotarticles_v2:unified:over18=1',
+      'minptt_swr_hotarticles_v2:unified:over18=0',
+      'minptt_swr_hotarticles_v1:all:over18=1',
+      'minptt_swr_hotarticles_v1:all:over18=0',
+      'minptt_swr_hotarticles_v1:favorites:over18=1',
+      'minptt_swr_hotarticles_v1:favorites:over18=0',
+    ];
+    for (const key of keys) {
+      window.localStorage.setItem(key, JSON.stringify({ savedAt: Date.now(), data: { articles: [] } }));
+    }
+    window.localStorage.setItem('unrelated_key', 'keep');
+
+    clearHotFeedSwrCache();
+
+    for (const key of keys) {
+      expect(window.localStorage.getItem(key)).toBeNull();
+    }
+    expect(window.localStorage.getItem('unrelated_key')).toBe('keep');
   });
 });

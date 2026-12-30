@@ -36,7 +36,7 @@ export function isDemoMode(): boolean {
     return testOverride.demoMode;
   }
   // Read `import.meta.env.VITE_*` directly so Vite can constant-fold & dead-code eliminate in prod builds.
-  return parseBoolEnv(import.meta.env?.VITE_DEMO_MODE);
+  return parseBoolEnv(import.meta.env.VITE_DEMO_MODE);
 }
 
 export function getDemoChannel(): DemoChannel | null {
@@ -44,13 +44,13 @@ export function getDemoChannel(): DemoChannel | null {
   const raw =
     testOverride && 'channel' in testOverride
       ? testOverride.channel
-      : import.meta.env?.VITE_DEMO_CHANNEL;
+      : import.meta.env.VITE_DEMO_CHANNEL;
   if (typeof raw === 'string') {
     const normalized = raw.trim().toLowerCase();
     if (normalized === 'nightly') return 'nightly';
     if (normalized === 'stable') return 'stable';
   }
-  if (parseBoolEnv(import.meta.env?.VITE_NIGHTLY_BUILD)) {
+  if (parseBoolEnv(import.meta.env.VITE_NIGHTLY_BUILD)) {
     return 'nightly';
   }
   return 'stable';
@@ -64,7 +64,7 @@ export function getDemoSnapshotUrl(): string {
   const rawBase =
     testOverride && typeof testOverride.baseUrl === 'string'
       ? testOverride.baseUrl
-      : import.meta.env?.BASE_URL;
+      : import.meta.env.BASE_URL;
   const base = typeof rawBase === 'string' && rawBase.trim() ? rawBase.trim() : '/';
   const normalizedBase = base.endsWith('/') ? base : `${base}/`;
   return `${normalizedBase}demo-snapshot.json`;

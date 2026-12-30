@@ -2918,15 +2918,20 @@ private final class ImageDownloadSessionDelegate: NSObject, URLSessionDataDelega
             state.completion(.failure(DownloadFailure(code: "INVALID_IMAGE_DATA", message: "Empty image response", error: nil)))
             return
         }
-        var mime = state.resolvedMime
-        var ext = state.resolvedExt
-        if state.needsSniff {
-            guard let sniffed = PttNativePlugin.sniffImageMime(state.buffer) else {
-                state.completion(.failure(DownloadFailure(code: "UNSUPPORTED_CONTENT_TYPE", message: "Unsupported image format", error: nil)))
-                return
-            }
-            mime = sniffed.mime
-            ext = sniffed.ext
+        guard let sniffed = PttNativePlugin.sniffImageMime(state.buffer) else {
+            let code = state.needsSniff ? "UNSUPPORTED_CONTENT_TYPE" : "INVALID_IMAGE_DATA"
+            let message = state.needsSniff ? "Unsupported image format" : "Invalid image data"
+            state.completion(.failure(DownloadFailure(code: code, message: message, error: nil)))
+            return
+        }
+        var mime = sniffed.mime
+        var ext = sniffed.ext
+        if !state.needsSniff
+            && sniffed.mime == "image/heif"
+            && (state.resolvedMime == "image/heic" || state.resolvedMime == "image/avif")
+        {
+            mime = state.resolvedMime
+            ext = state.resolvedExt
         }
         state.completion(.success(DownloadPayload(data: state.buffer, mime: mime, ext: ext, finalUrl: state.finalUrl)))
     }

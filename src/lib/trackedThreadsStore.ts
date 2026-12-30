@@ -79,7 +79,7 @@ export interface CheckTrackedOptions {
   deps?: {
     fetchDetail: typeof fetchArticleDetail;
     pollOnce: (params: Parameters<typeof pollArticlePushesOnce>[0]) => Promise<PollArticlePushesResult>;
-    hasPollingSession: (board: string, articleId: string) => boolean;
+    hasPollingSession: (board: string, articleId: string, over18?: boolean) => boolean;
     isNative: () => boolean;
     isDemo: () => boolean;
     sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
@@ -128,7 +128,10 @@ function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
 class TrackedThreadsStore {
   private hydrated = false;
   private epoch = 0;
-  private byOwner: Record<string, TrackedThread[]> = {};
+  private byOwner: Record<string, TrackedThread[]> = Object.create(null) as Record<
+    string,
+    TrackedThread[]
+  >;
   private checkingOwners = new Set<string>();
   private lastGlobalCheckByOwner = new Map<string, number>();
   private inFlightByOwner = new Map<string, InFlightCheckEntry>();
@@ -465,7 +468,7 @@ class TrackedThreadsStore {
     opts: CheckTrackedOptions,
   ): Promise<CheckTrackedResult> {
     this.ensureHydrated();
-    const deps = opts.deps ?? {
+    const deps: NonNullable<CheckTrackedOptions['deps']> = opts.deps ?? {
       fetchDetail: fetchArticleDetail,
       pollOnce: pollArticlePushesOnce,
       hasPollingSession: hasNativePollingSession,
@@ -592,7 +595,8 @@ class TrackedThreadsStore {
           const stamp = opts.now ?? Date.now();
           try {
             const hadPollingSession =
-              deps.isNative() && deps.hasPollingSession(target.board, target.articleId);
+              deps.isNative() &&
+              deps.hasPollingSession(target.board, target.articleId, opts.over18Confirmed);
             let handledByPoll = false;
             let needsRefetch = false;
             if (hadPollingSession) {
@@ -659,7 +663,7 @@ class TrackedThreadsStore {
               !signal.aborted &&
               this.epoch === runEpoch &&
               deps.isNative() &&
-              deps.hasPollingSession(target.board, target.articleId)
+              deps.hasPollingSession(target.board, target.articleId, opts.over18Confirmed)
             ) {
               try {
                 const tailRes = await deps.pollOnce({
@@ -743,7 +747,7 @@ class TrackedThreadsStore {
       entry.controller.abort();
     }
     this.hydrated = false;
-    this.byOwner = {};
+    this.byOwner = Object.create(null) as Record<string, TrackedThread[]>;
     this.checkingOwners.clear();
     this.lastGlobalCheckByOwner.clear();
     this.inFlightByOwner.clear();

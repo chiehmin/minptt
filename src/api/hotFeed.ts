@@ -61,9 +61,33 @@ function cacheSet(key: string, value: HotArticlesResponse, ttlMs = HOT_ARTICLES_
   }
 }
 
+function getHotFeedSwrKeys(): string[] {
+  return [
+    getUnifiedSwrKey(true),
+    getUnifiedSwrKey(false),
+    `${SWR_HOT_ARTICLES_LEGACY_PREFIX}all:over18=1`,
+    `${SWR_HOT_ARTICLES_LEGACY_PREFIX}all:over18=0`,
+    `${SWR_HOT_ARTICLES_LEGACY_PREFIX}favorites:over18=1`,
+    `${SWR_HOT_ARTICLES_LEGACY_PREFIX}favorites:over18=0`,
+  ];
+}
+
 export function clearHotFeedCacheForTests(): void {
   hotFeedCache.clear();
   hotFeedCacheKeys.clear();
+}
+
+export function clearHotFeedSwrCache(): void {
+  hotFeedCache.clear();
+  hotFeedCacheKeys.clear();
+  if (typeof window === 'undefined') return;
+  for (const swrKey of getHotFeedSwrKeys()) {
+    try {
+      window.localStorage.removeItem(swrKey);
+    } catch {
+      // Ignore storage removal errors
+    }
+  }
 }
 
 /**
@@ -89,15 +113,7 @@ export function invalidateHotFeedArticle(board: string, articleId: string): void
   }
 
   if (typeof window === 'undefined') return;
-  const swrKeys = [
-    getUnifiedSwrKey(true),
-    getUnifiedSwrKey(false),
-    `${SWR_HOT_ARTICLES_LEGACY_PREFIX}all:over18=1`,
-    `${SWR_HOT_ARTICLES_LEGACY_PREFIX}all:over18=0`,
-    `${SWR_HOT_ARTICLES_LEGACY_PREFIX}favorites:over18=1`,
-    `${SWR_HOT_ARTICLES_LEGACY_PREFIX}favorites:over18=0`,
-  ];
-  for (const swrKey of swrKeys) {
+  for (const swrKey of getHotFeedSwrKeys()) {
     try {
       const raw = window.localStorage.getItem(swrKey);
       if (!raw) continue;
@@ -125,7 +141,7 @@ function swrRead(key: string): HotArticlesResponse | null {
     const raw = window.localStorage.getItem(key);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as { savedAt?: number; data?: HotArticlesResponse };
-    if (!parsed || typeof parsed.savedAt !== 'number' || !parsed.data) return null;
+    if (!parsed || typeof parsed.savedAt !== 'number' || !parsed.data || !Array.isArray(parsed.data.articles)) return null;
     if (Date.now() - parsed.savedAt > SWR_MAX_AGE_MS) return null;
     return parsed.data;
   } catch {

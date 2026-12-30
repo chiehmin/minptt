@@ -207,8 +207,10 @@
         font-size: 14px;
         color: var(--muted);
       }
+      .nav-links a { white-space: nowrap; }
       .nav-links a:hover { color: var(--text); }
-      .nav-support { color: #f59e0b !important; font-weight: 600; }
+      .nav-links .nav-support { color: var(--amber); font-weight: 600; }
+      .nav-links .nav-support:hover { color: var(--text); }
       .nav-actions { display: flex; gap: 8px; align-items: center; }
       .icon-btn {
         height: 40px;
@@ -253,8 +255,10 @@
         .gh-star-label { display: none; }
         .gh-star-btn { padding: 0 10px; gap: 5px; }
       }
-      @media (max-width: 780px) {
+      @media (max-width: 960px) {
         .nav-links { display: none; }
+      }
+      @media (max-width: 780px) {
         .icon-btn { height: 44px; min-width: 44px; }
       }
 
@@ -1643,7 +1647,7 @@
           <a href="./demo/" target="_blank" rel="noopener noreferrer" data-umami-event="minptt-nav-demo"><span lang="zh-TW">線上試用</span><span lang="en">Live Demo</span></a>
           <a href="#download"><span lang="zh-TW">下載安裝</span><span lang="en">Download</span></a>
           <a href="#faq">FAQ</a>
-          <a href="#support" class="nav-support">☕ <span lang="zh-TW">贊助</span><span lang="en">Support</span></a>
+          <a href="#support" class="nav-support"><span aria-hidden="true">☕</span> <span lang="zh-TW">贊助</span><span lang="en">Sponsor</span></a>
         </div>
 
         <div class="nav-actions">
@@ -2596,7 +2600,7 @@
           rel="noopener"
           data-umami-event="minptt-donate-paypal-card"
         >
-          ☕ <span lang="zh-TW">透過 PayPal 贊助</span><span lang="en">Support via PayPal</span>
+          <span aria-hidden="true">☕</span> <span lang="zh-TW">透過 PayPal 贊助</span><span lang="en">Support via PayPal</span>
         </a>
       </div>
     </div>

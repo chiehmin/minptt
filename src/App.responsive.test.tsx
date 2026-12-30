@@ -182,6 +182,7 @@ vi.mock('./bbs/session', () => ({
 }));
 
 vi.mock('./api/pttApi', () => ({
+  clearHotFeedSwrCache: vi.fn(),
   getStaleHotBoards: () => appMocks.hotBoards,
   getStaleHotArticles: () => ({
     articles: appMocks.hotArticles,

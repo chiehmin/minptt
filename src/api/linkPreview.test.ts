@@ -233,4 +233,47 @@ describe('src/api/linkPreview', () => {
 
     expect((await healthyPromise)?.title).toBe('Shared OK');
   });
+
+  it('aborts queued requests before acquiring a slot without fetching or negative-caching null', async () => {
+    const resolvers: Array<() => void> = [];
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(
+      (input) =>
+        new Promise<Response>((resolve) => {
+          const urlParam = new URL(String(input), 'http://localhost').searchParams.get('url')!;
+          resolvers.push(() => {
+            resolve(
+              new Response(
+                JSON.stringify({
+                  preview: { url: urlParam, title: `Title ${urlParam}`, domain: 'example.com' },
+                }),
+                { status: 200, headers: { 'content-type': 'application/json' } },
+              ),
+            );
+          });
+        }),
+    );
+
+    const activePromises = [1, 2, 3].map((n) => fetchLinkPreview(`https://example.com/active/${n}`));
+    const queuedController = new AbortController();
+    const queuedUrl = 'https://example.com/queued-aborted';
+    const queuedPromise = fetchLinkPreview(queuedUrl, queuedController.signal);
+
+    await Promise.resolve();
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
+
+    queuedController.abort();
+    expect(await queuedPromise).toBeNull();
+    // Flush microtask-deferred abort
+    await Promise.resolve();
+    await Promise.resolve();
+
+    while (resolvers.length > 0) {
+      resolvers.shift()!();
+      await new Promise((r) => setTimeout(r, 0));
+    }
+    await Promise.all(activePromises);
+
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
+    expect(getCachedLinkPreview(queuedUrl)).toBeUndefined();
+  });
 });

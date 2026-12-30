@@ -48,6 +48,7 @@ import { invalidateHotFeedArticle } from './hotFeed';
 export { extractArticlePollingMeta, splicePollingContentHtml };
 
 export {
+  clearHotFeedSwrCache,
   fetchHotArticles,
   fetchMissingFavoriteHotBoards,
   getStaleHotArticles,
@@ -84,7 +85,8 @@ function swrWrite<T>(key: string, data: T): void {
 
 export function getStaleHotBoards(): BoardInfo[] {
   if (!isNativeApp() && isDemoMode()) return [];
-  return swrRead<BoardInfo[]>(SWR_HOT_BOARDS_KEY) ?? [];
+  const stale = swrRead<BoardInfo[]>(SWR_HOT_BOARDS_KEY);
+  return Array.isArray(stale) ? stale : [];
 }
 
 interface NativeArticlePollingSession {
@@ -124,8 +126,8 @@ function getNativeArticleCacheKey(board: string, cleanId: string, over18: boolea
   return `native:article:/bbs/${encodeURIComponent(board.trim().toLowerCase())}/${encodeURIComponent(cleanId.trim().toLowerCase())}.html:over18=${over18 ? 1 : 0}`;
 }
 
-function getNativePollingKey(board: string, cleanId: string): string {
-  return `${board.trim().toLowerCase()}:${cleanId.trim().toLowerCase()}`;
+function getNativePollingKey(board: string, cleanId: string, over18: boolean): string {
+  return `${board.trim().toLowerCase()}:${cleanId.trim().toLowerCase()}:over18=${over18 ? 1 : 0}`;
 }
 
 function getNativePollingSession(key: string): NativeArticlePollingSession | undefined {
@@ -181,20 +183,32 @@ function evictNativeArticleEntry(board: string, cleanId: string, evictHotFeed: b
     }
   }
 
-  const sessionKey = getNativePollingKey(trimmedBoard, normalizedId);
-  nativePollingSessions.delete(sessionKey);
-  clearInFlightNativePollsForSession(sessionKey);
+  for (const over18 of [true, false]) {
+    const sessionKey = getNativePollingKey(trimmedBoard, normalizedId, over18);
+    nativePollingSessions.delete(sessionKey);
+    clearInFlightNativePollsForSession(sessionKey);
+  }
 
   if (evictHotFeed) {
     invalidateHotFeedArticle(trimmedBoard, normalizedId);
   }
 }
 
-export function hasNativePollingSession(board: string, articleId: string): boolean {
+export function hasNativePollingSession(
+  board: string,
+  articleId: string,
+  over18?: boolean,
+): boolean {
   if (!isNativeApp()) return false;
   const cleanId = articleId.replace(/\.html$/i, '').trim();
   if (!isValidBoardName(board) || !isValidArticleId(cleanId)) return false;
-  return Boolean(getNativePollingSession(getNativePollingKey(board, cleanId)));
+  if (over18 !== undefined) {
+    return Boolean(getNativePollingSession(getNativePollingKey(board, cleanId, over18)));
+  }
+  return Boolean(
+    getNativePollingSession(getNativePollingKey(board, cleanId, true)) ||
+      getNativePollingSession(getNativePollingKey(board, cleanId, false)),
+  );
 }
 
 export function clearPttApiCacheForTests(): void {
@@ -340,7 +354,7 @@ export function syncCachedArticleDetail(
     cacheSet(key, cleanDetail, 15_000);
   }
 
-  const sessionKey = getNativePollingKey(cleanDetail.board, cleanId);
+  const sessionKey = getNativePollingKey(cleanDetail.board, cleanId, over18);
   const session = getNativePollingSession(sessionKey);
   if (session && isArticleDetailAtLeastAsFresh(cleanDetail, session.hydratedDetail)) {
     const prevCount = session.hydratedDetail?.pushes.length ?? 0;
@@ -703,7 +717,7 @@ export async function fetchArticleDetail(params: {
 
     const path = `/bbs/${encodeURIComponent(board)}/${encodeURIComponent(cleanId)}.html`;
     const key = getNativeArticleCacheKey(board, cleanId, over18);
-    const sessionKey = getNativePollingKey(board, cleanId);
+    const sessionKey = getNativePollingKey(board, cleanId, over18);
     if (!refresh) {
       const cached = cacheGet<ArticleDetail>(key);
       if (cached && !isArticleLikelyStale(cached, expectedPushScore)) {
@@ -1141,7 +1155,7 @@ export async function pollArticlePushesOnce(params: {
 
   const clampedTimeoutMs = Math.max(1_000, Math.min(timeoutMs, 28_000));
   if (isNativeApp()) {
-    const sessionKey = getNativePollingKey(board, cleanId);
+    const sessionKey = getNativePollingKey(board, cleanId, over18);
     const session = getNativePollingSession(sessionKey);
     if (!session) {
       return { status: 'idle' };

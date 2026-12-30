@@ -619,6 +619,8 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     expect(privacyManifest).toContain('<false/>');
     expect(privacyManifest).toContain('<key>NSPrivacyCollectedDataTypes</key>');
     expect(privacyManifest).toContain('<key>NSPrivacyAccessedAPITypes</key>');
+    expect(privacyManifest).toContain('<string>NSPrivacyAccessedAPICategoryUserDefaults</string>');
+    expect(privacyManifest).toContain('<string>CA92.1</string>');
 
     const pbxproj = readFileSync(join(root, 'ios/App/App.xcodeproj/project.pbxproj'), 'utf8');
     expect(pbxproj).toContain('PrivacyInfo.xcprivacy in Resources');
@@ -668,8 +670,13 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     expect(tfWorkflow).toContain('testflight-nightly-noop-{0}');
     expect(tfWorkflow).toContain("vars.AUTO_TESTFLIGHT_NIGHTLY == 'true'");
     expect(tfWorkflow).toContain('github.event.workflow_run.head_repository.full_name == github.repository');
+    expect(tfWorkflow).toContain('mobile.yml/runs?status=completed&per_page=1');
     expect(tfWorkflow).toContain('npm run build:mobile:appstore');
     expect(tfWorkflow).toContain('AuthKey_*.p8');
+
+    const pagesWorkflow = readFileSync(join(root, '.github/workflows/pages.yml'), 'utf8');
+    expect(pagesWorkflow).toContain('github.event.workflow_run.head_repository.full_name == github.repository');
+    expect(pagesWorkflow).toContain('types: [published]');
 
     // Archive step must stay unsigned (no -allowProvisioningUpdates / API key) so
     // ephemeral runners never mint a new "Apple Development: Created via API" cert
@@ -687,6 +694,23 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
       expect(archiveBlock, `${label} avoids archive provisioning updates`).not.toContain('-allowProvisioningUpdates');
       expect(archiveBlock, `${label} avoids archive API auth`).not.toContain('-authenticationKeyPath');
     }
+
+    // Unsigned archives (CODE_SIGNING_ALLOWED=NO) do not embed entitlement files during archive;
+    // fail loudly if an `.entitlements` file is ever added so CI switches to ad-hoc/signed archive.
+    const findEntitlements = (dir, out = []) => {
+      if (!existsSync(dir)) return out;
+      for (const entry of readdirSync(dir)) {
+        if (entry === 'build' || entry === 'DerivedData' || entry === 'Pods' || entry === 'SourcePackages') continue;
+        const full = join(dir, entry);
+        if (statSync(full).isDirectory()) findEntitlements(full, out);
+        else if (entry.endsWith('.entitlements')) out.push(full.slice(root.length + 1));
+      }
+      return out;
+    };
+    expect(
+      findEntitlements(join(root, 'ios')),
+      'Found .entitlements under ios/ while mobile.yml/testflight-nightly.yml use CODE_SIGNING_ALLOWED=NO; switch to ad-hoc or remove CODE_SIGNING_ALLOWED=NO before enabling capabilities.',
+    ).toEqual([]);
 
     // Automated nightly Play Store Internal Testing workflow contract
     const playWorkflow = readFileSync(
@@ -926,6 +950,7 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     expect(iosPlugin).toContain('PHAssetCreationRequest.forAsset()');
     expect(iosPlugin).toContain('PERMISSION_DENIED');
     expect(iosPlugin).toContain('sniffImageMime(');
+    expect(iosPlugin).toContain('let code = state.needsSniff ? "UNSUPPORTED_CONTENT_TYPE" : "INVALID_IMAGE_DATA"');
     expect(iosPlugin).toContain('validateLinkPreviewUrlAndDns(targetUrl)');
 
     const androidPlugin = readFileSync(
@@ -941,6 +966,7 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     expect(androidPlugin).toContain('@ActivityCallback');
     expect(androidPlugin).toContain('handleSaveImageDocumentResult');
     expect(androidPlugin).toContain('sniffImageMime(');
+    expect(androidPlugin).toContain('call.reject("Invalid image data", "INVALID_IMAGE_DATA")');
     expect(androidPlugin).toContain('hasRawUserInfo(trimmedUrl)');
     expect(androidPlugin).not.toContain('.apply()');
 

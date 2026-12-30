@@ -236,7 +236,12 @@ export async function shareArticleNative(opts: {
         url: opts.url,
       });
       return 'shared';
-    } catch {
+    } catch (err) {
+      const code =
+        err && typeof err === 'object' && typeof (err as { code?: unknown }).code === 'string'
+          ? (err as { code: string }).code
+          : undefined;
+      if (code === 'REQUEST_CANCELLED') return 'cancelled';
       // Fallback to clipboard below
     }
   } else if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
@@ -375,37 +380,62 @@ export async function saveImageNative(
   // Web / PWA: attempt CORS-safe, credential-less fetch into a Blob for direct download
   try {
     if (typeof fetch === 'function' && typeof URL.createObjectURL === 'function') {
-      const res = await fetch(url, {
-        mode: 'cors',
-        credentials: 'omit',
-        referrerPolicy: 'no-referrer',
-      });
-      if (res.ok) {
-        const headerMime = (res.headers.get('content-type') ?? '').split(';', 1)[0].trim().toLowerCase();
-        const blob = await res.blob();
-        const blobMime = (blob.type || headerMime).split(';', 1)[0].trim().toLowerCase();
-        const ext = WEB_SAVABLE_IMAGE_MIME_EXT[blobMime];
-        if (blob.size > MAX_WEB_IMAGE_SAVE_BYTES) {
-          return {
-            status: 'error',
-            code: 'IMAGE_TOO_LARGE',
-            message: mapSaveImageErrorMessage('IMAGE_TOO_LARGE'),
-          };
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 30_000);
+      try {
+        const res = await fetch(url, {
+          mode: 'cors',
+          credentials: 'omit',
+          referrerPolicy: 'no-referrer',
+          signal: controller.signal,
+        });
+        if (res.ok) {
+          const contentLengthHeader = res.headers.get('content-length');
+          const contentLength = contentLengthHeader !== null ? Number(contentLengthHeader) : NaN;
+          if (Number.isFinite(contentLength) && contentLength > MAX_WEB_IMAGE_SAVE_BYTES) {
+            void res.body?.cancel?.()?.catch?.(() => {});
+            return {
+              status: 'error',
+              code: 'IMAGE_TOO_LARGE',
+              message: mapSaveImageErrorMessage('IMAGE_TOO_LARGE'),
+            };
+          }
+          const headerMime = (res.headers.get('content-type') ?? '').split(';', 1)[0].trim().toLowerCase();
+          if (
+            headerMime &&
+            headerMime !== 'application/octet-stream' &&
+            !WEB_SAVABLE_IMAGE_MIME_EXT[headerMime]
+          ) {
+            void res.body?.cancel?.()?.catch?.(() => {});
+          } else {
+            const blob = await res.blob();
+            const blobMime = (blob.type || headerMime).split(';', 1)[0].trim().toLowerCase();
+            const ext = WEB_SAVABLE_IMAGE_MIME_EXT[blobMime];
+            if (blob.size > MAX_WEB_IMAGE_SAVE_BYTES) {
+              return {
+                status: 'error',
+                code: 'IMAGE_TOO_LARGE',
+                message: mapSaveImageErrorMessage('IMAGE_TOO_LARGE'),
+              };
+            }
+            if (ext && blob.size > 0) {
+              const base = requestedFilename ? requestedFilename.replace(/\.[A-Za-z0-9]{1,5}$/, '') : '';
+              const filename = `${base || `minptt-${Date.now()}`}.${ext}`;
+              const objectUrl = URL.createObjectURL(blob);
+              const anchor = document.createElement('a');
+              anchor.href = objectUrl;
+              anchor.download = filename;
+              anchor.rel = 'noopener noreferrer';
+              document.body.appendChild(anchor);
+              anchor.click();
+              anchor.remove();
+              setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+              return { status: 'saved', filename };
+            }
+          }
         }
-        if (ext && blob.size > 0) {
-          const base = requestedFilename ? requestedFilename.replace(/\.[A-Za-z0-9]{1,5}$/, '') : '';
-          const filename = `${base || `minptt-${Date.now()}`}.${ext}`;
-          const objectUrl = URL.createObjectURL(blob);
-          const anchor = document.createElement('a');
-          anchor.href = objectUrl;
-          anchor.download = filename;
-          anchor.rel = 'noopener noreferrer';
-          document.body.appendChild(anchor);
-          anchor.click();
-          anchor.remove();
-          setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
-          return { status: 'saved', filename };
-        }
+      } finally {
+        clearTimeout(timeoutId);
       }
     }
   } catch {

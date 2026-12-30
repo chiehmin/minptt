@@ -5,6 +5,8 @@ const mocks = vi.hoisted(() => ({
   isNativePlatform: vi.fn(() => false),
   getPlatform: vi.fn(() => 'web'),
   saveImage: vi.fn<(opts: { url: string; filename?: string }) => Promise<{ saved?: boolean; filename?: string }>>(),
+  share: vi.fn(),
+  copyToClipboard: vi.fn(),
 }));
 
 vi.mock('@capacitor/core', () => ({
@@ -14,10 +16,12 @@ vi.mock('@capacitor/core', () => ({
   },
   registerPlugin: () => ({
     saveImage: (opts: { url: string; filename?: string }) => mocks.saveImage(opts),
+    share: (opts: unknown) => mocks.share(opts),
+    copyToClipboard: (opts: unknown) => mocks.copyToClipboard(opts),
   }),
 }));
 
-import { deriveImageFilename, saveImageNative } from './pttNative';
+import { deriveImageFilename, saveImageNative, shareArticleNative } from './pttNative';
 
 describe('deriveImageFilename & saveImageNative', () => {
   const origFetch = globalThis.fetch;
@@ -29,6 +33,8 @@ describe('deriveImageFilename & saveImageNative', () => {
     mocks.isNativePlatform.mockReset().mockReturnValue(false);
     mocks.getPlatform.mockReset().mockReturnValue('web');
     mocks.saveImage.mockReset();
+    mocks.share.mockReset();
+    mocks.copyToClipboard.mockReset();
     window.open = vi.fn();
   });
 
@@ -126,5 +132,59 @@ describe('deriveImageFilename & saveImageNative', () => {
       '_blank',
       'noopener,noreferrer',
     );
+  });
+
+  it('rejects oversized Web Content-Length and skips non-image bodies before calling res.blob()', async () => {
+    URL.createObjectURL = vi.fn(() => 'blob:mock-unused');
+    const cancelBig = vi.fn(async () => {});
+    const blobBig = vi.fn();
+    globalThis.fetch = vi.fn(async () => ({
+      ok: true,
+      headers: new Headers({
+        'content-length': String(21 * 1024 * 1024),
+        'content-type': 'image/jpeg',
+      }),
+      body: { cancel: cancelBig },
+      blob: blobBig,
+    })) as unknown as typeof fetch;
+
+    const tooBig = await saveImageNative('https://i.imgur.com/huge.jpg');
+    expect(tooBig).toMatchObject({ status: 'error', code: 'IMAGE_TOO_LARGE' });
+    expect(blobBig).not.toHaveBeenCalled();
+    expect(cancelBig).toHaveBeenCalledTimes(1);
+
+    const cancelHtml = vi.fn(async () => {});
+    const blobHtml = vi.fn();
+    globalThis.fetch = vi.fn(async () => ({
+      ok: true,
+      headers: new Headers({ 'content-type': 'text/html; charset=utf-8' }),
+      body: { cancel: cancelHtml },
+      blob: blobHtml,
+    })) as unknown as typeof fetch;
+
+    const nonImage = await saveImageNative('https://example.com/page.jpg');
+    expect(nonImage.status).toBe('opened');
+    expect(blobHtml).not.toHaveBeenCalled();
+    expect(cancelHtml).toHaveBeenCalledTimes(1);
+    expect(window.open).toHaveBeenCalledWith(
+      'https://example.com/page.jpg',
+      '_blank',
+      'noopener,noreferrer',
+    );
+  });
+
+  it('returns cancelled from shareArticleNative on REQUEST_CANCELLED without falling back to clipboard', async () => {
+    mocks.isNativePlatform.mockReturnValue(true);
+    mocks.getPlatform.mockReturnValue('ios');
+    mocks.share.mockRejectedValueOnce(
+      Object.assign(new Error('Share dismissed'), { code: 'REQUEST_CANCELLED' }),
+    );
+
+    const res = await shareArticleNative({
+      title: 'Test',
+      url: 'https://www.ptt.cc/bbs/Test/M.1.A.1.html',
+    });
+    expect(res).toBe('cancelled');
+    expect(mocks.copyToClipboard).not.toHaveBeenCalled();
   });
 });

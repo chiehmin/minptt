@@ -600,15 +600,26 @@ function sanitizeTrackedThread(raw: unknown, now: number): TrackedThread | null 
   };
 }
 
+function createEmptyTrackedMap(): Record<string, TrackedThread[]> {
+  return Object.create(null) as Record<string, TrackedThread[]>;
+}
+
 export function loadPersistedTrackedMap(now = Date.now()): Record<string, TrackedThread[]> {
   const raw = safeStorageGet(TRACKED_THREADS_STORAGE_KEY);
-  if (!raw) return {};
+  if (!raw) return createEmptyTrackedMap();
   try {
     const parsed = JSON.parse(raw) as Partial<PersistedTrackedPayload> | null;
-    if (!parsed || typeof parsed !== 'object' || parsed.version !== 1 || !parsed.byOwner) {
-      return {};
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      parsed.version !== 1 ||
+      !parsed.byOwner ||
+      typeof parsed.byOwner !== 'object' ||
+      Array.isArray(parsed.byOwner)
+    ) {
+      return createEmptyTrackedMap();
     }
-    const result: Record<string, TrackedThread[]> = {};
+    const result = createEmptyTrackedMap();
     for (const [ownerKey, bucket] of Object.entries(parsed.byOwner)) {
       if (!ownerKey || !bucket || typeof bucket !== 'object' || !Array.isArray(bucket.threads)) {
         continue;
@@ -626,7 +637,7 @@ export function loadPersistedTrackedMap(now = Date.now()): Record<string, Tracke
     }
     return result;
   } catch {
-    return {};
+    return createEmptyTrackedMap();
   }
 }
 

@@ -571,28 +571,21 @@ async function main() {
 
       // 3. Issue #54: Single-tap jump to bottom on 500-push thread lands at true bottom, then scroll up stays monotonic
       const jumpLatestBtn = await evalJs(cdp, `Boolean(document.querySelector('button[title="捲動至最新推文"]'))`);
-      if (jumpLatestBtn) {
-        await clickSelector(cdp, 'button[title="捲動至最新推文"]');
-        try {
-          await waitUntil(
-            cdp,
-            `(() => { const sc = document.querySelector('article')?.closest('.overflow-y-auto'); return Boolean(sc && sc.scrollHeight > sc.clientHeight + 2000 && sc.scrollHeight - (sc.scrollTop + sc.clientHeight) <= 48); })()`,
-            3_000,
-            '500-push single-tap jump to bottom',
-          );
-        } catch (err) {
-          const diag = await evalJs(
-            cdp,
-            `(() => { const sc = document.querySelector('article')?.closest('.overflow-y-auto'); return { vis: document.visibilityState, top: sc?.scrollTop, sh: sc?.scrollHeight, ch: sc?.clientHeight, diff: sc ? sc.scrollHeight - (sc.scrollTop + sc.clientHeight) : null, has500: Boolean(document.querySelector('#minptt-floor-500')) }; })()`,
-          );
-          throw new Error(`${err.message} | diag=${JSON.stringify(diag)}`);
-        }
-      } else {
-        await evalJs(
+      assert(jumpLatestBtn, 'Expected 捲動至最新推文 button on 500-push thread');
+      await clickSelector(cdp, 'button[title="捲動至最新推文"]');
+      try {
+        await waitUntil(
           cdp,
-          `(() => { const sc = document.querySelector('article')?.closest('.overflow-y-auto'); if (sc) sc.scrollTop = sc.scrollHeight; })()`,
+          `(() => { const sc = document.querySelector('article')?.closest('.overflow-y-auto'); return Boolean(sc && sc.scrollHeight > sc.clientHeight + 2000 && sc.scrollHeight - (sc.scrollTop + sc.clientHeight) <= 48); })()`,
+          3_000,
+          '500-push single-tap jump to bottom',
         );
-        await delay(500);
+      } catch (err) {
+        const diag = await evalJs(
+          cdp,
+          `(() => { const sc = document.querySelector('article')?.closest('.overflow-y-auto'); return { vis: document.visibilityState, top: sc?.scrollTop, sh: sc?.scrollHeight, ch: sc?.clientHeight, diff: sc ? sc.scrollHeight - (sc.scrollTop + sc.clientHeight) : null, has500: Boolean(document.querySelector('#minptt-floor-500')) }; })()`,
+        );
+        throw new Error(`${err.message} | diag=${JSON.stringify(diag)}`);
       }
 
       const cvCount = await evalJs(
@@ -784,6 +777,34 @@ async function main() {
       assert(
         desktopDock.desktopJump && desktopDock.headerMore && !desktopDock.mobileDock,
         `Expected wide desktop dock + header More only, got ${JSON.stringify(desktopDock)}`,
+      );
+      await clickSelector(cdp, '[data-testid="reader-header-more"]');
+      await waitUntil(
+        cdp,
+        `Boolean(document.querySelector('[role="dialog"][data-anchor="header"]'))`,
+        5_000,
+        'desktop reader header More popover',
+      );
+      const headerPopoverRect = await evalJs(
+        cdp,
+        `(() => {
+          const dialog = document.querySelector('[role="dialog"][data-anchor="header"]');
+          const panel = dialog?.querySelector(':scope > div:not([aria-hidden="true"])');
+          if (!panel) return null;
+          const r = panel.getBoundingClientRect();
+          return { top: r.top, right: r.right, bottom: r.bottom, left: r.left, dialogClass: dialog.className };
+        })()`,
+      );
+      assert(
+        headerPopoverRect && headerPopoverRect.top >= 48 && headerPopoverRect.right <= 1280 - 6,
+        `Expected desktop header More popover below header & inside right edge, got ${JSON.stringify(headerPopoverRect)}`,
+      );
+      await pressEscape(cdp);
+      await waitUntil(
+        cdp,
+        `!document.querySelector('[role="dialog"][data-anchor="header"]')`,
+        5_000,
+        'desktop reader header More popover dismiss',
       );
       await assertNoHorizontalOverflow(cdp, 'desktop-nba-dark');
       await saveShot(cdp, opts.outDir, 'desktop-nba-dark.png');

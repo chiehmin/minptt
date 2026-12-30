@@ -28,12 +28,25 @@ export function getThumbCacheKey(board: string, articleId: string): string {
   return `${board.toLowerCase()}:${articleId}`;
 }
 
-export function getCachedThumbnail(board: string, articleId: string): string | null | undefined {
-  return thumbCache.get(getThumbCacheKey(board, articleId));
+function getThumbStorageKey(board: string, articleId: string, over18: boolean): string {
+  return `${getThumbCacheKey(board, articleId)}:${over18 ? '1' : '0'}`;
 }
 
-function setCachedThumbnail(board: string, articleId: string, url: string | null): void {
-  thumbCache.set(getThumbCacheKey(board, articleId), url);
+export function getCachedThumbnail(
+  board: string,
+  articleId: string,
+  over18 = true,
+): string | null | undefined {
+  return thumbCache.get(getThumbStorageKey(board, articleId, over18));
+}
+
+function setCachedThumbnail(
+  board: string,
+  articleId: string,
+  url: string | null,
+  over18: boolean,
+): void {
+  thumbCache.set(getThumbStorageKey(board, articleId, over18), url);
 }
 
 /**
@@ -67,7 +80,7 @@ function fetchThumbnailDeduped(
   signal?: AbortSignal,
 ): Promise<string | null | undefined> {
   if (signal?.aborted) return Promise.resolve(undefined);
-  const flightKey = `${getThumbCacheKey(board, articleId)}:${over18 ? '1' : '0'}`;
+  const flightKey = getThumbStorageKey(board, articleId, over18);
   let entry = inFlightFetches.get(flightKey);
   if (!entry) {
     const controller = new AbortController();
@@ -85,7 +98,7 @@ function fetchThumbnailDeduped(
       .then((detail) => {
         if (detail.requiresOver18) return undefined;
         const thumb = extractBestThumbnail(detail);
-        setCachedThumbnail(board, articleId, thumb);
+        setCachedThumbnail(board, articleId, thumb, over18);
         return thumb;
       })
       .catch(() => undefined)
@@ -187,7 +200,7 @@ export function hydrateHotThumbnails(options: {
   const queue: ArticleSummary[] = [];
 
   for (const art of targets) {
-    const cached = getCachedThumbnail(art.board, art.id);
+    const cached = getCachedThumbnail(art.board, art.id, over18);
     if (cached !== undefined) {
       if (cached) {
         initialBatch[getThumbCacheKey(art.board, art.id)] = cached;

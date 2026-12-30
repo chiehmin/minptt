@@ -39,6 +39,8 @@ import {
   fetchHotArticles,
   fetchHotBoards,
   getStaleHotArticles,
+  getStaleHotBoards,
+  hasNativePollingSession,
   invalidateArticleCache,
   invalidateBoardCache,
   pollArticlePushesOnce,
@@ -1598,5 +1600,56 @@ describe('Web Demo mode static snapshot routing (zero proxy, zero /api)', () => 
     expect(
       await pollArticlePushesOnce({ board: 'Test', articleId: 'M.1798303652.A.D8E', sincePushCount: 1 }),
     ).toEqual({ status: 'idle' });
+  });
+
+  it('isolates native polling sessions by over18 flag and guards malformed stale hot boards', async () => {
+    const store = new Map<string, string>();
+    const origStorageDesc = Object.getOwnPropertyDescriptor(window, 'localStorage');
+    Object.defineProperty(window, 'localStorage', {
+      configurable: true,
+      value: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          store.set(k, v);
+        },
+        removeItem: (k: string) => {
+          store.delete(k);
+        },
+      },
+    });
+    try {
+      window.localStorage.setItem(
+        'minptt_swr_hotboards_v1',
+        JSON.stringify({ savedAt: Date.now(), data: { bad: true } }),
+      );
+      expect(getStaleHotBoards()).toEqual([]);
+
+      mockNativeState.isNative = true;
+      mockNativeState.httpGet.mockImplementation(async (opts) => {
+        if (opts.url.includes('/bbs/Gossiping/M.1798303652.A.D8E.html')) {
+          return { status: 200, body: SAMPLE_ARTICLE_HTML, url: opts.url };
+        }
+        throw new Error(`Unexpected URL: ${opts.url}`);
+      });
+
+      await fetchArticleDetail({ board: 'Gossiping', articleId: 'M.1798303652.A.D8E', over18: true });
+      expect(hasNativePollingSession('Gossiping', 'M.1798303652.A.D8E', true)).toBe(true);
+      expect(hasNativePollingSession('Gossiping', 'M.1798303652.A.D8E', false)).toBe(false);
+      expect(hasNativePollingSession('Gossiping', 'M.1798303652.A.D8E')).toBe(true);
+      expect(
+        await pollArticlePushesOnce({
+          board: 'Gossiping',
+          articleId: 'M.1798303652.A.D8E',
+          over18: false,
+        }),
+      ).toEqual({ status: 'idle' });
+
+      invalidateArticleCache('Gossiping', 'M.1798303652.A.D8E');
+      expect(hasNativePollingSession('Gossiping', 'M.1798303652.A.D8E', true)).toBe(false);
+    } finally {
+      if (origStorageDesc) {
+        Object.defineProperty(window, 'localStorage', origStorageDesc);
+      }
+    }
   });
 });

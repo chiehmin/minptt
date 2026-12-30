@@ -258,4 +258,32 @@ describe('hotThumbnailHydrator', () => {
     await new Promise((r) => setTimeout(r, 80));
     expect(onAfterCancel).not.toHaveBeenCalled();
   });
+
+  it('isolates cached thumbnails between over18=true and over18=false', async () => {
+    mockFetchPreview.mockResolvedValueOnce(
+      makeDetail('Gossiping', 'M.77.A.1', {
+        media: [
+          {
+            id: 'i1',
+            url: 'https://i.imgur.com/adult.jpg',
+            originalUrl: 'https://i.imgur.com/adult.jpg',
+            source: 'body',
+          },
+        ],
+      }),
+    );
+
+    const onBatch = vi.fn();
+    hydrateHotThumbnails({
+      articles: [makeSummary('Gossiping', 'M.77.A.1')],
+      over18: true,
+      onBatch,
+    });
+
+    await vi.waitFor(() => {
+      expect(onBatch).toHaveBeenCalledTimes(1);
+    });
+    expect(getCachedThumbnail('Gossiping', 'M.77.A.1', true)).toBe('https://i.imgur.com/adult.jpg');
+    expect(getCachedThumbnail('Gossiping', 'M.77.A.1', false)).toBeUndefined();
+  });
 });

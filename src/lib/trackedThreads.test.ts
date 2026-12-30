@@ -827,4 +827,36 @@ describe('trackedThreadsStore lifecycle & throttled HTTPS checker', () => {
       }),
     ).toBe('__guest__');
   });
+
+  it('handles Object.prototype owner keys like constructor and rejects non-object or array byOwner', () => {
+    window.localStorage.setItem(
+      TRACKED_THREADS_STORAGE_KEY,
+      JSON.stringify({ version: 1, byOwner: [] }),
+    );
+    const fromArray = loadPersistedTrackedMap();
+    expect(Object.getPrototypeOf(fromArray)).toBeNull();
+    expect(Object.keys(fromArray)).toEqual([]);
+
+    window.localStorage.setItem(
+      TRACKED_THREADS_STORAGE_KEY,
+      JSON.stringify({ version: 1, byOwner: 'corrupt' }),
+    );
+    expect(Object.keys(loadPersistedTrackedMap())).toEqual([]);
+
+    trackedThreadsStore.resetForTests();
+    expect(trackedThreadsStore.getSnapshot('constructor').threads).toEqual([]);
+    trackedThreadsStore.upsert('constructor', {
+      board: 'Test',
+      articleId: 'M.1.A.999',
+      title: 'Prototype safety',
+      author: 'op',
+      source: 'manual',
+      now: 1_800_000_000_000,
+    });
+    expect(trackedThreadsStore.getThread('constructor', 'Test', 'M.1.A.999')?.title).toBe(
+      'Prototype safety',
+    );
+    expect(trackedThreadsStore.getSnapshot('constructor').threads).toHaveLength(1);
+    expect(trackedThreadsStore.getSnapshot('toString').threads).toEqual([]);
+  });
 });

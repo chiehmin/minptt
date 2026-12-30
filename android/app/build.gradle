@@ -13,7 +13,7 @@ def computeSemverVersionCode = { String ver ->
     int maj = parts.length > 0 && parts[0].isInteger() ? Integer.parseInt(parts[0]) : 0
     int min = parts.length > 1 && parts[1].isInteger() ? Integer.parseInt(parts[1]) : 0
     int pat = parts.length > 2 && parts[2].isInteger() ? Integer.parseInt(parts[2]) : 0
-    return maj * 10000000 + min * 100000 + pat * 1000 + 1
+    return maj * 100000000 + min * 1000000 + pat * 10000 + 1
 }
 def appVersionName = project.hasProperty('versionName') ? project.property('versionName').toString() : rootPackageVersion
 def appVersionCode = project.hasProperty('versionCode')

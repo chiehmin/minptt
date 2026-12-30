@@ -31,6 +31,7 @@ import { clearCssAnimation, prefersReducedMotion, replayCssAnimation } from './l
 import { trackHeartbeat } from './lib/analytics';
 import { pttBbsSession } from './bbs/session';
 import {
+  clearHotFeedSwrCache,
   fetchArticleDetail,
   fetchBoardPage,
   fetchHotArticles,
@@ -3824,6 +3825,8 @@ function MinPttAppShell() {
       );
       if (switchedAccount) {
         clearPttFavorites();
+        clearHotFeedSwrCache();
+        boardsScrollTopByTabRef.current = {};
       }
 
       const memCached = pttBbsSession.getCachedFavorites();
@@ -3853,6 +3856,8 @@ function MinPttAppShell() {
     if (bbs.accountState === 'logged_out' && wasSignedInRef.current) {
       wasSignedInRef.current = false;
       clearPttFavorites();
+      clearHotFeedSwrCache();
+      boardsScrollTopByTabRef.current = {};
     }
   }, [
     bbs.isAuthenticated,
@@ -3926,7 +3931,12 @@ function MinPttAppShell() {
     void trackHeartbeat();
     if (!isNativeApp()) {
       if (pttBbsSession.getSnapshot().accountState === 'logged_out') {
+        const hadOwner = Boolean(pttFavoritesOwnerRef.current);
         clearPttFavorites();
+        if (hadOwner) {
+          clearHotFeedSwrCache();
+          boardsScrollTopByTabRef.current = {};
+        }
       }
       return;
     }
@@ -3938,7 +3948,12 @@ function MinPttAppShell() {
         if (!active) return;
         const snap = pttBbsSession.getSnapshot();
         if (snap.accountState === 'logged_out') {
+          const hadOwner = Boolean(pttFavoritesOwnerRef.current);
           clearPttFavorites();
+          if (hadOwner) {
+            clearHotFeedSwrCache();
+            boardsScrollTopByTabRef.current = {};
+          }
         }
       })
       .catch(() => {});
@@ -5246,7 +5261,7 @@ function MinPttAppShell() {
             boardTitle={activeBoardInfo?.title}
             articles={articles}
             pinnedArticles={pinnedArticles}
-            selectedArticleKey={selectedArticleKey}
+            selectedArticleKey={isDesktopViewport || isPeekingArticleList ? selectedArticleKey : null}
             loading={loadingBoard}
             loadingMore={loadingMore}
             loadMoreError={loadMoreError}

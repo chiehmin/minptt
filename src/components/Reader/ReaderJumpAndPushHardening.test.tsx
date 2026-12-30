@@ -1839,5 +1839,104 @@ describe('ArticleReader jump-to-new-pushes scroll anchoring & push hardening', (
         ro.restore();
       }
     });
+
+    it('keeps bottom settle pinned across browser shrink-clamping and omits pt-safe on header More dialog', () => {
+      const ro = installMockResizeObserver();
+      try {
+        const view = renderNode(
+          <AppStoreProvider>
+            <ArticleReader
+              article={makeArticle(40)}
+              loading={false}
+              error={null}
+              onRefresh={() => {}}
+              onSearchInBoard={() => {}}
+              onOpenLogin={() => {}}
+            />
+          </AppStoreProvider>,
+        );
+
+        const articleEl = view.container.querySelector('article') as HTMLElement;
+        const scrollEl = articleEl.parentElement as HTMLDivElement;
+        let scrollHeight = 6000;
+        let currentScrollTop = 0;
+        scrollEl.scrollTo = vi.fn((opts?: ScrollToOptions | number) => {
+          const target = typeof opts === 'number' ? opts : (opts?.top ?? 0);
+          currentScrollTop = Math.max(0, Math.min(scrollHeight - 600, target));
+        }) as typeof scrollEl.scrollTo;
+        Object.defineProperty(scrollEl, 'clientHeight', { configurable: true, get: () => 600 });
+        Object.defineProperty(scrollEl, 'scrollHeight', {
+          configurable: true,
+          get: () => scrollHeight,
+        });
+        Object.defineProperty(scrollEl, 'scrollTop', {
+          configurable: true,
+          get: () => currentScrollTop,
+          set: (v: number) => {
+            currentScrollTop = v;
+          },
+        });
+
+        const bottomBtn = Array.from(view.container.querySelectorAll('button')).find((b) =>
+          b.textContent?.includes('到底'),
+        )!;
+        act(() => {
+          bottomBtn.click();
+          vi.advanceTimersByTime(80);
+        });
+        expect(currentScrollTop).toBe(5400);
+
+        // Simulate keyboard close / shorter image shrinking scrollHeight while browser clamps scrollTop
+        scrollHeight = 5000;
+        currentScrollTop = 4400;
+        act(() => {
+          scrollEl.dispatchEvent(new Event('scroll'));
+          ro.triggerFor(articleEl);
+        });
+
+        // Subsequent growth should still snap to the new bottom because shrink-clamp did not cancel settle
+        scrollHeight = 6400;
+        act(() => {
+          ro.triggerFor(articleEl);
+        });
+        expect(currentScrollTop).toBe(5800);
+
+        // Header More dialog must omit pt-safe/pl-safe/pr-safe so Tailwind v4 @utility doesn't clobber pt-[calc(...)]
+        const headerMoreBtn = view.container.querySelector<HTMLButtonElement>(
+          '[data-testid="reader-header-more"]',
+        )!;
+        act(() => {
+          headerMoreBtn.click();
+        });
+        const headerDialog = view.container.querySelector<HTMLElement>(
+          '[role="dialog"][data-anchor="header"]',
+        )!;
+        expect(headerDialog).not.toBeNull();
+        expect(headerDialog.classList.contains('pt-safe')).toBe(false);
+        expect(headerDialog.classList.contains('pl-safe')).toBe(false);
+        expect(headerDialog.classList.contains('pr-safe')).toBe(false);
+
+        act(() => {
+          headerDialog.click();
+        });
+
+        // Bottom More dialog retains safe-area padding utilities
+        const bottomMoreBtn = view.container.querySelector<HTMLButtonElement>(
+          '[data-testid="reader-bottom-more"]',
+        )!;
+        act(() => {
+          bottomMoreBtn.click();
+        });
+        const bottomDialog = view.container.querySelector<HTMLElement>(
+          '[role="dialog"][data-anchor="bottom"]',
+        )!;
+        expect(bottomDialog).not.toBeNull();
+        expect(bottomDialog.classList.contains('pt-safe')).toBe(true);
+        expect(bottomDialog.classList.contains('pl-safe')).toBe(true);
+        expect(bottomDialog.classList.contains('pr-safe')).toBe(true);
+      } finally {
+        ro.restore();
+      }
+    });
   });
 });

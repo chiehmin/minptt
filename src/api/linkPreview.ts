@@ -8,12 +8,13 @@ import {
 } from '../../shared/linkPreview';
 import { isDemoMode } from '../lib/demoMode';
 import { isNativeApp, PttNative } from '../native/pttNative';
-import { raceWithSignal } from './http';
+import { createAbortError, isAbortError } from './http';
 
 const MAX_CACHE_ENTRIES = 200;
 const POSITIVE_TTL_MS = 30 * 60_000;
 const NEGATIVE_TTL_MS = 10 * 60_000;
 const MAX_CONCURRENT_REQUESTS = 3;
+const MAX_WAIT_QUEUE = 64;
 const FETCH_TIMEOUT_MS = 4500;
 
 interface CacheEntry {
@@ -21,11 +22,23 @@ interface CacheEntry {
   expiresAt: number;
 }
 
+interface WaitQueueEntry {
+  resolve: () => void;
+  reject: (err: unknown) => void;
+  cleanup: () => void;
+}
+
+interface InFlightEntry {
+  promise: Promise<LinkPreviewData | null>;
+  waiters: number;
+  controller: AbortController;
+}
+
 const previewCache = new Map<string, CacheEntry>();
-const inflightRequests = new Map<string, Promise<LinkPreviewData | null>>();
+const inflightRequests = new Map<string, InFlightEntry>();
 
 let activeRequests = 0;
-const waitQueue: Array<() => void> = [];
+const waitQueue: WaitQueueEntry[] = [];
 
 function normalizeCacheKey(rawUrl: string): string | null {
   try {
@@ -49,16 +62,47 @@ function setCachedPreview(key: string, value: LinkPreviewData | null): void {
   }
 }
 
-function acquireSlot(): Promise<void> | null {
+function acquireSlot(signal: AbortSignal): Promise<void> | null {
+  if (signal.aborted) {
+    return Promise.reject(createAbortError());
+  }
   if (activeRequests < MAX_CONCURRENT_REQUESTS) {
     activeRequests += 1;
     return null;
   }
-  return new Promise<void>((resolve) => {
-    waitQueue.push(() => {
-      activeRequests += 1;
-      resolve();
-    });
+  while (waitQueue.length >= MAX_WAIT_QUEUE) {
+    const evicted = waitQueue.shift();
+    if (evicted) {
+      evicted.cleanup();
+      evicted.reject(createAbortError());
+    }
+  }
+  return new Promise<void>((resolve, reject) => {
+    const cleanup = () => {
+      signal.removeEventListener('abort', onAbort);
+    };
+    const onAbort = () => {
+      const idx = waitQueue.indexOf(entry);
+      if (idx !== -1) {
+        waitQueue.splice(idx, 1);
+        cleanup();
+        reject(createAbortError());
+      }
+    };
+    const entry: WaitQueueEntry = {
+      resolve: () => {
+        cleanup();
+        activeRequests += 1;
+        resolve();
+      },
+      reject: (err: unknown) => {
+        cleanup();
+        reject(err);
+      },
+      cleanup,
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    waitQueue.push(entry);
   });
 }
 
@@ -66,7 +110,7 @@ function releaseSlot(): void {
   activeRequests = Math.max(0, activeRequests - 1);
   const next = waitQueue.shift();
   if (next) {
-    next();
+    next.resolve();
   }
 }
 
@@ -98,18 +142,27 @@ function sanitizeServerPreview(raw: unknown): LinkPreviewData | null {
   };
 }
 
-async function performPreviewRequest(normalizedUrl: string): Promise<LinkPreviewData | null> {
-  const wait = acquireSlot();
+async function performPreviewRequest(
+  normalizedUrl: string,
+  signal: AbortSignal,
+): Promise<LinkPreviewData | null> {
+  const wait = acquireSlot(signal);
   if (wait) {
     await wait;
   }
   try {
+    if (signal.aborted) {
+      throw createAbortError();
+    }
     if (isNativeApp()) {
       const res = await PttNative.fetchLinkPreview({
         url: normalizedUrl,
         timeoutMs: FETCH_TIMEOUT_MS,
         maxBytes: LINK_PREVIEW_MAX_BYTES,
       });
+      if (signal.aborted) {
+        throw createAbortError();
+      }
       if (!res || typeof res.status !== 'number' || res.status < 200 || res.status >= 400) {
         return null;
       }
@@ -124,18 +177,33 @@ async function performPreviewRequest(normalizedUrl: string): Promise<LinkPreview
     }
 
     const controller = new AbortController();
+    const onOuterAbort = () => controller.abort();
+    signal.addEventListener('abort', onOuterAbort, { once: true });
     const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS + 1500);
     try {
       const res = await fetch(`/api/link-preview?url=${encodeURIComponent(normalizedUrl)}`, {
         signal: controller.signal,
       });
+      if (signal.aborted) {
+        throw createAbortError();
+      }
       if (!res.ok) return null;
       const data = (await res.json().catch(() => null)) as { preview?: unknown } | null;
+      if (signal.aborted) {
+        throw createAbortError();
+      }
       return sanitizeServerPreview(data?.preview);
     } finally {
       clearTimeout(timer);
+      signal.removeEventListener('abort', onOuterAbort);
     }
-  } catch {
+  } catch (err) {
+    if (signal.aborted) {
+      throw createAbortError();
+    }
+    if (isAbortError(err)) {
+      return null;
+    }
     return null;
   } finally {
     releaseSlot();
@@ -179,15 +247,29 @@ export async function fetchLinkPreview(
     return null;
   }
 
-  let sharedPromise = inflightRequests.get(key);
-  if (!sharedPromise) {
-    const created = performPreviewRequest(key)
+  let entry = inflightRequests.get(key);
+  if (!entry) {
+    const controller = new AbortController();
+    const created: InFlightEntry = {
+      controller,
+      waiters: 0,
+      promise: Promise.resolve(null),
+    };
+    created.promise = performPreviewRequest(key, controller.signal)
       .then((result) => {
-        setCachedPreview(key, result);
+        if (!controller.signal.aborted && inflightRequests.get(key) === created) {
+          setCachedPreview(key, result);
+        }
         return result;
       })
-      .catch(() => {
-        setCachedPreview(key, null);
+      .catch((err) => {
+        if (
+          !controller.signal.aborted &&
+          !isAbortError(err) &&
+          inflightRequests.get(key) === created
+        ) {
+          setCachedPreview(key, null);
+        }
         return null;
       })
       .finally(() => {
@@ -196,17 +278,57 @@ export async function fetchLinkPreview(
         }
       });
     inflightRequests.set(key, created);
-    sharedPromise = created;
+    entry = created;
   }
 
-  try {
-    return await raceWithSignal(sharedPromise, signal);
-  } catch {
-    return null;
-  }
+  const activeEntry = entry;
+  activeEntry.waiters += 1;
+  return new Promise<LinkPreviewData | null>((resolve) => {
+    let settled = false;
+    const detach = (mayAbort: boolean) => {
+      if (settled) return false;
+      settled = true;
+      signal?.removeEventListener('abort', onAbort);
+      activeEntry.waiters = Math.max(0, activeEntry.waiters - 1);
+      if (mayAbort && activeEntry.waiters === 0) {
+        queueMicrotask(() => {
+          if (activeEntry.waiters === 0 && !activeEntry.controller.signal.aborted) {
+            if (inflightRequests.get(key) === activeEntry) {
+              inflightRequests.delete(key);
+            }
+            activeEntry.controller.abort();
+          }
+        });
+      }
+      return true;
+    };
+    const onAbort = () => {
+      if (detach(true)) resolve(null);
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    activeEntry.promise.then(
+      (value) => {
+        if (detach(false)) resolve(value);
+      },
+      () => {
+        if (detach(false)) resolve(null);
+      },
+    );
+  });
 }
 
 export function clearLinkPreviewCache(): void {
   previewCache.clear();
+  const pending = Array.from(inflightRequests.values());
   inflightRequests.clear();
+  for (const entry of pending) {
+    entry.controller.abort();
+  }
+  while (waitQueue.length > 0) {
+    const waiter = waitQueue.shift();
+    if (waiter) {
+      waiter.cleanup();
+      waiter.reject(createAbortError());
+    }
+  }
 }

@@ -70,7 +70,7 @@ function readEnvSelfUpdateFlag(): string | boolean | undefined {
     return testOverride.envFlag ?? undefined;
   }
   // Read `import.meta.env.VITE_*` directly so Vite can constant-fold & dead-code eliminate store builds.
-  const raw = import.meta.env?.VITE_ENABLE_SELF_UPDATE;
+  const raw = import.meta.env.VITE_ENABLE_SELF_UPDATE;
   if (typeof raw === 'boolean' || typeof raw === 'string') {
     return raw;
   }
@@ -126,7 +126,7 @@ export function resolveDistributionChannel(
       ? envChannel
       : testOverride && 'channel' in testOverride
         ? testOverride.channel
-        : import.meta.env?.VITE_DISTRIBUTION_CHANNEL;
+        : import.meta.env.VITE_DISTRIBUTION_CHANNEL;
 
   const parsed = normalizeChannel(candidate);
   if (parsed) return parsed;
@@ -183,7 +183,7 @@ export function getCurrentAppVersion(): string {
   if (testOverride?.currentVersion) {
     return testOverride.currentVersion.trim().replace(/^[vV]/, '');
   }
-  const raw = import.meta.env?.VITE_APP_VERSION;
+  const raw = import.meta.env.VITE_APP_VERSION;
   if (typeof raw === 'string' && raw.trim()) {
     return raw.trim().replace(/^[vV]/, '');
   }

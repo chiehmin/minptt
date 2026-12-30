@@ -21,7 +21,7 @@ permissions:
 concurrency:
   group: >-
     ${{
-      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.upload == true) ||
        (github.event_name == 'workflow_run' &&
         vars.AUTO_PLAYSTORE_NIGHTLY == 'true' &&
         github.event.workflow_run.conclusion == 'success' &&
@@ -35,6 +35,9 @@ concurrency:
 jobs:
   upload-nightly:
     name: Upload Nightly Android AAB to Play Internal Testing
+    concurrency:
+      group: ${{ (github.event_name != 'workflow_dispatch' || inputs.upload == true) && 'playstore-api-upload' || format('playstore-api-noop-{0}', github.run_id) }}
+      cancel-in-progress: false
     permissions:
       contents: read
       actions: read
@@ -85,10 +88,11 @@ jobs:
               --repo "$REPO" \
               --workflow "mobile.yml" \
               --branch "main" \
+              --event "push" \
               --status "success" \
-              --limit 10 \
-              --json databaseId,headSha,runNumber,event \
-              --jq 'map(select(.event == "push")) | .[0]')"
+              --limit 1 \
+              --json databaseId,headSha,runNumber \
+              --jq '.[0] // {}')"
             RUN_ID="$(printf '%s' "$LATEST_JSON" | node -e "const d = JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d?.databaseId || '');")"
             RUN_NUMBER="$(printf '%s' "$LATEST_JSON" | node -e "const d = JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d?.runNumber || '');")"
             TARGET_SHA="$(printf '%s' "$LATEST_JSON" | node -e "const d = JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d?.headSha || '');")"
@@ -97,7 +101,11 @@ jobs:
               exit 1
             fi
           fi
-          BASE_VERSION="$(node -p "require('./package.json').version")"
+          if [ "$EVENT_NAME" = "workflow_run" ]; then
+            BASE_VERSION="$(node -p "require('./package.json').version")"
+          else
+            BASE_VERSION="$(gh api "repos/${REPO}/contents/package.json?ref=${TARGET_SHA}" --jq '.content' | tr -d '\r\n' | base64 --decode | node -e "console.log(JSON.parse(require('fs').readFileSync(0,'utf8')).version)")"
+          fi
           SHORT_SHA="${TARGET_SHA:0:7}"
           echo "run_id=${RUN_ID}" >> "$GITHUB_OUTPUT"
           echo "run_number=${RUN_NUMBER}" >> "$GITHUB_OUTPUT"

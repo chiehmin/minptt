@@ -172,8 +172,8 @@ function getArticleCacheKey(board: string, cleanId: string, over18: boolean): st
   return `article:/bbs/${encodeURIComponent(board.trim().toLowerCase())}/${encodeURIComponent(cleanId.trim().toLowerCase())}.html:over18=${over18 ? 1 : 0}`;
 }
 
-function getPollingSessionKey(board: string, articleId: string): string {
-  return `${board.trim().toLowerCase()}:${articleId.trim().toLowerCase()}`;
+function getPollingSessionKey(board: string, articleId: string, over18: boolean): string {
+  return `${board.trim().toLowerCase()}:${articleId.trim().toLowerCase()}:over18=${over18 ? 1 : 0}`;
 }
 
 function getServerPollingSession(key: string): ServerArticlePollingSession | undefined {
@@ -206,11 +206,14 @@ function clearInFlightServerPollsForSession(sessionKey: string): void {
   }
 }
 
-function evictServerArticleCacheAndSession(board: string, cleanId: string, sessionKey: string): void {
+function evictServerArticleCacheAndSession(board: string, cleanId: string): void {
   cache.delete(getArticleCacheKey(board, cleanId, true));
   cache.delete(getArticleCacheKey(board, cleanId, false));
-  serverPollingSessions.delete(sessionKey);
-  clearInFlightServerPollsForSession(sessionKey);
+  for (const over18 of [true, false]) {
+    const sessionKey = getPollingSessionKey(board, cleanId, over18);
+    serverPollingSessions.delete(sessionKey);
+    clearInFlightServerPollsForSession(sessionKey);
+  }
 }
 
 export function clearServerPttCacheForTests(): void {
@@ -561,7 +564,7 @@ export async function getArticleDetail(options: {
 
   const path = `/bbs/${encodeURIComponent(board)}/${encodeURIComponent(cleanId)}.html`;
   const cacheKey = getArticleCacheKey(board, cleanId, over18);
-  const sessionKey = getPollingSessionKey(board, cleanId);
+  const sessionKey = getPollingSessionKey(board, cleanId, over18);
 
   if (!refresh) {
     const cached = cacheGet<ArticleDetail>(cacheKey);
@@ -572,7 +575,7 @@ export async function getArticleDetail(options: {
 
   const { status, html } = await fetchPttHtml(path, over18, { noCache: refresh });
   if (status === 404) {
-    evictServerArticleCacheAndSession(board, cleanId, sessionKey);
+    evictServerArticleCacheAndSession(board, cleanId);
     throw new Error('文章不存在或已被刪除');
   }
   if (status >= 400) {
@@ -719,7 +722,7 @@ export async function getArticlePreviewDetail(options: {
     signal,
   });
   if (status === 404) {
-    evictServerArticleCacheAndSession(board, cleanId, getPollingSessionKey(board, cleanId));
+    evictServerArticleCacheAndSession(board, cleanId);
     throw new Error('文章不存在或已被刪除');
   }
   if (status >= 400) {
@@ -975,7 +978,7 @@ export async function pollArticlePushes(options: {
       ? rawSincePushCount
       : undefined;
 
-  const sessionKey = getPollingSessionKey(board, cleanId);
+  const sessionKey = getPollingSessionKey(board, cleanId, over18);
   let session = getServerPollingSession(sessionKey);
   if (!session) {
     await getArticleDetail({ board, articleId: cleanId, over18, refresh: false });

@@ -118,7 +118,8 @@ jobs:
             BUILD_NUMBER="${MOBILE_RUN_NUMBER}.${GITHUB_RUN_NUMBER}"
           fi
           SKIP_UPLOAD="false"
-          if gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/v${IOS_MARKETING_VERSION}" >/dev/null 2>&1; then
+          TAG_EXACT_MATCH="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/v${IOS_MARKETING_VERSION}" --jq "type == \"object\" and .ref == \"refs/tags/v${IOS_MARKETING_VERSION}\"" 2>/dev/null || echo "false")"
+          if [ "${TAG_EXACT_MATCH}" = "true" ]; then
             SKIP_UPLOAD="true"
             echo "::notice::Tag v${IOS_MARKETING_VERSION} already exists; skipping superseded nightly TestFlight build."
           fi

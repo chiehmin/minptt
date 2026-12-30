@@ -79,6 +79,7 @@ jobs:
           WORKFLOW_RUN_NUMBER: ${{ github.event.workflow_run.run_number || '' }}
           WORKFLOW_HEAD_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
         run: |
+          set -o pipefail
           if [ "$EVENT_NAME" = "workflow_run" ] && [ -n "$WORKFLOW_RUN_ID" ]; then
             RUN_ID="$WORKFLOW_RUN_ID"
             RUN_NUMBER="$WORKFLOW_RUN_NUMBER"
@@ -91,20 +92,24 @@ jobs:
               --event "push" \
               --status "success" \
               --limit 1 \
-              --json databaseId,headSha,runNumber \
+              --json databaseId,headSha,number \
               --jq '.[0] // {}')"
             RUN_ID="$(printf '%s' "$LATEST_JSON" | node -e "const d = JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d?.databaseId || '');")"
-            RUN_NUMBER="$(printf '%s' "$LATEST_JSON" | node -e "const d = JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d?.runNumber || '');")"
+            RUN_NUMBER="$(printf '%s' "$LATEST_JSON" | node -e "const d = JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d?.number || '');")"
             TARGET_SHA="$(printf '%s' "$LATEST_JSON" | node -e "const d = JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d?.headSha || '');")"
-            if [ -z "$RUN_ID" ]; then
-              echo "::error::No completed push run found for mobile.yml on main."
+            if [ -z "$RUN_ID" ] || [ -z "$RUN_NUMBER" ] || [ -z "$TARGET_SHA" ]; then
+              echo "::error::No completed push run found for mobile.yml on main (id='${RUN_ID}', number='${RUN_NUMBER}', sha='${TARGET_SHA}')."
               exit 1
             fi
           fi
           if [ "$EVENT_NAME" = "workflow_run" ]; then
             BASE_VERSION="$(node -p "require('./package.json').version")"
           else
-            BASE_VERSION="$(gh api "repos/${REPO}/contents/package.json?ref=${TARGET_SHA}" --jq '.content' | tr -d '\r\n' | base64 --decode | node -e "console.log(JSON.parse(require('fs').readFileSync(0,'utf8')).version)")"
+            BASE_VERSION="$(gh api "repos/${REPO}/contents/package.json?ref=${TARGET_SHA}" --jq '.content' | tr -d '\r\n' | base64 --decode | node -e "console.log(JSON.parse(require('fs').readFileSync(0,'utf8')).version || '')")"
+          fi
+          if [ -z "$BASE_VERSION" ]; then
+            echo "::error::Failed to resolve package.json version for commit ${TARGET_SHA}."
+            exit 1
           fi
           SHORT_SHA="${TARGET_SHA:0:7}"
           echo "run_id=${RUN_ID}" >> "$GITHUB_OUTPUT"

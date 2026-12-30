@@ -1155,7 +1155,10 @@ export function BoardsPanel({
   const pendingRestoreTopRef = useRef<number | null>(null);
   const isVisibleRef = useRef(isVisible);
   isVisibleRef.current = isVisible;
-  useEffect(() => {
+  // Reset scrollTop synchronously before paint on tab switch (avoiding a 1-frame flash from a
+  // previously visited tab's cached offset), and restore scrollTop after returning from
+  // `display: none` or remount (WebKit resets scrollTop to 0 when hidden and can emit a stale 0).
+  useLayoutEffect(() => {
     if (prevTabRef.current !== tab) {
       prevTabRef.current = tab;
       savedScrollTopRef.current = 0;
@@ -1166,23 +1169,23 @@ export function BoardsPanel({
       if (listScrollEl) {
         listScrollEl.scrollTop = 0;
       }
+      return;
     }
-  }, [tab, listScrollEl, scrollTopByTabRef]);
-
-  // Restore scrollTop after returning from `display: none` or remount (WebKit resets scrollTop to 0
-  // when hidden and can briefly clamp/emit a stale 0 before the first paint frame).
-  useLayoutEffect(() => {
     if ((!isVisible && !isPeeking) || !listScrollEl) {
       pendingRestoreTopRef.current = null;
       return;
     }
+    const prevSaved = savedScrollTopRef.current;
     const target =
       scrollTopByTabRef && !hasFilterRef.current
         ? (scrollTopByTabRef.current[tab] ?? 0)
-        : savedScrollTopRef.current;
+        : prevSaved;
     savedScrollTopRef.current = target;
     if (target <= 0) {
       pendingRestoreTopRef.current = null;
+      if (prevSaved > 0 && listScrollEl.scrollTop > 0) {
+        listScrollEl.scrollTop = 0;
+      }
       return;
     }
     pendingRestoreTopRef.current = target;

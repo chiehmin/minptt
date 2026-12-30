@@ -725,6 +725,8 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     expect(playWorkflow).toContain('scripts/upload-play-internal.mjs');
     expect(playWorkflow).toContain('--track "internal"');
     expect(playWorkflow).toContain('GOOGLE_PLAY_SERVICE_ACCOUNT_JSON');
+    expect(playWorkflow).toContain('--json databaseId,headSha,number');
+    expect(playWorkflow).not.toContain('runNumber');
 
     // Demo snapshot partial-failure guard & verification contract (NAT-2)
     const demoGen = readFileSync(join(root, 'scripts/generate-demo-snapshot.mjs'), 'utf8');

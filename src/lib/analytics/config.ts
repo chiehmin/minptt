@@ -55,7 +55,15 @@ export function getAnalyticsTitle(platform: AnalyticsPlatform): string {
   return `MinPtt (${platform})`;
 }
 
+let memoryAnalyticsOptOut: boolean | null = null;
+
+/** In-memory mirror so opting out still takes effect when `localStorage` writes fail (e.g. private mode / quota). */
+export function setMemoryAnalyticsOptOut(optOut: boolean | null): void {
+  memoryAnalyticsOptOut = optOut;
+}
+
 export function isAnalyticsOptedOut(): boolean {
+  if (memoryAnalyticsOptOut !== null) return memoryAnalyticsOptOut;
   const raw = safeStorageGet(ANALYTICS_OPT_OUT_KEY);
   return raw === '1' || raw === 'true';
 }

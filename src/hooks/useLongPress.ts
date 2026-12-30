@@ -217,7 +217,14 @@ export function useLongPress({
         longPressFiredRef.current ||
         Date.now() < suppressClickUntilRef.current ||
         Boolean(isExternalSuppressedRef.current?.());
-      if (isTouch && handleTouchContextMenu && !hadActiveTouchGesture && !alreadyHandled) {
+      if (isTouch && !handleTouchContextMenu) {
+        e.preventDefault();
+        if (!hadActiveTouchGesture) {
+          clearTimer();
+        }
+        return;
+      }
+      if (isTouch && !hadActiveTouchGesture && !alreadyHandled) {
         return;
       }
       if (!isTouch && ignoreDesktopTextSelection) {

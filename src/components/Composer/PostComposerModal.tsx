@@ -353,6 +353,13 @@ export function PostComposerModal({
       if (prevOwner !== 'guest' && draftOwner !== 'guest') {
         flushDraftRef.current();
         setDraftHydrationSeq((n) => n + 1);
+      } else if (
+        prevOwner === 'guest' &&
+        draftOwner !== 'guest' &&
+        activeTarget.kind === 'edit' &&
+        activeTarget.originalBody === undefined
+      ) {
+        setDraftHydrationSeq((n) => n + 1);
       }
     }
 
@@ -720,7 +727,9 @@ export function PostComposerModal({
           ...(titleChanged ? { title: cleanEditTitle } : {}),
           ...(bodyChanged ? { body: normalizedBody, originalBody: baselineBody } : {}),
         });
-        skipFlushOnUnmountRef.current = true;
+        if (submitSeq === submitSeqRef.current) {
+          skipFlushOnUnmountRef.current = true;
+        }
         try {
           const activeKey = resolveEffectiveHydratedKey() || getDraftKey(target, draftOwner);
           if (!bodyReady && restoredEditDraftBodyRef.current) {
@@ -804,6 +813,7 @@ export function PostComposerModal({
       const resolvedSignatureLine = includeSignature
         ? await resolveDeviceSignatureLine().catch(() => signatureLine)
         : signatureLine;
+      if (!mountedRef.current || submitSeq !== submitSeqRef.current) return;
       const bodyToSubmit = appendPostSignature(body, {
         enabled: includeSignature,
         signatureLine: resolvedSignatureLine,
@@ -832,7 +842,9 @@ export function PostComposerModal({
           ...(anonymousChoice !== undefined ? { anonymous: anonymousChoice } : {}),
         });
       }
-      skipFlushOnUnmountRef.current = true;
+      if (submitSeq === submitSeqRef.current) {
+        skipFlushOnUnmountRef.current = true;
+      }
       try {
         window.localStorage.removeItem(resolveEffectiveHydratedKey() || getDraftKey(target, draftOwner));
       } catch {

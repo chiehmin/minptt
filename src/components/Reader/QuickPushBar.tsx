@@ -105,6 +105,7 @@ interface PendingPushContext {
   primaryTag: PushTag;
   resolvedUser: string;
   settled: boolean;
+  flushedDraft?: string;
 }
 
 export const QuickPushBar = React.memo(
@@ -315,6 +316,7 @@ export const QuickPushBar = React.memo(
           !ctx.isNest && ctx.sentCount > 0
             ? ctx.chunks.slice(ctx.sentCount).join('\n')
             : ctx.content;
+        ctx.flushedDraft = remaining.trim();
         writePushDraft(ctx.draftKey, remaining);
       } else if (!pushingRef.current) {
         writePushDraft(targetDraftKey, pushTextRef.current);
@@ -384,10 +386,10 @@ export const QuickPushBar = React.memo(
     }, [draftKey, updatePushText]);
 
     useEffect(() => {
-      return subscribeSettledPushDraft(draftKey, (submittedText) => {
+      return subscribeSettledPushDraft(draftKey, (expectedText, nextText) => {
         if (!mountedRef.current || activeDraftKeyRef.current !== draftKey) return;
-        if (!pushingRef.current && pushTextRef.current.trim() === submittedText) {
-          updatePushText('');
+        if (!pushingRef.current && pushTextRef.current.trim() === expectedText) {
+          updatePushText(nextText ?? '');
           lastSelectionRef.current = null;
           pendingCaretRef.current = null;
         }
@@ -832,7 +834,11 @@ export const QuickPushBar = React.memo(
         )) as number | Partial<PushArticleResult> | void;
 
         submitCtx.settled = true;
-        if (readPushDraft(submitDraftKey).trim() === content) {
+        const storedBeforeClear = readPushDraft(submitDraftKey).trim();
+        if (
+          storedBeforeClear === content ||
+          (submitCtx.flushedDraft !== undefined && storedBeforeClear === submitCtx.flushedDraft)
+        ) {
           writePushDraft(submitDraftKey, '');
         }
 
@@ -891,6 +897,9 @@ export const QuickPushBar = React.memo(
         }
         submitCtx.committedCount = finalChunks.length;
         notifySettledPushDraft(submitDraftKey, content);
+        if (submitCtx.flushedDraft !== undefined && submitCtx.flushedDraft !== content) {
+          notifySettledPushDraft(submitDraftKey, submitCtx.flushedDraft);
+        }
 
         if (
           !mountedRef.current ||
@@ -938,14 +947,20 @@ export const QuickPushBar = React.memo(
               });
             }
           }
-          writePushDraft(submitDraftKey, err.remainingText);
           if (
             !mountedRef.current ||
             activeArticleKeyRef.current !== submitArticleKey ||
             activeDraftKeyRef.current !== submitDraftKey
           ) {
+            const expected = submitCtx.flushedDraft ?? content;
+            const currentStored = readPushDraft(submitDraftKey).trim();
+            if (currentStored === '' || currentStored === expected) {
+              writePushDraft(submitDraftKey, err.remainingText);
+              notifySettledPushDraft(submitDraftKey, expected, err.remainingText);
+            }
             return;
           }
+          writePushDraft(submitDraftKey, err.remainingText);
           updatePushText(err.remainingText);
           const nextCaret = err.remainingText.length;
           pendingCaretRef.current = nextCaret;
@@ -982,7 +997,12 @@ export const QuickPushBar = React.memo(
               !isNestMode && submitCtx.sentCount > 0
                 ? classicChunks.slice(submitCtx.sentCount).join('\n')
                 : content;
-            writePushDraft(submitDraftKey, remaining);
+            const expected = submitCtx.flushedDraft ?? content;
+            const currentStored = readPushDraft(submitDraftKey).trim();
+            if (currentStored === '' || currentStored === expected) {
+              writePushDraft(submitDraftKey, remaining);
+              notifySettledPushDraft(submitDraftKey, expected, remaining);
+            }
             return;
           }
           showPushFeedback(

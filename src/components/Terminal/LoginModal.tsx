@@ -644,9 +644,13 @@ export function LoginModal({ open, onClose, initialMode = 'default' }: LoginModa
               <button
                 type="button"
                 onClick={() => {
-                    setConfirmingRemoveUser(null);
-                    pttBbsSession.disconnect(false);
-                  }}
+                  loginAttemptSeqRef.current += 1;
+                  setQuickLoginUser(null);
+                  setReconnectingManual(false);
+                  setConfirmingRemoveUser(null);
+                  setLocalError(null);
+                  pttBbsSession.disconnect(false);
+                }}
                 className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--bg-elevated)] py-2.5 text-xs font-semibold text-[var(--text-secondary)] ring-1 ring-[var(--border-subtle)] transition active:scale-[0.98] hover:bg-rose-500/12 hover:text-rose-400"
               >
                 <LogOut className="h-3.5 w-3.5" />
@@ -748,6 +752,15 @@ export function LoginModal({ open, onClose, initialMode = 'default' }: LoginModa
                   <LogOut className="h-4 w-4" />
                   {logoutLabel}
                 </button>
+                {isBusy && !removingUser && (
+                  <button
+                    type="button"
+                    onClick={handleCancelPendingAuth}
+                    className="flex w-full items-center justify-center rounded-xl bg-[var(--bg-elevated)] py-2.5 text-xs font-semibold text-[var(--text-secondary)] ring-1 ring-[var(--border-subtle)] transition active:scale-[0.98] hover:bg-rose-500/12 hover:text-rose-400"
+                  >
+                    取消登入
+                  </button>
+                )}
               </div>
             </div>
           ) : accountState === 'offline_ready' && !addAccountMode ? (
@@ -819,6 +832,15 @@ export function LoginModal({ open, onClose, initialMode = 'default' }: LoginModa
                   <LogOut className="h-3.5 w-3.5" />
                   {logoutLabel}
                 </button>
+                {isBusy && !removingUser && (
+                  <button
+                    type="button"
+                    onClick={handleCancelPendingAuth}
+                    className="flex w-full items-center justify-center rounded-xl bg-[var(--bg-elevated)] py-2.5 text-xs font-semibold text-[var(--text-secondary)] ring-1 ring-[var(--border-subtle)] transition active:scale-[0.98] hover:bg-rose-500/12 hover:text-rose-400"
+                  >
+                    取消登入
+                  </button>
+                )}
               </div>
             </div>
           ) : (

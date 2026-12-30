@@ -181,6 +181,7 @@ export function canStackCategoryInGutter(category: string | null): category is s
 }
 
 const RECOMMEND_TOKEN_RE = /(?:^|\s)recommend:-?\d+(?=\s|$)/gi;
+const RECOMMEND_POSITIVE_TOKEN_RE = /(?:^|\s)recommend:(\d+)(?=\s|$)/i;
 const EXACT_RECOMMEND_RE = /^recommend:(\d+)$/i;
 
 export function isThreadSearchQuery(query: string): boolean {
@@ -205,6 +206,16 @@ export function withRecommendQuery(activeQuery: string, threshold: number | null
 
 export function parseRecommendThreshold(query: string): number | null {
   const match = EXACT_RECOMMEND_RE.exec(query.trim());
+  if (!match) return null;
+  const n = Number.parseInt(match[1], 10);
+  return Number.isFinite(n) ? n : null;
+}
+
+/** Extracts a standalone `recommend:<N>` threshold from either an exact or compound query (returns `null` for `thread:`). */
+export function parseInlineRecommendThreshold(query: string): number | null {
+  const trimmed = query.trim();
+  if (!trimmed || isThreadSearchQuery(trimmed)) return null;
+  const match = RECOMMEND_POSITIVE_TOKEN_RE.exec(trimmed);
   if (!match) return null;
   const n = Number.parseInt(match[1], 10);
   return Number.isFinite(n) ? n : null;

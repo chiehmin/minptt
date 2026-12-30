@@ -659,6 +659,8 @@ function finalizeArticleDetail<TNode, TEl extends TNode>(params: {
   // Finalize pushes, Nest HTML comments, and inline-reply media after body & authorId recovery
   // so push images follow body images and OP badge works.
   const pushes: PushItem[] = [];
+  const usedFloors = new Set<number>();
+  let maxFloor = 0;
   let pushCount = 0;
   let booCount = 0;
   let arrowCount = 0;
@@ -668,7 +670,15 @@ function finalizeArticleDetail<TNode, TEl extends TNode>(params: {
     else if (rawPush.tag === '噓') booCount++;
     else arrowCount++;
 
-    const floor = rawPush.explicitFloor ?? pushes.length + 1;
+    let floor: number;
+    if (rawPush.explicitFloor !== undefined && !usedFloors.has(rawPush.explicitFloor)) {
+      floor = rawPush.explicitFloor;
+    } else {
+      floor = Math.max(pushes.length + 1, maxFloor + 1);
+      while (usedFloors.has(floor)) floor++;
+    }
+    usedFloors.add(floor);
+    if (floor > maxFloor) maxFloor = floor;
     const pushMedia: MediaItem[] = [];
 
     for (const seg of rawPush.segments) {
@@ -762,7 +772,7 @@ function finalizeArticleDetail<TNode, TEl extends TNode>(params: {
       score: pushCount - booCount,
     },
     hasAnsiArt,
-    ...(hasNestComments ? { commentMode: 'nest' as const } : {}),
+    ...(hasNestComments || rating ? { commentMode: 'nest' as const } : {}),
     ...(rating ? { rating } : {}),
     ...(warningText ? { truncatedWarning: warningText } : {}),
   };

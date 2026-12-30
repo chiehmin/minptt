@@ -912,5 +912,27 @@ N. Jokic       C 36:21  8-13   0-3   6-9  +6  6  8 14 14  22  41
     expect(parseArticle(noOriginHtml, 'Test', 'M.1798530000.A.002', true).pushes.map((p) => p.userId)).toEqual([
       'kept1',
     ]);
+
+    // 5. Zero-comment Nest article carrying #article-rating emits commentMode: 'nest' (B-8)
+    const zeroCommentRated = `
+      <div id="main-content">
+        <div id="article-rating" data-rating-enabled="true" data-rating-upvotes="12" data-rating-downvotes="2" data-rating-score="10"></div>
+        內文
+      </div>
+    `;
+    const ratedParsed = parseArticle(zeroCommentRated, 'Test', 'M.1798530000.A.003', true);
+    expect(ratedParsed.commentMode).toBe('nest');
+    expect(ratedParsed.rating?.score).toBe(10);
+
+    // 6. Mixed explicit and missing Nest comment floors do not collide (B-10)
+    const mixedFloorHtml = `
+      <div id="main-content">
+        內文
+        <div class="comment" data-comment-floor="2"><span class="comment-userid">u2</span><span class="comment-content">two</span><span class="comment-datetime">12/29 12:01</span></div>
+        <div class="comment"><span class="comment-userid">u3</span><span class="comment-content">three</span><span class="comment-datetime">12/29 12:02</span></div>
+      </div>
+    `;
+    const mixedParsed = parseArticle(mixedFloorHtml, 'Test', 'M.1798530000.A.004', true);
+    expect(mixedParsed.pushes.map((p) => p.floor)).toEqual([2, 3]);
   });
 });

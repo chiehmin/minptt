@@ -641,6 +641,7 @@ class TrackedThreadsStore {
                 sincePushCount: knownPushCount,
                 signal,
               });
+              if (signal.aborted || this.epoch !== runEpoch) return;
               if (pollRes && pollRes.status === 'refetch') {
                 needsRefetch = true;
               } else if (pollRes && (pollRes.status === 'idle' || pollRes.status === 'timeout')) {
@@ -669,6 +670,7 @@ class TrackedThreadsStore {
               refresh: force || needsRefetch,
               signal,
             });
+            if (signal.aborted || this.epoch !== runEpoch) return;
             checkedCount++;
             let itemUpdated = false;
             updateOne(key, (cur) => {

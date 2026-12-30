@@ -1077,4 +1077,44 @@ describe('ArticleList filters, search presets, #AID/URL jump, Escape, Over-18 & 
 
     view.unmount();
   });
+
+  it('resets 爆/N推+ chip on new search or cleared query, strips inline recommend: on re-submitted compound query, and ignores prototype board keys', () => {
+    const onSearch = vi.fn();
+    const boomArt = makeArticle({ id: 'M.1700000010.A.001', title: '[爆卦] 大事件', pushScore: 100, pushRaw: '爆' });
+    const normalArt = makeArticle({ id: 'M.1700000011.A.002', title: '[新聞] 普通文章', pushScore: 25, pushRaw: '25' });
+    const props = makeDefaultProps({ articles: [boomArt, normalArt], onSearch });
+    const view = renderWithStore(<ArticleList {...props} activeQuery="recommend:100" />);
+
+    const getChip = (label: string) =>
+      Array.from(view.container.querySelectorAll<HTMLButtonElement>('[data-testid="board-category-strip"] button')).find(
+        (b) => b.textContent?.trim() === label,
+      )!;
+
+    // 1. Switching from recommend:100 to recommend:20 must reset __boom__ so 25-push article is visible
+    view.rerender(<ArticleList {...props} activeQuery="recommend:20" />);
+    expect(view.container.textContent).toContain('普通文章');
+
+    // 2. Switching from recommend:100 to thread: query must reset __boom__
+    view.rerender(<ArticleList {...props} activeQuery="recommend:100" />);
+    view.rerender(<ArticleList {...props} activeQuery="thread:[新聞] 測試" />);
+    expect(view.container.textContent).toContain('普通文章');
+
+    // 3. Clearing a thread: query while 爆 is locally active must clear __boom__
+    act(() => getChip('爆').click());
+    view.rerender(<ArticleList {...props} activeQuery="" />);
+    expect(view.container.textContent).toContain('普通文章');
+
+    // 4. Toggling 全部 on an untracked/re-submitted compound query `recommend:100 新聞` strips recommend:100
+    onSearch.mockClear();
+    view.rerender(<ArticleList {...props} activeQuery="recommend:100 新聞" />);
+    act(() => getChip('全部').click());
+    expect(onSearch).toHaveBeenCalledWith('新聞');
+
+    view.unmount();
+
+    // 5. Prototype board name (`constructor`) must not render Object function as pushThreshold
+    const protoView = renderWithStore(<ArticleList {...props} board="constructor" />);
+    expect(protoView.container.textContent).not.toContain('[native code]');
+    protoView.unmount();
+  });
 });

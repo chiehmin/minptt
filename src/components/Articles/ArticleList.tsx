@@ -62,6 +62,7 @@ import {
   LONG_PRESS_MOVE_THRESHOLD_PX,
   MAX_THUMB_CACHE_ENTRIES,
   mergeBoundedRecord,
+  parseInlineRecommendThreshold,
   parseRecommendThreshold,
   PULL_UP_OVERLAY_HEIGHT_PX,
   resolveDeletableArticleAid,
@@ -188,9 +189,17 @@ export const ArticleList = React.memo(function ArticleList({
     updateSettings,
   } = useAppStore();
   const boardLower = board.trim().toLowerCase();
+  const thresholdMap = settings.boardPushThresholds;
   const pushThreshold = isHotFeed
     ? DEFAULT_BOARD_PUSH_THRESHOLD
-    : (settings.boardPushThresholds?.[boardLower] ?? DEFAULT_BOARD_PUSH_THRESHOLD);
+    : thresholdMap &&
+        boardLower !== '__proto__' &&
+        boardLower !== 'constructor' &&
+        boardLower !== 'prototype' &&
+        Object.hasOwn(thresholdMap, boardLower) &&
+        typeof thresholdMap[boardLower] === 'number'
+      ? thresholdMap[boardLower]
+      : DEFAULT_BOARD_PUSH_THRESHOLD;
   const exactRecommendThreshold = isHotFeed ? null : parseRecommendThreshold(activeQuery);
   const initialSelectedCategory =
     exactRecommendThreshold === 100
@@ -583,7 +592,12 @@ export const ArticleList = React.memo(function ArticleList({
     if (isHotFeed) {
       setLocalHotFilter('');
     } else {
+      chipRecommendQueryRef.current = null;
+      suppressAutoOpenSearchForQueryRef.current = null;
       setSearchInput('');
+      setSelectedCategory((prev) =>
+        prev === '__boom__' || prev === '__hot30__' ? '__all__' : prev,
+      );
       if (activeQuery) onSearch('');
     }
   });
@@ -765,15 +779,26 @@ export const ArticleList = React.memo(function ArticleList({
       if (trimmed && !suppressed) {
         setSearchOpen(true);
       }
-      if (
-        !isHotFeed &&
-        !trimmed &&
-        (chipRecommendQueryRef.current === prevTrimmed || parseRecommendThreshold(prevTrimmed) !== null)
-      ) {
+      if (!isHotFeed && !trimmed) {
         chipRecommendQueryRef.current = null;
         setSelectedCategory((prev) =>
           prev === '__boom__' || prev === '__hot30__' ? '__all__' : prev,
         );
+      } else if (!isHotFeed && trimmed && chipRecommendQueryRef.current !== trimmed) {
+        chipRecommendQueryRef.current = null;
+        const rec = parseRecommendThreshold(trimmed);
+        const inlineRec = parseInlineRecommendThreshold(trimmed);
+        if (rec === 100) {
+          setSelectedCategory('__boom__');
+        } else if (rec !== null && rec === pushThreshold) {
+          setSelectedCategory('__hot30__');
+        } else {
+          setSelectedCategory((prev) => {
+            if (prev === '__boom__' && inlineRec !== 100) return '__all__';
+            if (prev === '__hot30__' && inlineRec !== pushThreshold) return '__all__';
+            return prev;
+          });
+        }
       }
     }
     if (!isHotFeed && trimmed) {
@@ -884,8 +909,9 @@ export const ArticleList = React.memo(function ArticleList({
     (threshold: number) => {
       const trimmed = activeQueryRef.current.trim();
       const nextQuery = withRecommendQuery(trimmed, threshold);
-      if (nextQuery !== null && nextQuery !== trimmed) {
-        chipRecommendQueryRef.current = nextQuery;
+      if (nextQuery === null) return;
+      chipRecommendQueryRef.current = nextQuery;
+      if (nextQuery !== trimmed) {
         suppressAutoOpenSearchForQueryRef.current = nextQuery;
         onSearch(nextQuery);
       }
@@ -894,13 +920,13 @@ export const ArticleList = React.memo(function ArticleList({
   );
 
   const clearChipRecommendQuery = useCallback(
-    (includeExactMatch: boolean) => {
+    (includeMatchingToken: boolean) => {
       const trimmed = activeQueryRef.current.trim();
       const isTracked =
         chipRecommendQueryRef.current !== null && chipRecommendQueryRef.current === trimmed;
-      const rec = parseRecommendThreshold(trimmed);
-      const isExact = rec !== null && (rec === 100 || rec === pushThreshold);
-      if (!isTracked && !(includeExactMatch && isExact)) return;
+      const rec = parseInlineRecommendThreshold(trimmed);
+      const isMatchingChipToken = rec !== null && (rec === 100 || rec === pushThreshold);
+      if (!isTracked && !(includeMatchingToken && isMatchingChipToken)) return;
       chipRecommendQueryRef.current = null;
       const stripped = withRecommendQuery(trimmed, null);
       if (stripped !== null && stripped !== trimmed) {
@@ -1496,9 +1522,13 @@ export const ArticleList = React.memo(function ArticleList({
     chipRecommendQueryRef.current = null;
     suppressAutoOpenSearchForQueryRef.current = null;
     const next = searchInput.trim();
-    if (!next && (selectedCategory === '__boom__' || selectedCategory === '__hot30__')) {
-      setSelectedCategory('__all__');
-    }
+    const inlineRec = parseInlineRecommendThreshold(next);
+    setSelectedCategory((prev) => {
+      if (!next && (prev === '__boom__' || prev === '__hot30__')) return '__all__';
+      if (prev === '__boom__' && inlineRec !== 100) return '__all__';
+      if (prev === '__hot30__' && inlineRec !== pushThreshold) return '__all__';
+      return prev;
+    });
     onSearch(next);
   };
 
@@ -1878,6 +1908,12 @@ export const ArticleList = React.memo(function ArticleList({
                       suppressAutoOpenSearchForQueryRef.current = null;
                       setSearchInput(preset.q);
                       if (!preset.q.endsWith(':')) {
+                        const presetRec = parseRecommendThreshold(preset.q);
+                        setSelectedCategory((prev) => {
+                          if (presetRec === 100) return '__boom__';
+                          if (presetRec !== null && presetRec === pushThreshold) return '__hot30__';
+                          return prev === '__boom__' || prev === '__hot30__' ? '__all__' : prev;
+                        });
                         onSearch(preset.q);
                       }
                     }}
@@ -1897,7 +1933,7 @@ export const ArticleList = React.memo(function ArticleList({
           (articles.length > 0 || Boolean(activeQuery) || selectedCategory !== '__all__') && (
           <div
             data-testid="board-category-strip"
-            className="no-scrollbar flex items-center gap-1.5 overflow-x-auto px-3 py-2 text-[0.6875rem]"
+            className="no-scrollbar flex items-center gap-1.5 overflow-x-auto overflow-y-hidden overscroll-x-contain px-3 py-2 text-[0.6875rem]"
           >
             <button
               type="button"
@@ -2604,7 +2640,7 @@ export const ArticleList = React.memo(function ArticleList({
       <ToastHost standaloneScope={toastScope} />
 
       {/* Per-Board Custom Push Threshold Sheet (#56) */}
-      {!isHotFeed && pushThresholdSheetOpen && (
+      {isVisible && !isHotFeed && pushThresholdSheetOpen && (
         <PushThresholdSheet
           key={boardLower}
           board={board}
@@ -2617,7 +2653,7 @@ export const ArticleList = React.memo(function ArticleList({
       )}
 
       {/* Long-Press / Right-Click Article Action Bottom Sheet (isolated useBbsSession) */}
-      {actionSheetArticle && (
+      {isVisible && actionSheetArticle && (
         <ArticleActionSheet
           key={`${actionSheetArticle.board}:${actionSheetArticle.id}`}
           article={actionSheetArticle}
@@ -2667,7 +2703,7 @@ export const ArticleList = React.memo(function ArticleList({
       )}
       {/* Report / Hide Objectionable Content Modal (App Store Guideline 1.2) */}
       <ReportContentModal
-        target={reportTarget}
+        target={isVisible ? reportTarget : null}
         canBlockAuthor={Boolean(reportTarget?.authorId)}
         authorAlreadyBlocked={Boolean(
           reportTarget?.authorId && isBlockedAuthor(reportTarget.authorId),

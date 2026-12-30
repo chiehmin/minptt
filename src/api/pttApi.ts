@@ -667,11 +667,24 @@ export async function fetchBoardPage(params: {
       qs.set('_t', String(Date.now()));
     }
 
-    const data = await fetchJson<BoardPageResponse>(
-      `/api/boards/${encodeURIComponent(board)}/articles?${qs.toString()}`,
-      refresh,
-      reqSignal,
-    );
+    let data: BoardPageResponse;
+    try {
+      data = await fetchJson<BoardPageResponse>(
+        `/api/boards/${encodeURIComponent(board)}/articles?${qs.toString()}`,
+        refresh,
+        reqSignal,
+      );
+    } catch (err) {
+      if (
+        isFirstIndexPage &&
+        err &&
+        typeof err === 'object' &&
+        (err as { status?: number }).status === 404
+      ) {
+        invalidateBoardPageCache(board);
+      }
+      throw err;
+    }
     if (isFirstIndexPage) {
       if (data.requiresOver18 && !over18) {
         markBoardOver18Skipped(board);

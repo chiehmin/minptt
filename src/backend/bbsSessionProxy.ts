@@ -269,12 +269,33 @@ export function loadBbsSession(): Promise<PttBbsSession> {
 }
 
 async function loadForAuthAction(): Promise<PttBbsSession | null> {
-  const epoch = standbyAuthEpoch;
+  if (loadedSession) return loadedSession;
+  const epoch = ++standbyAuthEpoch;
+  const prevPendingDisconnect = pendingDisconnectBeforeLoad;
+  const prevSuppressed = standbyAutoLoginSuppressed;
   pendingDisconnectBeforeLoad = null;
   standbyAutoLoginSuppressed = false;
+  try {
+    const session = await loadBbsSession();
+    if (epoch !== standbyAuthEpoch) {
+      return null;
+    }
+    return session;
+  } catch (err) {
+    if (epoch === standbyAuthEpoch) {
+      pendingDisconnectBeforeLoad = prevPendingDisconnect;
+      standbyAutoLoginSuppressed = prevSuppressed;
+    }
+    throw err;
+  }
+}
+
+async function loadForQueuedAction(): Promise<PttBbsSession> {
+  if (loadedSession) return loadedSession;
+  const epoch = standbyAuthEpoch;
   const session = await loadBbsSession();
   if (epoch !== standbyAuthEpoch) {
-    return null;
+    throw new Error('操作已取消');
   }
   return session;
 }
@@ -509,87 +530,87 @@ export const pttBbsSession: BbsSessionFacade = {
   },
 
   async fetchFavoriteTree(...args) {
-    return (await loadBbsSession()).fetchFavoriteTree(...args);
+    return (await loadForQueuedAction()).fetchFavoriteTree(...args);
   },
 
   async addFavoriteBoard(...args) {
-    return (await loadBbsSession()).addFavoriteBoard(...args);
+    return (await loadForQueuedAction()).addFavoriteBoard(...args);
   },
 
   async removeFavoriteBoard(...args) {
-    return (await loadBbsSession()).removeFavoriteBoard(...args);
+    return (await loadForQueuedAction()).removeFavoriteBoard(...args);
   },
 
   async moveFavoriteBoard(...args) {
-    return (await loadBbsSession()).moveFavoriteBoard(...args);
+    return (await loadForQueuedAction()).moveFavoriteBoard(...args);
   },
 
   async addFavoriteSeparator(...args) {
-    return (await loadBbsSession()).addFavoriteSeparator(...args);
+    return (await loadForQueuedAction()).addFavoriteSeparator(...args);
   },
 
   async removeFavoriteSeparator(...args) {
-    return (await loadBbsSession()).removeFavoriteSeparator(...args);
+    return (await loadForQueuedAction()).removeFavoriteSeparator(...args);
   },
 
   async fetchArticleTailPushes(...args) {
-    return (await loadBbsSession()).fetchArticleTailPushes(...args);
+    return (await loadForQueuedAction()).fetchArticleTailPushes(...args);
   },
 
   async postArticle(...args) {
-    return (await loadBbsSession()).postArticle(...args);
+    return (await loadForQueuedAction()).postArticle(...args);
   },
 
   async replyArticle(...args) {
-    return (await loadBbsSession()).replyArticle(...args);
+    return (await loadForQueuedAction()).replyArticle(...args);
   },
 
   async editArticle(...args) {
-    return (await loadBbsSession()).editArticle(...args);
+    return (await loadForQueuedAction()).editArticle(...args);
   },
 
   async deleteArticle(...args) {
-    return (await loadBbsSession()).deleteArticle(...args);
+    return (await loadForQueuedAction()).deleteArticle(...args);
   },
 
   async pushArticle(...args) {
-    return (await loadBbsSession()).pushArticle(...args);
+    return (await loadForQueuedAction()).pushArticle(...args);
   },
 
   async editMyComment(...args) {
-    return (await loadBbsSession()).editMyComment(...args);
+    return (await loadForQueuedAction()).editMyComment(...args);
   },
 
   async deleteMyComment(...args) {
-    return (await loadBbsSession()).deleteMyComment(...args);
+    return (await loadForQueuedAction()).deleteMyComment(...args);
   },
 
   async rateArticle(...args) {
-    return (await loadBbsSession()).rateArticle(...args);
+    return (await loadForQueuedAction()).rateArticle(...args);
   },
 
   async fetchArticleRatingDetails(...args) {
-    return (await loadBbsSession()).fetchArticleRatingDetails(...args);
+    return (await loadForQueuedAction()).fetchArticleRatingDetails(...args);
   },
 
   async fetchMailList(...args) {
-    return (await loadBbsSession()).fetchMailList(...args);
+    return (await loadForQueuedAction()).fetchMailList(...args);
   },
 
   async fetchOlderMails(...args) {
-    return (await loadBbsSession()).fetchOlderMails(...args);
+    return (await loadForQueuedAction()).fetchOlderMails(...args);
   },
 
   async fetchMailDetail(...args) {
-    return (await loadBbsSession()).fetchMailDetail(...args);
+    return (await loadForQueuedAction()).fetchMailDetail(...args);
   },
 
   async sendMail(...args) {
-    return (await loadBbsSession()).sendMail(...args);
+    return (await loadForQueuedAction()).sendMail(...args);
   },
 
   async deleteMail(...args) {
-    return (await loadBbsSession()).deleteMail(...args);
+    return (await loadForQueuedAction()).deleteMail(...args);
   },
 };
 

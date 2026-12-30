@@ -47,6 +47,8 @@ const sessionLoadMocks = vi.hoisted(() => {
     getCachedMailList: vi.fn(() => ({ mails: [], updatedAt: 42 })),
     getCachedMailDetail: vi.fn(() => null),
     markCachedMailRead: vi.fn(),
+    fetchMailList: vi.fn(async () => []),
+    fetchFavoriteTree: vi.fn(async () => []),
   };
   return {
     listeners,
@@ -285,5 +287,25 @@ describe('src/backend/bbsSessionProxy & bbsErrors (F1)', () => {
 
     pttBbsSession.disconnect(false);
     expect(pttBbsSession.getSnapshot().autoLoginBlockedUntil).toBeNull();
+  });
+
+  it('cancels pre-load non-auth queued ops on disconnect, supersedes concurrent pre-load auth, and preserves suppression on chunk failure', async () => {
+    const mailPromise = pttBbsSession.fetchMailList(1);
+    const favPromise = pttBbsSession.fetchFavoriteTree();
+    pttBbsSession.disconnect(false);
+
+    await expect(mailPromise).rejects.toThrow('操作已取消');
+    await expect(favPromise).rejects.toThrow('操作已取消');
+    expect(sessionLoadMocks.session.fetchMailList).not.toHaveBeenCalled();
+    expect(sessionLoadMocks.session.fetchFavoriteTree).not.toHaveBeenCalled();
+
+    // Concurrent pre-load auth: newer switchAccount supersedes older one
+    __resetBbsSessionProxyForTests();
+    const olderSwitch = pttBbsSession.switchAccount('bob');
+    const newerSwitch = pttBbsSession.switchAccount('carol');
+    await expect(olderSwitch).rejects.toThrow('登入已取消');
+    await newerSwitch;
+    expect(sessionLoadMocks.session.switchAccount).toHaveBeenCalledTimes(1);
+    expect(sessionLoadMocks.session.switchAccount).toHaveBeenCalledWith('carol');
   });
 });

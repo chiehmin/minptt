@@ -541,7 +541,7 @@ describe('Issue #27 & #17 P2 ArticleReader hardening', () => {
     expect(mocks.rateArticle).toHaveBeenCalledWith('Gossiping', '#1eArt001', -1);
     expect(upBtn.textContent).toContain('9');
     expect(downBtn.textContent).toContain('3');
-    expect(onRatingChanged).toHaveBeenCalledWith('Gossiping', art.id, -1);
+    expect(onRatingChanged).toHaveBeenCalledWith('Gossiping', art.id, -1, 'myuser');
 
     // Concurrent clicks on rating details deduplicate into 1 request
     const detailsBtn = view.container.querySelector<HTMLButtonElement>(
@@ -565,7 +565,7 @@ describe('Issue #27 & #17 P2 ArticleReader hardening', () => {
       await Promise.resolve();
     });
     expect(upBtn.getAttribute('aria-pressed')).toBe('true');
-    expect(onRatingChanged).toHaveBeenLastCalledWith('Gossiping', art.id, 1);
+    expect(onRatingChanged).toHaveBeenLastCalledWith('Gossiping', art.id, 1, 'myuser');
 
     // Seq guard: if a vote succeeds while a rating-details request is in flight, stale details response is ignored
     let resolveStale!: (v: { summary: ArticleRatingInfo | null; items: VoteDetailItem[] }) => void;
@@ -583,6 +583,8 @@ describe('Issue #27 & #17 P2 ArticleReader hardening', () => {
       await Promise.resolve();
     });
     expect(downBtn.getAttribute('aria-pressed')).toBe('true');
+    // Sheet must not remain permanently stuck on loading spinner when rateArticle supersedes in-flight details (A-3)
+    expect(view.container.textContent).not.toContain('載入評分明細中');
     await act(async () => {
       resolveStale({
         summary: null,
@@ -591,6 +593,8 @@ describe('Issue #27 & #17 P2 ArticleReader hardening', () => {
       await Promise.resolve();
     });
     expect(downBtn.getAttribute('aria-pressed')).toBe('true');
+    // Sheet must not remain permanently stuck on loading spinner when rateArticle supersedes in-flight details (A-3)
+    expect(view.container.textContent).not.toContain('載入評分明細中');
 
     // Backfill works even when details.summary is null
     mocks.fetchArticleRatingDetails.mockResolvedValueOnce({

@@ -406,7 +406,10 @@ export function applyDetailToTrackedThread(
       date,
       lastSeenFloor: seen,
       latestKnownFloor: known,
-      latestKnownPushCount: detail.pushes.length,
+      latestKnownPushCount:
+        realMaxFloor >= thread.latestKnownFloor
+          ? detail.pushes.length
+          : Math.max(thread.latestKnownPushCount ?? 0, detail.pushes.length),
       unreadCount,
       myFloors,
       hasReplyToMe,
@@ -422,6 +425,7 @@ export function applyDetailToTrackedThread(
 
   const latestKnownFloor = Math.max(thread.latestKnownFloor, realMaxFloor);
   const unreadCount = Math.max(0, latestKnownFloor - thread.lastSeenFloor);
+  const htmlIsStale = realMaxFloor < thread.latestKnownFloor;
   const mentions =
     unreadCount > 0
       ? detectUnreadMentions(detail.pushes, {
@@ -432,6 +436,32 @@ export function applyDetailToTrackedThread(
         })
       : { hasReplyToMe: false, firstReplyFloor: null, hasOpReply: false, firstOpReplyFloor: null };
 
+  const prevReplyBeyondHtml =
+    htmlIsStale &&
+    unreadCount > 0 &&
+    thread.hasReplyToMe &&
+    (thread.firstReplyFloor === null || thread.firstReplyFloor > realMaxFloor);
+  const firstReplyFloor =
+    mentions.firstReplyFloor !== null
+      ? mentions.firstReplyFloor
+      : prevReplyBeyondHtml
+        ? thread.firstReplyFloor
+        : null;
+  const hasReplyToMe = mentions.hasReplyToMe || prevReplyBeyondHtml;
+
+  const prevOpBeyondHtml =
+    htmlIsStale &&
+    unreadCount > 0 &&
+    thread.hasOpReply &&
+    (thread.firstOpReplyFloor === null || thread.firstOpReplyFloor > realMaxFloor);
+  const firstOpReplyFloor =
+    mentions.firstOpReplyFloor !== null
+      ? mentions.firstOpReplyFloor
+      : prevOpBeyondHtml
+        ? thread.firstOpReplyFloor
+        : null;
+  const hasOpReply = mentions.hasOpReply || prevOpBeyondHtml;
+
   return {
     ...thread,
     board: detail.board || thread.board,
@@ -439,13 +469,15 @@ export function applyDetailToTrackedThread(
     author,
     date,
     latestKnownFloor,
-    latestKnownPushCount: detail.pushes.length,
+    latestKnownPushCount: htmlIsStale
+      ? Math.max(thread.latestKnownPushCount ?? 0, detail.pushes.length)
+      : detail.pushes.length,
     unreadCount,
     myFloors,
-    hasReplyToMe: mentions.hasReplyToMe,
-    firstReplyFloor: mentions.firstReplyFloor,
-    hasOpReply: mentions.hasOpReply,
-    firstOpReplyFloor: mentions.firstOpReplyFloor,
+    hasReplyToMe,
+    firstReplyFloor,
+    hasOpReply,
+    firstOpReplyFloor,
     requiresOver18: false,
     deleted: false,
     updatedAt: latestKnownFloor > thread.latestKnownFloor ? now : thread.updatedAt,

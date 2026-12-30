@@ -22,7 +22,7 @@ export interface UseGlobalKeyboardShortcutsOptions {
     board: string,
     articleId: string,
     opts?: { refresh?: boolean },
-  ) => Promise<void>;
+  ) => Promise<boolean | void>;
   loadBoard: (
     board: string,
     opts?: { query?: string; refresh?: boolean },

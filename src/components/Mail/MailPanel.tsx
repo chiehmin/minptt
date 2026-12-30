@@ -368,6 +368,7 @@ export const MailPanel = React.memo(function MailPanel({
         cached.mails.length > 0 &&
         Date.now() - cached.updatedAt < MAIL_STALE_MS
       ) {
+        if (batchDeletingRef.current) return;
         setMails(cached.mails);
         if (!preserveError) setListError(null);
         setOlderError(null);
@@ -396,7 +397,7 @@ export const MailPanel = React.memo(function MailPanel({
         // Fast 1-page fetch (~350ms for latest 20 mails) by default; callers after delete may
         // request additional pages & preserve already-loaded older pages below the fetched range.
         const items = await pttBbsSession.fetchMailList(pages);
-        if (seq !== inboxReqSeqRef.current) return;
+        if (seq !== inboxReqSeqRef.current || batchDeletingRef.current) return;
         if (preserveOlder && items.length > 0) {
           let minFetchedIdx = Infinity;
           const fetchedIndices = new Set<number>();

@@ -14,6 +14,7 @@ import {
   safeStorageGet,
   safeStorageRemove,
   safeStorageSet,
+  setMemoryAnalyticsOptOut,
   UMAMI_HOSTNAME,
   UMAMI_WEBSITE_ID,
 } from './config';
@@ -70,12 +71,16 @@ function buildDailyActivePayload(platform: AnalyticsPlatform): UmamiEventPayload
  */
 export function setAnalyticsOptOut(optOut: boolean): void {
   if (optOut) {
-    safeStorageSet(ANALYTICS_OPT_OUT_KEY, '1');
+    setMemoryAnalyticsOptOut(true);
+    const persisted = safeStorageSet(ANALYTICS_OPT_OUT_KEY, '1');
     abortInFlightAnalyticsRequests();
     clearSessionCacheToken();
-    lastSentUtcDay = null;
+    if (persisted) {
+      lastSentUtcDay = null;
+    }
     inFlightHeartbeat = null;
   } else {
+    setMemoryAnalyticsOptOut(false);
     safeStorageRemove(ANALYTICS_OPT_OUT_KEY);
   }
 }
@@ -84,6 +89,7 @@ export function setAnalyticsOptOut(optOut: boolean): void {
  * Resets all in-memory analytics session & sticky proxy state (for unit tests).
  */
 export function resetAnalyticsStateForTests(): void {
+  setMemoryAnalyticsOptOut(null);
   lastSentUtcDay = null;
   inFlightHeartbeat = null;
   resetTransportStateForTests();

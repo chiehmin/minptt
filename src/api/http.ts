@@ -63,9 +63,9 @@ export async function fetchJson<T>(
     jsonFailed = true;
   }
   if (!res.ok) {
-    const err = new Error(
-      (data as { error?: string }).error || `請求失敗 (${res.status})`,
-    ) as Error & { status?: number };
+    const errMsg =
+      data && typeof data === 'object' ? (data as { error?: string }).error : undefined;
+    const err = new Error(errMsg || `請求失敗 (${res.status})`) as Error & { status?: number };
     err.status = res.status;
     throw err;
   }

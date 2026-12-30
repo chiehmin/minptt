@@ -515,7 +515,7 @@ export function createPttPollingClient(config: PttPollingClientConfig): PttPolli
     }
 
     const pollStartOffset = session.offset;
-    if (typeof lp.size !== 'number' || !Number.isFinite(lp.size)) {
+    if (!lp || typeof lp !== 'object' || typeof lp.size !== 'number' || !Number.isFinite(lp.size)) {
       return { status: 'idle' };
     }
     if (shouldReloadArticleOnPollDelta(null, pollStartOffset, lp.size)) {

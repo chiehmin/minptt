@@ -175,7 +175,12 @@ interface ArticleReaderProps {
   /** Recently recorded vote for this article/user (used when HTML omits `rating.myVote`). */
   rememberedMyVote?: 1 | -1 | 0;
   /** Notifies parent when the user's vote on this article changes or is backfilled from rating details. */
-  onRatingChanged?: (board: string, articleId: string, myVote: 1 | -1 | 0) => void;
+  onRatingChanged?: (
+    board: string,
+    articleId: string,
+    myVote: 1 | -1 | 0,
+    ownerUserLower?: string,
+  ) => void;
   onSearchInBoard: (query: string, board?: string) => void;
   onSelectBoard?: (board: string) => void;
   onJumpToArticle?: (board: string, articleId: string) => void;
@@ -375,6 +380,8 @@ export const ArticleReader = React.memo(function ArticleReader({
   errorRef.current = error;
   const ratingDetailsSeqRef = useRef(0);
   const ratingDetailsInFlightKeyRef = useRef<string | null>(null);
+  const rateReqSeqRef = useRef(0);
+  const signedInUserLowerRef = useRef('');
   const hasExternalLivePoller = Boolean(onLiveModeChange);
   const postPushTimersRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
   const scrollToBottomTimersRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
@@ -1700,6 +1707,25 @@ export const ArticleReader = React.memo(function ArticleReader({
     clearToastTimers,
     resetUserInteraction,
   ]);
+
+  const readerEffectiveUser = bbs.effectiveUsername || bbs.username || '';
+  const signedInUserLower =
+    readerAccountState !== 'logged_out' && readerEffectiveUser
+      ? readerEffectiveUser.trim().toLowerCase()
+      : '';
+  signedInUserLowerRef.current = signedInUserLower;
+
+  // Clear rating state and invalidate in-flight rating/details requests when account changes
+  useEffect(() => {
+    rateReqSeqRef.current++;
+    ratingDetailsSeqRef.current++;
+    ratingDetailsInFlightKeyRef.current = null;
+    setRatingOverride(null);
+    setRatingBusy(false);
+    setRatingDetailsData(null);
+    setRatingDetailsError(null);
+    setRatingDetailsLoading(false);
+  }, [signedInUserLower]);
 
   // Clear local optimistic rating override when refreshed article rating arrives
   useEffect(() => {
@@ -3224,11 +3250,6 @@ export const ArticleReader = React.memo(function ArticleReader({
   const articleOwnerId = article
     ? (article.authorId || article.author.split(/\s+/)[0] || '').trim()
     : '';
-  const readerEffectiveUser = bbs.effectiveUsername || bbs.username || '';
-  const signedInUserLower =
-    readerAccountState !== 'logged_out' && readerEffectiveUser
-      ? readerEffectiveUser.trim().toLowerCase()
-      : '';
   const isOwnArticle = Boolean(
     article &&
       article.aid &&
@@ -3265,11 +3286,20 @@ export const ArticleReader = React.memo(function ArticleReader({
     }
     const targetVote: 1 | -1 | 0 = activeRating.myVote === vote ? 0 : vote;
     const reqKey = articleKey;
+    const reqUserLower = signedInUserLower;
+    const rateSeq = ++rateReqSeqRef.current;
     const prevRating = activeRating;
     setRatingBusy(true);
     try {
       const res = await pttBbsSession.rateArticle(article.board, article.aid, targetVote);
-      if (!mountedRef.current || trackedArticleKeyRef.current !== reqKey) return;
+      if (
+        !mountedRef.current ||
+        trackedArticleKeyRef.current !== reqKey ||
+        rateReqSeqRef.current !== rateSeq ||
+        signedInUserLowerRef.current !== reqUserLower
+      ) {
+        return;
+      }
       const msg = (res.message || '').trim();
       const rejected =
         (Boolean(msg) && /未開放|不開放|不支援|無法|失敗|權限不足|已被鎖定/.test(msg)) ||
@@ -3287,12 +3317,18 @@ export const ArticleReader = React.memo(function ArticleReader({
         if (res.vote === 1) nextUpvotes += 1;
         if (res.vote === -1) nextDownvotes += 1;
       }
+      const hadInFlightDetails = ratingDetailsInFlightKeyRef.current !== null;
       ratingDetailsSeqRef.current++;
       ratingDetailsInFlightKeyRef.current = null;
+      setRatingDetailsData(null);
+      if (hadInFlightDetails) {
+        setRatingDetailsLoading(false);
+        setRatingDetailsError('評分已更新，請點擊重試載入最新明細');
+      }
       if (!alreadyRatedNoChange) {
         invalidateArticleCache?.(article.board, article.id);
       }
-      onRatingChangedRef.current?.(article.board, article.id, res.vote);
+      onRatingChangedRef.current?.(article.board, article.id, res.vote, reqUserLower);
       setRatingOverride({
         articleKey: reqKey,
         upvotes: nextUpvotes,
@@ -3306,14 +3342,25 @@ export const ArticleReader = React.memo(function ArticleReader({
         3000,
       );
     } catch (err) {
-      if (!mountedRef.current || trackedArticleKeyRef.current !== reqKey) return;
+      if (
+        !mountedRef.current ||
+        trackedArticleKeyRef.current !== reqKey ||
+        rateReqSeqRef.current !== rateSeq ||
+        signedInUserLowerRef.current !== reqUserLower
+      ) {
+        return;
+      }
       showRatingFeedbackMessage(
         'err',
         err instanceof Error ? err.message : '評分失敗，請稍後重試',
         5000,
       );
     } finally {
-      if (mountedRef.current && trackedArticleKeyRef.current === reqKey) {
+      if (
+        mountedRef.current &&
+        trackedArticleKeyRef.current === reqKey &&
+        rateReqSeqRef.current === rateSeq
+      ) {
         setRatingBusy(false);
       }
     }
@@ -3355,7 +3402,8 @@ export const ArticleReader = React.memo(function ArticleReader({
       if (
         !mountedRef.current ||
         trackedArticleKeyRef.current !== reqKey ||
-        ratingDetailsSeqRef.current !== seq
+        ratingDetailsSeqRef.current !== seq ||
+        signedInUserLowerRef.current !== reqUserLower
       ) {
         return;
       }
@@ -3371,7 +3419,7 @@ export const ArticleReader = React.memo(function ArticleReader({
       }
       const explicitVote = details.summary?.myVote ?? matchedVote;
       if (explicitVote !== undefined) {
-        onRatingChangedRef.current?.(reqBoard, reqArticleId, explicitVote);
+        onRatingChangedRef.current?.(reqBoard, reqArticleId, explicitVote, reqUserLower);
       }
       if (details.summary || explicitVote !== undefined) {
         setRatingOverride((prev) => {
@@ -4168,7 +4216,7 @@ export const ArticleReader = React.memo(function ArticleReader({
                     <div
                       role="tablist"
                       aria-label="篩選推文"
-                      className="no-scrollbar flex items-center gap-5 overflow-x-auto border-b border-[var(--border-subtle)] px-3 @[30rem]/reader:px-3.5"
+                      className="no-scrollbar flex items-center gap-5 overflow-x-auto overflow-y-hidden overscroll-x-contain border-b border-[var(--border-subtle)] px-3 @[30rem]/reader:px-3.5"
                     >
                       {(
                         [
@@ -4265,7 +4313,7 @@ export const ArticleReader = React.memo(function ArticleReader({
                             {isActive && (
                               <span
                                 aria-hidden="true"
-                                className={`absolute inset-x-0 -bottom-px h-0.5 rounded-full ${tab.indicatorTone}`}
+                                className={`absolute inset-x-0 bottom-0 h-0.5 rounded-full ${tab.indicatorTone}`}
                               />
                             )}
                           </button>

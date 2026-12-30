@@ -374,11 +374,14 @@ export interface PushMergeMeta {
   groupVoteCount: number;
 }
 
-const settledPushDraftListeners = new Map<string, Set<(submittedText: string) => void>>();
+const settledPushDraftListeners = new Map<
+  string,
+  Set<(expectedText: string, nextText?: string) => void>
+>();
 
 export function subscribeSettledPushDraft(
   articleKey: string,
-  listener: (submittedText: string) => void,
+  listener: (expectedText: string, nextText?: string) => void,
 ): () => void {
   let set = settledPushDraftListeners.get(articleKey);
   if (!set) {
@@ -394,11 +397,19 @@ export function subscribeSettledPushDraft(
   };
 }
 
-export function notifySettledPushDraft(articleKey: string, submittedText: string): void {
+export function notifySettledPushDraft(
+  articleKey: string,
+  expectedText: string,
+  nextText?: string,
+): void {
   const set = settledPushDraftListeners.get(articleKey);
   if (!set) return;
   for (const listener of Array.from(set)) {
-    listener(submittedText);
+    if (nextText === undefined) {
+      listener(expectedText);
+    } else {
+      listener(expectedText, nextText);
+    }
   }
 }
 

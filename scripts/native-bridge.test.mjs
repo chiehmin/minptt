@@ -1352,4 +1352,56 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     expect(nativeSmoke).toContain("runCheck('live-http-verb-image-load'");
     expect(nativeSmoke).toContain('https://i.verb.tw/WJbbWFLs.jpg');
   });
+
+  it('enforces v0.5.3 stability contracts (thread-safe WS listeners, orphan WS close, Android error/bar/intent guards, iOS DNS/Safari/Vault guards, tablist overflow)', () => {
+    const iosPlugin = readFileSync(join(root, 'ios/App/App/PttNativePlugin.swift'), 'utf8');
+    const iosUrlGuards = readFileSync(join(root, 'ios/App/App/PttNativePlugin+UrlGuards.swift'), 'utf8');
+    const iosSystem = readFileSync(join(root, 'ios/App/App/PttNativePlugin+System.swift'), 'utf8');
+    const iosVault = readFileSync(join(root, 'ios/App/App/PttNativePlugin+Vault.swift'), 'utf8');
+    const androidPlugin = readFileSync(join(root, 'android/app/src/main/java/dev/cmwang/minptt/PttNativePlugin.java'), 'utf8');
+    const androidWs = readFileSync(join(root, 'android/app/src/main/java/dev/cmwang/minptt/PttNativeWebSocketManager.java'), 'utf8');
+    const androidGuards = readFileSync(join(root, 'android/app/src/main/java/dev/cmwang/minptt/PttNativeUrlGuards.java'), 'utf8');
+    const androidSys = readFileSync(join(root, 'android/app/src/main/java/dev/cmwang/minptt/PttNativeSystemHelper.java'), 'utf8');
+    const mainActivity = readFileSync(join(root, 'android/app/src/main/java/dev/cmwang/minptt/MainActivity.java'), 'utf8');
+    const pttNativeTs = readFileSync(join(root, 'src/native/pttNative.ts'), 'utf8');
+    const readerTsx = readFileSync(join(root, 'src/components/Reader/ArticleReader.tsx'), 'utf8');
+
+    // C-H1 / C-L1: iOS synchronized listenerLock + nullable removeAllListeners tearing down orphan WS
+    expect(iosPlugin).toContain('let listenerLock = NSRecursiveLock()');
+    expect(iosPlugin).toContain('override public func removeAllListeners(_ call: CAPPluginCall?)');
+    expect(iosPlugin).toContain('override public func notifyListeners(');
+    expect(iosPlugin).toContain('self?.teardownSocketLocked()');
+
+    // C-H2 / C-L1 / C-M2: Android synchronized safeListeners + orphan WS close + config change bar reapply
+    expect(androidPlugin).toContain('private final Object listenerLock = new Object();');
+    expect(androidPlugin).toContain('public void removeAllListeners()');
+    expect(androidPlugin).toContain('webSocketManager.closeSocketInternal(false);');
+    expect(androidPlugin).toContain('handleOnConfigurationChanged');
+    expect(androidSys).toContain('reapplySystemBarBackground');
+    expect(androidWs).toContain('isValidStandardBase64(dataBase64)');
+    expect(androidWs).toContain('catch (RuntimeException ex)');
+
+    // C-M1: classifyIoErrorCode checks ResponseTooLargeException & timeout before httpCall.isCanceled()
+    const tooLargeIdx = androidGuards.indexOf('e instanceof ResponseTooLargeException');
+    const timeoutIdx = androidGuards.indexOf('e instanceof InterruptedIOException');
+    const canceledIdx = androidGuards.indexOf('httpCall != null && httpCall.isCanceled()');
+    expect(tooLargeIdx).toBeGreaterThan(-1);
+    expect(timeoutIdx).toBeGreaterThan(-1);
+    expect(canceledIdx).toBeGreaterThan(tooLargeIdx);
+    expect(canceledIdx).toBeGreaterThan(timeoutIdx);
+
+    // C-M4: MainActivity strips stale ACTION_VIEW on savedInstanceState != null and updates intent in onNewIntent
+    expect(mainActivity).toContain('stripStaleDeepLinkIntent(getIntent(), savedInstanceState != null)');
+    expect(mainActivity).toContain('setIntent(intent);');
+
+    // C-M3 / C-L2 / C-L3: iOS bounded DNS, no stacked SFSafariViewController, vault cleanup status check
+    expect(iosUrlGuards).toContain('enum DnsValidationResult');
+    expect(iosSystem).toContain('top is SFSafariViewController');
+    expect(pttNativeTs).toContain("code === 'PRESENTATION_BUSY'");
+    expect(iosVault).toContain('func ensureFreshInstallKeychainCleanupLocked() -> OSStatus');
+
+    // Reader push filter tablist must not vertically scroll or extend underline below border
+    expect(readerTsx).toContain('overflow-x-auto overflow-y-hidden overscroll-x-contain border-b');
+    expect(readerTsx).not.toContain('inset-x-0 -bottom-px h-0.5');
+  });
 });

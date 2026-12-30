@@ -31,7 +31,7 @@ export interface UseLiveArticlePollingOptions {
       signal?: AbortSignal;
       publishRetryAttempt?: number;
     },
-  ) => Promise<void>;
+  ) => Promise<boolean | void>;
 }
 
 export function useLiveArticlePolling({
@@ -106,6 +106,7 @@ export function useLiveArticlePolling({
       let consecutiveErrors = 0;
       let consecutiveTimeouts = 0;
       let consecutiveIdles = 0;
+      let consecutiveRefetches = 0;
 
       const isStale = () =>
         cancelled ||
@@ -140,20 +141,34 @@ export function useLiveArticlePolling({
             consecutiveIdles = 0;
             const { needsRefetch } = applyPolledPushDelta(targetBoard, targetId, res);
             if (needsRefetch) {
-              await loadArticle(targetBoard, targetId, {
+              const ok = await loadArticle(targetBoard, targetId, {
                 refresh: true,
                 silent: true,
                 fromRefetch: true,
                 signal: ctrl.signal,
               });
               if (isStale() || ctrl.signal.aborted) return;
+              if (ok === false) {
+                consecutiveErrors++;
+                consecutiveRefetches++;
+                const backoffMs = Math.min(15_000, 2_500 * 2 ** Math.min(consecutiveErrors - 1, 3));
+                await sleep(backoffMs);
+              } else {
+                consecutiveRefetches++;
+                const delayMs =
+                  consecutiveRefetches === 1
+                    ? 1_000
+                    : Math.min(15_000, 2_000 * 2 ** Math.min(consecutiveRefetches - 2, 3));
+                await sleep(delayMs);
+              }
+            } else {
+              consecutiveRefetches = 0;
+              await sleep(1_000);
             }
-            await sleep(1_000);
           } else if (res?.status === 'refetch') {
-            consecutiveErrors = 0;
             consecutiveTimeouts = 0;
             consecutiveIdles = 0;
-            await loadArticle(targetBoard, targetId, {
+            const ok = await loadArticle(targetBoard, targetId, {
               refresh: true,
               silent: true,
               allowShrink: true,
@@ -161,10 +176,24 @@ export function useLiveArticlePolling({
               signal: ctrl.signal,
             });
             if (isStale() || ctrl.signal.aborted) return;
-            await sleep(1_000);
+            if (ok === false) {
+              consecutiveErrors++;
+              consecutiveRefetches++;
+              const backoffMs = Math.min(15_000, 2_500 * 2 ** Math.min(consecutiveErrors - 1, 3));
+              await sleep(backoffMs);
+            } else {
+              consecutiveErrors = 0;
+              consecutiveRefetches++;
+              const delayMs =
+                consecutiveRefetches === 1
+                  ? 1_000
+                  : Math.min(15_000, 2_000 * 2 ** Math.min(consecutiveRefetches - 2, 3));
+              await sleep(delayMs);
+            }
           } else if (res?.status === 'timeout') {
             consecutiveErrors = 0;
             consecutiveIdles = 0;
+            consecutiveRefetches = 0;
             consecutiveTimeouts++;
             if (consecutiveTimeouts >= 2) {
               consecutiveTimeouts = 0;
@@ -182,6 +211,7 @@ export function useLiveArticlePolling({
             await sleep(backoffMs);
           } else {
             // 'idle': e.g. 400 cursor reset or missing polling meta
+            consecutiveRefetches = 0;
             consecutiveIdles++;
             if (consecutiveIdles >= 3) {
               consecutiveIdles = 0;
@@ -197,7 +227,11 @@ export function useLiveArticlePolling({
             }
           }
         } catch (err) {
-          if (isStale() || ctrl.signal.aborted || isAbortError(err)) return;
+          // Only exit without backoff when our own AbortController or loop lifecycle cancelled it.
+          // An unexpected external/proxy AbortError while `!ctrl.signal.aborted` must back off
+          // instead of spinning in `startIfVisible().finally()`.
+          if (isStale() || ctrl.signal.aborted) return;
+          if (isAbortError(err) && (typeof document !== 'undefined' && document.hidden)) return;
           consecutiveErrors++;
           const backoffMs = Math.min(15_000, 2_500 * 2 ** Math.min(consecutiveErrors - 1, 3));
           await sleep(backoffMs);

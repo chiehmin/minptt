@@ -155,7 +155,7 @@ export function sanitizeBoardPushThresholds(raw: unknown): Record<string, number
   const entries: Array<[string, number]> = [];
   for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
     const clean = key.trim().toLowerCase();
-    if (!clean) continue;
+    if (!clean || FORBIDDEN_MAP_KEYS.has(clean)) continue;
     const num = typeof val === 'number' ? val : Number(val);
     if (!Number.isFinite(num)) continue;
     const clamped = Math.max(

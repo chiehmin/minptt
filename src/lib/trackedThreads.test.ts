@@ -2,6 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ArticleDetail, PushItem } from '../../shared/types';
 import {
+  applyDetailToTrackedThread,
   countBadgeUnreadThreads,
   detectUnreadMentions,
   getLastMyFloor,
@@ -951,5 +952,46 @@ describe('trackedThreadsStore lifecycle & throttled HTTPS checker', () => {
     const [, r2] = await Promise.all([p1, p2]);
     expect(r2.checkedCount).toBe(1);
     expect(secondFetch).toHaveBeenCalledWith(expect.objectContaining({ over18: true }));
+  });
+
+  it('preserves unread reply/OP badges and latestKnownPushCount when stale static HTML lags behind /poll (A-5)', () => {
+    const staleDetail = makeDetail(
+      'Gossiping',
+      'M.1798600000.A.999',
+      Array.from({ length: 12 }, (_, i) => makePush({ floor: i + 1, userId: `u${i + 1}` })),
+    );
+    const prior = {
+      board: 'Gossiping',
+      articleId: 'M.1798600000.A.999',
+      title: '[討論] 測試文',
+      author: 'opUser',
+      date: '12/30',
+      source: 'manual' as const,
+      lastSeenFloor: 10,
+      latestKnownFloor: 15,
+      latestKnownPushCount: 15,
+      unreadCount: 5,
+      myFloors: [2],
+      hasReplyToMe: true,
+      firstReplyFloor: 13,
+      hasOpReply: true,
+      firstOpReplyFloor: 14,
+      requiresOver18: false,
+      deleted: false,
+      createdAt: 1000,
+      updatedAt: 2000,
+      lastCheckedAt: 2000,
+    };
+    const next = applyDetailToTrackedThread(prior, staleDetail, 'alice', {
+      markRead: false,
+      now: 3000,
+    });
+    expect(next.latestKnownFloor).toBe(15);
+    expect(next.latestKnownPushCount).toBe(15);
+    expect(next.unreadCount).toBe(5);
+    expect(next.hasReplyToMe).toBe(true);
+    expect(next.firstReplyFloor).toBe(13);
+    expect(next.hasOpReply).toBe(true);
+    expect(next.firstOpReplyFloor).toBe(14);
   });
 });

@@ -514,7 +514,7 @@ function MinPttAppShell() {
           signal?: AbortSignal;
           publishRetryAttempt?: number;
         },
-      ) => Promise<void>)
+      ) => Promise<boolean | void>)
     | null
   >(null);
   const skipNextBoardEffectRef = useRef(false);
@@ -941,6 +941,9 @@ function MinPttAppShell() {
 
   const resetBoardFeedState = useCallback(
     (nextBoard: string, nextQuery = '') => {
+      boardAbortRef.current?.abort();
+      boardAbortRef.current = null;
+      boardReqSeqRef.current += 1;
       loadMoreAbortRef.current?.abort();
       loadMoreAbortRef.current = null;
       loadingMoreRef.current = false;
@@ -1129,7 +1132,13 @@ function MinPttAppShell() {
             refresh: Boolean(opts.refresh),
             signal: controller.signal,
             onProgress: (partial) => {
-              if (seq !== boardReqSeqRef.current || controller.signal.aborted) return;
+              if (
+                seq !== boardReqSeqRef.current ||
+                controller.signal.aborted ||
+                selectedBoardRef.current !== HOT_ARTICLES_BOARD
+              ) {
+                return;
+              }
               // Only progressively populate rows & metadata on a true empty cold start so existing
               // Hot Articles never reshuffle or drift out of sync with deferred pendingHotUpdate.
               if (!hadExistingHot) {
@@ -1621,9 +1630,14 @@ function MinPttAppShell() {
   );
 
   const handleArticleRatingChanged = useCallback(
-    (board: string, articleId: string, myVote: 1 | -1 | 0) => {
+    (board: string, articleId: string, myVote: 1 | -1 | 0, ownerUserLower?: string) => {
       const snap = pttBbsSession.getSnapshot();
-      const userLower = (snap.effectiveUsername || snap.username || '').trim().toLowerCase();
+      const userLower = (
+        ownerUserLower ??
+        (snap.effectiveUsername || snap.username || '')
+      )
+        .trim()
+        .toLowerCase();
       if (!userLower) return;
       const key = `${userLower}:${board.toLowerCase()}:${articleId}`;
       const map = recentlyRatedRef.current;
@@ -2297,6 +2311,7 @@ function MinPttAppShell() {
           invalidateArticleCache?.(board, articleId, { evictHotFeed: true });
         }
         setArticleError(msg);
+        return false;
       } finally {
         opts.signal?.removeEventListener('abort', onExternalAbort);
         if (articleAbortRef.current === controller) {
@@ -3473,7 +3488,7 @@ function MinPttAppShell() {
         if (boardDrillOpen) {
           clearExitBackArm();
           if (activeQuery) {
-            setActiveQuery('');
+            handleSearchInBoard('');
           } else {
             setBoardDrillOpen(false);
           }
@@ -3491,7 +3506,7 @@ function MinPttAppShell() {
         }
       } else if (activeQuery) {
         clearExitBackArm();
-        setActiveQuery('');
+        handleSearchInBoard('');
         return;
       }
       handleRootBackExit();
@@ -3504,7 +3519,7 @@ function MinPttAppShell() {
       if (boardDrillOpen) {
         clearExitBackArm();
         if (activeQuery) {
-          setActiveQuery('');
+          handleSearchInBoard('');
         } else {
           setBoardDrillOpen(false);
         }
@@ -3520,7 +3535,7 @@ function MinPttAppShell() {
       }
     } else if (activeQuery) {
       clearExitBackArm();
-      setActiveQuery('');
+      handleSearchInBoard('');
     } else {
       handleRootBackExit();
     }

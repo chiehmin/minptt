@@ -327,4 +327,28 @@ describe('MinPtt cookieless Umami daily-active analytics + mp-edge fallback prox
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(window.localStorage.getItem(ANALYTICS_LAST_DAY_KEY)).toBeNull();
   });
+
+  it('keeps opt-out active in memory and avoids double-pinging when localStorage writes fail', async () => {
+    const day = Date.UTC(2026, 11, 28, 4, 0, 0);
+    const fetchMock = mockFetch(() =>
+      Promise.resolve(new Response(JSON.stringify({ ok: true }), { status: 200 })),
+    );
+    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('QuotaExceededError', 'QuotaExceededError');
+    });
+    try {
+      const first = await trackHeartbeat({ platform: 'ios', now: day });
+      expect(first.sent).toBe(true);
+      setAnalyticsOptOut(true);
+      const second = await trackHeartbeat({ platform: 'ios', now: day + 60_000 });
+      expect(second).toEqual({ sent: false, usedProxy: false, skippedReason: 'opted_out' });
+      // Even if re-enabled in the same UTC day while storage stays unwritable, do not double-ping
+      setAnalyticsOptOut(false);
+      const third = await trackHeartbeat({ platform: 'ios', now: day + 120_000 });
+      expect(third).toEqual({ sent: false, usedProxy: false, skippedReason: 'already_tracked' });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      setItemSpy.mockRestore();
+    }
+  });
 });

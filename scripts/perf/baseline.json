@@ -1,0 +1,280 @@
+{
+  "schemaVersion": 1,
+  "version": "0.5.1",
+  "gitSha": "b071800f0bd0",
+  "capturedAt": "2026-12-30T10:31:48.796Z",
+  "node": "v25.9.0",
+  "platform": "darwin-arm64",
+  "fixture": {
+    "gossipingFingerprint": "1a2bc7fc30bfaf3a",
+    "gossipingStats": {
+      "total": 2000,
+      "boomCount": 55,
+      "hot30Count": 238,
+      "hot10Count": 598,
+      "replyCount": 364,
+      "deletedCount": 36,
+      "firstBoomIndex": 600,
+      "firstBoomPage": 31,
+      "first20BoomPage": 52,
+      "firstHot30Index": 109,
+      "firstHot30Page": 6,
+      "threadCount": 15,
+      "threadBoomCount": 2,
+      "powerAuthorCount": 44,
+      "powerAuthorHot10Count": 25
+    },
+    "quietFingerprint": "43af90078d1b6d2e"
+  },
+  "metrics": {
+    "search.boom.requests": {
+      "value": 1,
+      "unit": "req",
+      "kind": "count",
+      "lowerIsBetter": true,
+      "max": 1
+    },
+    "search.boom.results": {
+      "value": 20,
+      "unit": "items",
+      "kind": "count",
+      "lowerIsBetter": false
+    },
+    "search.boom.htmlBytes": {
+      "value": 7838,
+      "unit": "B",
+      "kind": "bytes",
+      "lowerIsBetter": true
+    },
+    "search.boom.simulatedMs": {
+      "value": 220,
+      "unit": "ms",
+      "kind": "count",
+      "lowerIsBetter": true,
+      "max": 220
+    },
+    "search.boom.legacyFirst1Requests": {
+      "value": 30,
+      "unit": "req",
+      "kind": "count",
+      "lowerIsBetter": true,
+      "infoOnly": true
+    },
+    "search.boom.legacyFirst20Requests": {
+      "value": 51,
+      "unit": "req",
+      "kind": "count",
+      "lowerIsBetter": true,
+      "infoOnly": true
+    },
+    "search.boom.legacyFirst20HtmlBytes": {
+      "value": 395061,
+      "unit": "B",
+      "kind": "bytes",
+      "lowerIsBetter": true,
+      "infoOnly": true
+    },
+    "search.rec30.requests": {
+      "value": 1,
+      "unit": "req",
+      "kind": "count",
+      "lowerIsBetter": true,
+      "max": 1
+    },
+    "search.rec30.htmlBytes": {
+      "value": 7817,
+      "unit": "B",
+      "kind": "bytes",
+      "lowerIsBetter": true
+    },
+    "search.rec30.legacyFirst20Requests": {
+      "value": 11,
+      "unit": "req",
+      "kind": "count",
+      "lowerIsBetter": true,
+      "infoOnly": true
+    },
+    "search.comboKeywordBoom.requests": {
+      "value": 1,
+      "unit": "req",
+      "kind": "count",
+      "lowerIsBetter": true,
+      "max": 1
+    },
+    "search.quietBoardBoom.requests": {
+      "value": 1,
+      "unit": "req",
+      "kind": "count",
+      "lowerIsBetter": true,
+      "max": 1
+    },
+    "search.quietBoardBoom.results": {
+      "value": 0,
+      "unit": "items",
+      "kind": "count",
+      "lowerIsBetter": true,
+      "max": 0
+    },
+    "cpu.searchAllBoards.exact50": {
+      "value": 2.642,
+      "p95": 2.747,
+      "unit": "ms",
+      "kind": "ms",
+      "lowerIsBetter": true
+    },
+    "cpu.searchAllBoards.cjk50": {
+      "value": 2.885,
+      "p95": 3.083,
+      "unit": "ms",
+      "kind": "ms",
+      "lowerIsBetter": true
+    },
+    "cpu.searchAllBoards.miss50": {
+      "value": 2.535,
+      "p95": 2.598,
+      "unit": "ms",
+      "kind": "ms",
+      "lowerIsBetter": true
+    },
+    "cpu.demoSearch2000.recommend100": {
+      "value": 0.329,
+      "p95": 0.374,
+      "unit": "ms",
+      "kind": "ms",
+      "lowerIsBetter": true
+    },
+    "cpu.demoSearch2000.comboAuthor": {
+      "value": 0.335,
+      "p95": 0.377,
+      "unit": "ms",
+      "kind": "ms",
+      "lowerIsBetter": true
+    },
+    "cpu.demoSearch2000.thread": {
+      "value": 0.454,
+      "p95": 0.488,
+      "unit": "ms",
+      "kind": "ms",
+      "lowerIsBetter": true
+    },
+    "cpu.filter2000.comboKeyword20": {
+      "value": 4.085,
+      "p95": 4.125,
+      "unit": "ms",
+      "kind": "ms",
+      "lowerIsBetter": true
+    },
+    "cpu.queryHelpers.10k": {
+      "value": 9.135,
+      "p95": 9.451,
+      "unit": "ms",
+      "kind": "ms",
+      "lowerIsBetter": true
+    },
+    "cpu.rankHotArticles.2000": {
+      "value": 1.359,
+      "p95": 1.494,
+      "unit": "ms",
+      "kind": "ms",
+      "lowerIsBetter": true
+    },
+    "cpu.parseBoardPage.cheerio10x20": {
+      "value": 6.422,
+      "p95": 11.903,
+      "unit": "ms",
+      "kind": "ms",
+      "lowerIsBetter": true
+    },
+    "cpu.parseBoardPage.dom10x20": {
+      "value": 16.232,
+      "p95": 31.7,
+      "unit": "ms",
+      "kind": "ms",
+      "lowerIsBetter": true
+    },
+    "cpu.parseSearchPage.cheerio10x20": {
+      "value": 5.049,
+      "p95": 7.881,
+      "unit": "ms",
+      "kind": "ms",
+      "lowerIsBetter": true
+    },
+    "cpu.parseBoardClass.cheerio220": {
+      "value": 4.222,
+      "p95": 6.156,
+      "unit": "ms",
+      "kind": "ms",
+      "lowerIsBetter": true
+    },
+    "cpu.parseArticle.cheerioReal202kb": {
+      "value": 23.913,
+      "p95": 30.331,
+      "unit": "ms",
+      "kind": "ms",
+      "lowerIsBetter": true
+    },
+    "cpu.parseArticle.cheerio1500Pushes": {
+      "value": 51.599,
+      "p95": 53.152,
+      "unit": "ms",
+      "kind": "ms",
+      "lowerIsBetter": true
+    },
+    "cpu.parseArticle.dom1500Pushes": {
+      "value": 80.934,
+      "p95": 119.084,
+      "unit": "ms",
+      "kind": "ms",
+      "lowerIsBetter": true
+    },
+    "bundle.eagerJsRaw": {
+      "value": 801193,
+      "unit": "B",
+      "kind": "bytes",
+      "lowerIsBetter": true
+    },
+    "bundle.eagerJsGzip": {
+      "value": 242130,
+      "unit": "B",
+      "kind": "bytes",
+      "lowerIsBetter": true
+    },
+    "bundle.totalJsRaw": {
+      "value": 1448986,
+      "unit": "B",
+      "kind": "bytes",
+      "lowerIsBetter": true
+    },
+    "bundle.cssRaw": {
+      "value": 119498,
+      "unit": "B",
+      "kind": "bytes",
+      "lowerIsBetter": true
+    },
+    "bundle.cssGzip": {
+      "value": 18964,
+      "unit": "B",
+      "kind": "bytes",
+      "lowerIsBetter": true
+    },
+    "bundle.lazySessionRaw": {
+      "value": 205549,
+      "unit": "B",
+      "kind": "bytes",
+      "lowerIsBetter": true
+    },
+    "bundle.lazySessionGzip": {
+      "value": 52236,
+      "unit": "B",
+      "kind": "bytes",
+      "lowerIsBetter": true
+    },
+    "bundle.sessionLazyIsolated": {
+      "value": 1,
+      "unit": "bool",
+      "kind": "count",
+      "lowerIsBetter": false,
+      "min": 1
+    }
+  }
+}

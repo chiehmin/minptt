@@ -37,6 +37,10 @@ MinPtt is a zero-ad, zero-server, open-source cross-platform PTT client packaged
 npm run dev           # Run local Hono relay + Vite dev server
 npm run typecheck     # Strict TypeScript check (web + server; noUnusedLocals + noUnusedParameters)
 npm run test          # Run offline Vitest unit, contract & native-bridge E2E suite (1,080+ tests; default!)
+npm run perf          # Run offline deterministic search/CPU/bundle perf regression check vs scripts/perf/baseline.json
+npm run perf:cdp      # Run perf check plus real Headless Chrome CDP end-to-end search benchmark (0 PTT hits)
+npm run perf:update   # Refresh scripts/perf/baseline.json and append a snapshot to scripts/perf/history.jsonl
+npm run perf:compare -- <file.json>  # Compare current perf run against a saved report snapshot
 npm run verify:ui     # Run deterministic offline Chrome CDP UI/layout verification against golden snapshot
 npm run verify:ios    # Compile & run 100% offline native smoke + screenshots on iOS Simulator (0 PTT hits)
 npm run verify:ios:live # Real www.ptt.cc HTTPS + real Photos saveImage on iOS Simulator (0 BBS logins)

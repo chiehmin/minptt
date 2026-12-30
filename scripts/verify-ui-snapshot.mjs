@@ -310,6 +310,8 @@ async function main() {
     });
 
     // Block all external network traffic so the run is 100% offline & deterministic.
+    // Enforce Referer on i.verb.tw / img.verb.tw to mirror their documented hotlink check (#75).
+    const externalImageRequests = [];
     cdp.on('Fetch.requestPaused', async (params) => {
       const reqUrl = params.request?.url || '';
       try {
@@ -320,8 +322,23 @@ async function main() {
         const isImg =
           params.resourceType === 'Image' ||
           /\.(png|jpe?g|gif|webp|avif|svg)(\?|$)/i.test(reqUrl) ||
-          /(imgur\.com|meee\.com\.tw|iili\.io|catbox\.moe|twimg\.com)/i.test(reqUrl);
+          /(imgur\.com|meee\.com\.tw|iili\.io|catbox\.moe|twimg\.com|(?:i|img)\.verb\.tw)/i.test(reqUrl);
         if (isImg) {
+          const headers = params.request?.headers || {};
+          const refererKey = Object.keys(headers).find((k) => k.toLowerCase() === 'referer');
+          const referer = refererKey ? String(headers[refererKey] || '') : '';
+          const requiresReferer = /^https?:\/\/(?:i|img)\.verb\.tw\//i.test(reqUrl);
+          if (requiresReferer && !referer) {
+            externalImageRequests.push({ url: reqUrl, referer, status: 403 });
+            await cdp.send('Fetch.fulfillRequest', {
+              requestId: params.requestId,
+              responseCode: 403,
+              responseHeaders: [{ name: 'Content-Type', value: 'text/plain' }],
+              body: Buffer.from('Forbidden: Referer required').toString('base64'),
+            });
+            return;
+          }
+          externalImageRequests.push({ url: reqUrl, referer, status: 200 });
           await cdp.send('Fetch.fulfillRequest', {
             requestId: params.requestId,
             responseCode: 200,
@@ -496,7 +513,74 @@ async function main() {
       );
       assert(state.reading === 'true' && !state.boardEl, `Photo-heavy post triggered board mode: ${JSON.stringify(state)}`);
       assert(state.imgCount >= 10 && state.loadedCount >= 5, `Expected images loaded, got ${JSON.stringify(state)}`);
+      const nonVerbReferrer = await evalJs(
+        cdp,
+        `Array.from(document.querySelectorAll('article img')).filter((i) => !/verb\\.tw/i.test(i.src)).every((i) => i.getAttribute('referrerpolicy') === 'no-referrer')`,
+      );
+      assert(nonVerbReferrer, 'Non-verb.tw images must keep referrerpolicy="no-referrer"');
+      const leakedNonVerb = externalImageRequests.find(
+        (r) => !/verb\.tw/i.test(r.url) && r.referer !== '',
+      );
+      assert(!leakedNonVerb, `Non-verb.tw image unexpectedly sent Referer: ${JSON.stringify(leakedNonVerb)}`);
       await assertNoHorizontalOverflow(cdp, 'mobile-photo-heavy');
+    });
+
+    await runCheck('Mobile Dark: Real i.verb.tw article sends origin Referer and renders images (#75)', async () => {
+      const startIdx = externalImageRequests.length;
+      await navigateHash(cdp, '#/Stock/M.1798336220.A.761');
+      await waitForArticleTitle(cdp, 'Starship');
+      await waitUntil(
+        cdp,
+        `Array.from(document.querySelectorAll('article img')).filter((i) => /^https:\\/\\/i\\.verb\\.tw\\//i.test(i.src)).length === 2`,
+        8_000,
+        'two i.verb.tw inline images',
+      );
+      // Scroll each image into view so lazy-loaded images trigger their network request
+      await evalJs(
+        cdp,
+        `(() => {
+          const imgs = Array.from(document.querySelectorAll('article img')).filter((i) => /^https:\\/\\/i\\.verb\\.tw\\//i.test(i.src));
+          for (const img of imgs) img.scrollIntoView({ behavior: 'instant', block: 'center' });
+          imgs[0]?.scrollIntoView({ behavior: 'instant', block: 'center' });
+        })()`,
+      );
+      await waitUntil(
+        cdp,
+        `Array.from(document.querySelectorAll('article img')).filter((i) => /^https:\\/\\/i\\.verb\\.tw\\//i.test(i.src)).every((i) => i.complete && i.naturalWidth > 0)`,
+        8_000,
+        'i.verb.tw images loaded',
+      );
+      const domState = await evalJs(
+        cdp,
+        `Array.from(document.querySelectorAll('article img'))
+          .filter((i) => /^https:\\/\\/i\\.verb\\.tw\\//i.test(i.src))
+          .map((i) => ({
+            src: i.src,
+            referrerPolicy: i.getAttribute('referrerpolicy'),
+            complete: i.complete,
+            naturalWidth: i.naturalWidth,
+          }))`,
+      );
+      const expectedUrls = [
+        'https://i.verb.tw/WJbbWFLs.jpg',
+        'https://i.verb.tw/HHhRj4oh.jpg',
+      ];
+      for (const u of expectedUrls) {
+        const node = domState.find((d) => d.src === u);
+        assert(
+          node && node.referrerPolicy === 'strict-origin-when-cross-origin' && node.complete && node.naturalWidth > 0,
+          `Unexpected i.verb.tw DOM img state for ${u}: ${JSON.stringify(domState)}`,
+        );
+        const req = externalImageRequests.slice(startIdx).find((r) => r.url === u);
+        assert(
+          req && req.status === 200 && req.referer === `${origin}/`,
+          `Expected i.verb.tw request for ${u} with origin-only Referer ${origin}/, got ${JSON.stringify(req)}`,
+        );
+      }
+      const blockedVerb = externalImageRequests.find((r) => /verb\.tw/i.test(r.url) && r.status === 403);
+      assert(!blockedVerb, `Found i.verb.tw request rejected without Referer: ${JSON.stringify(blockedVerb)}`);
+      await assertNoHorizontalOverflow(cdp, 'mobile-verb-image-host-dark');
+      await saveShot(cdp, opts.outDir, 'mobile-verb-image-host-dark.png');
     });
 
     await runCheck('Mobile Dark: Hyphenated board (Boy-Girl) long prose with 0 pushes', async () => {

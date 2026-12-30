@@ -384,6 +384,28 @@
         "ratingUpvotes": 15,
         "ratingDownvotes": 2
       }
+    },
+    {
+      "id": "html-verb-image-host-real",
+      "file": "html/verb-image-host-real.html",
+      "kind": "article",
+      "board": "Stock",
+      "articleId": "M.1798336220.A.761",
+      "over18Confirmed": true,
+      "includeInGoldenArticles": true,
+      "purpose": "Verbatim public www.ptt.cc HTML of Stock/M.1798336220.A.761 containing 2 real i.verb.tw images (#75); verifies parser parity and strict-origin-when-cross-origin Referer policy in offline Chrome CDP.",
+      "expected": {
+        "hasAnsiArt": false,
+        "commentMode": "legacy",
+        "pushCount": 15,
+        "score": 6,
+        "imageCount": 2,
+        "firstPushUserId": "Kewseq",
+        "includesMediaUrls": [
+          "https://i.verb.tw/WJbbWFLs.jpg",
+          "https://i.verb.tw/HHhRj4oh.jpg"
+        ]
+      }
     }
   ]
 }

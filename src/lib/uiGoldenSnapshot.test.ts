@@ -145,6 +145,12 @@ describe('Deterministic UI golden corpus (scripts/fixtures/ui-golden)', () => {
         if (typeof exp.imageCount === 'number') {
           expect(domRes.media).toHaveLength(exp.imageCount);
         }
+        if (Array.isArray(exp.includesMediaUrls)) {
+          const mediaUrls = domRes.media.map((m) => m.url);
+          for (const url of exp.includesMediaUrls as string[]) {
+            expect(mediaUrls, `Missing expected media URL ${url}`).toContain(url);
+          }
+        }
         if (typeof exp.youtubeCount === 'number') {
           const ytSegs = domRes.lines.flatMap((l) => l.segments).filter((s) => s.type === 'youtube');
           expect(ytSegs).toHaveLength(exp.youtubeCount);

@@ -21,8 +21,8 @@ vi.mock('../../lib/tipJar', () => ({
 import { SettingsTipJarSection } from './SettingsTipJarSection';
 
 const SAMPLE_ITEMS: TipJarItem[] = [
-  { id: 'dev.cmwang.minptt.tip.espresso', suffix: 'espresso', label: '一杯美式', description: '請作者提提神，繼續修 Bug 寫功能', displayPrice: 'NT$60' },
-  { id: 'dev.cmwang.minptt.tip.latte', suffix: 'latte', label: '一杯拿鐵', description: '幫分攤商店年費，補滿開發能量', displayPrice: 'NT$150', badge: '推薦' },
+  { id: 'dev.cmwang.minptt.tip.espresso', suffix: 'espresso', label: '一杯美式', description: '請作者提提神，繼續修 Bug 寫功能', displayPrice: 'NT$50' },
+  { id: 'dev.cmwang.minptt.tip.latte', suffix: 'latte', label: '一杯拿鐵', description: '幫分攤商店年費，補滿開發能量', displayPrice: 'NT$100', badge: '推薦' },
 ];
 
 async function flush() {
@@ -89,8 +89,8 @@ describe('SettingsTipJarSection', () => {
 
     const sheet = container.querySelector('[data-testid="tip-jar-sheet"]');
     expect(sheet).not.toBeNull();
-    expect(sheet!.textContent).toContain('NT$60');
-    expect(sheet!.textContent).toContain('NT$150');
+    expect(sheet!.textContent).toContain('NT$50');
+    expect(sheet!.textContent).toContain('NT$100');
     expect(sheet!.textContent).toContain('推薦');
     expect(sheet!.textContent).toContain('Google Play');
 

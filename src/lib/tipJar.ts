@@ -40,13 +40,13 @@ export const TIP_JAR_TIERS: readonly TipTierDefinition[] = [
   {
     id: `${TIP_PRODUCT_ID_PREFIX}double`,
     suffix: 'double',
-    label: '一頓早午餐',
-    description: '讓作者吃飽喝足，安心打磨體驗',
+    label: '一杯手沖',
+    description: '讓作者細心打磨每一個閱讀細節',
   },
   {
     id: `${TIP_PRODUCT_ID_PREFIX}beans`,
     suffix: 'beans',
-    label: '一頓好料',
+    label: '一杯單品',
     description: '大力支持 MinPtt 持續免費無廣告',
   },
 ] as const;

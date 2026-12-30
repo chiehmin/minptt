@@ -4,7 +4,7 @@ import {
   Check,
   ChevronRight,
   Clock,
-  Heart,
+  Coffee,
   Loader2,
   X,
 } from 'lucide-react';
@@ -111,7 +111,7 @@ export function SettingsTipJarSection() {
         data-testid="settings-tip-jar-section"
       >
         <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">
-          <Heart className="h-3.5 w-3.5 text-amber-500" />
+          <Coffee className="h-3.5 w-3.5 text-amber-500" />
           支持 MinPtt
         </h3>
 
@@ -127,14 +127,14 @@ export function SettingsTipJarSection() {
           >
             <span className="flex min-w-0 items-center gap-3">
               <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-500/15 text-amber-500">
-                <Heart className="h-4 w-4" aria-hidden="true" />
+                <Coffee className="h-4 w-4" aria-hidden="true" />
               </span>
               <span className="min-w-0">
                 <span className="block text-[0.8125rem] font-semibold text-[var(--text-primary)]">
-                  請作者喝杯咖啡、吃頓飯
+                  請作者喝杯咖啡
                 </span>
                 <span className="block text-[0.6875rem] leading-snug text-[var(--text-muted)]">
-                  MinPtt 免費無廣告，喜歡的話歡迎自願小額支持
+                  MinPtt 免費無廣告，喜歡的話歡迎自願請杯咖啡
                 </span>
               </span>
             </span>
@@ -145,7 +145,7 @@ export function SettingsTipJarSection() {
 
       {sheetOpen && (
         <BottomSheet
-          ariaLabel="請作者喝杯咖啡、吃頓飯"
+          ariaLabel="請作者喝杯咖啡"
           testId="tip-jar-sheet"
           onClose={closeSheet}
           swipe={sheetSwipe}
@@ -158,11 +158,11 @@ export function SettingsTipJarSection() {
           >
             <div className="min-w-0 flex-1">
               <h2 className="flex items-center gap-1.5 text-sm font-bold text-[var(--text-primary)]">
-                <Heart className="h-4 w-4 shrink-0 text-amber-500" aria-hidden="true" />
-                請作者喝杯咖啡、吃頓飯
+                <Coffee className="h-4 w-4 shrink-0 text-amber-500" aria-hidden="true" />
+                請作者喝杯咖啡
               </h2>
               <p className="mt-0.5 text-[0.75rem] leading-relaxed text-[var(--text-muted)]">
-                MinPtt 完全免費、零廣告。如果用得順手，歡迎請我喝杯咖啡或吃頓飯，一起分攤商店年費與長期維護；贊助純屬自願，不會解鎖額外功能。
+                MinPtt 完全免費、零廣告。如果用得順手，歡迎請我喝杯咖啡，幫我分攤商店年費、繼續把 MinPtt 維護得更好；贊助純屬自願，不會解鎖額外功能。
               </p>
             </div>
             <button
@@ -187,7 +187,7 @@ export function SettingsTipJarSection() {
                 className="flex items-start gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2.5 text-xs leading-relaxed text-emerald-400"
               >
                 <Check className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>感謝你的支持！已收到你的心意，謝謝你請客，我會繼續把 MinPtt 維護得更好。</span>
+                <span>感謝你的支持！這杯咖啡我收下了，謝謝陪伴 MinPtt 持續維護與更新。</span>
               </div>
             )}
 

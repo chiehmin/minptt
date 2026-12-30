@@ -7,6 +7,8 @@ import { clearAllBackHandlers } from './lib/backButton';
 import { clearBoardPageCacheForTests, recordBoardPageSnapshot } from './lib/boardPageCache';
 
 const mocks = vi.hoisted(() => ({
+  appUrlOpenListeners: new Set<(event: { url: string }) => void>(),
+  getLaunchUrl: vi.fn(async () => undefined as { url: string } | undefined),
   readerRenderCount: 0,
   lastArticleListProps: null as null | {
     board: string;
@@ -96,7 +98,19 @@ vi.mock('@capacitor/core', () => ({
 
 vi.mock('@capacitor/app', () => ({
   App: {
-    addListener: vi.fn(async () => ({ remove: async () => {} })),
+    addListener: vi.fn(async (eventName: string, cb: (...args: unknown[]) => void) => {
+      if (eventName === 'appUrlOpen') {
+        const fn = cb as (event: { url: string }) => void;
+        mocks.appUrlOpenListeners.add(fn);
+        return {
+          remove: async () => {
+            mocks.appUrlOpenListeners.delete(fn);
+          },
+        };
+      }
+      return { remove: async () => {} };
+    }),
+    getLaunchUrl: () => mocks.getLaunchUrl(),
   },
 }));
 
@@ -355,6 +369,9 @@ describe('App shell guards (APP-1, APP-2, APP-4, delete cache sync)', () => {
     Object.defineProperty(window, 'localStorage', { value: mem, configurable: true });
     clearBoardPageCacheForTests(true);
     window.history.replaceState(null, '', '#/Test');
+    mocks.appUrlOpenListeners.clear();
+    mocks.getLaunchUrl.mockReset();
+    mocks.getLaunchUrl.mockResolvedValue(undefined);
     mocks.readerRenderCount = 0;
     mocks.lastArticleListProps = null;
     mocks.onArticleListEffect = null;
@@ -1108,6 +1125,81 @@ describe('App shell guards (APP-1, APP-2, APP-4, delete cache sync)', () => {
     });
     expect(pending[0].params.signal?.aborted).toBe(true);
     expect(mocks.lastArticleListProps?.loadingMore).toBe(false);
+
+    view.unmount();
+  });
+
+  it('handles cold-start getLaunchUrl and warm-start appUrlOpen PTT web deep links, deduplicating cold-start overlap and ignoring invalid URLs', async () => {
+    window.history.replaceState(null, '', '#/');
+    mocks.getLaunchUrl.mockResolvedValueOnce({
+      url: 'https://www.ptt.cc/bbs/MobileComm/M.1735000001.A.ABC.html',
+    });
+    mocks.fetchArticleDetail.mockImplementation(
+      async ({ board, articleId }: { board: string; articleId: string }) => ({
+        id: articleId,
+        board,
+        title: `[討論] ${board} ${articleId}`,
+        author: 'tester',
+        date: '12/30',
+        url: `https://www.ptt.cc/bbs/${board}/${articleId}.html`,
+        aid: '#1Test0001',
+        lines: [],
+        pushes: [],
+        stats: { total: 0, push: 0, boo: 0, arrow: 0, score: 0 },
+        requiresOver18: false,
+      }),
+    );
+
+    const view = await renderApp();
+    expect(mocks.lastArticleListProps?.board).toBe('MobileComm');
+    expect(mocks.fetchArticleDetail).toHaveBeenCalledTimes(1);
+    expect(mocks.fetchArticleDetail).toHaveBeenLastCalledWith(
+      expect.objectContaining({ board: 'MobileComm', articleId: 'M.1735000001.A.ABC' }),
+    );
+
+    // Duplicate retained appUrlOpen fired right after getLaunchUrl must be deduplicated
+    await act(async () => {
+      for (const listener of mocks.appUrlOpenListeners) {
+        listener({ url: 'https://www.ptt.cc/bbs/MobileComm/M.1735000001.A.ABC.html' });
+      }
+      await flushMicrotasks(6);
+    });
+    expect(mocks.fetchArticleDetail).toHaveBeenCalledTimes(1);
+
+    // Invalid / non-PTT URL must be ignored
+    await act(async () => {
+      for (const listener of mocks.appUrlOpenListeners) {
+        listener({ url: 'https://evil.com/bbs/NBA/M.1735000009.A.FFF.html' });
+      }
+      await flushMicrotasks(6);
+    });
+    expect(mocks.lastArticleListProps?.board).toBe('MobileComm');
+    expect(mocks.fetchArticleDetail).toHaveBeenCalledTimes(1);
+
+    // Warm-start /ask/over18?from=... routes to the target board & article
+    await act(async () => {
+      for (const listener of mocks.appUrlOpenListeners) {
+        listener({
+          url: 'https://www.ptt.cc/ask/over18?from=%2Fbbs%2FGossiping%2FM.1735000002.A.DEF.html',
+        });
+      }
+      await flushMicrotasks(8);
+    });
+    expect(mocks.lastArticleListProps?.board).toBe('Gossiping');
+    expect(mocks.fetchArticleDetail).toHaveBeenCalledTimes(2);
+    expect(mocks.fetchArticleDetail).toHaveBeenLastCalledWith(
+      expect.objectContaining({ board: 'Gossiping', articleId: 'M.1735000002.A.DEF' }),
+    );
+
+    // Warm-start board index URL opens the board without fetching a new article
+    await act(async () => {
+      for (const listener of mocks.appUrlOpenListeners) {
+        listener({ url: 'https://ptt.cc/bbs/C_Chat/index.html' });
+      }
+      await flushMicrotasks(8);
+    });
+    expect(mocks.lastArticleListProps?.board).toBe('C_Chat');
+    expect(mocks.fetchArticleDetail).toHaveBeenCalledTimes(2);
 
     view.unmount();
   });

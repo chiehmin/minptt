@@ -189,6 +189,7 @@ import {
 import {
   hasExplicitHashRoute,
   parseHashRoute,
+  parsePttDeepLinkUrl,
   resolveInitialLaunch,
   type InitialLaunchState,
   type MobileView,
@@ -215,6 +216,7 @@ export {
   loadRecentlyDeletedMap,
   markOptimisticArticleDeleted,
   parseHashRoute,
+  parsePttDeepLinkUrl,
   persistRecentlyDeletedMap,
   preserveSyncedPushesOnRefresh,
   RECENTLY_DELETED_STORAGE_KEY,
@@ -3473,6 +3475,61 @@ function MinPttAppShell() {
       handleRootBackExit();
     }
   };
+
+  // Native deep links (Android web links for www.ptt.cc / ptt.cc):
+  // Registered once on mount via a ref; deduplicates the cold-start overlap where Capacitor
+  // can deliver the same launch URI through both getLaunchUrl() and a retained appUrlOpen event.
+  const lastHandledDeepLinkRef = useRef<{ url: string; at: number } | null>(null);
+  const handleIncomingDeepLinkRef = useRef<(rawUrl: string | null | undefined) => void>(() => {});
+  handleIncomingDeepLinkRef.current = (rawUrl) => {
+    if (!rawUrl || typeof rawUrl !== 'string') return;
+    const parsed = parsePttDeepLinkUrl(rawUrl);
+    if (!parsed) return;
+    const now = Date.now();
+    const last = lastHandledDeepLinkRef.current;
+    if (last && last.url === rawUrl && now - last.at < 1500) {
+      return;
+    }
+    lastHandledDeepLinkRef.current = { url: rawUrl, at: now };
+    deferInitialHotFetchRef.current = false;
+    clearExitBackArm();
+    setMasterPaneCollapsed(false);
+    if (parsed.article) {
+      handleSelectBookmark(parsed.article.board, parsed.article.id);
+    } else {
+      handleSelectBoard(parsed.board);
+    }
+  };
+
+  useEffect(() => {
+    if (!isNativeApp()) return;
+    let active = true;
+    let handle: { remove: () => Promise<void> } | null = null;
+    CapApp.addListener('appUrlOpen', ({ url }) => {
+      handleIncomingDeepLinkRef.current(url);
+    })
+      .then((h) => {
+        if (!active) {
+          void h.remove().catch(() => {});
+        } else {
+          handle = h;
+        }
+      })
+      .catch(() => {});
+    if (typeof CapApp.getLaunchUrl === 'function') {
+      CapApp.getLaunchUrl()
+        .then((res) => {
+          if (active && res?.url) {
+            handleIncomingDeepLinkRef.current(res.url);
+          }
+        })
+        .catch(() => {});
+    }
+    return () => {
+      active = false;
+      handle?.remove().catch(() => {});
+    };
+  }, []);
 
   useEffect(() => {
     if (!isNativeApp()) return;

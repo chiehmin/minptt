@@ -7,15 +7,21 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.browser.customtabs.CustomTabColorSchemeParams;
+import androidx.browser.customtabs.CustomTabsClient;
 import androidx.browser.customtabs.CustomTabsIntent;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PluginCall;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Locale;
 
 final class PttNativeSystemHelper {
@@ -24,6 +30,45 @@ final class PttNativeSystemHelper {
 
     PttNativeSystemHelper(@NonNull PttNativePlugin plugin) {
         this.plugin = plugin;
+    }
+
+    private static boolean isPttWebHost(@Nullable String host) {
+        if (host == null) return false;
+        String lower = host.trim().toLowerCase(Locale.ROOT);
+        return "www.ptt.cc".equals(lower) || "ptt.cc".equals(lower);
+    }
+
+    private static void addIfExternalBrowser(
+        @NonNull LinkedHashSet<String> out,
+        @Nullable ResolveInfo info,
+        @NonNull String selfPackage
+    ) {
+        if (info == null || info.activityInfo == null || !info.activityInfo.exported) return;
+        String pkg = info.activityInfo.packageName;
+        if (pkg == null || pkg.isEmpty() || pkg.equals(selfPackage) || "android".equals(pkg)) return;
+        out.add(pkg);
+    }
+
+    @SuppressWarnings("deprecation")
+    private static List<String> resolveExternalBrowserPackages(@NonNull Context context) {
+        PackageManager pm = context.getPackageManager();
+        String selfPackage = context.getPackageName();
+        Intent probeIntent = new Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com/"));
+        probeIntent.addCategory(Intent.CATEGORY_BROWSABLE);
+
+        LinkedHashSet<String> packages = new LinkedHashSet<>();
+        ResolveInfo defaultInfo = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+            ? pm.resolveActivity(probeIntent, PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY))
+            : pm.resolveActivity(probeIntent, PackageManager.MATCH_DEFAULT_ONLY);
+        addIfExternalBrowser(packages, defaultInfo, selfPackage);
+
+        List<ResolveInfo> resolved = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+            ? pm.queryIntentActivities(probeIntent, PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_ALL))
+            : pm.queryIntentActivities(probeIntent, PackageManager.MATCH_ALL);
+        for (ResolveInfo info : resolved) {
+            addIfExternalBrowser(packages, info, selfPackage);
+        }
+        return new ArrayList<>(packages);
     }
 
     public void openBrowser(PluginCall call) {
@@ -38,6 +83,32 @@ final class PttNativeSystemHelper {
             return;
         }
         activity.runOnUiThread(() -> {
+            Uri uri = Uri.parse(safeUrl);
+            boolean isPttLink = isPttWebHost(uri.getHost());
+            String customTabPkg = null;
+            String fallbackBrowserPkg = null;
+            if (isPttLink) {
+                // When MinPtt is enabled as the user's handler for www.ptt.cc/ptt.cc, explicitly
+                // target an external browser package so "Open in browser" cannot self-loop.
+                List<String> browserPackages = resolveExternalBrowserPackages(activity);
+                fallbackBrowserPkg = browserPackages.isEmpty() ? null : browserPackages.get(0);
+                if (!browserPackages.isEmpty()) {
+                    String preferred = CustomTabsClient.getPackageName(activity, browserPackages, false);
+                    if (
+                        preferred != null &&
+                        !preferred.equals(activity.getPackageName()) &&
+                        !"android".equals(preferred)
+                    ) {
+                        customTabPkg = preferred;
+                    } else {
+                        customTabPkg = fallbackBrowserPkg;
+                    }
+                }
+                if (customTabPkg == null && fallbackBrowserPkg == null) {
+                    call.reject("找不到可用的外部瀏覽器", "NO_BROWSER");
+                    return;
+                }
+            }
             try {
                 CustomTabColorSchemeParams darkParams = new CustomTabColorSchemeParams.Builder()
                     .setToolbarColor(Color.parseColor("#111722"))
@@ -47,11 +118,21 @@ final class PttNativeSystemHelper {
                     .setShowTitle(true)
                     .setUrlBarHidingEnabled(true)
                     .build();
-                customTabsIntent.launchUrl(activity, Uri.parse(safeUrl));
+                if (customTabPkg != null) {
+                    customTabsIntent.intent.setPackage(customTabPkg);
+                }
+                customTabsIntent.launchUrl(activity, uri);
                 call.resolve();
             } catch (Exception ex) {
+                if (isPttLink && fallbackBrowserPkg == null) {
+                    call.reject("找不到可用的外部瀏覽器", "NO_BROWSER");
+                    return;
+                }
                 try {
-                    Intent fallback = new Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl));
+                    Intent fallback = new Intent(Intent.ACTION_VIEW, uri);
+                    if (fallbackBrowserPkg != null) {
+                        fallback.setPackage(fallbackBrowserPkg);
+                    }
                     activity.startActivity(fallback);
                     call.resolve();
                 } catch (Exception inner) {

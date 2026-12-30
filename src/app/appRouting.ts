@@ -57,6 +57,83 @@ export function parseHashRoute(
   };
 }
 
+const PTT_DEEP_LINK_HOSTS = new Set(['www.ptt.cc', 'ptt.cc']);
+const PTT_INDEX_LEAF_RE = /^index\d*(?:\.html)?$/i;
+
+/**
+ * Parse an incoming Android/native PTT web URL (`www.ptt.cc` / `ptt.cc`) into a
+ * MinPtt board or article route. Supports `/bbs/<Board>`, `/bbs/<Board>/index*.html`,
+ * `/bbs/<Board>/<M|G>...(.html)?`, and `/ask/over18?from=/bbs/...` (the in-app 18+
+ * gate is still enforced by the loader). Rejects non-PTT hosts, userinfo, non-default
+ * ports, path traversal, and non-board `.html` pages such as `/bbs/hotboards.html`.
+ */
+export function parsePttDeepLinkUrl(
+  rawUrl: string,
+): { board: string; article: SelectedArticleRef | null } | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.includes('\\')) return null;
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+  if (parsed.username || parsed.password) return null;
+  if (parsed.port !== '') return null;
+  if (!PTT_DEEP_LINK_HOSTS.has(parsed.hostname.toLowerCase())) return null;
+
+  let effectivePath = parsed.pathname;
+  if (effectivePath.replace(/\/+$/, '').toLowerCase() === '/ask/over18') {
+    const from = parsed.searchParams.get('from')?.trim() ?? '';
+    if (!from.startsWith('/bbs/') || from.startsWith('//') || from.includes('\\')) {
+      return null;
+    }
+    effectivePath = from.split(/[?#]/, 1)[0];
+  }
+
+  const rawSegments = effectivePath.split('/').filter(Boolean);
+  if (rawSegments.length < 2 || rawSegments.length > 3) return null;
+  if (rawSegments[0].toLowerCase() !== 'bbs') return null;
+  if (rawSegments.some((seg) => seg === '.' || seg === '..')) return null;
+
+  const board = safeDecodeURIComponent(rawSegments[1]).trim();
+  if (
+    !board ||
+    board === '.' ||
+    board === '..' ||
+    board.includes('/') ||
+    board.includes('\\') ||
+    /\.html?$/i.test(board) ||
+    !isValidBoardName(board)
+  ) {
+    return null;
+  }
+
+  if (rawSegments.length === 2) {
+    return { board, article: null };
+  }
+
+  const leaf = safeDecodeURIComponent(rawSegments[2]).trim();
+  if (!leaf || leaf === '.' || leaf === '..' || leaf.includes('/') || leaf.includes('\\')) {
+    return null;
+  }
+  if (PTT_INDEX_LEAF_RE.test(leaf)) {
+    return { board, article: null };
+  }
+
+  const normalizedId = leaf.replace(/\.html$/i, '').trim().toUpperCase();
+  if (!isValidArticleId(normalizedId)) {
+    return null;
+  }
+  return {
+    board,
+    article: { board, id: normalizedId },
+  };
+}
+
 export function hasExplicitHashRoute(hashInput?: string): boolean {
   const rawHash =
     hashInput !== undefined

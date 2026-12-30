@@ -450,6 +450,33 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     expect(exitMatches).toHaveLength(1);
   });
 
+  it('Android manifest & App.tsx support PTT web deep links and guard openBrowser against self-loop', () => {
+    const manifest = readFileSync(
+      join(root, 'android/app/src/main/AndroidManifest.xml'),
+      'utf8',
+    );
+    expect(manifest).toContain('android.intent.action.VIEW');
+    expect(manifest).toContain('android.intent.category.DEFAULT');
+    expect(manifest).toContain('android.intent.category.BROWSABLE');
+    expect(manifest).toContain('android:host="www.ptt.cc"');
+    expect(manifest).toContain('android:host="ptt.cc"');
+    expect(manifest).toContain('android:pathPrefix="/bbs/"');
+    expect(manifest).toContain('android:pathPrefix="/ask/over18"');
+    expect(manifest).toContain('<queries>');
+    expect(manifest).toContain('android.support.customtabs.action.CustomTabsService');
+
+    const systemHelper = readAndroidPlugin('PttNativeSystemHelper.java');
+    expect(systemHelper).toContain('CustomTabsClient.getPackageName');
+    expect(systemHelper).toContain('resolveExternalBrowserPackages');
+    expect(systemHelper).toContain('customTabsIntent.intent.setPackage');
+    expect(systemHelper).toContain('NO_BROWSER');
+
+    const app = readFileSync(join(root, 'src/App.tsx'), 'utf8');
+    expect(app).toContain("CapApp.addListener('appUrlOpen'");
+    expect(app).toContain('CapApp.getLaunchUrl');
+    expect(app).toContain('parsePttDeepLinkUrl');
+  });
+
   it('enforces native redirect host allowlist, backup hardening, and safe WS/VC handling', () => {
     const androidPlugin = readAndroidPluginAll();
     const androidWs = readAndroidPlugin('PttNativeWebSocketManager.java');

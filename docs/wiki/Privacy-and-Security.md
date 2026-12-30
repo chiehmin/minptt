@@ -41,7 +41,8 @@ MinPtt 以 **開源透明、憑證本機硬體加密、最小權限邊界** 為�
 - **外連圖片隱私保護**：文章與推文圖片一律加上 `referrerPolicy="no-referrer"`，不向外部圖床洩漏來源頁面，同時避免防盜連破圖。
 - **上傳圖片中繼資料清除（Fail-Closed）**：透過發文框或推文列上傳圖片時，優先以本機 Canvas 重編碼清除 EXIF／GPS 等中繼資料；若 Canvas 不可用或解碼失敗，自動改以零依賴二進位清除器（`src/lib/imageMetadataStrip.ts`）移除 JPEG／PNG／WebP 敏感區段與尾端資料。GIF 圖片則驗證 `GIF87a`/`GIF89a` 魔術位元組並移除 Comment、Plain Text、XMP 等非動畫擴充與尾端資料（保留 `NETSCAPE2.0`／`ANIMEXTS1.0` 動圖資訊）。若解析失敗或格式不符即**直接拒絕上傳**，不會略過清除；並支援於上傳途中取消原生／網頁請求。
 - **圖片下載安全邊界**：在圖片檢視器點擊下載時，原生 `saveImage` 複用連結預覽的 SSRF 防護（僅允許 `http`/`https` 公開主機與 `80`/`443` 連接埠、禁止 `userinfo`、DNS 解析封鎖私網／迴路／中繼資料位址、最多 4 跳逐跳驗證重導向、完全停用 Cookie 與 `Referer`）、硬性限制單張大小 20 MB，並驗證圖片 `Content-Type`（`application/octet-stream` 或缺省時強制檢查魔術位元組，拒絕 HTML／SVG）。
-- **最小化裝置權限（相機、相簿與剪貼簿）**：僅在使用者主動點選上傳圖片並選擇「拍照」時請求相機權限（iOS `NSCameraUsageDescription`）；儲存圖片時 iOS 僅請求單向寫入權限（`NSPhotoLibraryAddUsageDescription`），Android 10+ 透過系統 `MediaStore`（Android 7–9 透過系統 `ACTION_CREATE_DOCUMENT` 對話框）寫入，不額外宣告儲存權限；複製推文或 `#AID` 僅透過原生 API 執行**單向寫入**剪貼簿，絕不讀取使用者既有的剪貼簿內容。
+- **最小化裝置權限（相機、相簿與剪貼簿）**：僅在使用者主動點選上傳圖片並選擇「拍照」或「挑選相片」時請求相機（iOS `NSCameraUsageDescription`）或相簿權限（iOS `NSPhotoLibraryUsageDescription`）；儲存圖片時 iOS 僅請求單向寫入權限（`NSPhotoLibraryAddUsageDescription`），Android 10+ 透過系統 `MediaStore`（Android 7–9 透過系統 `ACTION_CREATE_DOCUMENT` 對話框）寫入，不額外宣告儲存權限（因整合 Google Play Billing SDK，Android 建置合併清單會自動包含 `com.android.vending.BILLING` 與 `ACCESS_NETWORK_STATE`）；複製推文或 `#AID` 僅透過原生 API 執行**單向寫入**剪貼簿，絕不讀取使用者既有的剪貼簿內容。
+- **自願性商店內購贊助（僅限 App Store／Google Play 版本）**：設定頁提供一次性消耗型「請作者喝杯咖啡」贊助品項（不解鎖任何額外功能），所有付款與交易驗證皆由 Apple StoreKit 2 或 Google Play Billing 直接處理；MinPtt 不收集、不傳輸亦不在任何開發者伺服器儲存付款方式、收據或購買紀錄（Android 端僅於本機 `SharedPreferences` 暫存單一布林旗標，以便在交易待處理或中斷時自動完成核銷）。
 
 ---
 
@@ -50,7 +51,7 @@ MinPtt 以 **開源透明、憑證本機硬體加密、最小權限邊界** 為�
 MinPtt **沒有任何廣告，也不包含商業廣告追蹤 SDK**。
 
 - **無 Cookie 匿名彙總統計（Umami）**：僅用於掌握各平台的大致活躍人數，每天（UTC）最多傳送 **1 次**。
-  - **僅收集**：作業系統平台（`ios` / `android` / `web`）與一組僅存於本機 `localStorage` 的純隨機識別碼 `installId`（UUID v4，用於計算匿名人數去重，絕非由硬體序號、IP 或 PTT 帳號推導）。**不追蹤**登入、推文、發文、站內信等個別操作事件。
+  - **僅收集**：作業系統平台（`ios` / `android` / `web`）、系統／瀏覽器語系、粗略螢幕解析度與一組僅存於本機 `localStorage` 的純隨機識別碼 `installId`（UUID v4，用於計算匿名人數去重，絕非由硬體序號、IP 或 PTT 帳號推導）。**不追蹤**登入、推文、發文、站內信等個別操作事件。
   - **絕不收集**：你的 PTT 帳號、密碼、瀏覽看板、文章編號、推文文字、站內信內容或任何可識別個人身分的資料（零 PII）。
   - **備援轉發端點**：預設傳送至 `gateway.umami.is`；僅在主端點遭遇網路失敗、逾時或 HTTP 403／451／5xx 時，自動備援至 `mp-edge.chiehmin18.workers.dev`（Cloudflare Workers 遙測轉發代理），且僅於代理成功回應時暫時快取該工作階段的備援狀態。
   - **隨時退出與試用模式停用**：可隨時在 App 內 **設定 → 匿名使用統計** 一鍵關閉（會立即中止進行中的統計請求並清除記憶體中的工作階段快取 token）；線上試用（Demo）模式會自動停用統計傳送；自行從原始碼建置時可設定 `VITE_DISABLE_ANALYTICS=true` 於編譯期完全停用。

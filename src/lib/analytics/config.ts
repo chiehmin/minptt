@@ -19,7 +19,7 @@ export const ANALYTICS_LAST_DAY_KEY = 'minptt_analytics_last_day';
 export const ANALYTICS_PROXY_STICKY_KEY = 'minptt_analytics_proxy_until';
 
 // Kept in sync with package.json by scripts/sync-version.mjs (not emitted in daily ping payload).
-export const DEFAULT_FALLBACK_VERSION = '0.4.11';
+export const DEFAULT_FALLBACK_VERSION = '0.5.0';
 
 let buildDisabledOverride: boolean | null = null;
 

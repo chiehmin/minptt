@@ -24,7 +24,7 @@ function resolveAppVersion(): string {
   if (process.env.VITE_APP_VERSION) {
     return process.env.VITE_APP_VERSION.replace(/^v/i, '');
   }
-  const base = String(pkgVersion || '0.4.11').replace(/^v/i, '');
+  const base = String(pkgVersion || '0.5.0').replace(/^v/i, '');
   const isNightly =
     process.env.VITE_DEMO_CHANNEL === 'nightly' ||
     process.env.VITE_NIGHTLY_BUILD === 'true';

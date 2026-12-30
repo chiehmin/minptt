@@ -14,6 +14,8 @@ export interface SavedAccountsRowsProps {
   showAvatar?: boolean;
   /** Enlarges the trash button to 40x40 on mobile touchscreens (Settings). */
   touchRemoveTarget?: boolean;
+  /** Returns true when the saved account is currently in a server-side PTT DDoS/BOT cooldown. */
+  isAccountBlocked?: (account: string) => boolean;
 }
 
 /**
@@ -34,6 +36,7 @@ export function SavedAccountsRows({
   onConfirmRemove,
   showAvatar = true,
   touchRemoveTarget = false,
+  isAccountBlocked,
 }: SavedAccountsRowsProps) {
   const removeBtnSize = touchRemoveTarget ? 'h-10 w-10 md:h-8 md:w-8' : 'h-8 w-8';
 
@@ -43,6 +46,7 @@ export function SavedAccountsRows({
         const isActing = activeActionUser === acc;
         const isRemoving = removingUser === acc;
         const isConfirming = confirmingRemoveUser === acc;
+        const isBlocked = Boolean(isAccountBlocked?.(acc));
 
         const removeControl = isConfirming ? (
           <div className="minptt-confirm-in flex shrink-0 items-center gap-1">
@@ -87,13 +91,17 @@ export function SavedAccountsRows({
             <div key={acc} className="flex items-center justify-between gap-2 px-3 py-2">
               <button
                 type="button"
-                disabled={busy || isConfirming}
+                disabled={busy || isConfirming || isBlocked}
+                title={
+                  isBlocked ? 'PTT 防護系統冷卻保護中，請勿重複登入以免延長限制' : undefined
+                }
                 onClick={() => {
+                  if (isBlocked) return;
                   onCancelRemove();
                   onSelect(acc);
                 }}
                 className={`flex min-w-0 flex-1 items-center justify-between gap-2 rounded-lg px-1.5 py-1 text-left transition active:scale-[0.99] hover:bg-[var(--bg-hover)] disabled:cursor-default disabled:hover:bg-transparent ${
-                  busy ? 'opacity-50' : ''
+                  busy || isBlocked ? 'opacity-50' : ''
                 }`}
               >
                 <div className="flex min-w-0 flex-1 items-center gap-2">
@@ -113,6 +121,8 @@ export function SavedAccountsRows({
                         <Loader2 className="h-3 w-3 animate-spin" />
                         登入中…
                       </>
+                    ) : isBlocked ? (
+                      '冷卻保護中'
                     ) : (
                       <>
                         <LogIn className="h-3 w-3" />
@@ -148,8 +158,12 @@ export function SavedAccountsRows({
               {!isConfirming && (
                 <button
                   type="button"
-                  disabled={busy}
+                  disabled={busy || isBlocked}
+                  title={
+                    isBlocked ? 'PTT 防護系統冷卻保護中，請勿重複登入以免延長限制' : undefined
+                  }
                   onClick={() => {
+                    if (isBlocked) return;
                     onCancelRemove();
                     onSelect(acc);
                   }}
@@ -159,7 +173,9 @@ export function SavedAccountsRows({
                       : 'inline-flex min-h-[2rem] shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-[var(--accent-soft)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-strong)] transition active:scale-95 hover:brightness-110 disabled:opacity-50'
                   }
                 >
-                  {isLoginBtn ? (
+                  {isBlocked ? (
+                    '冷卻保護中'
+                  ) : isLoginBtn ? (
                     isActing ? (
                       <>
                         <Loader2 className="h-3 w-3 animate-spin" />

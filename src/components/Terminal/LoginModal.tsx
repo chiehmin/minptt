@@ -32,23 +32,11 @@ import {
   isDemoMode,
 } from '../../lib/demoMode';
 
-const PTT_SIGNUP_URL = 'https://term.ptt.cc/';
+import { formatCooldownRemaining, useCooldownNow } from '../../lib/bbsCooldown';
 
-export function formatCooldownRemaining(remainingSec: number): string {
-  const clamped = Math.max(1, Math.ceil(remainingSec));
-  const days = Math.floor(clamped / 86_400);
-  const hours = Math.floor((clamped % 86_400) / 3_600);
-  const mins = Math.floor((clamped % 3_600) / 60);
-  const secs = clamped % 60;
-  if (days > 0) {
-    return hours > 0 ? `${days} 天 ${hours} 小時` : `${days} 天`;
-  }
-  if (hours > 0) {
-    return mins > 0 ? `${hours} 小時 ${mins} 分` : `${hours} 小時`;
-  }
-  if (mins <= 0) return `${secs} 秒`;
-  return `${mins} 分 ${String(secs).padStart(2, '0')} 秒`;
-}
+export { formatCooldownRemaining };
+
+const PTT_SIGNUP_URL = 'https://term.ptt.cc/';
 
 interface LoginModalProps {
   open: boolean;
@@ -160,6 +148,25 @@ export function LoginModal({ open, onClose, initialMode = 'default' }: LoginModa
   const rawBlockedUntil = Math.max(bbs.autoLoginBlockedUntil ?? 0, ddosBlockedUntil ?? 0);
   const blockedUntil = rawBlockedUntil > 0 ? rawBlockedUntil : null;
   const isDdosBlocked = ddosBlockedUntil !== null && ddosBlockedUntil > nowMs;
+  const savedNowCheck = Date.now();
+  let earliestSavedExpiry: number | null = null;
+  if (open) {
+    for (const acc of bbs.savedAccounts ?? []) {
+      const until = pttBbsSession.getDdosBlockedUntil(acc);
+      if (
+        until !== null &&
+        until > savedNowCheck &&
+        (earliestSavedExpiry === null || until < earliestSavedExpiry)
+      ) {
+        earliestSavedExpiry = until;
+      }
+    }
+  }
+  const savedCooldownNowMs = useCooldownNow(earliestSavedExpiry);
+  const isSavedAccountBlocked = (acc: string) => {
+    const until = pttBbsSession.getDdosBlockedUntil(acc);
+    return until !== null && until > Math.max(nowMs, savedCooldownNowMs);
+  };
   useEffect(() => {
     if (!open || blockedUntil === null) return;
     const current = Date.now();
@@ -746,6 +753,7 @@ export function LoginModal({ open, onClose, initialMode = 'default' }: LoginModa
                     onRequestRemove={setConfirmingRemoveUser}
                     onCancelRemove={() => setConfirmingRemoveUser(null)}
                     onConfirmRemove={(acc) => void handleRemoveSavedAccount(acc)}
+                    isAccountBlocked={isSavedAccountBlocked}
                   />
                 </div>
               )}
@@ -822,6 +830,7 @@ export function LoginModal({ open, onClose, initialMode = 'default' }: LoginModa
                     onRequestRemove={setConfirmingRemoveUser}
                     onCancelRemove={() => setConfirmingRemoveUser(null)}
                     onConfirmRemove={(acc) => void handleRemoveSavedAccount(acc)}
+                    isAccountBlocked={isSavedAccountBlocked}
                   />
                 </div>
               )}
@@ -915,6 +924,7 @@ export function LoginModal({ open, onClose, initialMode = 'default' }: LoginModa
                       onRequestRemove={setConfirmingRemoveUser}
                       onCancelRemove={() => setConfirmingRemoveUser(null)}
                       onConfirmRemove={(acc) => void handleRemoveSavedAccount(acc)}
+                      isAccountBlocked={isSavedAccountBlocked}
                     />
                   </div>
 

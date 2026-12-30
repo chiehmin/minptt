@@ -49,6 +49,7 @@ vi.mock('../../hooks/useBbsSession', () => ({
 vi.mock('../../backend/bbsSessionProxy', () => ({
   pttBbsSession: {
     getSnapshot: () => mocks.bbsSnapshot,
+    getDdosBlockedUntil: vi.fn(() => null),
     disconnect: vi.fn(),
     reconnectNow: vi.fn(async () => {}),
     loginSavedAccount: vi.fn(async () => {}),

@@ -180,6 +180,7 @@ export const BoardsPanel = React.memo(function BoardsPanel({
   const favListRef = useRef<HTMLDivElement | null>(null);
   const favRowElsRef = useRef<Map<string, HTMLDivElement>>(new Map());
   const pendingHoldRef = useRef<PendingHoldSession | null>(null);
+  const manualRefreshAbortRef = useRef<AbortController | null>(null);
   const separatorHoldTimerRef = useRef<{
     timer: ReturnType<typeof setTimeout>;
     x: number;
@@ -771,6 +772,8 @@ export const BoardsPanel = React.memo(function BoardsPanel({
   useEffect(() => {
     if (!isVisible) {
       cancelAllDrag();
+      setActionSheetBoard(null);
+      setActionSheetSeparator(null);
     }
   }, [isVisible, cancelAllDrag]);
 
@@ -991,7 +994,21 @@ export const BoardsPanel = React.memo(function BoardsPanel({
     [clsPath, scrollTopByTabRef],
   );
 
+  const abortManualRefreshPrefetch = useCallback(() => {
+    manualRefreshAbortRef.current?.abort();
+    manualRefreshAbortRef.current = null;
+  }, []);
+
+  useEffect(() => {
+    if (!isVisible || tab !== 'favorites' || !showBoardUnread) {
+      abortManualRefreshPrefetch();
+    }
+  }, [isVisible, tab, showBoardUnread, abortManualRefreshPrefetch]);
+
+  useEffect(() => abortManualRefreshPrefetch, [abortManualRefreshPrefetch]);
+
   const handleCombinedRefresh = useCallback(async () => {
+    abortManualRefreshPrefetch();
     if (tab === 'favorites') {
       const tasks: Array<Promise<unknown>> = [Promise.resolve(onRefreshHot())];
       if (isSignedIn && onRefreshFavorites) {
@@ -1000,11 +1017,18 @@ export const BoardsPanel = React.memo(function BoardsPanel({
       if (showBoardUnread && !isDemoMode()) {
         const targets = getPrioritizedPrefetchBoards();
         if (targets.length > 0) {
+          const controller = new AbortController();
+          manualRefreshAbortRef.current = controller;
           tasks.push(
             prefetchBoardsUnread({
               boards: targets,
               over18: Boolean(settings.over18Confirmed),
               force: true,
+              signal: controller.signal,
+            }).finally(() => {
+              if (manualRefreshAbortRef.current === controller) {
+                manualRefreshAbortRef.current = null;
+              }
             }),
           );
         }
@@ -1023,6 +1047,7 @@ export const BoardsPanel = React.memo(function BoardsPanel({
     onRefreshFavorites,
     isSignedIn,
     showBoardUnread,
+    abortManualRefreshPrefetch,
     getPrioritizedPrefetchBoards,
     settings.over18Confirmed,
   ]);

@@ -146,6 +146,7 @@ vi.mock('./backend/bbsSessionProxy', () => ({
     getSnapshot: () => appMocks.bbsSnapshot,
     subscribe: () => () => {},
     getLastUsername: () => 'myuser',
+    getDdosBlockedUntil: vi.fn<(u?: string | null) => number | null>(() => null),
     getCachedFavorites: () => ['NBA', 'Gossiping'],
     getCachedFavoriteTree: vi.fn(() => null),
     fetchFavorites: vi.fn(async () => ['NBA', 'Gossiping']),

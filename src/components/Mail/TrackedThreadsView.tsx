@@ -614,7 +614,7 @@ export function TrackedThreadsView({
         </div>
       </div>
 
-      {actionThread && (
+      {isVisible && actionThread && (
         <BottomSheet
           ariaLabel="追蹤文章選單"
           testId="tracked-thread-action-sheet"

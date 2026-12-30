@@ -2013,8 +2013,8 @@ function MinPttAppShell() {
       if (!isSilent) {
         activeNonSilentArticleSeqRef.current = seq;
         setLoadingArticle(true);
+        setArticleError(null);
       }
-      setArticleError(null);
       setArticleRequiresOver18(false);
       try {
         const effectiveOver18 = opts.over18Override ?? settings.over18Confirmed;
@@ -2078,6 +2078,7 @@ function MinPttAppShell() {
             : preserveSyncedPushesOnRefresh(cleanPrev, merged);
           return applyRecentlyPushedArticle(preserved.detail, freshPushed).detail;
         });
+        setArticleError(null);
         recordArticleVisit({
           id: merged.id,
           board: merged.board,
@@ -2310,7 +2311,9 @@ function MinPttAppShell() {
         if (isNotFound) {
           invalidateArticleCache?.(board, articleId, { evictHotFeed: true });
         }
-        setArticleError(msg);
+        if (!isSilent) {
+          setArticleError(msg);
+        }
         return false;
       } finally {
         opts.signal?.removeEventListener('abort', onExternalAbort);
@@ -2318,10 +2321,10 @@ function MinPttAppShell() {
           articleAbortRef.current = null;
         }
         if (
-          (!isSilent && activeNonSilentArticleSeqRef.current === seq) ||
-          (seq === articleReqSeqRef.current &&
-            activeNonSilentArticleSeqRef.current !== null &&
-            activeNonSilentArticleSeqRef.current <= seq)
+          seq === articleReqSeqRef.current &&
+          ((!isSilent && activeNonSilentArticleSeqRef.current === seq) ||
+            (activeNonSilentArticleSeqRef.current !== null &&
+              activeNonSilentArticleSeqRef.current <= seq))
         ) {
           activeNonSilentArticleSeqRef.current = null;
           setLoadingArticle(false);

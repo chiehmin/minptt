@@ -1509,13 +1509,28 @@ export const ArticleReader = React.memo(function ArticleReader({
   });
 
   useEffect(() => {
+    if (!isVisible) {
+      setShowMoreMenu(false);
+      setConfirmDeleteArticle(false);
+      setDeleteArticleError(null);
+      setShowAuthorMenu(false);
+      setPushUserSheet(null);
+      setShowRatingDetails(false);
+      setLightboxIdx(null);
+      setCopyFallbackText(null);
+      setFloorPreview(null);
+    }
+  }, [isVisible]);
+
+  useEffect(() => {
     if (
-      !pushUserSheet &&
-      !showMoreMenu &&
-      !showAuthorMenu &&
-      !showRatingDetails &&
-      copyFallbackText === null &&
-      floorPreview === null
+      !isVisible ||
+      (!pushUserSheet &&
+        !showMoreMenu &&
+        !showAuthorMenu &&
+        !showRatingDetails &&
+        copyFallbackText === null &&
+        floorPreview === null)
     ) {
       return;
     }
@@ -1541,7 +1556,7 @@ export const ArticleReader = React.memo(function ArticleReader({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [pushUserSheet, showMoreMenu, showAuthorMenu, showRatingDetails, deletingArticle, copyFallbackText, floorPreview]);
+  }, [isVisible, pushUserSheet, showMoreMenu, showAuthorMenu, showRatingDetails, deletingArticle, copyFallbackText, floorPreview]);
 
   // Track article transitions & record baseline floor for "new pushes" highlight
   useEffect(() => {

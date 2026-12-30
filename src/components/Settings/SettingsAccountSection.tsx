@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react';
 import { Download, Loader2, LogIn, LogOut, Plus, RefreshCw, User } from 'lucide-react';
 import type { BbsSnapshot } from '../../bbs/session';
 import { pttBbsSession } from '../../backend';
 import { resolveBbsAccountState } from '../../lib/bbsAccountState';
+import { formatCooldownRemaining, useCooldownNow } from '../../lib/bbsCooldown';
 import {
   DEMO_APP_DOWNLOAD_URL,
   DEMO_READONLY_NOTICE,
@@ -41,15 +41,20 @@ export function SettingsAccountSection({
   handleOpenAddAccount,
 }: SettingsAccountSectionProps) {
   const ddosBlockedUntil = bbs.ddosBlockedUntil ?? null;
-  const [nowMs, setNowMs] = useState(() => Date.now());
-  useEffect(() => {
-    const current = Date.now();
-    setNowMs(current);
-    if (ddosBlockedUntil === null || ddosBlockedUntil <= current) return;
-    const delay = Math.min(ddosBlockedUntil - current, 2_147_000_000);
-    const timer = window.setTimeout(() => setNowMs(Date.now()), delay);
-    return () => window.clearTimeout(timer);
-  }, [ddosBlockedUntil]);
+  const checkNow = Date.now();
+  let earliestExpiry: number | null =
+    ddosBlockedUntil !== null && ddosBlockedUntil > checkNow ? ddosBlockedUntil : null;
+  for (const acc of bbs.savedAccounts ?? []) {
+    const until = pttBbsSession.getDdosBlockedUntil(acc);
+    if (until !== null && until > checkNow && (earliestExpiry === null || until < earliestExpiry)) {
+      earliestExpiry = until;
+    }
+  }
+  const nowMs = useCooldownNow(earliestExpiry);
+  const isSavedAccountBlocked = (acc: string) => {
+    const until = pttBbsSession.getDdosBlockedUntil(acc);
+    return until !== null && until > nowMs;
+  };
 
   return (
         <section>
@@ -148,8 +153,8 @@ export function SettingsAccountSection({
                           <span className="line-clamp-3 break-words">
                             {bbs.lastError
                               ? `已離線 · ${bbs.lastError}`
-                              : isDdosBlocked
-                                ? '已離線 · PTT 防護系統冷卻保護中，請稍後再試'
+                              : isDdosBlocked && ddosBlockedUntil !== null
+                                ? `已離線 · PTT 防護系統冷卻保護中（約剩 ${formatCooldownRemaining((ddosBlockedUntil - nowMs) / 1000)}）`
                                 : '待命中 · 操作時自動連線'}
                           </span>
                         ) : savedAccounts.length > 0 ? (
@@ -281,6 +286,7 @@ export function SettingsAccountSection({
                       onCancelRemove={() => setConfirmingRemoveAccount(null)}
                       onConfirmRemove={(acc) => void handleRemoveSavedAccount(acc)}
                       touchRemoveTarget
+                      isAccountBlocked={isSavedAccountBlocked}
                     />
                     <div className="border-t border-[var(--border-subtle)] p-2">
                       <button
@@ -318,6 +324,7 @@ export function SettingsAccountSection({
                           onCancelRemove={() => setConfirmingRemoveAccount(null)}
                           onConfirmRemove={(acc) => void handleRemoveSavedAccount(acc)}
                           touchRemoveTarget
+                          isAccountBlocked={isSavedAccountBlocked}
                         />
                       </>
                     )}

@@ -23,6 +23,7 @@ import {
   isDemoMode,
 } from '../../lib/demoMode';
 import { useBackHandler } from '../../lib/backButton';
+import { formatCooldownRemaining, useCooldownNow } from '../../lib/bbsCooldown';
 import { clearCssAnimation, prefersReducedMotion, replayCssAnimation } from '../../lib/motion';
 import {
   SWIPE_BACK_SCRIM_MAX_OPACITY,
@@ -100,17 +101,10 @@ export const MailPanel = React.memo(function MailPanel({
     username: s.username,
     savedUsername: s.savedUsername,
     effectiveUsername: s.effectiveUsername,
+    autoLoginBlockedUntil: s.autoLoginBlockedUntil ?? null,
     ddosBlockedUntil: s.ddosBlockedUntil ?? null,
   }));
-  const [ddosNowMs, setDdosNowMs] = useState(() => Date.now());
-  useEffect(() => {
-    const current = Date.now();
-    setDdosNowMs(current);
-    if (bbs.ddosBlockedUntil === null || bbs.ddosBlockedUntil <= current) return;
-    const delay = Math.min(bbs.ddosBlockedUntil - current, 2_147_000_000);
-    const timer = window.setTimeout(() => setDdosNowMs(Date.now()), delay);
-    return () => window.clearTimeout(timer);
-  }, [bbs.ddosBlockedUntil]);
+  const ddosNowMs = useCooldownNow(bbs.ddosBlockedUntil);
   const isDdosBlocked = bbs.ddosBlockedUntil !== null && bbs.ddosBlockedUntil > ddosNowMs;
   const accountState = bbs.accountState;
   const isAuthenticated = bbs.isAuthenticated;
@@ -444,21 +438,44 @@ export const MailPanel = React.memo(function MailPanel({
   );
 
   const handleLoadOlder = async () => {
-    if (loadingOlder || mails.length === 0) return;
+    if (loadingOlder || batchDeletingRef.current || mails.length === 0) return;
     const minIndex = mails[mails.length - 1]?.index ?? 1;
     if (minIndex <= 1) return;
     const inboxSeq = inboxReqSeqRef.current;
     const olderSeq = ++olderReqSeqRef.current;
+    const wasStaleBefore = pttBbsSession.getCachedMailList().updatedAt === 0;
     setLoadingOlder(true);
     setOlderError(null);
     try {
       const updated = await pttBbsSession.fetchOlderMails(minIndex);
-      if (inboxSeq !== inboxReqSeqRef.current || olderSeq !== olderReqSeqRef.current) return;
-      const didShift = pttBbsSession.getCachedMailList().updatedAt === 0;
+      if (
+        inboxSeq !== inboxReqSeqRef.current ||
+        olderSeq !== olderReqSeqRef.current ||
+        batchDeletingRef.current
+      ) {
+        return;
+      }
+      const cacheUpdatedAt = pttBbsSession.getCachedMailList().updatedAt;
+      if (updated.length === 0 && cacheUpdatedAt === 0) {
+        // Inbox became empty on server; clear list without claiming an index shift.
+        clearSelectionState();
+        setMails([]);
+        return;
+      }
+      const didShift = !wasStaleBefore && updated.length > 0 && cacheUpdatedAt === 0;
+      if (didShift) {
+        // Keep current visible rows until the fresh page 1 finishes loading so a failed
+        // refresh never silently strands the user on an older slice without the newest mails.
+        clearSelectionState();
+        showScopedToast({
+          kind: 'ok',
+          text: '信箱順序已變動，正在重新整理最新信件',
+          durationMs: 2600,
+        });
+        void loadInbox(true, { pages: 1 });
+        return;
+      }
       setMails((prev) => {
-        if (didShift) {
-          return [...updated].sort((a, b) => b.index - a.index);
-        }
         const byIndex = new Map<number, MailSummary>();
         for (const item of updated) {
           byIndex.set(item.index, item);
@@ -470,17 +487,14 @@ export const MailPanel = React.memo(function MailPanel({
         }
         return Array.from(byIndex.values()).sort((a, b) => b.index - a.index);
       });
-      if (didShift) {
-        clearSelectionState();
-        showScopedToast({
-          kind: 'ok',
-          text: '信箱順序已變動，正在重新整理最新信件',
-          durationMs: 2600,
-        });
-        void loadInbox(true, { pages: 1, preserveError: true });
-      }
     } catch (err) {
-      if (inboxSeq !== inboxReqSeqRef.current || olderSeq !== olderReqSeqRef.current) return;
+      if (
+        inboxSeq !== inboxReqSeqRef.current ||
+        olderSeq !== olderReqSeqRef.current ||
+        batchDeletingRef.current
+      ) {
+        return;
+      }
       setOlderError(err instanceof Error && err.message ? err.message : '無法載入更早信件');
     } finally {
       if (olderSeq === olderReqSeqRef.current) {
@@ -517,6 +531,7 @@ export const MailPanel = React.memo(function MailPanel({
 
     if (accountState === 'connected') {
       didInitialEmptyConnectRef.current = true;
+      if (batchDeletingRef.current) return;
       const cached = pttBbsSession.getCachedMailList();
       if (cached.mails.length > 0) {
         setMails(cached.mails);
@@ -532,13 +547,16 @@ export const MailPanel = React.memo(function MailPanel({
         mailsCountRef.current > 0 || pttBbsSession.getCachedMailList().mails.length > 0;
       if (!didInitialEmptyConnectRef.current) {
         didInitialEmptyConnectRef.current = true;
-        const blockedByDdos = bbs.ddosBlockedUntil !== null && bbs.ddosBlockedUntil > Date.now();
-        if (!bbs.lastError && !hasMails && !awaitingInteractiveAuth && !blockedByDdos) {
+        const now = Date.now();
+        const blockedByCooldown =
+          (bbs.ddosBlockedUntil !== null && bbs.ddosBlockedUntil > now) ||
+          (bbs.autoLoginBlockedUntil !== null && bbs.autoLoginBlockedUntil > now);
+        if (!bbs.lastError && !hasMails && !awaitingInteractiveAuth && !blockedByCooldown) {
           void pttBbsSession.reconnectNow();
         }
       }
     }
-  }, [accountState, currentOwner, bbs.lastError, bbs.ddosBlockedUntil, awaitingInteractiveAuth, loadInbox, resetAllMailState, isTrackedTab]);
+  }, [accountState, currentOwner, bbs.lastError, bbs.ddosBlockedUntil, bbs.autoLoginBlockedUntil, awaitingInteractiveAuth, loadInbox, resetAllMailState, isTrackedTab]);
 
   const setComposeFields = useCallback(
     (fields: { to: string; subject: string; body: string; initialTo: string; initialSubject: string }) => {
@@ -928,6 +946,9 @@ export const MailPanel = React.memo(function MailPanel({
     const initialMailCount = mailsCountRef.current;
     const mailByIndex = new Map(mails.map((m) => [m.index, m]));
     const opEpoch = ownerEpochRef.current;
+    inboxReqSeqRef.current++;
+    olderReqSeqRef.current++;
+    setLoadingOlder(false);
     batchDeleteCancelledRef.current = false;
     batchDeletingRef.current = true;
     setBatchDeleting(true);
@@ -1676,8 +1697,8 @@ export const MailPanel = React.memo(function MailPanel({
                 </h2>
                 <p className="mt-1.5 text-xs leading-relaxed text-[var(--text-secondary)]">
                   {bbs.lastError ||
-                    (isDdosBlocked
-                      ? 'PTT 防護系統冷卻保護中，請等冷卻結束後再重連。'
+                    (isDdosBlocked && bbs.ddosBlockedUntil !== null
+                      ? `PTT 防護系統冷卻保護中（約剩 ${formatCooldownRemaining((bbs.ddosBlockedUntil - ddosNowMs) / 1000)}），請等冷卻結束後再重連。`
                       : displayUsername
                         ? `帳號 ${displayUsername} 已就緒，重連後即可讀取站內信。`
                         : '點擊立即重連即可讀取站內信。')}
@@ -1740,8 +1761,8 @@ export const MailPanel = React.memo(function MailPanel({
                   <span className="min-w-0 truncate font-medium">
                     {bbs.lastError
                       ? `已離線 · ${bbs.lastError}`
-                      : isDdosBlocked
-                        ? '已離線 · PTT 防護系統冷卻保護中'
+                      : isDdosBlocked && bbs.ddosBlockedUntil !== null
+                        ? `已離線 · PTT 防護系統冷卻保護中（約剩 ${formatCooldownRemaining((bbs.ddosBlockedUntil - ddosNowMs) / 1000)}）`
                         : '待命中 · 操作時自動連線'}
                   </span>
                   <button

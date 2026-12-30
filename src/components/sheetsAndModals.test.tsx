@@ -137,6 +137,7 @@ vi.mock('../backend/bbsSessionProxy', async () => {
     pttBbsSession: {
       getSnapshot: () => mocks.bbsSnapshot,
       getLastUsername: () => 'myuser',
+      getDdosBlockedUntil: vi.fn<(u?: string | null) => number | null>(() => null),
       getCachedMailList: () => ({ mails: mocks.cachedMails, updatedAt: Date.now() }),
       getCachedMailDetail: () => null,
       markCachedMailRead: vi.fn(),

@@ -49,6 +49,7 @@ const mocks = vi.hoisted(() => ({
     savedAccounts: string[];
     isBusy: boolean;
     lastError: string | null;
+    autoLoginBlockedUntil?: number | null;
     ddosBlockedUntil?: number | null;
   },
   cachedMails: [] as MailSummary[],
@@ -1824,5 +1825,68 @@ describe('MailPanel reply, composePrefill handoff, iOS keyboard inset, and error
     expect(view.container.textContent).toContain('重整後最新 A');
     expect(view.container.textContent).toContain('位移後舊列 C');
     view.unmount();
+  });
+
+  it('keeps newest mails visible and shows error when shifted load-older inbox refresh fails, and skips passive mount reconnect during autoLoginBlockedUntil', async () => {
+    mocks.cachedUpdatedAt = Date.now();
+    mocks.fetchMailList
+      .mockResolvedValueOnce([
+        makeMail(22, '最新信件 A', false),
+        makeMail(21, '最新信件 B', false),
+      ])
+      .mockRejectedValueOnce(new Error('網路暫時中斷'));
+    const shiftedOlder = [makeMail(10, '較舊信件 X', false)];
+    mocks.fetchOlderMails.mockImplementationOnce(async () => {
+      mocks.cachedMails = shiftedOlder;
+      mocks.cachedUpdatedAt = 0;
+      return shiftedOlder;
+    });
+
+    const view = renderMailPanel(<MailPanel onOpenLogin={vi.fn()} />);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const loadOlderBtn = Array.from(view.container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('載入更早信件'),
+    ) as HTMLButtonElement;
+    await act(async () => {
+      loadOlderBtn.click();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(mocks.fetchMailList).toHaveBeenCalledTimes(2);
+    expect(view.container.textContent).toContain('最新信件 A');
+    expect(view.container.textContent).not.toContain('較舊信件 X');
+    expect(view.container.textContent).toContain('網路暫時中斷');
+    view.unmount();
+
+    // Empty-inbox passive mount reconnect must respect autoLoginBlockedUntil
+    mocks.reconnectNow.mockReset();
+    mocks.cachedMails = [];
+    mocks.bbsSnapshot = {
+      status: 'disconnected',
+      statusMessage: '待命中',
+      username: null,
+      savedUsername: 'cmturtle',
+      effectiveUsername: 'cmturtle',
+      isAuthenticated: false,
+      isReconnecting: false,
+      accountState: 'offline_ready',
+      hasSavedCredentials: true,
+      savedAccounts: ['cmturtle'],
+      isBusy: false,
+      lastError: null,
+      autoLoginBlockedUntil: Date.now() + 180_000,
+      ddosBlockedUntil: null,
+    };
+    const view2 = renderMailPanel(<MailPanel onOpenLogin={vi.fn()} />);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(mocks.reconnectNow).not.toHaveBeenCalled();
+    view2.unmount();
   });
 });

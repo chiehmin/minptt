@@ -80,7 +80,7 @@
               MinPtt <strong>不含任何廣告 SDK、跨 App 追蹤或追蹤 Cookie</strong>，亦不會存取 IDFA 或硬體識別碼。
             </li>
             <li>
-              為了瞭解各平台的使用人數，App 預設每天（UTC）最多傳送 <strong>1 次</strong>極簡、無 Cookie 的匿名活躍統計（Umami；若主端點無法連線，會自動切換至備援轉發端點 <code>mp-edge.chiehmin18.workers.dev</code>，該端點同樣不追蹤或儲存個人身分），僅包含：作業系統平台（iOS／Android／Web）與儲存在本機的隨機安裝識別碼（無法關聯至個人身分）。不追蹤登入、推文、發文或信箱等個別操作事件。
+              為了瞭解各平台的使用人數，App 預設每天（UTC）最多傳送 <strong>1 次</strong>極簡、無 Cookie 的匿名活躍統計（Umami；若主端點無法連線，會自動切換至備援轉發端點 <code>mp-edge.chiehmin18.workers.dev</code>，該端點同樣不追蹤或儲存個人身分），僅包含：作業系統平台（iOS／Android／Web）、系統／瀏覽器語系、粗略螢幕解析度與儲存在本機的隨機安裝識別碼（無法關聯至個人身分）。不追蹤登入、推文、發文或信箱等個別操作事件。
             </li>
             <li>
               統計訊號<strong>絕不收集</strong>您的 PTT 帳號、密碼、看板名稱、文章標題或編號、推文內容、站內信或任何可識別個人身分的資訊（零 PII）。
@@ -96,7 +96,10 @@
               <strong>iOS 版本</strong>：預設不要求任何敏感權限。僅當您在發文或推文編輯器中主動點擊「插入圖片」並選擇拍照或挑選相片時，系統才會依需要請求相機（<code>NSCameraUsageDescription</code>）或照片圖庫（<code>NSPhotoLibraryUsageDescription</code>）存取權限；僅當您在圖片檢視器中主動點擊「下載圖片」時，才會請求僅限新增的照片圖庫寫入權限（<code>NSPhotoLibraryAddUsageDescription</code>）。MinPtt 不請求麥克風、位置、聯絡人、藍牙或跨 App 追蹤權限。
             </li>
             <li>
-              <strong>Android 版本</strong>：僅宣告網路存取權限（<code>android.permission.INTERNET</code>），圖片挑選使用系統內建檔案選擇器，圖片下載透過系統 <code>MediaStore</code>（舊版 Android 7–9 透過系統儲存檔案對話框）寫入，不要求額外儲存或相機權限。
+              <strong>Android 版本</strong>：App 僅宣告網路存取權限（<code>android.permission.INTERNET</code>）；因整合 Google Play Billing SDK 支援自願性商店內購贊助，建置合併清單時會自動包含 <code>com.android.vending.BILLING</code> 與 <code>android.permission.ACCESS_NETWORK_STATE</code>。圖片挑選使用系統內建檔案選擇器，圖片下載透過系統 <code>MediaStore</code>（舊版 Android 7–9 透過系統儲存檔案對話框）寫入，不要求額外儲存或相機權限。
+            </li>
+            <li>
+              <strong>自願性應用程式內購買（僅限 App Store／Google Play 版本）</strong>：設定頁提供一次性消耗型贊助項目（「請作者喝杯咖啡」），所有付款與交易驗證皆由 Apple App Store 或 Google Play 直接處理。MinPtt 不收集、不傳輸亦不在任何開發者伺服器儲存您的付款方式、收據或購買紀錄（Android 端僅於本機 <code>SharedPreferences</code> 暫存單一布林旗標，以便在交易待處理或中斷時自動完成核銷）。
             </li>
           </ul>
 
@@ -192,8 +195,9 @@
               <strong>once per UTC day</strong> a minimal, cookieless anonymous daily-active ping
               (Umami, falling back to the <code>mp-edge.chiehmin18.workers.dev</code> relay endpoint
               only if the primary endpoint is unreachable) containing only the OS platform
-              (iOS/Android/Web) and a random per-install UUID stored locally (not linked to user
-              identity). Individual BBS actions (login, push, post, mail) are not tracked.
+              (iOS/Android/Web), browser/system language, coarse screen dimensions, and a random
+              per-install UUID stored locally (not linked to user identity). Individual BBS actions
+              (login, push, post, mail) are not tracked.
             </li>
             <li>
               Analytics <strong>never collect</strong> your PTT username, password, boards visited,
@@ -217,10 +221,23 @@
               microphone, contacts, Bluetooth, or tracking permissions.
             </li>
             <li>
-              <strong>Android</strong>: Requests only <code>android.permission.INTERNET</code>; image
+              <strong>Android</strong>: Directly declares only <code>android.permission.INTERNET</code>;
+              integrating the Google Play Billing SDK for optional in-app tips also auto-merges
+              <code>com.android.vending.BILLING</code> and
+              <code>android.permission.ACCESS_NETWORK_STATE</code> into the merged manifest. Image
               selection uses the system file picker and image downloads save via Android
               <code>MediaStore</code> (or the system Save dialog on Android 7–9) without extra
               storage or camera permissions.
+            </li>
+            <li>
+              <strong>Optional In-App Purchases (App Store &amp; Google Play builds only)</strong>:
+              Settings offers voluntary, one-time consumable tip items (&ldquo;Buy the author a
+              coffee&rdquo;) that unlock no extra features. All payments and verification are
+              processed directly by Apple App Store or Google Play; MinPtt never collects, transmits,
+              or stores payment details, receipts, or purchase history on any developer server (on
+              Android, only a single local boolean flag is stored in
+              <code>SharedPreferences</code> while a purchase awaits consumption so interrupted tips
+              can finish settling automatically).
             </li>
           </ul>
 

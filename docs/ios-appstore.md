@@ -18,6 +18,12 @@
   - 文章 `⋯` 更多選單、文章列表長按選單、推文操作選單均提供 **「檢舉／隱藏」**（即時隱藏並附預填 Email 回報）與 **「封鎖作者」**
   - 設定頁內建「黑名單與關鍵字過濾」、「還原已隱藏內容」以及可點擊之 **隱私權政策 / 使用條款 / 支援頁面**
   - 登入視窗附有《使用條款與社群規範》與《隱私權政策》同意聲明
+- **自願性消耗型內購（僅限 App Store／TestFlight 版本，Guideline 3.1.1）**：
+  - 透過 StoreKit 2 支援 4 個一次性消耗型商品（不解鎖任何功能，故無須「恢復購買」按鈕；無任何外部付款連結）：
+    - `dev.cmwang.minptt.tip.espresso`（一杯美式，NT$50）
+    - `dev.cmwang.minptt.tip.latte`（一杯拿鐵，NT$100）
+    - `dev.cmwang.minptt.tip.double`（一杯手沖，NT$150）
+    - `dev.cmwang.minptt.tip.beans`（一杯單品，NT$300）
 - **對外合規網頁（GitHub Pages `https://cmwang.dev/minptt/`）**：
   - 隱私權政策：`https://cmwang.dev/minptt/privacy.html`
   - 使用條款（EULA）：`https://cmwang.dev/minptt/terms.html`
@@ -178,6 +184,9 @@ MinPtt does NOT create, register, or manage its own user accounts, and does NOT 
 - Report / Hide Content: Tap the More menu ("⋯") in any article (or long-press an article in any list, or tap any comment author ID) -> select "檢舉／隱藏此文章" (Report / Hide Article) or "檢舉／隱藏此推文" (Report / Hide Comment). Submitted items are hidden immediately on-device, with an option to simultaneously block the author and send a pre-filled report email to the developer (reviewed within 24 hours).
 - Block Users & Keyword Filters: Available directly inside the article "⋯" menu, article list long-press menu, comment author menu, and Settings -> 黑名單與關鍵字過濾.
 - Terms of Use (EULA) & Privacy Policy: Accessible in Settings -> 隱私與使用統計 and on the Login screen, as well as https://cmwang.dev/minptt/terms.html and https://cmwang.dev/minptt/privacy.html.
+
+5. Optional Consumable Tip Jar (Guideline 3.1.1):
+Settings -> 支持 MinPtt -> 請作者喝杯咖啡 offers 4 voluntary, one-time consumable in-app purchases processed solely via StoreKit 2 (dev.cmwang.minptt.tip.espresso, .latte, .double, .beans). Tips unlock no features or content, so no "Restore Purchases" button is shown. No external payment links exist in the app.
 ```
 
 ---

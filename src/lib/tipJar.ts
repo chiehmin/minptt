@@ -93,7 +93,9 @@ export function isValidTipProductId(raw: unknown): raw is string {
 /**
  * Tip jar is strictly enabled only on native store-distributed builds (`appstore` on iOS,
  * `playstore` on Android). Sideload APKs, unsigned IPAs, Web/PWA, and Demo builds always
- * return `false` and never invoke native billing APIs.
+ * return `false` and never invoke JS billing calls or display tip UI (note: on iOS, the
+ * native plugin starts a passive StoreKit 2 `Transaction.updates` observer on launch per
+ * Apple guidance; on Android, `BillingClient` is instantiated strictly on demand).
  */
 export function isTipJarEnabled(): boolean {
   if (isDemoMode()) return false;

@@ -111,7 +111,7 @@ export function SettingsTipJarSection() {
         data-testid="settings-tip-jar-section"
       >
         <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">
-          <Coffee className="h-3.5 w-3.5 text-amber-500" />
+          <Coffee className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
           支持 MinPtt
         </h3>
 
@@ -126,7 +126,7 @@ export function SettingsTipJarSection() {
             className="flex min-h-[3.25rem] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-[background-color,opacity] active:bg-[var(--bg-hover)] hover:bg-[var(--bg-hover)]"
           >
             <span className="flex min-w-0 items-center gap-3">
-              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-500/15 text-amber-500">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-500/15 text-amber-400">
                 <Coffee className="h-4 w-4" aria-hidden="true" />
               </span>
               <span className="min-w-0">
@@ -158,7 +158,7 @@ export function SettingsTipJarSection() {
           >
             <div className="min-w-0 flex-1">
               <h2 className="flex items-center gap-1.5 text-sm font-bold text-[var(--text-primary)]">
-                <Coffee className="h-4 w-4 shrink-0 text-amber-500" aria-hidden="true" />
+                <Coffee className="h-4 w-4 shrink-0 text-amber-400" aria-hidden="true" />
                 請作者喝杯咖啡
               </h2>
               <p className="mt-0.5 text-[0.75rem] leading-relaxed text-[var(--text-muted)]">
@@ -202,7 +202,18 @@ export function SettingsTipJarSection() {
               </div>
             )}
 
-            {outcome?.status === 'error' && (
+            {outcome?.status === 'error' && outcome.code === 'CONSUME_FAILED' && (
+              <div
+                role="status"
+                data-testid="tip-jar-status-banner"
+                className="flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2.5 text-xs leading-relaxed text-amber-400"
+              >
+                <Clock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>{outcome.message}</span>
+              </div>
+            )}
+
+            {outcome?.status === 'error' && outcome.code !== 'CONSUME_FAILED' && (
               <div
                 role="alert"
                 data-testid="tip-jar-status-banner"

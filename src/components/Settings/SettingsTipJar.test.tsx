@@ -147,6 +147,22 @@ describe('SettingsTipJarSection', () => {
     });
     await flush();
     expect(container.querySelector('[data-testid="tip-jar-status-banner"]')?.textContent).toContain('網路連線異常');
+    expect(container.querySelector('[data-testid="tip-jar-status-banner"]')?.getAttribute('role')).toBe('alert');
+
+    // CONSUME_FAILED after payment renders amber status banner (not red alert)
+    mocks.purchaseTipProduct.mockResolvedValueOnce({
+      status: 'error',
+      productId: 'dev.cmwang.minptt.tip.espresso',
+      code: 'CONSUME_FAILED',
+      message: '付款已完成，系統將在稍後自動完成結算確認',
+    });
+    await act(async () => {
+      espressoBtn.click();
+    });
+    await flush();
+    const consumeBanner = container.querySelector('[data-testid="tip-jar-status-banner"]');
+    expect(consumeBanner?.getAttribute('role')).toBe('status');
+    expect(consumeBanner?.textContent).toContain('付款已完成');
 
     // Escape closes sheet once idle
     await act(async () => {

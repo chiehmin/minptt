@@ -1270,7 +1270,7 @@ export const SettingsPanel = React.memo(function SettingsPanel({
                   <div className="space-y-2 border-t border-[var(--border-subtle)] bg-[var(--bg-app)]/50 px-3.5 py-3 text-[0.6875rem] leading-relaxed text-[var(--text-muted)]">
                     <p>
                       <span className="font-semibold text-[var(--text-secondary)]">僅收集：</span>
-                      每天（UTC）最多傳送 1 次的匿名活躍計數、作業系統平台（iOS／Android／Web）與隨機本機安裝識別碼；不追蹤個別操作事件（登入、推文、發文、信箱等）。
+                      每天（UTC）最多傳送 1 次的匿名活躍計數、作業系統平台（iOS／Android／Web）、系統語系、粗略螢幕解析度與隨機本機安裝識別碼；不追蹤個別操作事件（登入、推文、發文、信箱等）。
                     </p>
                     <p>
                       <span className="font-semibold text-[var(--text-secondary)]">絕不收集：</span>

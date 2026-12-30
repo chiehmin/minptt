@@ -12,9 +12,15 @@
   - **Nightly 自動推送至 Google Play Internal testing**：獨立 workflow **Upload Nightly Android Build to Google Play Internal Testing**（`.github/workflows/playstore-nightly.yml`）會在 `mobile.yml` 於 `main` 分支 `push` 成功後自動下載 `minptt-android-aab` 並透過 `scripts/upload-play-internal.mjs` 上傳至 **`internal`** 測試軌道（不碰 Production）。需設定 Repository Secret `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` 與 Repository Variable `AUTO_PLAYSTORE_NIGHTLY = true`（移除或改值即可暫停自動推送；仍可隨時手動 `workflow_dispatch`）。
   - **正式 `v*` Tag 自動上傳為 Production Draft 草稿**：設定 Repository Variable `AUTO_STORE_RELEASE = true`（並於 Play Console 授予 `minptt-play-ci` 僅限 MinPtt 的「Release to production」權限）後，每次推送穩定版 Tag（如 `v0.4.12`），`mobile.yml` 的 `playstore-draft` job 會自動以 `--track production --status draft --allow-production-draft` 將簽章 AAB 暫存為 Google Play **Production Draft 草稿**（絕不自動發布或自動送審），確認雙語發行說明無誤後於後台點送審即可。
 - **最小權限與安全強化**：
-  - `AndroidManifest.xml` 僅宣告 `android.permission.INTERNET`，並設定 `android:allowBackup="false"`。
+  - `AndroidManifest.xml` 僅直接宣告 `android.permission.INTERNET`，並設定 `android:allowBackup="false"`；整合 Google Play Billing 9.2.1 SDK 後，合併清單會自動帶入 `com.android.vending.BILLING` 與 `android.permission.ACCESS_NETWORK_STATE`。
   - PTT 帳密以 `AndroidKeyStore` AES-256-GCM 加密存於本機。
   - 內建 18+ 看板預設關閉、封鎖作者、關鍵字過濾、單篇文章／推文檢舉並即時隱藏（`ReportContentModal`），以及設定頁／登入頁之隱私權與使用條款連結。
+- **自願性消耗型內購（僅限 Play Store AAB）**：
+  - 於 Play Console → Monetize → One-time products 建立 4 個消耗型商品（不解鎖任何功能、純屬自願贊助；價格由商店後台設定並於 App 動態顯示）：
+    - `dev.cmwang.minptt.tip.espresso`（一杯美式，NT$50）
+    - `dev.cmwang.minptt.tip.latte`（一杯拿鐵，NT$100）
+    - `dev.cmwang.minptt.tip.double`（一杯手沖，NT$150）
+    - `dev.cmwang.minptt.tip.beans`（一杯單品，NT$300）
 - **已就緒的商店視覺素材**（可透過 `node scripts/generate-playstore-assets.mjs` 重新產生）：
   - **App Icon（`512×512` 滿版無透明角 PNG）**：`docs/screenshots/playstore/app-icon-512.png`
   - **置頂大圖 Feature Graphic（`1024×500` PNG）**：

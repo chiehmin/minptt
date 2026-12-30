@@ -10,137 +10,38 @@ import {
   rankHotArticles,
   selectUnifiedHotScanBoards,
 } from '../../shared/hotRank';
-import { LruTtlCache } from '../../shared/ttlCache';
 import { isNativeApp } from '../native/pttNative';
 import { CAN_USE_DEMO_SNAPSHOT, shouldUseDemoSnapshot } from '../lib/demoMode';
 import { getDemoHotArticles } from '../lib/demoSnapshot';
-import { readSwrCache, safeStorageGet, safeStorageRemove, safeStorageSet, writeSwrCache } from '../lib/safeStorage';
+import {
+  clearHotFeedCacheForTests,
+  clearHotFeedSwrCache,
+  getCachedHotFeed,
+  getHotFeedGeneration,
+  getStaleHotArticles,
+  HOT_ARTICLES_TTL_MS,
+  invalidateHotFeedArticle,
+  setCachedHotFeed,
+  writeHotFeedSwr,
+} from './hotFeedCache';
 import { fetchJson, isAbortError, throwIfAborted } from './http';
 import { fetchBoardPage, fetchHotBoards } from './pttApi';
 
 export {
+  clearHotFeedCacheForTests,
+  clearHotFeedSwrCache,
   getBoardHotSearchQuery,
   getMissingActiveFavoriteBoards,
+  getStaleHotArticles,
+  invalidateHotFeedArticle,
   prioritizeFavoriteBoards,
   selectUnifiedHotScanBoards,
 };
 
-const SWR_HOT_ARTICLES_UNIFIED_PREFIX = 'minptt_swr_hotarticles_v2:unified:';
-const SWR_HOT_ARTICLES_LEGACY_PREFIX = 'minptt_swr_hotarticles_v1:';
-const SWR_MAX_AGE_MS = 24 * 60 * 60_000;
-const HOT_ARTICLES_TTL_MS = 180_000;
 const HOT_CONCURRENCY = 6;
 const MAX_GLOBAL_SCAN_BOARDS = 16;
 const MAX_FAVORITE_SCAN_BOARDS = 18;
 const MAX_UNIFIED_SCAN_BOARDS = 32;
-
-const hotFeedCache = new LruTtlCache<string, HotArticlesResponse>({
-  maxEntries: 40,
-  defaultTtlMs: HOT_ARTICLES_TTL_MS,
-});
-let hotFeedGeneration = 0;
-
-function cacheGet(key: string): HotArticlesResponse | null {
-  return hotFeedCache.get(key) ?? null;
-}
-
-function cacheSet(key: string, value: HotArticlesResponse, ttlMs = HOT_ARTICLES_TTL_MS): void {
-  hotFeedCache.set(key, value, ttlMs);
-}
-
-function getHotFeedSwrKeys(): string[] {
-  return [
-    getUnifiedSwrKey(true),
-    getUnifiedSwrKey(false),
-    `${SWR_HOT_ARTICLES_LEGACY_PREFIX}all:over18=1`,
-    `${SWR_HOT_ARTICLES_LEGACY_PREFIX}all:over18=0`,
-    `${SWR_HOT_ARTICLES_LEGACY_PREFIX}favorites:over18=1`,
-    `${SWR_HOT_ARTICLES_LEGACY_PREFIX}favorites:over18=0`,
-  ];
-}
-
-export function clearHotFeedCacheForTests(): void {
-  hotFeedGeneration += 1;
-  hotFeedCache.clear();
-}
-
-export function clearHotFeedSwrCache(): void {
-  hotFeedGeneration += 1;
-  hotFeedCache.clear();
-  for (const swrKey of getHotFeedSwrKeys()) {
-    safeStorageRemove(swrKey);
-  }
-}
-
-/**
- * Evicts a deleted or 404 article from both the in-memory `hotFeedCache` and
- * persisted `localStorage` SWR entries (preserving original `savedAt` timestamps).
- */
-export function invalidateHotFeedArticle(board: string, articleId: string): void {
-  const boardLower = board.trim().toLowerCase();
-  const cleanIdLower = articleId.replace(/\.html$/i, '').trim().toLowerCase();
-  if (!boardLower || !cleanIdLower) return;
-
-  const isTarget = (item: Pick<ArticleSummary, 'board' | 'id'>): boolean =>
-    item.board.trim().toLowerCase() === boardLower &&
-    item.id.replace(/\.html$/i, '').trim().toLowerCase() === cleanIdLower;
-
-  for (const key of Array.from(hotFeedCache.keys())) {
-    const entry = cacheGet(key);
-    if (!entry || !entry.articles.some(isTarget)) continue;
-    hotFeedCache.set(key, {
-      ...entry,
-      articles: entry.articles.filter((item) => !isTarget(item)),
-    });
-  }
-
-  for (const swrKey of getHotFeedSwrKeys()) {
-    try {
-      const raw = safeStorageGet(swrKey);
-      if (!raw) continue;
-      const parsed = JSON.parse(raw) as { savedAt?: number; data?: HotArticlesResponse };
-      if (!parsed?.data?.articles || !Array.isArray(parsed.data.articles)) continue;
-      if (!parsed.data.articles.some(isTarget)) continue;
-      safeStorageSet(
-        swrKey,
-        JSON.stringify({
-          savedAt: typeof parsed.savedAt === 'number' ? parsed.savedAt : Date.now(),
-          data: {
-            ...parsed.data,
-            articles: parsed.data.articles.filter((item) => !isTarget(item)),
-          },
-        }),
-      );
-    } catch {
-      // Ignore storage read/quota errors
-    }
-  }
-}
-
-function swrRead(key: string): HotArticlesResponse | null {
-  const data = readSwrCache<HotArticlesResponse>(key, SWR_MAX_AGE_MS);
-  return data && Array.isArray(data.articles) ? data : null;
-}
-
-function swrWrite(key: string, data: HotArticlesResponse): void {
-  writeSwrCache(key, data);
-}
-
-function getUnifiedSwrKey(over18: boolean): string {
-  return `${SWR_HOT_ARTICLES_UNIFIED_PREFIX}over18=${over18 ? 1 : 0}`;
-}
-
-/**
- * Instant SWR hydrate for the unified Hot Articles pool.
- * Falls back cleanly to legacy v1 cache on first launch after upgrade.
- */
-export function getStaleHotArticles(over18 = true): HotArticlesResponse | null {
-  if (CAN_USE_DEMO_SNAPSHOT && shouldUseDemoSnapshot(isNativeApp())) return null;
-  return (
-    swrRead(getUnifiedSwrKey(over18)) ??
-    swrRead(`${SWR_HOT_ARTICLES_LEGACY_PREFIX}all:over18=${over18 ? 1 : 0}`)
-  );
-}
 
 function buildBoardNuserMap(hotBoards: BoardInfo[]): Map<string, number> {
   const map = new Map<string, number>();
@@ -209,7 +110,7 @@ export async function fetchHotArticles(
     signal,
   } = params;
 
-  const gen = hotFeedGeneration;
+  const gen = getHotFeedGeneration();
   throwIfAborted(signal);
 
   if (CAN_USE_DEMO_SNAPSHOT && shouldUseDemoSnapshot(isNativeApp())) {
@@ -235,7 +136,7 @@ export async function fetchHotArticles(
   const cacheKey = `hot-feed:${isNative ? 'native' : 'web'}:unified:over18=${over18 ? 1 : 0}:fav=${favSig}`;
 
   if (!refresh) {
-    const cached = cacheGet(cacheKey);
+    const cached = getCachedHotFeed(cacheKey);
     if (cached) return cached;
   }
 
@@ -330,10 +231,10 @@ export async function fetchHotArticles(
       failedBoards,
       updatedAt: Date.now(),
     };
-    if (gen === hotFeedGeneration) {
-      cacheSet(cacheKey, result, HOT_ARTICLES_TTL_MS);
+    if (gen === getHotFeedGeneration()) {
+      setCachedHotFeed(cacheKey, result, HOT_ARTICLES_TTL_MS);
       if (result.articles.length > 0) {
-        swrWrite(getUnifiedSwrKey(over18), result);
+        writeHotFeedSwr(over18, result);
       }
     }
     return result;
@@ -360,10 +261,10 @@ export async function fetchHotArticles(
     refresh,
     signal,
   );
-  if (gen === hotFeedGeneration) {
-    cacheSet(cacheKey, result, HOT_ARTICLES_TTL_MS);
+  if (gen === getHotFeedGeneration()) {
+    setCachedHotFeed(cacheKey, result, HOT_ARTICLES_TTL_MS);
     if (result.articles.length > 0) {
-      swrWrite(getUnifiedSwrKey(over18), result);
+      writeHotFeedSwr(over18, result);
     }
   }
   return result;
@@ -399,7 +300,7 @@ export async function fetchMissingFavoriteHotBoards(
     signal,
   } = params;
 
-  const gen = hotFeedGeneration;
+  const gen = getHotFeedGeneration();
   throwIfAborted(signal);
   if (favorites.length === 0) return null;
   if (CAN_USE_DEMO_SNAPSHOT && shouldUseDemoSnapshot(isNativeApp())) return null;
@@ -501,10 +402,10 @@ export async function fetchMissingFavoriteHotBoards(
 
   const favSig = buildFavoriteSignature(favorites, hotBoards);
   const cacheKey = `hot-feed:${isNative ? 'native' : 'web'}:unified:over18=${over18 ? 1 : 0}:fav=${favSig}`;
-  if (gen === hotFeedGeneration) {
-    cacheSet(cacheKey, merged, HOT_ARTICLES_TTL_MS);
+  if (gen === getHotFeedGeneration()) {
+    setCachedHotFeed(cacheKey, merged, HOT_ARTICLES_TTL_MS);
     if (merged.articles.length > 0) {
-      swrWrite(getUnifiedSwrKey(over18), merged);
+      writeHotFeedSwr(over18, merged);
     }
   }
   return merged;

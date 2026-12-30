@@ -131,19 +131,22 @@ vi.mock('./backend/bbsSessionProxy', () => ({
   },
 }));
 
-vi.mock('./api/pttApi', () => ({
+vi.mock('./api/hotFeed', () => ({
   clearHotFeedSwrCache: vi.fn(),
-  getStaleHotBoards: () => mocks.hotBoards,
   getStaleHotArticles: () => ({
     articles: [],
     scannedBoards: ['Test'],
     skippedOver18Boards: [],
     updatedAt: Date.now(),
   }),
-  fetchHotBoards: vi.fn(async () => mocks.hotBoards),
-  fetchBoardClass: vi.fn(async () => ({ classId: 1, entries: [] })),
   fetchHotArticles: () => mocks.fetchHotArticles(),
   fetchMissingFavoriteHotBoards: vi.fn(async () => null),
+}));
+
+vi.mock('./api/pttApi', () => ({
+  getStaleHotBoards: () => mocks.hotBoards,
+  fetchHotBoards: vi.fn(async () => mocks.hotBoards),
+  fetchBoardClass: vi.fn(async () => ({ classId: 1, entries: [] })),
   fetchBoardPage: (params: unknown) => mocks.fetchBoardPage(params),
   fetchArticleDetail: (params: unknown) => mocks.fetchArticleDetail(params),
   invalidateArticleCache: (board: string, articleId?: string, opts?: unknown) =>

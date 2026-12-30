@@ -1,8 +1,8 @@
+import { fetchHotArticles } from '../api/hotFeed';
 import {
   fetchArticleDetail,
   fetchBoardClass,
   fetchBoardPage,
-  fetchHotArticles,
   fetchHotBoards,
   pollArticlePushesOnce,
 } from '../api/pttApi';

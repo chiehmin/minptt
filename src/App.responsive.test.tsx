@@ -182,19 +182,22 @@ vi.mock('./backend/bbsSessionProxy', () => ({
   },
 }));
 
-vi.mock('./api/pttApi', () => ({
+vi.mock('./api/hotFeed', () => ({
   clearHotFeedSwrCache: vi.fn(),
-  getStaleHotBoards: () => appMocks.hotBoards,
   getStaleHotArticles: () => ({
     articles: appMocks.hotArticles,
     scannedBoards: ['NBA', 'Gossiping'],
     skippedOver18Boards: [],
     updatedAt: Date.now(),
   }),
-  fetchHotBoards: vi.fn(async () => appMocks.hotBoards),
-  fetchBoardClass: vi.fn(async () => ({ classId: 1, entries: [] })),
   fetchHotArticles: (...args: unknown[]) => appMocks.fetchHotArticles(...args),
   fetchMissingFavoriteHotBoards: vi.fn(async () => null),
+}));
+
+vi.mock('./api/pttApi', () => ({
+  getStaleHotBoards: () => appMocks.hotBoards,
+  fetchHotBoards: vi.fn(async () => appMocks.hotBoards),
+  fetchBoardClass: vi.fn(async () => ({ classId: 1, entries: [] })),
   fetchBoardPage: (...args: unknown[]) => appMocks.fetchBoardPage(...args),
   fetchArticleDetail: (...args: unknown[]) => appMocks.fetchArticleDetail(...args),
   hasNativePollingSession: () => false,

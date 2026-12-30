@@ -30,6 +30,7 @@ import {
   buildRefollowPollUrl,
   isArticleLikelyStale,
 } from '../../shared/polling';
+import { fetchHotArticles, getStaleHotArticles } from './hotFeed';
 import {
   clearPttApiCacheForTests,
   extractArticlePollingMeta,
@@ -37,9 +38,7 @@ import {
   fetchArticlePreviewDetail,
   fetchBoardClass,
   fetchBoardPage,
-  fetchHotArticles,
   fetchHotBoards,
-  getStaleHotArticles,
   getStaleHotBoards,
   hasNativePollingSession,
   invalidateArticleCache,

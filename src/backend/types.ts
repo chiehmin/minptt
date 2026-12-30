@@ -4,11 +4,11 @@ import type {
   BbsSnapshot,
   PttBbsSession,
 } from '../bbs/session';
+import type { fetchHotArticles } from '../api/hotFeed';
 import type {
   fetchArticleDetail,
   fetchBoardClass,
   fetchBoardPage,
-  fetchHotArticles,
   fetchHotBoards,
   pollArticlePushesOnce,
 } from '../api/pttApi';

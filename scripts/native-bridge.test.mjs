@@ -873,6 +873,78 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     };
     scanSrc(join(root, 'src'));
     expect(staticBbsImportViolations).toEqual([]);
+
+    // F2: Keep src/, server/, and shared/ free of runtime circular imports (and prevent parser/polling drift)
+    const runtimeFiles = [];
+    const collectRuntime = (dir) => {
+      for (const entry of readdirSync(dir)) {
+        const full = join(dir, entry);
+        if (statSync(full).isDirectory()) {
+          collectRuntime(full);
+          continue;
+        }
+        if (/\.(ts|tsx|js|mjs)$/.test(entry) && !/\.test\./.test(entry) && !/\.d\.ts$/.test(entry)) {
+          runtimeFiles.push(full);
+        }
+      }
+    };
+    for (const sub of ['src', 'server', 'shared']) collectRuntime(join(root, sub));
+    const runtimeFileSet = new Set(runtimeFiles);
+    const resolveRel = (fromFile, spec) => {
+      if (!spec.startsWith('.')) return null;
+      let base = join(fromFile, '..', spec);
+      if (base.endsWith('.js')) base = base.slice(0, -3);
+      for (const cand of [
+        base,
+        `${base}.ts`,
+        `${base}.tsx`,
+        `${base}.js`,
+        `${base}.mjs`,
+        join(base, 'index.ts'),
+        join(base, 'index.tsx'),
+      ]) {
+        if (runtimeFileSet.has(cand)) return cand;
+      }
+      return null;
+    };
+    const adj = new Map();
+    const impRe = /(?:import|export)\s+(?!type\b)(?:[\s\S]*?\s+from\s+)?['"]([^'"]+)['"]/g;
+    for (const f of runtimeFiles) {
+      const stripped = readFileSync(f, 'utf8')
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .replace(/^\s*\/\/.*$/gm, '');
+      const deps = new Set();
+      for (const m of stripped.matchAll(impRe)) {
+        if (/^\s*(?:import|export)\s+type\b/.test(m[0])) continue;
+        const resolved = resolveRel(f, m[1]);
+        if (resolved) deps.add(resolved);
+      }
+      adj.set(f, [...deps]);
+    }
+    const visitState = new Map();
+    const stack = [];
+    const cycles = [];
+    const dfs = (u) => {
+      visitState.set(u, 1);
+      stack.push(u);
+      for (const v of adj.get(u) || []) {
+        if (visitState.get(v) === 1) {
+          cycles.push(
+            stack
+              .slice(stack.indexOf(v))
+              .concat(v)
+              .map((p) => p.slice(root.length + 1))
+              .join(' -> '),
+          );
+        } else if (!visitState.get(v)) {
+          dfs(v);
+        }
+      }
+      stack.pop();
+      visitState.set(u, 2);
+    };
+    for (const f of runtimeFiles) if (!visitState.get(f)) dfs(f);
+    expect(cycles).toEqual([]);
   });
 
   it('enforces WebSocket relay Origin validation, maxPayload limit, session cap, and non-wildcard CORS', () => {

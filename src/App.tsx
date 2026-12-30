@@ -32,12 +32,14 @@ import { trackHeartbeat } from './lib/analytics';
 import { pttBbsSession } from './backend';
 import {
   clearHotFeedSwrCache,
-  fetchArticleDetail,
-  fetchBoardPage,
   fetchHotArticles,
-  fetchHotBoards,
   fetchMissingFavoriteHotBoards,
   getStaleHotArticles,
+} from './api/hotFeed';
+import {
+  fetchArticleDetail,
+  fetchBoardPage,
+  fetchHotBoards,
   getStaleHotBoards,
   invalidateArticleCache,
   invalidateBoardCache,

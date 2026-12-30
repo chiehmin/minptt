@@ -46,23 +46,21 @@ Run through this checklist whenever changing any of the following:
 
 ---
 
-## 4. Live Verification Gate (Low-Level `src/bbs/` Changes Only — Strict Anti-DDoS)
+## 4. Live Verification Gate (Human-Only, Readonly, Strict Anti-DDoS)
 
-Only when modifying low-level `src/bbs/` protocol/state-machine code or when explicitly requested by the user — **at most once per session, NEVER in CI or retry loops**:
+**Agents must NEVER initiate `test:live` or `--live-bbs` autonomously** — and **NEVER** run them in CI, retry loops, or back-to-back across iOS and Android. Only run when explicitly requested by the user after checking `npm run test:live:status` is clear, and run `test:live:http` / `--live-http` only when modifying HTTPS / `saveImage` / `www.ptt.cc` parsing code:
 
 ```bash
 npm run test:live:status   # inspect cooldown/lockout & 1h/24h budget (0 network)
-npm run test:live:http     # stateless www.ptt.cc HTML/polling smoke (0 BBS logins)
-npm run test:live          # defaults to PTT_LIVE_SCOPE=readonly (0 writes)
-PTT_LIVE_SCOPE=standard npm run test:live  # 1-post + 1-reply consolidated Test-board writes
-npm run verify:ios:live-bbs -- --scope=readonly     # native iOS connectNative (1 login; shares liveGuard)
-npm run verify:android:live-bbs -- --scope=readonly # native Android connectNative (1 login; shares liveGuard)
+npm run test:live:http     # stateless www.ptt.cc HTML/polling smoke (0 BBS logins; HTTPS changes only)
+npm run test:live          # readonly only (0 writes, strictly 1 WS)
+npm run verify:ios:live-bbs -- --scope=readonly     # native iOS connectNative (readonly only, 1 WS)
+npm run verify:android:live-bbs -- --scope=readonly # native Android connectNative (readonly only, 1 WS)
 ```
 
-- Capped by `src/bbs/liveGuard.ts` to **1 shared BBS login**, an atomic cross-process lockfile (`minptt-ptt-live.lock`), a **15-minute cooldown**, and a rolling **2/hour, 5/24h** budget (`os.tmpdir()/minptt-ptt-live-cooldown.json`).
-- **Hard stop**: if ANY raw pre-auth frame, HTTP upgrade (`403`/`429`/`503`), or error contains `[PTT DDoS/BOT 偵測系統]`, `暫停連線`, `PTT 防護系統`, `登入太頻繁`, account warnings/bans, or password failures, **abort immediately and do NOT retry** (sockets are terminated synchronously and lockout is persisted: `max(60m, parsed recovery × 1.25)` for DDoS/BOT, `24h` for account/auth warnings; `PTT_LIVE_FORCE=1` cannot override lockouts).
-- Pass `PTT_LIVE_RELOGIN_TEST=1` (hard-capped at **3** total WS opens) **only** when specifically verifying reconnect or duplicate-login handling.
-- See `docs/manual-qa.md` for full device QA procedures when testing on iOS/Android.
+- Automated write scopes (`standard` / `full`) and multi-connection relogin mode (`PTT_LIVE_RELOGIN_TEST=1`) are **permanently disabled** because rapid post/push/edit/delete/mail bursts and repeated logins trigger multi-week PTT DDoS/BOT lockouts. Verify write flows manually on-device at human speed using `docs/manual-qa.md`.
+- Capped by `src/bbs/liveGuard.ts` to **strictly 1 single WebSocket connection end-to-end**, an atomic cross-process lockfile (`minptt-ptt-live.lock`), a **24-hour minimum cooldown**, and a rolling **1/hour, 1/24h** budget (`os.tmpdir()/minptt-ptt-live-cooldown.json`). `PTT_LIVE_FORCE=1` is permanently removed/ignored.
+- **Hard stop**: if ANY raw pre-auth frame, HTTP upgrade (`403`/`429`/`503`), or error contains `[PTT DDoS/BOT 偵測系統]`, `暫停連線`, `PTT 防護系統`, `登入太頻繁`, account warnings/bans, or password failures, **abort immediately and do NOT retry** (sockets are terminated synchronously and lockout is persisted: `max(60m, parsed recovery × 1.25)` up to 30d for DDoS/BOT, `24h` for account/auth warnings; only a human after confirming unlock may pass `PTT_LIVE_OVERRIDE_LOCKOUT=I_VERIFIED_UNLOCKED`).
 
 ---
 
@@ -83,7 +81,7 @@ Verify every affected item below (mark offline coverage vs. live/manual check wh
 - [ ] `tryAutoLogin(silent)`, `handleAppResume`, `reconnectNow`, `ensureAuthenticated` preserve 4-state `accountState` (`connected | reconnecting | offline_ready | logged_out`) without flashing logged-out chrome
 - [ ] Multi-account vault (`refreshSavedAccounts`, `loginSavedAccount`, `switchAccount`, `removeSavedAccount`, `deactivateOnly` logout): credentials, errors, cooldowns, mail cache, and drafts remain isolated per account
 - [ ] `TELNET_NOP` (`0xFF 0xF1`) 120s keepalive stays intact on idle authenticated sockets
-- [ ] Fast `detectPttLoginBlock` on initial screen, post-username, and post-login; persisted per-account cooldown (`minptt_bbs_login_cooldown_v2`), 60s hard guard (`DDOS_HARD_GUARD_MS`), and auto-login anti-storm guard (`minptt_bbs_autologin_guard_v1`: 3m min interval, max 3/15m, backoff `30s/2m/5m/15m`)
+- [ ] Fast `detectPttLoginBlock` on initial screen, post-username, and post-login (clamped 5m–14d / 336h); persisted per-account cooldown (`minptt_bbs_login_cooldown_v2`, up to 14d), disabled `立即重連` while `ddosBlockedUntil` is active, 60s hard guard (`DDOS_HARD_GUARD_MS`), and auto-login anti-storm guard (`minptt_bbs_autologin_guard_v1`: 3m min interval, max 3/15m, backoff `30s/2m/5m/15m`)
 
 ### C. Queue, Concurrency & Screen-Safety Guards
 - [ ] All interactive operations execute inside FIFO `runQueuedOp(...)` (never rejecting concurrent callers as busy)

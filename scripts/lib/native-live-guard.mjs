@@ -5,7 +5,7 @@
 // iOS `--live-bbs`, and Android `--live-bbs` share the exact same:
 //   - atomic cross-process lockfile (`os.tmpdir()/minptt-ptt-live.lock`, host PID)
 //   - cooldown/lockout state (`os.tmpdir()/minptt-ptt-live-cooldown.json`)
-//   - 15m cooldown, rolling 2/h & 5/24h budget, and strict lockout rules
+//   - 24h cooldown, rolling 1/h & 1/24h budget, readonly-only, strictly 1 WS, no force bypass
 //
 // Credentials are NEVER embedded into `dist/`, `App.app`, `APK`, logs, or reports:
 // they are served strictly ONCE over `127.0.0.1:<ephemeralPort>` with a random
@@ -58,8 +58,12 @@ export async function prepareGuardedLiveBbsSession({ scope, dryRun, deviceCount 
   if (process.env.CI) {
     throw new Error('--live-bbs is strictly forbidden in CI environments.');
   }
-  if (!['readonly', 'standard', 'full'].includes(scope)) {
-    throw new Error(`Invalid --scope "${scope}". Expected readonly, standard, or full.`);
+  if (scope !== 'readonly') {
+    throw new Error(
+      `Automated live BBS write scope "${scope}" is permanently disabled (only --scope=readonly is allowed) ` +
+        'because automated post/push/edit/delete/mail bursts trigger PTT DDoS/BOT lockouts. ' +
+        'Verify write flows manually on-device at human speed instead.',
+    );
   }
   if (deviceCount !== 1) {
     throw new Error(
@@ -79,9 +83,13 @@ export async function prepareGuardedLiveBbsSession({ scope, dryRun, deviceCount 
   const onSignal = () => releaseLock();
   process.once('exit', onSignal);
 
+  if (process.env.PTT_LIVE_FORCE === '1') {
+    console.warn(
+      '[live-bbs-guard] Ignoring PTT_LIVE_FORCE=1 (normal cooldown bypass has been permanently removed).',
+    );
+  }
   const creds = loadLivePttCredentials();
   const check = guard.checkLiveCooldown({
-    force: process.env.PTT_LIVE_FORCE === '1',
     overrideLockout: process.env.PTT_LIVE_OVERRIDE_LOCKOUT,
   });
 

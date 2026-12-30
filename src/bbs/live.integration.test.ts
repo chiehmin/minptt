@@ -18,13 +18,15 @@ import { PttBbsSession } from './session';
 const RUN_LIVE = process.env.PTT_LIVE_TEST === '1';
 const DRY_RUN = process.env.PTT_LIVE_DRY_RUN === '1';
 const RAW_SCOPE = (process.env.PTT_LIVE_SCOPE || 'readonly').trim().toLowerCase();
-const LIVE_SCOPE: 'readonly' | 'standard' | 'full' =
-  RAW_SCOPE === 'full' ? 'full' : RAW_SCOPE === 'standard' ? 'standard' : 'readonly';
-const RUN_STANDARD = RUN_LIVE && !DRY_RUN && (LIVE_SCOPE === 'standard' || LIVE_SCOPE === 'full');
-const RUN_FULL = RUN_LIVE && !DRY_RUN && LIVE_SCOPE === 'full';
-// Relogin / dual-session checks are gated behind explicit opt-in AND hard-capped at 3 WS opens.
-const RUN_LIVE_RELOGIN = RUN_LIVE && !DRY_RUN && process.env.PTT_LIVE_RELOGIN_TEST === '1';
-const FORCE_LIVE = process.env.PTT_LIVE_FORCE === '1';
+const LIVE_SCOPE = 'readonly' as const;
+const DISALLOWED_SCOPE = RAW_SCOPE !== 'readonly' ? RAW_SCOPE : null;
+// Automated write scopes (standard/full) and multi-connection relogin tests are permanently disabled
+// because repeated logins and automated post/push/edit/delete/mail bursts trigger PTT DDoS/BOT lockouts.
+const RUN_STANDARD = false;
+const RUN_FULL = false;
+const DISALLOWED_RELOGIN = process.env.PTT_LIVE_RELOGIN_TEST === '1';
+const RUN_LIVE_RELOGIN = false;
+const FORCE_LIVE_IGNORED = process.env.PTT_LIVE_FORCE === '1';
 const OVERRIDE_LOCKOUT = process.env.PTT_LIVE_OVERRIDE_LOCKOUT === LIVE_LOCKOUT_OVERRIDE_TOKEN;
 const INTER_OP_DELAY_MS = Math.max(
   0,
@@ -373,14 +375,28 @@ describe.skipIf(!RUN_LIVE || !DRY_RUN)('Live PTT dry-run guardrails (0 network c
   it('checks atomic lockfile, cooldown, rolling 1h/24h budget, and credential presence without connecting', () => {
     const lock = acquireLiveRunLock();
     try {
+      if (FORCE_LIVE_IGNORED) {
+        console.warn(
+          '[live-dry-run] Ignoring PTT_LIVE_FORCE=1 (normal cooldown bypass has been permanently removed).',
+        );
+      }
+      if (DISALLOWED_SCOPE) {
+        throw new Error(
+          `Automated PTT_LIVE_SCOPE="${DISALLOWED_SCOPE}" is permanently disabled (only readonly is allowed). Verify writes manually at human speed.`,
+        );
+      }
+      if (DISALLOWED_RELOGIN) {
+        throw new Error(
+          'PTT_LIVE_RELOGIN_TEST=1 is permanently disabled. Live PTT tests are strictly limited to 1 WebSocket connection end-to-end.',
+        );
+      }
       const cooldown = checkLiveCooldown({
-        force: FORCE_LIVE,
         overrideLockout: OVERRIDE_LOCKOUT,
       });
       console.log(
         `[live-dry-run] scope=${LIVE_SCOPE} credsPresent=${Boolean(creds)} allowed=${cooldown.allowed} ` +
           `runs1h=${cooldown.runsLastHour} runs24h=${cooldown.runsLastDay} ` +
-          `remainingMs=${cooldown.remainingMs} kind=${cooldown.kind ?? 'none'} relogin=${process.env.PTT_LIVE_RELOGIN_TEST === '1'}`,
+          `remainingMs=${cooldown.remainingMs} kind=${cooldown.kind ?? 'none'} relogin=disabled`,
       );
       expect(typeof cooldown.allowed).toBe('boolean');
     } finally {
@@ -429,9 +445,23 @@ describe.skipIf(!RUN_LIVE || DRY_RUN || !creds)(
     }
 
     beforeAll(async () => {
+      if (FORCE_LIVE_IGNORED) {
+        console.warn(
+          '[live-e2e] Ignoring PTT_LIVE_FORCE=1 (normal cooldown bypass has been permanently removed).',
+        );
+      }
+      if (DISALLOWED_SCOPE) {
+        throw new Error(
+          `Automated PTT_LIVE_SCOPE="${DISALLOWED_SCOPE}" is permanently disabled (only readonly is allowed). Verify writes manually at human speed.`,
+        );
+      }
+      if (DISALLOWED_RELOGIN) {
+        throw new Error(
+          'PTT_LIVE_RELOGIN_TEST=1 is permanently disabled. Live PTT tests are strictly limited to 1 WebSocket connection end-to-end.',
+        );
+      }
       runLock = acquireLiveRunLock();
       const cooldown = checkLiveCooldown({
-        force: FORCE_LIVE,
         overrideLockout: OVERRIDE_LOCKOUT,
       });
       if (!cooldown.allowed) {

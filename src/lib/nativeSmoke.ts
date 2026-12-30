@@ -184,8 +184,7 @@ function resolveMode(): NativeSmokeMode {
 }
 
 function resolveScope(): NativeBbsScope {
-  const raw = (import.meta.env.VITE_NATIVE_SMOKE_SCOPE || 'readonly').trim();
-  if (raw === 'standard' || raw === 'full') return raw;
+  // Automated write scopes (standard/full) are permanently disabled to avoid PTT DDoS/BOT lockouts.
   return 'readonly';
 }
 

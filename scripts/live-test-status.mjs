@@ -10,12 +10,19 @@ const lockPath = join(tmpdir(), 'minptt-ptt-live.lock');
 const now = Date.now();
 const HOUR_MS = 60 * 60_000;
 const DAY_MS = 24 * 60 * 60_000;
+const MAX_RUNS_PER_HOUR = 1;
+const MAX_RUNS_PER_DAY = 1;
 
 function fmt(ms) {
   const s = Math.max(0, Math.ceil(ms / 1000));
   const h = Math.floor(s / 3600);
   const m = Math.floor((s % 3600) / 60);
   const r = s % 60;
+  if (h >= 24) {
+    const d = Math.floor(h / 24);
+    const rh = h % 24;
+    return rh > 0 ? `${d}d ${rh}h` : `${d}d`;
+  }
   if (h > 0) return m > 0 ? `${h}h ${m}m` : `${h}h`;
   if (m > 0) return r > 0 ? `${m}m ${r}s` : `${m}m`;
   return `${r}s`;
@@ -39,7 +46,9 @@ if (!existsSync(cooldownPath)) {
     `Cooldown/Lockout: ${remaining > 0 ? `ACTIVE (${fmt(remaining)} remaining, until ${new Date(state.blockedUntil).toISOString()})` : 'expired'}`,
   );
   if (state.reason) console.log(`Reason: ${state.reason}`);
-  console.log(`Rolling budget: 1h=${runs1h}/2, 24h=${runs.length}/5`);
+  console.log(
+    `Rolling budget: 1h=${runs1h}/${MAX_RUNS_PER_HOUR}, 24h=${runs.length}/${MAX_RUNS_PER_DAY}`,
+  );
 }
 
 if (existsSync(lockPath)) {

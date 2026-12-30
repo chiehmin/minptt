@@ -6,8 +6,10 @@ description: >-
   compiling the actual Swift/Java Capacitor shells (`App.app` / `app-debug.apk`),
   exercising `PttNative` bridge methods (Keychain/Keystore, URL/Origin allowlists,
   SSRF guards, `saveImage` to Photos/MediaStore, device info, clipboard), verifying
-  real WKWebView / Android WebView rendering, and optionally running a single
-  anti-DDoS-guarded native BBS login (`--live-bbs`, sharing `src/bbs/liveGuard.ts`).
+  real WKWebView / Android WebView rendering, and (for explicit human-only
+  readonly checks) running a single anti-DDoS-guarded native BBS login
+  (`--live-bbs --scope=readonly`, sharing `src/bbs/liveGuard.ts`; write scopes
+  and agent-initiated runs are forbidden).
   Use whenever modifying `ios/`, `android/`, `src/native/`, `capacitor.config.ts`,
   native-specific CSS/hooks, `saveImage`, or `connectNative` in `src/bbs/session.ts`.
 ---
@@ -21,8 +23,8 @@ description: >-
 | Mode | Commands | Network / PTT | When to Run |
 | :--- | :--- | :--- | :--- |
 | **Offline (default)** | `npm run verify:ios` / `npm run verify:android` | **0 network, 0 BBS logins** (bundled `demo-snapshot.json` + golden fixtures; `DemoBanner` hidden) | Mandatory after any `ios/`, `android/`, `src/native/`, `capacitor.config.ts`, `connectNative`, or native-only CSS/hook edit. |
-| **Live HTTPS (`--live-http`)** | `npm run verify:ios:live` / `npm run verify:android:live` | Stateless `www.ptt.cc` HTTPS + `cmwang.dev/minptt/apple-touch-icon.png` (`7.2 KB`), **0 BBS logins, 0 writes** | When changing `saveImage`, `httpGet`, TLS/cookies, `over18`, or wanting real non-Demo UI & image download verification. |
-| **Live BBS (`--live-bbs`)** | `npm run verify:ios:live-bbs -- --scope=readonly\|standard\|full` / `verify:android:live-bbs` | **Strictly 1 native BBS login** (shares `src/bbs/liveGuard.ts` 15m cooldown & `2/h`, `5/24h` budget) | **ONLY when explicitly requested by the user** after `npm run test:live:status` is `READY`. **NEVER** in CI, retry loops, or with `--all-devices`. |
+| **Live HTTPS (`--live-http`)** | `npm run verify:ios:live` / `npm run verify:android:live` | Stateless `www.ptt.cc` HTTPS + `cmwang.dev/minptt/apple-touch-icon.png` (`7.2 KB`), **0 BBS logins, 0 writes** | **ONLY** when modifying `saveImage`, `httpGet`, TLS/cookies, `over18`, or `www.ptt.cc` parsing (or explicitly asked). Do NOT run reflexively on unrelated changes. |
+| **Live BBS (`--live-bbs`)** | `npm run verify:ios:live-bbs -- --scope=readonly` / `verify:android:live-bbs` | **Strictly 1 native BBS login, readonly only** (shares `src/bbs/liveGuard.ts` **24h cooldown** & **`1/h`, `1/24h`** budget; write scopes & `PTT_LIVE_FORCE=1` permanently disabled) | **NEVER agent-initiated.** Human-only when explicitly requested for that exact single device after `npm run test:live:status` is `READY`. **NEVER** run in CI, retry loops, `--all-devices`, or back-to-back iOS + Android on the same day. |
 
 ## 2. Common Commands
 
@@ -38,12 +40,10 @@ node scripts/verify-android-emu.mjs --serial <adb-id> # run directly on a plugge
 npm run verify:ios:live
 npm run verify:android:live
 
-# Guarded Live BBS (explicit user request ONLY; default --scope=readonly)
+# Guarded Live BBS (NEVER agent-initiated; readonly only; standard/full permanently disabled)
 node scripts/verify-ios-sim.mjs --live-bbs --dry-run  # 0 network; inspect cooldown/lock/creds
-npm run verify:ios:live-bbs -- --scope=readonly       # 1 login, keepalive/favorites/mail read (0 writes)
-npm run verify:ios:live-bbs -- --scope=standard       # + 1 Test-board post/push/edit/delete
-npm run verify:ios:live-bbs -- --scope=full           # + 1 self-mail send/verify/delete
-npm run verify:android:live-bbs -- --scope=readonly   # same on Android Emulator or USB device (--serial)
+npm run verify:ios:live-bbs -- --scope=readonly       # 1 WS, keepalive/favorites/mail read (0 writes)
+npm run verify:android:live-bbs -- --scope=readonly   # same on Android Emulator or USB device (--serial; never same day as iOS)
 ```
 
 ## 3. What Gets Verified
@@ -71,7 +71,7 @@ npm run verify:android:live-bbs -- --scope=readonly   # same on Android Emulator
 3. **Additional in `--live-bbs`**:
    - Single-use ephemeral `127.0.0.1:<port>` credential handoff (Android uses `adb reverse` + debug-only `android/app/src/debug/res/xml/network_security_config_debug.xml`); credentials are **never** baked into `dist/`, `App.app`, `APK`, logs, or `report.json`.
    - Hard-caps native `PttNative.wsConnect` to **1** call and verifies a finite numeric `C1` `token` is returned.
-   - Runs `readonly` (login + `TELNET_NOP` + favorites + mailbox read), `standard` (+ 1 `Test` board post/push/editTitle/editBody/delete), or `full` (+ 1 self-mail send/verify/delete) with `1.2s` pacing between BBS ops.
+   - Runs **`readonly` only** (login + `TELNET_NOP` + favorites + mailbox read) with `1.2s` pacing between BBS ops. Automated write scopes (`standard` / `full`) are permanently disabled; verify post/push/edit/delete/mail manually on-device at human speed (`docs/manual-qa.md`).
    - On ANY PTT DDoS/BOT, rate-limit, account-warning, or auth-failure marker: disconnects immediately, skips remaining steps & cleanup, and persists the exact lockout into `os.tmpdir()/minptt-ptt-live-cooldown.json`.
 
 ## 4. Safety Invariants

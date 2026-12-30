@@ -13,14 +13,14 @@ import { detectPttLoginBlock } from './prompts';
 
 export const LIVE_COOLDOWN_FILENAME = 'minptt-ptt-live-cooldown.json';
 export const LIVE_LOCK_FILENAME = 'minptt-ptt-live.lock';
-export const DEFAULT_LIVE_COOLDOWN_MS = 15 * 60_000;
+export const DEFAULT_LIVE_COOLDOWN_MS = 24 * 60 * 60_000;
 export const OVERLOAD_LIVE_COOLDOWN_MS = 10 * 60_000;
 export const DDOS_LIVE_COOLDOWN_MS = 60 * 60_000;
 export const ACCOUNT_WARNING_COOLDOWN_MS = 24 * 60 * 60_000;
-export const MAX_PARSED_RETRY_AFTER_MS = 7 * 24 * 60 * 60_000;
-export const LIVE_MAX_RUNS_PER_HOUR = 2;
-export const LIVE_MAX_RUNS_PER_DAY = 5;
-export const MAX_RELOGIN_WS_CONNECTIONS = 3;
+export const MAX_PARSED_RETRY_AFTER_MS = 30 * 24 * 60 * 60_000;
+export const LIVE_MAX_RUNS_PER_HOUR = 1;
+export const LIVE_MAX_RUNS_PER_DAY = 1;
+export const MAX_RELOGIN_WS_CONNECTIONS = 1;
 export const LIVE_LOCK_STALE_MS = 15 * 60_000;
 export const LIVE_LOCKOUT_OVERRIDE_TOKEN = 'I_VERIFIED_UNLOCKED';
 
@@ -327,6 +327,11 @@ export function formatRemainingDuration(ms: number): string {
   const hours = Math.floor(totalSec / 3_600);
   const mins = Math.floor((totalSec % 3_600) / 60);
   const secs = totalSec % 60;
+  if (hours >= 24) {
+    const days = Math.floor(hours / 24);
+    const remHours = hours % 24;
+    return remHours > 0 ? `${days}d ${remHours}h` : `${days}d`;
+  }
   if (hours > 0) {
     return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
   }
@@ -391,6 +396,7 @@ export function isLockoutKind(kind: LiveCooldownKind | null): kind is LiveBlockK
 
 export function checkLiveCooldown(opts?: {
   now?: number;
+  /** @deprecated Ignored. PTT_LIVE_FORCE=1 cooldown bypass has been permanently removed. */
   force?: boolean;
   overrideLockout?: string | boolean;
   filePath?: string;
@@ -398,7 +404,6 @@ export function checkLiveCooldown(opts?: {
   maxRunsPerDay?: number;
 }): LiveCooldownCheckResult {
   const now = opts?.now ?? Date.now();
-  const force = Boolean(opts?.force);
   const lockoutOverridden =
     opts?.overrideLockout === true || opts?.overrideLockout === LIVE_LOCKOUT_OVERRIDE_TOKEN;
   const maxRunsPerHour = opts?.maxRunsPerHour ?? LIVE_MAX_RUNS_PER_HOUR;
@@ -473,17 +478,17 @@ export function checkLiveCooldown(opts?: {
     };
   }
 
-  // 3. Normal inter-run cooldown (15m default; overridable with PTT_LIVE_FORCE=1)
+  // 3. Normal inter-run cooldown (24h default; PTT_LIVE_FORCE=1 bypass is permanently removed)
   if (state && state.blockedUntil > now && state.kind === 'normal') {
     const remainingMs = state.blockedUntil - now;
     const remainingLabel = formatRemainingDuration(remainingMs);
     const reason =
       `[PTT Live Cooldown] Last live test ran too recently. Wait ${remainingLabel} before connecting to PTT again ` +
-      `(15m minimum cooldown; 1h: ${runsLastHour}/${maxRunsPerHour}, 24h: ${runsLastDay}/${maxRunsPerDay}), ` +
-      `or pass PTT_LIVE_FORCE=1 to override the normal cooldown explicitly.`;
+      `(24h minimum cooldown; 1h: ${runsLastHour}/${maxRunsPerHour}, 24h: ${runsLastDay}/${maxRunsPerDay}). ` +
+      `PTT_LIVE_FORCE=1 bypass has been permanently removed; only pass PTT_LIVE_OVERRIDE_LOCKOUT=${LIVE_LOCKOUT_OVERRIDE_TOKEN} explicitly if truly necessary.`;
     return {
-      allowed: force || lockoutOverridden,
-      forced: force || lockoutOverridden,
+      allowed: lockoutOverridden,
+      forced: lockoutOverridden,
       remainingMs,
       kind: 'normal',
       budgetExceeded: false,
@@ -663,8 +668,7 @@ export function acquireLiveRunLock(opts?: {
  * - Once ANY login, raw frame, HTTP upgrade response, or test hits a PTT warning/block,
  *   immediately closes all active sockets, persists a cooldown/lockout file, and refuses
  *   all further WebSocket opens and BBS ops.
- * - Enforces strictly 1 WebSocket connection in standard runs (`allowRelogin: false`), and
- *   a hard cap of `MAX_RELOGIN_WS_CONNECTIONS` (3) when `allowRelogin: true`.
+ * - Enforces strictly 1 WebSocket connection end-to-end (`MAX_RELOGIN_WS_CONNECTIONS = 1`).
  */
 export class LiveCircuitBreaker {
   public pttBlockedError: string | null = null;
@@ -742,15 +746,14 @@ export class LiveCircuitBreaker {
     this.assertNotBlocked('WebSocket connection');
     if (this.wsOpenCount >= this.maxWsConnections) {
       throw new Error(
-        `[PTT Single-Login Guard] Refused to open WebSocket #${this.wsOpenCount + 1} (limit=${this.maxWsConnections}). Standard npm run test:live allows strictly 1 shared login; set PTT_LIVE_RELOGIN_TEST=1 (hard cap ${MAX_RELOGIN_WS_CONNECTIONS}) only when explicitly testing reconnect/dual-session flows.`,
+        `[PTT Single-Login Guard] Refused to open WebSocket #${this.wsOpenCount + 1} (limit=${this.maxWsConnections}). Live PTT tests are strictly limited to 1 single WebSocket connection end-to-end.`,
       );
     }
-    // Additional sockets opened inside a relogin run also count against the rolling 1h/24h budget
+    // Additional sockets (only if a caller explicitly raises maxWsConnections) still obey cooldown/budget
     if (this.wsOpenCount > 0) {
       const check = checkLiveCooldown({
         now: this.now(),
         filePath: this.filePath,
-        force: true,
         maxRunsPerHour: Math.max(this.maxRunsPerHour, this.maxWsConnections),
         maxRunsPerDay: Math.max(this.maxRunsPerDay, this.maxWsConnections),
       });

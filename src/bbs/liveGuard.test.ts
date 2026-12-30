@@ -52,6 +52,9 @@ describe('liveGuard — PTT anti-DDoS cooldown, budget, lockfile & circuit-break
 
     expect(parsePttRecoveryMs('約 15 分鐘後恢復')).toBe(15 * 60_000);
     expect(parsePttRecoveryMs('約 2 天後恢復')).toBe(2 * 24 * 60 * 60_000);
+    expect(parsePttRecoveryMs('約 335 小時後恢復')).toBe(335 * 60 * 60_000);
+    expect(parsePttRecoveryMs('約 14 天後恢復')).toBe(14 * 24 * 60 * 60_000);
+    expect(parsePttRecoveryMs('約 90 天後恢復')).toBe(30 * 24 * 60 * 60_000);
 
     expect(classifyPttLiveBlockError(new Error('登入太頻繁，請稍候再試'))).toMatchObject({
       isBlock: true,
@@ -116,9 +119,10 @@ describe('liveGuard — PTT anti-DDoS cooldown, budget, lockfile & circuit-break
     });
   });
 
-  it('enforces 15-minute default cooldown (overridable via force) and blocks force on lockouts', () => {
+  it('enforces 24-hour default cooldown (ignores force) and allows explicit lockout override token', () => {
     const t0 = 1_700_000_000_000;
-    expect(DEFAULT_LIVE_COOLDOWN_MS).toBe(15 * 60_000);
+    const hourMs = 60 * 60_000;
+    expect(DEFAULT_LIVE_COOLDOWN_MS).toBe(24 * hourMs);
 
     expect(checkLiveCooldown({ now: t0, filePath: cooldownFile })).toMatchObject({
       allowed: true,
@@ -131,16 +135,28 @@ describe('liveGuard — PTT anti-DDoS cooldown, budget, lockfile & circuit-break
     expect(started.blockedUntil).toBe(t0 + DEFAULT_LIVE_COOLDOWN_MS);
     expect(started.kind).toBe('normal');
 
-    const check5m = checkLiveCooldown({ now: t0 + 5 * 60_000, filePath: cooldownFile });
+    // Even when testing the normal cooldown branch with a relaxed budget, force: true is ignored
+    const check5m = checkLiveCooldown({
+      now: t0 + 5 * 60_000,
+      filePath: cooldownFile,
+      maxRunsPerHour: 10,
+      maxRunsPerDay: 10,
+    });
     expect(check5m.allowed).toBe(false);
-    expect(check5m.remainingMs).toBe(10 * 60_000);
-    expect(check5m.reason).toContain('PTT_LIVE_FORCE=1');
+    expect(check5m.remainingMs).toBe(DEFAULT_LIVE_COOLDOWN_MS - 5 * 60_000);
+    expect(check5m.reason).toContain('permanently removed');
 
     expect(
-      checkLiveCooldown({ now: t0 + 5 * 60_000, force: true, filePath: cooldownFile }),
-    ).toMatchObject({ allowed: true, forced: true });
+      checkLiveCooldown({
+        now: t0 + 5 * 60_000,
+        force: true,
+        filePath: cooldownFile,
+        maxRunsPerHour: 10,
+        maxRunsPerDay: 10,
+      }),
+    ).toMatchObject({ allowed: false, forced: false, kind: 'normal' });
 
-    // Lockout (ddos_bot) CANNOT be bypassed with PTT_LIVE_FORCE=1
+    // Lockout (ddos_bot) CANNOT be bypassed with force: true
     recordLiveRunBlocked('[PTT DDoS/BOT 偵測系統] 暫停連線', {
       now: t0,
       filePath: cooldownFile,
@@ -159,42 +175,43 @@ describe('liveGuard — PTT anti-DDoS cooldown, budget, lockfile & circuit-break
       }),
     ).toMatchObject({ allowed: true, forced: true });
 
-    // After full 60m lockout expires -> allowed automatically
+    // After full 24h cooldown & rolling window expire -> allowed automatically
     expect(
-      checkLiveCooldown({ now: t0 + DDOS_LIVE_COOLDOWN_MS, filePath: cooldownFile }).allowed,
+      checkLiveCooldown({ now: t0 + 24 * hourMs + 1_000, filePath: cooldownFile }).allowed,
     ).toBe(true);
   });
 
-  it('enforces rolling 1h (max 2) and 24h (max 5) login budgets', () => {
+  it('enforces rolling 1h (max 1) and 24h (max 1) login budgets and ignores force', () => {
     const t0 = 1_700_000_000_000;
+    const hourMs = 60 * 60_000;
     recordLiveRunStart({ now: t0, filePath: cooldownFile });
-    recordLiveRunStart({ now: t0 + 20 * 60_000, filePath: cooldownFile });
 
-    // 40m later: past 15m normal cooldown, but 2/2 runs used in last 60m
-    const blocked1h = checkLiveCooldown({
-      now: t0 + 40 * 60_000,
-      force: true,
-      filePath: cooldownFile,
-    });
-    expect(blocked1h.allowed).toBe(false);
-    expect(blocked1h.budgetExceeded).toBe(true);
-    expect(blocked1h.runsLastHour).toBe(2);
-
-    // 61m later: oldest drops out of 1h window -> allowed
-    expect(checkLiveCooldown({ now: t0 + 61 * 60_000, filePath: cooldownFile }).allowed).toBe(true);
-
-    // Add 3 more runs spaced 2h apart -> 5 runs in 24h
-    recordLiveRunStart({ now: t0 + 2 * 60 * 60_000, filePath: cooldownFile });
-    recordLiveRunStart({ now: t0 + 4 * 60 * 60_000, filePath: cooldownFile });
-    recordLiveRunStart({ now: t0 + 6 * 60 * 60_000, filePath: cooldownFile });
+    // 2h later: 24h budget (1/1) blocks even with force: true
     const blocked24h = checkLiveCooldown({
-      now: t0 + 10 * 60 * 60_000,
+      now: t0 + 2 * hourMs,
       force: true,
       filePath: cooldownFile,
     });
     expect(blocked24h.allowed).toBe(false);
     expect(blocked24h.budgetExceeded).toBe(true);
-    expect(blocked24h.runsLastDay).toBe(5);
+    expect(blocked24h.runsLastHour).toBe(0);
+    expect(blocked24h.runsLastDay).toBe(1);
+
+    // 20m later with relaxed 24h limit: 1h budget (1/1) blocks
+    const blocked1h = checkLiveCooldown({
+      now: t0 + 20 * 60_000,
+      force: true,
+      filePath: cooldownFile,
+      maxRunsPerDay: 5,
+    });
+    expect(blocked1h.allowed).toBe(false);
+    expect(blocked1h.budgetExceeded).toBe(true);
+    expect(blocked1h.runsLastHour).toBe(1);
+
+    // 24h + 1s later: old run drops out -> allowed
+    expect(
+      checkLiveCooldown({ now: t0 + 24 * hourMs + 1_000, filePath: cooldownFile }).allowed,
+    ).toBe(true);
   });
 
   it('prevents concurrent runs via atomic lockfile and recovers stale dead-PID locks', () => {
@@ -224,8 +241,9 @@ describe('liveGuard — PTT anti-DDoS cooldown, budget, lockfile & circuit-break
     );
   });
 
-  it('enforces single-login cap, hard relogin cap (3), and terminates registered sockets on trip', () => {
+  it('enforces strictly 1 single WebSocket cap even when allowRelogin is true, and terminates sockets on trip', () => {
     const t0 = 1_700_000_000_000;
+    expect(MAX_RELOGIN_WS_CONNECTIONS).toBe(1);
     const single = new LiveCircuitBreaker({ allowRelogin: false, filePath: cooldownFile, now: () => t0 });
     single.assertCanOpenWebSocket();
     expect(() => single.assertCanOpenWebSocket()).toThrow(/Single-Login Guard/);
@@ -237,9 +255,7 @@ describe('liveGuard — PTT anti-DDoS cooldown, budget, lockfile & circuit-break
     });
     const terminate = vi.fn();
     relogin.registerSocket({ close: vi.fn(), terminate });
-    for (let i = 0; i < MAX_RELOGIN_WS_CONNECTIONS; i++) {
-      relogin.assertCanOpenWebSocket();
-    }
+    relogin.assertCanOpenWebSocket();
     expect(() => relogin.assertCanOpenWebSocket()).toThrow(/Single-Login Guard/);
 
     expect(relogin.tripIfHttpStatus(429)).toBe(true);
@@ -253,5 +269,7 @@ describe('liveGuard — PTT anti-DDoS cooldown, budget, lockfile & circuit-break
     expect(formatRemainingDuration(15 * 60_000)).toBe('15m');
     expect(formatRemainingDuration(59 * 60_000 + 12_300)).toBe('59m 13s');
     expect(formatRemainingDuration(3 * 60 * 60_000 + 15 * 60_000)).toBe('3h 15m');
+    expect(formatRemainingDuration(335 * 60 * 60_000)).toBe('13d 23h');
+    expect(formatRemainingDuration(48 * 60 * 60_000)).toBe('2d');
   });
 });

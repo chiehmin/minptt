@@ -759,8 +759,28 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     expect(tfWorkflow).toContain("vars.AUTO_TESTFLIGHT_NIGHTLY == 'true'");
     expect(tfWorkflow).toContain('github.event.workflow_run.head_repository.full_name == github.repository');
     expect(tfWorkflow).toContain('mobile.yml/runs?status=completed&per_page=1');
-    expect(tfWorkflow).toContain('npm run build:mobile:appstore');
+    expect(tfWorkflow).toContain('uses: ./.github/actions/setup-ios-spm');
+    expect(tfWorkflow).toContain('uses: ./.github/actions/export-appstore-ipa');
     expect(tfWorkflow).toContain('AuthKey_*.p8');
+    expect(mobileWorkflow).toContain('uses: ./.github/actions/setup-ios-spm');
+    expect(mobileWorkflow).toContain('uses: ./.github/actions/export-appstore-ipa');
+    expect(mobileWorkflow).toContain('AuthKey_*.p8');
+
+    const setupIosAction = readFileSync(
+      join(root, '.github/actions/setup-ios-spm/action.yml'),
+      'utf8',
+    );
+    expect(setupIosAction).toContain('actions/setup-node@v7');
+    expect(setupIosAction).toContain('ios/build/SourcePackages');
+
+    const exportAction = readFileSync(
+      join(root, '.github/actions/export-appstore-ipa/action.yml'),
+      'utf8',
+    );
+    expect(exportAction).toContain('npm run build:mobile:appstore');
+    expect(exportAction).toContain('embedded.mobileprovision');
+    expect(exportAction).toContain('codesign --verify --deep --strict');
+    expect(exportAction).toContain('AuthKey_*.p8');
 
     const pagesWorkflow = readFileSync(join(root, '.github/workflows/pages.yml'), 'utf8');
     expect(pagesWorkflow).toContain('github.event.workflow_run.head_repository.full_name == github.repository');
@@ -769,19 +789,16 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     // Archive step must stay unsigned (no -allowProvisioningUpdates / API key) so
     // ephemeral runners never mint a new "Apple Development: Created via API" cert
     // per build; -exportArchive handles reusable cloud-managed distribution signing.
-    for (const [label, wf] of [
-      ['mobile.yml', mobileWorkflow],
-      ['testflight-nightly.yml', tfWorkflow],
-    ]) {
-      const archiveStart = wf.indexOf('xcodebuild archive \\');
-      const exportStart = wf.indexOf('xcodebuild -exportArchive \\', archiveStart);
-      expect(archiveStart, `${label} archive start`).toBeGreaterThan(0);
-      expect(exportStart, `${label} export start`).toBeGreaterThan(archiveStart);
-      const archiveBlock = wf.slice(archiveStart, exportStart);
-      expect(archiveBlock, `${label} disables archive signing`).toContain('CODE_SIGNING_ALLOWED=NO');
-      expect(archiveBlock, `${label} avoids archive provisioning updates`).not.toContain('-allowProvisioningUpdates');
-      expect(archiveBlock, `${label} avoids archive API auth`).not.toContain('-authenticationKeyPath');
-    }
+    const archiveStart = exportAction.indexOf('xcodebuild archive \\');
+    const exportStart = exportAction.indexOf('xcodebuild -exportArchive \\', archiveStart);
+    expect(archiveStart, 'export-appstore-ipa archive start').toBeGreaterThan(0);
+    expect(exportStart, 'export-appstore-ipa export start').toBeGreaterThan(archiveStart);
+    const archiveBlock = exportAction.slice(archiveStart, exportStart);
+    expect(archiveBlock, 'export-appstore-ipa disables archive signing').toContain('CODE_SIGNING_ALLOWED=NO');
+    expect(archiveBlock, 'export-appstore-ipa avoids archive provisioning updates').not.toContain('-allowProvisioningUpdates');
+    expect(archiveBlock, 'export-appstore-ipa avoids archive API auth').not.toContain('-authenticationKeyPath');
+    expect(mobileWorkflow).not.toContain('xcodebuild archive \\');
+    expect(tfWorkflow).not.toContain('xcodebuild archive \\');
 
     // Unsigned archives (CODE_SIGNING_ALLOWED=NO) do not embed entitlement files during archive;
     // fail loudly if an `.entitlements` file is ever added so CI switches to ad-hoc/signed archive.

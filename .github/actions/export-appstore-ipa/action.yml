@@ -1,0 +1,151 @@
+name: Build, Export & Optionally Upload Signed iOS App Store IPA
+description: >-
+  Builds the App Store web bundle (self-update disabled), syncs Capacitor iOS,
+  archives unsigned (to avoid minting throwaway Apple Development certs),
+  exports and verifies a cloud-signed App Store IPA via App Store Connect API,
+  optionally uploads via altool, and always cleans up temporary keys.
+
+inputs:
+  apple-team-id:
+    description: Apple Developer Team ID
+    required: true
+  asc-api-key-id:
+    description: App Store Connect API Key ID
+    required: true
+  asc-issuer-id:
+    description: App Store Connect API Issuer ID
+    required: true
+  asc-api-key-base64:
+    description: Base64-encoded App Store Connect .p8 private key
+    required: true
+  marketing-version:
+    description: 3-part CFBundleShortVersionString / MARKETING_VERSION
+    required: true
+  build-number:
+    description: CFBundleVersion / CURRENT_PROJECT_VERSION
+    required: true
+  display-version:
+    description: In-app VITE_APP_VERSION string
+    required: true
+  output-path:
+    description: Destination path for the exported signed IPA
+    required: true
+  upload:
+    description: Set to "true" to upload the exported IPA via xcrun altool
+    required: false
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - name: Build App Store web bundle & sync iOS (self-update disabled)
+      shell: bash
+      env:
+        VITE_APP_VERSION: ${{ inputs.display-version }}
+        IOS_MARKETING_VERSION: ${{ inputs.marketing-version }}
+        APP_VERSION_CODE: ${{ inputs.build-number }}
+      run: |
+        npm run build:mobile:appstore
+        node scripts/sync-version.mjs --ios-only "${IOS_MARKETING_VERSION}" --build-number "${APP_VERSION_CODE}"
+        npm run cap:sync:ios
+
+    - name: Prepare App Store Connect API key & ExportOptions
+      shell: bash
+      env:
+        APPLE_TEAM_ID: ${{ inputs.apple-team-id }}
+        ASC_API_KEY_ID: ${{ inputs.asc-api-key-id }}
+        ASC_API_KEY_BASE64: ${{ inputs.asc-api-key-base64 }}
+      run: |
+        umask 077
+        mkdir -p "${RUNNER_TEMP}/asc-keys"
+        KEY_PATH="${RUNNER_TEMP}/asc-keys/AuthKey_${ASC_API_KEY_ID}.p8"
+        printf '%s' "$ASC_API_KEY_BASE64" | tr -d '\r\n' | base64 --decode > "$KEY_PATH"
+        chmod 600 "$KEY_PATH"
+        cp ios/App/ExportOptions.AppStore.plist "${RUNNER_TEMP}/ExportOptions.plist"
+        /usr/libexec/PlistBuddy -c "Set :teamID ${APPLE_TEAM_ID}" "${RUNNER_TEMP}/ExportOptions.plist"
+        plutil -lint "${RUNNER_TEMP}/ExportOptions.plist"
+
+    - name: Archive & export signed App Store IPA
+      shell: bash
+      env:
+        ASC_API_KEY_ID: ${{ inputs.asc-api-key-id }}
+        ASC_ISSUER_ID: ${{ inputs.asc-issuer-id }}
+        IOS_MARKETING_VERSION: ${{ inputs.marketing-version }}
+        APP_VERSION_CODE: ${{ inputs.build-number }}
+        OUTPUT_PATH: ${{ inputs.output-path }}
+      run: |
+        KEY_PATH="${RUNNER_TEMP}/asc-keys/AuthKey_${ASC_API_KEY_ID}.p8"
+        ARCHIVE_PATH="${RUNNER_TEMP}/MinPtt.xcarchive"
+        EXPORT_DIR="${RUNNER_TEMP}/appstore-export"
+
+        # Archive unsigned so ephemeral CI runners never create a throwaway
+        # "Apple Development: Created via API" certificate on every run.
+        # `-exportArchive` below re-signs with the reusable cloud-managed
+        # Apple Distribution certificate via App Store Connect API.
+        xcodebuild archive \
+          -project ios/App/App.xcodeproj \
+          -scheme App \
+          -configuration Release \
+          -sdk iphoneos \
+          -destination 'generic/platform=iOS' \
+          -derivedDataPath ios/build \
+          -archivePath "$ARCHIVE_PATH" \
+          MARKETING_VERSION="${IOS_MARKETING_VERSION}" \
+          CURRENT_PROJECT_VERSION="${APP_VERSION_CODE}" \
+          CODE_SIGN_STYLE=Manual \
+          CODE_SIGN_IDENTITY="" \
+          CODE_SIGNING_REQUIRED=NO \
+          CODE_SIGNING_ALLOWED=NO
+
+        xcodebuild -exportArchive \
+          -archivePath "$ARCHIVE_PATH" \
+          -exportPath "$EXPORT_DIR" \
+          -exportOptionsPlist "${RUNNER_TEMP}/ExportOptions.plist" \
+          -allowProvisioningUpdates \
+          -authenticationKeyPath "$KEY_PATH" \
+          -authenticationKeyID "${ASC_API_KEY_ID}" \
+          -authenticationKeyIssuerID "${ASC_ISSUER_ID}"
+
+        IPA_SRC="$(find "$EXPORT_DIR" -maxdepth 2 -name '*.ipa' | head -n 1)"
+        if [ -z "$IPA_SRC" ]; then
+          echo "::error::Signed App Store IPA was not produced."
+          exit 1
+        fi
+        IPA_VERIFY_DIR="${RUNNER_TEMP}/ipa-verify"
+        rm -rf "$IPA_VERIFY_DIR"
+        unzip -q "$IPA_SRC" -d "$IPA_VERIFY_DIR"
+        if [ ! -f "$IPA_VERIFY_DIR/Payload/App.app/embedded.mobileprovision" ]; then
+          echo "::error::Exported IPA is missing embedded.mobileprovision."
+          rm -rf "$IPA_VERIFY_DIR"
+          exit 1
+        fi
+        codesign --verify --deep --strict --verbose=2 "$IPA_VERIFY_DIR/Payload/App.app"
+        rm -rf "$IPA_VERIFY_DIR"
+        OUT_DIR="$(dirname "$OUTPUT_PATH")"
+        mkdir -p "$OUT_DIR"
+        cp "$IPA_SRC" "$OUTPUT_PATH"
+        ls -lh "$OUT_DIR"
+
+    - name: Upload IPA to TestFlight / App Store Connect
+      if: inputs.upload == 'true'
+      shell: bash
+      env:
+        ASC_API_KEY_ID: ${{ inputs.asc-api-key-id }}
+        ASC_ISSUER_ID: ${{ inputs.asc-issuer-id }}
+        OUTPUT_PATH: ${{ inputs.output-path }}
+      run: |
+        mkdir -p ~/.appstoreconnect/private_keys
+        cp "${RUNNER_TEMP}/asc-keys/AuthKey_${ASC_API_KEY_ID}.p8" \
+          ~/.appstoreconnect/private_keys/"AuthKey_${ASC_API_KEY_ID}.p8"
+        xcrun altool --upload-app \
+          -f "$OUTPUT_PATH" \
+          --type ios \
+          --apiKey "${ASC_API_KEY_ID}" \
+          --apiIssuer "${ASC_ISSUER_ID}"
+
+    - name: Clean up App Store Connect private keys
+      if: always()
+      shell: bash
+      run: |
+        rm -rf "${RUNNER_TEMP}/asc-keys" "${RUNNER_TEMP}/ExportOptions.plist" \
+          ~/.appstoreconnect/private_keys/AuthKey_*.p8

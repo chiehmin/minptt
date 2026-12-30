@@ -1,0 +1,25 @@
+name: Setup Node, SwiftPM Cache & Dependencies
+description: Configures Node 24 with npm cache, restores SwiftPM packages, and runs npm ci for MinPtt iOS CI jobs.
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Node.js
+      uses: actions/setup-node@v7
+      with:
+        node-version: "24"
+        cache: "npm"
+
+    - name: Cache SwiftPM packages
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/Library/Caches/org.swift.swiftpm
+          ios/build/SourcePackages
+        key: ${{ runner.os }}-spm-${{ hashFiles('package-lock.json', 'ios/App/CapApp-SPM/Package.swift') }}
+        restore-keys: |
+          ${{ runner.os }}-spm-
+
+    - name: Install dependencies
+      shell: bash
+      run: npm ci

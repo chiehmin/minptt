@@ -30,7 +30,7 @@ let standbySnapshot: BbsSnapshot | null = null;
 let standbyVersion = 0;
 let standbyAuthEpoch = 0;
 let standbyPendingAuthSeq = 0;
-let standbyExplicitAuthPending = false;
+let standbyExplicitAuthCount = 0;
 let standbyCooldownRaw: string | null = null;
 let standbyCooldownClampNow: number | null = null;
 const listeners = new Set<SnapshotListener>();
@@ -305,7 +305,6 @@ export function loadBbsSession(): Promise<PttBbsSession> {
     .then((mod) => {
       const session = mod.pttBbsSession;
       loadedSession = session;
-      standbyExplicitAuthPending = false;
       if (pendingAllowOver18 !== null) {
         session.setAllowOver18(pendingAllowOver18);
       }
@@ -326,7 +325,7 @@ export function loadBbsSession(): Promise<PttBbsSession> {
     })
     .catch((err) => {
       pendingAuthSuppressesDisconnect = false;
-      standbyExplicitAuthPending = false;
+      standbyExplicitAuthCount = 0;
       if (loadingPromise === promise) {
         loadingPromise = null;
       }
@@ -336,34 +335,70 @@ export function loadBbsSession(): Promise<PttBbsSession> {
   return promise;
 }
 
-async function loadForAuthAction(supersedeEpoch: boolean): Promise<PttBbsSession | null> {
-  if (loadedSession) return loadedSession;
-  if (!supersedeEpoch && standbyExplicitAuthPending) {
+async function runExplicitAuthAction<T>(
+  action: (session: PttBbsSession) => Promise<T>,
+): Promise<T> {
+  // Bump epoch/seq even when `loadedSession` is already assigned so any pre-load
+  // continuation still queued in the loadBbsSession() microtask window is invalidated.
+  standbyAuthEpoch += 1;
+  standbyPendingAuthSeq += 1;
+  if (loadedSession) {
+    return action(loadedSession);
+  }
+  const epoch = standbyAuthEpoch;
+  const authSeq = standbyPendingAuthSeq;
+  standbyExplicitAuthCount += 1;
+  let released = false;
+  const release = () => {
+    if (!released) {
+      released = true;
+      standbyExplicitAuthCount = Math.max(0, standbyExplicitAuthCount - 1);
+    }
+  };
+  pendingAuthSuppressesDisconnect = true;
+  let session: PttBbsSession;
+  try {
+    session = await loadBbsSession();
+  } catch (err) {
+    release();
+    throw err;
+  }
+  if (epoch !== standbyAuthEpoch || authSeq !== standbyPendingAuthSeq) {
+    release();
+    throw new Error('登入已取消');
+  }
+  // Invoke `action(session)` synchronously before releasing `standbyExplicitAuthCount`
+  // so `session.activeLoginPromise` is already installed before subsequent calls can enter.
+  try {
+    return action(session);
+  } finally {
+    release();
+  }
+}
+
+async function loadForReconnectAction(): Promise<PttBbsSession | null> {
+  if (standbyExplicitAuthCount > 0) {
     return null;
   }
-  if (supersedeEpoch) {
-    standbyAuthEpoch += 1;
-    standbyPendingAuthSeq += 1;
-    standbyExplicitAuthPending = true;
-  }
+  if (loadedSession) return loadedSession;
   const epoch = standbyAuthEpoch;
   const authSeq = standbyPendingAuthSeq;
   pendingAuthSuppressesDisconnect = true;
   const session = await loadBbsSession();
-  if (epoch !== standbyAuthEpoch || authSeq !== standbyPendingAuthSeq) {
+  if (epoch !== standbyAuthEpoch || authSeq !== standbyPendingAuthSeq || standbyExplicitAuthCount > 0) {
     return null;
   }
   return session;
 }
 
 async function loadForQueuedAction(): Promise<PttBbsSession> {
-  if (loadedSession) return loadedSession;
-  if (standbyExplicitAuthPending) {
+  if (standbyExplicitAuthCount > 0) {
     throw new Error('操作已取消');
   }
+  if (loadedSession) return loadedSession;
   const epoch = standbyAuthEpoch;
   const session = await loadBbsSession();
-  if (epoch !== standbyAuthEpoch) {
+  if (epoch !== standbyAuthEpoch || standbyExplicitAuthCount > 0) {
     throw new Error('操作已取消');
   }
   return session;
@@ -492,14 +527,15 @@ export const pttBbsSession: BbsSessionFacade = {
   },
 
   disconnect(clearSavedCredentials = false) {
+    // Always invalidate pre-load continuations still queued in the loadBbsSession() microtask gap.
+    standbyAuthEpoch += 1;
+    standbyPendingAuthSeq += 1;
+    standbyExplicitAuthCount = 0;
+    pendingAuthSuppressesDisconnect = false;
     if (loadedSession) {
       loadedSession.disconnect(clearSavedCredentials);
       return;
     }
-    standbyAuthEpoch += 1;
-    standbyPendingAuthSeq += 1;
-    standbyExplicitAuthPending = false;
-    pendingAuthSuppressesDisconnect = false;
     standbyAutoLoginSuppressed = true;
     // Always queue disconnect replay so `autoLoginSuppressed` is carried over whenever
     // `bbs-core` is lazily imported later (unless superseded by an explicit login action).
@@ -571,28 +607,27 @@ export const pttBbsSession: BbsSessionFacade = {
   },
 
   cancelPendingAuth() {
+    standbyPendingAuthSeq += 1;
+    standbyExplicitAuthCount = 0;
+    pendingAuthSuppressesDisconnect = false;
     if (loadedSession) {
       loadedSession.cancelPendingAuth();
       return;
     }
-    standbyPendingAuthSeq += 1;
-    standbyExplicitAuthPending = false;
-    pendingAuthSuppressesDisconnect = false;
   },
 
   async login(...args) {
-    const session = await loadForAuthAction(true);
-    if (!session) throw new Error('登入已取消');
-    return session.login(...args);
+    return runExplicitAuthAction((session) => session.login(...args));
   },
 
   async reconnectNow(...args) {
-    const session = await loadForAuthAction(false);
+    const session = await loadForReconnectAction();
     if (!session) return false;
     return session.reconnectNow(...args);
   },
 
   async respondKickDuplicate(...args) {
+    if (loadedSession) return loadedSession.respondKickDuplicate(...args);
     const epoch = standbyAuthEpoch;
     const session = await loadBbsSession();
     if (epoch !== standbyAuthEpoch) throw new Error('登入已取消');
@@ -600,6 +635,7 @@ export const pttBbsSession: BbsSessionFacade = {
   },
 
   async submit2faCode(...args) {
+    if (loadedSession) return loadedSession.submit2faCode(...args);
     const epoch = standbyAuthEpoch;
     const session = await loadBbsSession();
     if (epoch !== standbyAuthEpoch) throw new Error('登入已取消');
@@ -607,18 +643,15 @@ export const pttBbsSession: BbsSessionFacade = {
   },
 
   async loginSavedAccount(...args) {
-    const session = await loadForAuthAction(true);
-    if (!session) throw new Error('登入已取消');
-    return session.loginSavedAccount(...args);
+    return runExplicitAuthAction((session) => session.loginSavedAccount(...args));
   },
 
   async switchAccount(...args) {
-    const session = await loadForAuthAction(true);
-    if (!session) throw new Error('登入已取消');
-    return session.switchAccount(...args);
+    return runExplicitAuthAction((session) => session.switchAccount(...args));
   },
 
   async removeSavedAccount(...args) {
+    if (loadedSession) return loadedSession.removeSavedAccount(...args);
     const epoch = standbyAuthEpoch;
     const session = await loadBbsSession();
     if (epoch !== standbyAuthEpoch) throw new Error('操作已取消');
@@ -723,7 +756,7 @@ export function __resetBbsSessionProxyForTests(): void {
   standbyVersion = 0;
   standbyAuthEpoch = 0;
   standbyPendingAuthSeq = 0;
-  standbyExplicitAuthPending = false;
+  standbyExplicitAuthCount = 0;
   standbyCooldownRaw = null;
   standbyCooldownClampNow = null;
   listeners.clear();

@@ -226,6 +226,8 @@ export interface MailDetail {
   title: string;
   date: string;
   lines: string[];
+  /** ANSI-styled & link-tokenized mail body lines matching `ArticleLine` semantics. */
+  richLines?: ArticleLine[];
   /** True when the mail exceeded the pager safety cap and trailing lines may be omitted. */
   truncated?: boolean;
 }

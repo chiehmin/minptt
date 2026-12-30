@@ -29,13 +29,14 @@ import {
   PttNative,
 } from '../native/pttNative';
 import {
-  mergePagerPageLines,
+  mergePagerPageEntries,
   parseMailContent,
   parseMailListLines,
   parseMailListScreen,
   parseMailPagerFooter,
   stripMailAuthorNickname,
   type MailListScreenRow,
+  type RawMailScreenLine,
 } from './mailParser';
 import {
   choosePushOptionKey,
@@ -49,6 +50,7 @@ import {
   detectVeditBodyStartRow,
   extractBbsCooldownSeconds,
   findLatestRegularBoardArticle,
+  findReplyDestPromptLine,
   formatSanitizedLoginSnippet,
   formatScreenDebugSnippet,
   getBottomPromptText,
@@ -1164,7 +1166,9 @@ export class PttBbsSession {
   private assertNotInDdosCooldown(targetUsername: string, now = Date.now()): void {
     this.assertNotInDdosHardGuard(targetUsername, now);
     const block = this.getActiveLoginBlock(targetUsername, now);
-    if (!block || block.kind !== 'ddos_bot' || block.until <= now) return;
+    if (!block || (block.kind !== 'ddos_bot' && block.kind !== 'rate_limit') || block.until <= now) {
+      return;
+    }
     const msg =
       block.reason ||
       'PTT 防護系統偵測到頻繁連線而暫停登入，已暫停自動重連以避免延長限制，請稍後再試';
@@ -1808,6 +1812,22 @@ export class PttBbsSession {
       throw new Error('找不到該帳號的已儲存密碼，請重新輸入密碼登入');
     }
     this.assertNotInDdosCooldown(cleanId);
+    // Supersede any earlier pending loginSavedAccount() call and abort an in-flight
+    // unauthenticated auto-login/explicit-login so the newest explicit account choice wins
+    // without wasting a WebSocket (while keeping an already-authenticated session intact
+    // until Keychain/Keystore returns valid credentials).
+    this.savedCredsLoadEpoch++;
+    if (!this.authenticated && (this.autoLoginPromise !== null || this.activeLoginPromise !== null)) {
+      this.bumpAuthEpoch('切換帳號');
+      this.autoLoginPromise = null;
+      this.pendingRememberCreds = null;
+      this.username = null;
+      this.teardownTransportOnly();
+      this.setStatus(
+        'disconnected',
+        this.hasSavedCredentials ? STANDBY_STATUS_MESSAGE : '尚未連線至 PTT',
+      );
+    }
     // Expose the pending explicit login immediately before awaiting native Keychain/Keystore
     // IPC so concurrent tryAutoLogin() / reconnectNow() / queued ensureAuthenticated() calls
     // yield instead of bumping authEpoch and cancelling the saved-account login.
@@ -1893,6 +1913,18 @@ export class PttBbsSession {
   async removeSavedAccount(username: string): Promise<void> {
     const cleanId = username.trim().replace(/,$/, '');
     if (!cleanId) return;
+    // Cancel an in-flight non-active login for this exact removed account before awaiting
+    // native Keychain/Keystore IPC so it cannot race ahead and connect underneath removal.
+    const matchesActiveBefore =
+      (this.authenticated && this.isSameUser(this.username, cleanId)) ||
+      this.isSameUser(this.savedUsername, cleanId);
+    if (
+      !matchesActiveBefore &&
+      (this.isSameUser(this.activeLoginUser, cleanId) ||
+        (!this.authenticated && this.isSameUser(this.username, cleanId)))
+    ) {
+      this.cancelPendingAuth();
+    }
     const epoch = this.authEpoch;
 
     if (isNativeApp()) {
@@ -1901,7 +1933,12 @@ export class PttBbsSession {
     if (epoch !== this.authEpoch) return;
 
     const matchesActive =
-      this.isSameUser(this.username, cleanId) || this.isSameUser(this.savedUsername, cleanId);
+      (this.authenticated && this.isSameUser(this.username, cleanId)) ||
+      this.isSameUser(this.savedUsername, cleanId);
+    const matchesPendingLogin =
+      !matchesActive &&
+      (this.isSameUser(this.activeLoginUser, cleanId) ||
+        (!this.authenticated && this.isSameUser(this.username, cleanId)));
     const removed = this.removeSavedAccountLocal(cleanId);
     this.clearLoginCooldown(cleanId);
     this.clearAutoLoginGuard(cleanId);
@@ -1925,6 +1962,12 @@ export class PttBbsSession {
         this.emit();
       }
       this.teardownTransportOnly();
+    } else if (matchesPendingLogin) {
+      const versionBefore = this.version;
+      this.cancelPendingAuth();
+      if (removed && this.version === versionBefore) {
+        this.emit();
+      }
     } else if (removed) {
       this.emit();
     }
@@ -2001,7 +2044,7 @@ export class PttBbsSession {
           PttNative.loadCredentials(),
           this.syncSavedAccountsFromNative(epoch),
         ]);
-        if (epoch !== this.authEpoch || this.autoLoginSuppressed) {
+        if (epoch !== this.authEpoch || this.autoLoginSuppressed || this.activeLoginPromise !== null) {
           return false;
         }
         const savedUser = creds?.username?.trim() || '';
@@ -2069,7 +2112,7 @@ export class PttBbsSession {
         });
         return this.authenticated;
       } catch (err) {
-        if (epoch !== this.authEpoch || this.autoLoginSuppressed) {
+        if (epoch !== this.authEpoch || this.autoLoginSuppressed || this.activeLoginPromise !== null) {
           return false;
         }
         const errorUser = attemptedUser ?? this.savedUsername ?? this.username;
@@ -3301,31 +3344,44 @@ export class PttBbsSession {
     const attemptingUser = this.username;
     const before = this.screen.getPlainText();
     const beforeRev = this.screenRevision;
-    this.setStatus('logging_in', kick ? '正在剔除其他重複登入...' : '保留其他連線並繼續登入...');
-    this.sendRaw(kick ? 'y\r' : 'n\r');
-    try {
-      await this.waitForScreenUpdate(before, 4_000, beforeRev);
-      this.assertAuthEpoch(epoch);
-      await this.continuePostLoginFlow(false, {
-        initialSentDuplicate: true,
-        epoch,
-        loginUsername: attemptingUser ?? undefined,
-      });
-      this.assertAuthEpoch(epoch);
-      if (this.authenticated) {
-        this.recordLoginSuccess(attemptingUser, false);
-        await this.finalizeSavedCredentials(epoch);
-        this.emit();
-      }
-    } catch (err) {
-      if (epoch === this.authEpoch) {
-        this.pendingRememberCreds = null;
-        this.recordLoginFailure(attemptingUser);
-        if (!this.isolateForeignLoginFailure(attemptingUser)) {
-          this.failIfStillLoggingIn(err, '處理重複登入失敗，請稍後重試', attemptingUser);
+    const run = async (): Promise<void> => {
+      this.setStatus('logging_in', kick ? '正在剔除其他重複登入...' : '保留其他連線並繼續登入...');
+      this.sendRaw(kick ? 'y\r' : 'n\r');
+      try {
+        await this.waitForScreenUpdate(before, 4_000, beforeRev);
+        this.assertAuthEpoch(epoch);
+        await this.continuePostLoginFlow(false, {
+          initialSentDuplicate: true,
+          epoch,
+          loginUsername: attemptingUser ?? undefined,
+        });
+        this.assertAuthEpoch(epoch);
+        if (this.authenticated) {
+          this.recordLoginSuccess(attemptingUser, false);
+          await this.finalizeSavedCredentials(epoch);
+          this.emit();
         }
+      } catch (err) {
+        if (epoch === this.authEpoch) {
+          this.pendingRememberCreds = null;
+          this.recordLoginFailure(attemptingUser);
+          if (!this.isolateForeignLoginFailure(attemptingUser)) {
+            this.failIfStillLoggingIn(err, '處理重複登入失敗，請稍後重試', attemptingUser);
+          }
+        }
+        throw err;
       }
-      throw err;
+    };
+    const pendingPromise = run();
+    this.activeLoginPromise = pendingPromise;
+    this.activeLoginUser = attemptingUser;
+    try {
+      return await pendingPromise;
+    } finally {
+      if (this.activeLoginPromise === pendingPromise) {
+        this.activeLoginPromise = null;
+        this.activeLoginUser = null;
+      }
     }
   }
 
@@ -3337,34 +3393,47 @@ export class PttBbsSession {
     const attemptingUser = this.username;
     const before = this.screen.getPlainText();
     const beforeRev = this.screenRevision;
-    this.setStatus('logging_in', '提交兩步驟驗證碼...');
-    this.sendRaw(`${trimmed}\r`);
-    try {
-      await this.waitForScreenUpdate(before, 4_000, beforeRev);
-      this.assertAuthEpoch(epoch);
-      await this.continuePostLoginFlow(false, {
-        initialSubmitted2fa: true,
-        before2faText: before,
-        before2faRev: beforeRev,
-        submitted2faCode: trimmed,
-        epoch,
-        loginUsername: attemptingUser ?? undefined,
-      });
-      this.assertAuthEpoch(epoch);
-      if (this.authenticated) {
-        this.recordLoginSuccess(attemptingUser, false);
-        await this.finalizeSavedCredentials(epoch);
-        this.emit();
-      }
-    } catch (err) {
-      if (epoch === this.authEpoch) {
-        this.pendingRememberCreds = null;
-        this.recordLoginFailure(attemptingUser);
-        if (!this.isolateForeignLoginFailure(attemptingUser)) {
-          this.failIfStillLoggingIn(err, '兩步驟驗證失敗，請稍後重試', attemptingUser);
+    const run = async (): Promise<void> => {
+      this.setStatus('logging_in', '提交兩步驟驗證碼...');
+      this.sendRaw(`${trimmed}\r`);
+      try {
+        await this.waitForScreenUpdate(before, 4_000, beforeRev);
+        this.assertAuthEpoch(epoch);
+        await this.continuePostLoginFlow(false, {
+          initialSubmitted2fa: true,
+          before2faText: before,
+          before2faRev: beforeRev,
+          submitted2faCode: trimmed,
+          epoch,
+          loginUsername: attemptingUser ?? undefined,
+        });
+        this.assertAuthEpoch(epoch);
+        if (this.authenticated) {
+          this.recordLoginSuccess(attemptingUser, false);
+          await this.finalizeSavedCredentials(epoch);
+          this.emit();
         }
+      } catch (err) {
+        if (epoch === this.authEpoch) {
+          this.pendingRememberCreds = null;
+          this.recordLoginFailure(attemptingUser);
+          if (!this.isolateForeignLoginFailure(attemptingUser)) {
+            this.failIfStillLoggingIn(err, '兩步驟驗證失敗，請稍後重試', attemptingUser);
+          }
+        }
+        throw err;
       }
-      throw err;
+    };
+    const pendingPromise = run();
+    this.activeLoginPromise = pendingPromise;
+    this.activeLoginUser = attemptingUser;
+    try {
+      return await pendingPromise;
+    } finally {
+      if (this.activeLoginPromise === pendingPromise) {
+        this.activeLoginPromise = null;
+        this.activeLoginUser = null;
+      }
     }
   }
 
@@ -6752,9 +6821,9 @@ export class PttBbsSession {
             await this.waitForScreenUpdate(snap, 900);
             continue;
           }
-          if (!respondedDest && isReplyDestPrompt(lines)) {
-            const destArea = lines.slice(21, 24).join('\n');
-            if (!/\(\s*[Ff]\s*\)\s*看板/.test(destArea)) {
+          const destPromptLine = !respondedDest ? findReplyDestPromptLine(lines) : null;
+          if (destPromptLine !== null) {
+            if (!/\(\s*[Ff]\s*\)\s*看板/.test(destPromptLine)) {
               const snap = this.screen.getPlainText();
               this.sendRaw('q\r');
               await this.waitForScreenUpdate(snap, 800);
@@ -9522,23 +9591,43 @@ export class PttBbsSession {
         this.sendRaw(`${target}\r`);
         await this.waitForScreenUpdate(snap, 700);
 
-        const rows: string[] = [];
-        for (let r = 3; r <= 22; r++) {
-          rows.push(this.screen.getLineText(r));
-        }
-        const parsed = parseMailListLines(rows);
+        const screenLines = this.getScreenLines();
+        const screenState = parseMailListScreen(screenLines);
+        const parsed: MailSummary[] = screenState.rows.map((r) => ({
+          index: r.index,
+          date: r.date,
+          author: r.author,
+          title: r.title,
+          isUnread: r.isUnread,
+          isReplied: r.isReplied,
+          isMarked: r.isMarked,
+          isReply: r.isReply,
+        }));
         const freshByIndex = new Map<number, MailSummary>();
         let minIdx = Infinity;
         for (const item of parsed) {
           freshByIndex.set(item.index, item);
           if (item.index < minIdx) minIdx = item.index;
         }
+        const sameOwner = this.isSameUser(this.cachedMailOwner, this.username);
         let shifted = false;
         if (this.isEpochActive(opEpoch)) {
           shifted = this.invalidateShiftedMailDetails(freshByIndex, minIdx, false);
+          // Detect disjoint inbox shrink (e.g. external client deleted enough mail that
+          // pttbbs clamped `target` to a smaller max index with zero overlap against cache).
+          if (
+            !shifted &&
+            sameOwner &&
+            parsed.length > 0 &&
+            screenState.maxSeenIndex > 0 &&
+            screenState.maxSeenIndex < target &&
+            this.cachedMailList.some((existing) => existing.index > screenState.maxSeenIndex)
+          ) {
+            shifted = true;
+            this.cachedMailDetails.clear();
+          }
         }
 
-        const sameOwner = this.isSameUser(this.cachedMailOwner, this.username);
         const prevValidUpdatedAt =
           sameOwner && this.cachedMailUpdatedAt > 0 ? this.cachedMailUpdatedAt : 0;
         const byIndex = new Map<number, MailSummary>();
@@ -9657,7 +9746,7 @@ export class PttBbsSession {
           });
         }
 
-        let accumulated: string[] = [];
+        let accumulated: RawMailScreenLine[] = [];
         let prevEndLine: number | null = null;
         let truncated = false;
 
@@ -9667,10 +9756,20 @@ export class PttBbsSession {
             throw new Error('讀取信件時意外離開閱讀畫面，請重新開啟');
           }
           const pageLines = curLines.slice(0, 23);
+          const pageEntries: RawMailScreenLine[] = Array.from({ length: 23 }, (_, r) => ({
+            text: curLines[r] ?? '',
+            runs: this.screen.getLineRuns(r),
+          }));
           const footer = curLines[23] ?? '';
           const status = parseMailPagerFooter(footer);
 
-          accumulated = mergePagerPageLines(accumulated, pageLines, prevEndLine, status.startLine);
+          accumulated = mergePagerPageEntries(
+            accumulated,
+            pageEntries,
+            prevEndLine,
+            status.startLine,
+            (entry) => entry.text,
+          );
           if (status.endLine !== null) {
             prevEndLine = status.endLine;
           }
@@ -9776,7 +9875,11 @@ export class PttBbsSession {
           await this.ensureMainMenu().catch(() => {});
         }
 
-        const parsed = parseMailContent(accumulated, fallback);
+        const parsed = parseMailContent(
+          accumulated.map((entry) => entry.text),
+          fallback,
+          accumulated.map((entry) => entry.runs),
+        );
         const detail: MailDetail = {
           index,
           author: parsed.author,
@@ -9784,6 +9887,7 @@ export class PttBbsSession {
           title: parsed.title,
           date: parsed.date,
           lines: parsed.bodyLines,
+          richLines: parsed.richLines,
           ...(truncated ? { truncated: true } : {}),
         };
         if (this.isEpochActive(opEpoch)) {

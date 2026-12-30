@@ -2071,4 +2071,123 @@ describe('MailPanel reply, composePrefill handoff, iOS keyboard inset, and error
     expect(mocks.fetchOlderMails).not.toHaveBeenCalled();
     view3.unmount();
   });
+
+  it('renders mail ANSI colors (ptt-ansi-*), quote/signature/meta styling, clickable links, and plain-lines fallback', async () => {
+    mocks.cachedMails = [];
+    mocks.cachedUpdatedAt = 0;
+    mocks.bbsSnapshot = {
+      status: 'logged_in',
+      statusMessage: '已連線',
+      username: 'cmturtle',
+      savedUsername: 'cmturtle',
+      effectiveUsername: 'cmturtle',
+      isAuthenticated: true,
+      isReconnecting: false,
+      accountState: 'connected',
+      hasSavedCredentials: true,
+      savedAccounts: ['cmturtle'],
+      isBusy: false,
+      lastError: null,
+      autoLoginBlockedUntil: null,
+      ddosBlockedUntil: null,
+    };
+    mocks.fetchMailList.mockResolvedValueOnce([
+      makeMail(10, 'Test ANSI Mail', false),
+      makeMail(9, 'Plain Fallback Mail', false),
+    ]);
+    mocks.fetchMailDetail
+      .mockResolvedValueOnce({
+        index: 10,
+        author: 'craft (我是宇宙人)',
+        authorId: 'craft',
+        title: 'Test ANSI Mail',
+        date: 'Wed Dec 30 23:30:00 2026',
+        lines: [
+          'Test 高亮 連結 https://example.com/a',
+          ': 引用一段話',
+          '',
+          '--',
+          '※ 發信站: 批踢踢實業坊(ptt.cc), 來自: 114.34.238.12 (臺灣)',
+        ],
+        richLines: [
+          {
+            segments: [
+              { type: 'text', text: 'Test ' },
+              { type: 'text', text: '高亮', colorClass: 'f3 hl' },
+              { type: 'text', text: ' ' },
+              { type: 'text', text: '藍底', colorClass: 'b4' },
+              { type: 'text', text: ' ' },
+              { type: 'link', url: 'https://example.com/a', label: 'https://example.com/a' },
+            ],
+          },
+          {
+            segments: [{ type: 'text', text: ': 引用一段話', colorClass: 'f6' }],
+            isQuote: true,
+          },
+          { segments: [] },
+          { segments: [{ type: 'text', text: '--' }], isSignature: true },
+          {
+            segments: [
+              {
+                type: 'text',
+                text: '※ 發信站: 批踢踢實業坊(ptt.cc), 來自: 114.34.238.12 (臺灣)',
+                colorClass: 'f2',
+              },
+            ],
+            isMeta: true,
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        index: 9,
+        author: 'alice',
+        authorId: 'alice',
+        title: 'Plain Fallback Mail',
+        date: 'Wed Dec 30 23:31:00 2026',
+        lines: [': 舊快取引文', '--', '※ 發信站: 批踢踢實業坊(ptt.cc)'],
+      });
+
+    const view = renderMailPanel(<MailPanel onOpenLogin={vi.fn()} />);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Open rich ANSI mail
+    await act(async () => {
+      view.container.querySelector<HTMLButtonElement>('[data-testid="mail-row-10"]')!.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const body = view.container.querySelector('[data-testid="mail-body"]')!;
+    expect(body).toBeTruthy();
+    expect(body.querySelector('.ptt-ansi-f3.ptt-ansi-hl')?.textContent).toBe('高亮');
+    expect(body.querySelector('.ptt-ansi-b4')?.textContent).toBe('藍底');
+    expect(body.querySelector('.ptt-ansi-f6')?.textContent).toBe(': 引用一段話');
+    expect(body.querySelector('.ptt-ansi-f2')?.textContent).toContain('※ 發信站: 批踢踢實業坊(ptt.cc)');
+    // Quote bar & signature/meta typography match ArticleBody
+    expect(body.querySelector('.border-l-2')?.textContent).toContain(': 引用一段話');
+    const mutedSmallLines = Array.from(body.querySelectorAll('.text-xs')).map((el) => el.textContent);
+    expect(mutedSmallLines).toContain('--');
+    expect(mutedSmallLines.some((t) => t?.includes('※ 發信站:'))).toBe(true);
+    const link = body.querySelector('a[href="https://example.com/a"]') as HTMLAnchorElement;
+    expect(link).toBeTruthy();
+
+    // Go back and open plain-lines fallback mail (no richLines provided)
+    await act(async () => {
+      view.container.querySelector<HTMLButtonElement>('button[aria-label="返回收件匣"]')!.click();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      view.container.querySelector<HTMLButtonElement>('[data-testid="mail-row-9"]')!.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const body2 = view.container.querySelector('[data-testid="mail-body"]')!;
+    expect(body2.querySelector('.border-l-2')?.textContent).toContain(': 舊快取引文');
+    const mutedSmall2 = Array.from(body2.querySelectorAll('.text-xs')).map((el) => el.textContent);
+    expect(mutedSmall2).toContain('--');
+    expect(mutedSmall2).toContain('※ 發信站: 批踢踢實業坊(ptt.cc)');
+    view.unmount();
+  });
 });

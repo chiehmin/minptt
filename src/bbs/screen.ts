@@ -1,3 +1,5 @@
+import type { AnsiTextRun } from '../../shared/mailLines';
+
 export interface ScreenCell {
   char: string;
   fg: number; // 0..7 standard ANSI colors (default 7 = light gray/white)
@@ -5,6 +7,21 @@ export interface ScreenCell {
   bold: boolean;
   reverse: boolean;
   width: 0 | 1 | 2; // 0 = continuation of wide char, 1 = normal, 2 = full-width
+}
+
+export function screenCellColorClass(cell: ScreenCell): string | undefined {
+  const fg = cell.reverse ? cell.bg : cell.fg;
+  const bg = cell.reverse ? cell.fg : cell.bg;
+  // Omit default fg=7 even on colored backgrounds so Light Theme's `.ptt-ansi-b1..b6`
+  // contrast rule renders light ink instead of dark `--ansi-f7` on dark backgrounds.
+  const hasFg = fg !== 7;
+  const hasBg = bg !== 0;
+  if (!hasFg && !hasBg && !cell.bold) return undefined;
+  const tokens: string[] = [];
+  if (hasFg) tokens.push(`f${fg}`);
+  if (hasBg) tokens.push(`b${bg}`);
+  if (cell.bold) tokens.push('hl');
+  return tokens.join(' ');
 }
 
 export const SCREEN_ROWS = 24;
@@ -305,7 +322,8 @@ export class AnsiScreen {
       }
       case 'm': {
         const list = params.length === 0 ? [0] : params;
-        for (const p of list) {
+        for (let i = 0; i < list.length; i++) {
+          const p = list[i];
           if (p === 0) {
             this.fg = 7;
             this.bg = 0;
@@ -321,6 +339,12 @@ export class AnsiScreen {
             this.reverse = false;
           } else if (p >= 30 && p <= 37) {
             this.fg = p - 30;
+          } else if (p === 38 || p === 48) {
+            // Skip extended 256-color (38;5;N) / truecolor (38;2;R;G;B) payloads so
+            // color index arguments are never misinterpreted as standard SGR codes.
+            const mode = list[i + 1];
+            if (mode === 5) i += 2;
+            else if (mode === 2) i += 4;
           } else if (p === 39) {
             this.fg = 7;
           } else if (p >= 40 && p <= 47) {
@@ -411,6 +435,37 @@ export class AnsiScreen {
       .map((cell) => cell.char)
       .join('')
       .trimEnd();
+  }
+
+  /**
+   * Returns contiguous ANSI-styled text runs for terminal row `r`, trimming
+   * trailing unstyled blank cells while preserving background-colored padding.
+   */
+  getLineRuns(r: number): AnsiTextRun[] {
+    if (r < 0 || r >= this.rowsCount) return [];
+    const visible = this.grid[r].filter((cell) => cell.width !== 0);
+    let lastNonBlank = -1;
+    for (let i = visible.length - 1; i >= 0; i--) {
+      const cell = visible[i];
+      const effectiveBg = cell.reverse ? cell.fg : cell.bg;
+      if (cell.char !== ' ' || effectiveBg !== 0) {
+        lastNonBlank = i;
+        break;
+      }
+    }
+    if (lastNonBlank < 0) return [];
+    const runs: AnsiTextRun[] = [];
+    for (let i = 0; i <= lastNonBlank; i++) {
+      const cell = visible[i];
+      const colorClass = screenCellColorClass(cell);
+      const prev = runs[runs.length - 1];
+      if (prev && prev.colorClass === colorClass) {
+        prev.text += cell.char;
+      } else {
+        runs.push(colorClass ? { text: cell.char, colorClass } : { text: cell.char });
+      }
+    }
+    return runs;
   }
 
   getPlainText(): string {

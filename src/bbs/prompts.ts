@@ -780,11 +780,21 @@ export function isPostTitlePrompt(lines: string[]): boolean {
   return lines.slice(19, 24).some((line) => /^\s*(?:新)?標\s*題\s*[:：]/.test(line));
 }
 
+/** Returns the anchored reply destination prompt line (`▲ 回應至 (F)看板 ...`) on rows 21..23, ignoring board list rows & main menu. */
+export function findReplyDestPromptLine(lines: string[]): string | null {
+  if (hasMailListChrome(lines) || isMainMenuScreen(lines)) return null;
+  for (const line of lines.slice(21, 24)) {
+    if (BOARD_LIST_ROW_PREFIX_RE.test(line)) continue;
+    if (/^\s*(?:[▲◆►]\s*)?回應至\s*\(/.test(line)) {
+      return line;
+    }
+  }
+  return null;
+}
+
 /** Matches reply destination prompt (`回應至 (F)看板 ...`) on bottom rows 21..23. */
 export function isReplyDestPrompt(lines: string[]): boolean {
-  if (hasMailListChrome(lines)) return false;
-  const area = lines.slice(21, 24).join('\n');
-  return area.includes('回應至') || area.includes('(F)看板');
+  return findReplyDestPromptLine(lines) !== null;
 }
 
 /** Matches `採用原標題[Y/n]?` on reply form rows 19..23 (never board article titles). */
@@ -795,8 +805,12 @@ export function isReplyAdoptTitlePrompt(lines: string[]): boolean {
 
 /** Matches `請問要引用原文嗎` on reply form rows 19..23 (never board article titles). */
 export function isReplyQuotePrompt(lines: string[]): boolean {
-  if (isBoardListScreen(lines) || isMainMenuScreen(lines)) return false;
-  return lines.slice(19, 24).join('\n').includes('引用原文');
+  if (isBoardListScreen(lines) || hasBoardListChrome(lines) || isMainMenuScreen(lines)) {
+    return false;
+  }
+  return lines
+    .slice(19, 24)
+    .some((line) => /^\s*(?:[▲◆►]\s*)?(?:請問要)?引用原文/.test(line));
 }
 
 export function isEditorScreen(lines: string[]): boolean {

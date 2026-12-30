@@ -13,6 +13,7 @@ import {
   detectVeditBodyStartRow,
   extractBbsCooldownSeconds,
   findLatestRegularBoardArticle,
+  findReplyDestPromptLine,
   formatSanitizedLoginSnippet,
   getTopBottomPromptText,
   hasBoardDirectoryListChrome,
@@ -2129,5 +2130,38 @@ describe('BBS 24x80 bottom-line prompt detection', () => {
     });
     expect(hasMailListChrome(echoedMailSubject)).toBe(false);
     expect(isMailComposePrompt(echoedMailSubject)).toBe(true);
+
+    // Reply destination & quote prompts must ignore board article titles (including rows 21..22
+    // during transient row-23 overlays) and inspect only the anchored prompt line itself.
+    const boardSpoofReply = makeScreen({
+      0: '【板主:SYSOP】 測試板                                     看板《Test》',
+      2: '   編號    日 期 作  者       文  章  標  題                             人氣:3',
+      21: '  12345  12/30 alice        □ [問卦] 回應至 (F)看板 請問要引用原文嗎',
+      22: '● 12346  12/30 bob          □ [討論] (F)看板 引用原文 教學',
+      23: '搜尋文章代碼(AID): #1Kd-77xF',
+    });
+    expect(findReplyDestPromptLine(boardSpoofReply)).toBeNull();
+    expect(isReplyDestPrompt(boardSpoofReply)).toBe(false);
+    expect(isReplyQuotePrompt(boardSpoofReply)).toBe(false);
+
+    // Mail-only reply destination on row 23 while a board row on row 21 contains "(F)看板"
+    // MUST return only row 23 so replyArticle rejects mail-only posts instead of misreading row 21.
+    const mailOnlyDestWithRow21BoardTitle = makeScreen({
+      0: '【板主:SYSOP】 測試板                                     看板《Test》',
+      2: '   編號    日 期 作  者       文  章  標  題                             人氣:3',
+      21: '  12345  12/30 alice        □ [問卦] 怎麼設定 (F)看板 回應',
+      23: '▲ 回應至 (M)作者信箱 (Q)取消？[M]',
+    });
+    const destLine = findReplyDestPromptLine(mailOnlyDestWithRow21BoardTitle);
+    expect(destLine).toBe('▲ 回應至 (M)作者信箱 (Q)取消？[M]');
+    expect(isReplyDestPrompt(mailOnlyDestWithRow21BoardTitle)).toBe(true);
+    expect(/\(\s*[Ff]\s*\)\s*看板/.test(destLine ?? '')).toBe(false);
+
+    // Genuine reply quote prompt after leaving board list screen still matches
+    const realQuotePrompt = makeScreen({
+      0: '發表文章於【 Test 】看板',
+      22: '請問要引用原文嗎(Y/N/All/Repost)?[Y] ',
+    });
+    expect(isReplyQuotePrompt(realQuotePrompt)).toBe(true);
   });
 });

@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
+  mergePagerPageEntries,
   mergePagerPageLines,
   parseMailContent,
   parseMailListLines,
   parseMailListScreen,
   parseMailPagerFooter,
   stripMailAuthorNickname,
+  type RawMailScreenLine,
 } from './mailParser';
 
 describe('PTT mailParser', () => {
@@ -198,5 +200,100 @@ describe('PTT mailParser', () => {
     );
     expect(parsed.date).toBe('Tue Dec 29 10:00:00 2026');
     expect(parsed.bodyLines).toEqual(['大家好', '時間：明天 19:00']);
+  });
+
+  it('preserves ANSI color runs across multi-page pager merges and annotates mail quotes, signatures, meta, and links', () => {
+    const page1: RawMailScreenLine[] = [
+      { text: ' 作者  craft (我是宇宙人)' },
+      { text: ' 標題  Test' },
+      { text: ' 時間  Wed Dec 30 23:30:00 2026' },
+      { text: '───────────────────────────────────────' },
+      { text: '' },
+      {
+        text: '重點：請看 https://www.ptt.cc/bbs/Test/M.1.A.001.html。',
+        runs: [
+          { text: '重點：', colorClass: 'f3 hl' },
+          { text: '請看 https://www.ptt.cc/bbs/Test/M.1.A.001.html。', colorClass: 'f6' },
+        ],
+      },
+      {
+        text: ': 引用原文內容',
+        runs: [{ text: ': 引用原文內容', colorClass: 'f6' }],
+      },
+    ];
+    const page2: RawMailScreenLine[] = [
+      {
+        text: ': 引用原文內容',
+        runs: [{ text: ': 引用原文內容', colorClass: 'f6' }],
+      },
+      { text: '' },
+      { text: '--', runs: [{ text: '--' }] },
+      {
+        text: '※ 發信站: 批踢踢實業坊(ptt.cc), 來自: 114.34.238.12 (臺灣)',
+        runs: [
+          {
+            text: '※ 發信站: 批踢踢實業坊(ptt.cc), 來自: 114.34.238.12 (臺灣)',
+            colorClass: 'f2',
+          },
+        ],
+      },
+      {
+        text: '    ',
+        runs: [{ text: '    ', colorClass: 'b4' }],
+      },
+      { text: '' },
+    ];
+
+    const merged = mergePagerPageEntries(page1, page2, 7, 7, (e) => e.text);
+    expect(merged).toHaveLength(12);
+
+    const parsed = parseMailContent(
+      merged.map((e) => e.text),
+      {},
+      merged.map((e) => e.runs),
+    );
+    expect(parsed.bodyLines).toEqual([
+      '重點：請看 https://www.ptt.cc/bbs/Test/M.1.A.001.html。',
+      ': 引用原文內容',
+      '',
+      '--',
+      '※ 發信站: 批踢踢實業坊(ptt.cc), 來自: 114.34.238.12 (臺灣)',
+      '',
+    ]);
+    expect(parsed.richLines[0]).toEqual({
+      segments: [
+        { type: 'text', text: '重點：', colorClass: 'f3 hl' },
+        { type: 'text', text: '請看 ', colorClass: 'f6' },
+        {
+          type: 'link',
+          url: 'https://www.ptt.cc/bbs/Test/M.1.A.001.html',
+          label: 'https://www.ptt.cc/bbs/Test/M.1.A.001.html',
+        },
+        { type: 'text', text: '。', colorClass: 'f6' },
+      ],
+    });
+    expect(parsed.richLines[1]).toEqual({
+      segments: [{ type: 'text', text: ': 引用原文內容', colorClass: 'f6' }],
+      isQuote: true,
+    });
+    expect(parsed.richLines[3]).toEqual({
+      segments: [{ type: 'text', text: '--' }],
+      isSignature: true,
+    });
+    expect(parsed.richLines[4]).toEqual({
+      segments: [
+        {
+          type: 'text',
+          text: '※ 發信站: 批踢踢實業坊(ptt.cc), 來自: 114.34.238.12 (臺灣)',
+          colorClass: 'f2',
+        },
+      ],
+      isMeta: true,
+    });
+    // Background-colored trailing space bar is preserved rather than trimmed as blank padding
+    expect(parsed.richLines[5]).toEqual({
+      segments: [{ type: 'text', text: '    ', colorClass: 'b4' }],
+      isSignature: true,
+    });
   });
 });

@@ -78,4 +78,29 @@ describe('AnsiScreen 24x80 emulator', () => {
     }).not.toThrow();
     expect(screen.getPlainText()).toContain('X');
   });
+
+  it('extracts ANSI-styled runs per row, trims unstyled trailing blanks, and preserves background-colored spaces', () => {
+    const screen = new AnsiScreen();
+    screen.feed(
+      '\x1b[2J\x1b[1;1HNormal \x1b[1;33m黃色高亮\x1b[m \x1b[32m※ 發信站: ptt.cc\x1b[m   \r\n' +
+        '\x1b[44m  藍底  \x1b[m   \r\n' +
+        '\x1b[7m反白\x1b[m\r\n' +
+        '\x1b[38;5;31m256色略過\x1b[m\r\n' +
+        '   \r\n',
+    );
+
+    expect(screen.getLineRuns(0)).toEqual([
+      { text: 'Normal ' },
+      { text: '黃色高亮', colorClass: 'f3 hl' },
+      { text: ' ' },
+      { text: '※ 發信站: ptt.cc', colorClass: 'f2' },
+    ]);
+    // Trailing background-colored spaces stay intact while default spaces after \x1b[m are trimmed.
+    expect(screen.getLineRuns(1)).toEqual([{ text: '  藍底  ', colorClass: 'b4' }]);
+    expect(screen.getLineRuns(2)).toEqual([{ text: '反白', colorClass: 'f0 b7' }]);
+    // 38;5;31 must NOT treat `31` as standard red foreground.
+    expect(screen.getLineRuns(3)).toEqual([{ text: '256色略過' }]);
+    // Plain blank row yields no runs.
+    expect(screen.getLineRuns(4)).toEqual([]);
+  });
 });

@@ -1,8 +1,10 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { ArrowLeft, Loader2, Reply, Trash2, User } from 'lucide-react';
+import { buildMailRichLines } from '../../../shared/mailLines';
 import type { MailDetail, MailSummary } from '../../../shared/types';
 import { formatPttArticleDate, parsePttAuthorDisplay } from '../../lib/formatArticleMeta';
-import { renderMailLine } from './MailListRow';
+import { ARTICLE_BODY_FONT_CLASS } from '../../lib/pushColorClasses';
+import { renderMailRichLine } from './MailListRow';
 
 export interface MailReaderViewProps {
   selectedMail: MailSummary;
@@ -39,6 +41,11 @@ export function MailReaderView({
   handleDeleteCurrent,
   handleOpenMail,
 }: MailReaderViewProps) {
+  const richLines = useMemo(() => {
+    if (!mailDetail) return [];
+    return mailDetail.richLines ?? buildMailRichLines(mailDetail.lines);
+  }, [mailDetail]);
+
   return (
         <div
           ref={setReaderEl}
@@ -189,9 +196,12 @@ export function MailReaderView({
                       );
                     })()}
                   </header>
-                  <div className="mt-4 space-y-0.5 text-[length:calc(0.9375rem*var(--article-font-scale,1))] leading-relaxed text-[var(--text-primary)]">
-                    {mailDetail.lines.map((line, i) => (
-                      <React.Fragment key={i}>{renderMailLine(line)}</React.Fragment>
+                  <div
+                    data-testid="mail-body"
+                    className={`mt-4 break-words whitespace-pre-wrap ${ARTICLE_BODY_FONT_CLASS} text-[var(--text-primary)]`}
+                  >
+                    {richLines.map((line, i) => (
+                      <React.Fragment key={i}>{renderMailRichLine(line)}</React.Fragment>
                     ))}
                   </div>
                 </article>

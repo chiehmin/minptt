@@ -1,7 +1,7 @@
 import React, { useCallback } from 'react';
 import { Check } from 'lucide-react';
-import type { MailSummary } from '../../../shared/types';
-import { stripTrailingUrlPunctuation, URL_CANDIDATE_RE } from '../../../shared/mediaTools';
+import type { ArticleLine, MailSummary, RichSegment } from '../../../shared/types';
+import { buildMailRichLines, mailAnsiClassToCss } from '../../../shared/mailLines';
 import {
   DEFAULT_LONG_PRESS_DELAY_MS,
   DEFAULT_LONG_PRESS_GHOST_CLICK_MS,
@@ -12,7 +12,6 @@ import { LIST_TITLE_FONT_CLASS } from '../../lib/pushColorClasses';
 import { safeHttpUrl } from '../../lib/safeUrl';
 import { openExternalUrl } from '../../native/pttNative';
 
-const URL_SPLIT_RE = new RegExp(`(${URL_CANDIDATE_RE.source})`, 'gi');
 export const MAIL_LONG_PRESS_DELAY_MS = DEFAULT_LONG_PRESS_DELAY_MS;
 const MAIL_LONG_PRESS_MOVE_THRESHOLD_PX = DEFAULT_LONG_PRESS_MOVE_THRESHOLD_PX;
 const MAIL_LONG_PRESS_GHOST_CLICK_MS = DEFAULT_LONG_PRESS_GHOST_CLICK_MS;
@@ -151,39 +150,64 @@ export const MailListRow = React.memo(function MailListRow({
   );
 });
 
+function renderMailSegments(segments: readonly RichSegment[]) {
+  return segments.map((seg, i) => {
+    if (seg.type === 'text') {
+      const css = mailAnsiClassToCss(seg.colorClass);
+      return css ? (
+        <span key={i} className={css}>
+          {seg.text}
+        </span>
+      ) : (
+        <React.Fragment key={i}>{seg.text}</React.Fragment>
+      );
+    }
+    if (seg.type === 'link') {
+      const safeUrl = safeHttpUrl(seg.url);
+      if (!safeUrl) {
+        return <React.Fragment key={i}>{seg.label}</React.Fragment>;
+      }
+      return (
+        <a
+          key={i}
+          href={safeUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={(e) => {
+            e.preventDefault();
+            void openExternalUrl(safeUrl);
+          }}
+          className="break-all text-sky-400 underline decoration-sky-400/40 underline-offset-2 hover:text-sky-300"
+        >
+          {seg.label}
+        </a>
+      );
+    }
+    return null;
+  });
+}
+
+export function renderMailRichLine(line: ArticleLine) {
+  if (line.segments.length === 0) return <div className="h-3.5" />;
+  const content = renderMailSegments(line.segments);
+  if (line.isMeta) {
+    return (
+      <div className="mt-0.5 text-xs leading-relaxed text-[var(--text-muted)]">{content}</div>
+    );
+  }
+  if (line.isSignature) {
+    return <div className="text-xs leading-relaxed text-[var(--text-muted)]">{content}</div>;
+  }
+  if (line.isQuote) {
+    return (
+      <div className="border-l-2 border-emerald-500/40 pl-3 text-[0.94em] text-[var(--text-secondary)]">
+        {content}
+      </div>
+    );
+  }
+  return <div className="min-h-[1.3em]">{content}</div>;
+}
+
 export function renderMailLine(line: string) {
-  if (!line.trim()) return <div className="h-3" />;
-  const parts = line.split(URL_SPLIT_RE);
-  return (
-    <div className="min-h-[1.35em] break-words">
-      {parts.map((part, i) => {
-        if (/^https?:\/\//i.test(part)) {
-          const clean = stripTrailingUrlPunctuation(part);
-          const trail = part.slice(clean.length);
-          const safeUrl = safeHttpUrl(clean);
-          if (!safeUrl) {
-            return <React.Fragment key={i}>{part}</React.Fragment>;
-          }
-          return (
-            <React.Fragment key={i}>
-              <a
-                href={safeUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={(e) => {
-                  e.preventDefault();
-                  void openExternalUrl(safeUrl);
-                }}
-                className="break-all text-sky-400 underline-offset-2 hover:underline"
-              >
-                {clean}
-              </a>
-              {trail}
-            </React.Fragment>
-          );
-        }
-        return <React.Fragment key={i}>{part}</React.Fragment>;
-      })}
-    </div>
-  );
+  return renderMailRichLine(buildMailRichLines([line])[0]);
 }

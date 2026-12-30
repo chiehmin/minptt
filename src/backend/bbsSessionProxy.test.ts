@@ -550,4 +550,37 @@ describe('src/backend/bbsSessionProxy & bbsErrors (F1)', () => {
     );
     mod.__resetBbsSessionProxyForTests();
   });
+
+  it('invalidates a pre-load login continuation when disconnect() runs synchronously inside the loadBbsSession subscribe notification', async () => {
+    vi.resetModules();
+    let resolveImport!: (mod: { pttBbsSession: typeof sessionLoadMocks.session }) => void;
+    const importPromise = new Promise<{ pttBbsSession: typeof sessionLoadMocks.session }>(
+      (resolve) => {
+        resolveImport = resolve;
+      },
+    );
+    const freshSession: typeof sessionLoadMocks.session = {
+      ...sessionLoadMocks.session,
+      login: vi.fn(async () => {}),
+      disconnect: vi.fn(),
+      subscribe: vi.fn((_fn: (s: BbsSnapshot) => void) => () => true),
+    };
+    vi.doMock('../bbs/session', () => importPromise);
+    try {
+      const mod = await import('./bbsSessionProxy');
+      nativeMocks.isNative = true;
+      const unsub = mod.pttBbsSession.subscribe(() => {
+        mod.pttBbsSession.disconnect(false);
+      });
+      const loginPromise = mod.pttBbsSession.login('alice', 'pw');
+      resolveImport({ pttBbsSession: freshSession });
+      await expect(loginPromise).rejects.toThrow('登入已取消');
+      expect(freshSession.disconnect).toHaveBeenCalledWith(false);
+      expect(freshSession.login).not.toHaveBeenCalled();
+      unsub();
+    } finally {
+      vi.doUnmock('../bbs/session');
+      vi.resetModules();
+    }
+  });
 });

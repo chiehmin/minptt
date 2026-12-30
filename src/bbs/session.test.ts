@@ -9252,7 +9252,7 @@ describe('PttBbsSession protocol state machine', () => {
             setTimeout(() => {
               env5.controls.emitRaw(
                 enc.encode(
-                  '\x1b[1;1H\x1b[K第二頁最後一行\x1b[24;1H\x1b[K  瀏覽 第 2/2 頁 (100%)  目前顯示: 第 24~26 行',
+                  '\x1b[1;1H\x1b[K\x1b[1;33m第二頁最後一行\x1b[m\x1b[2;1H\x1b[K--\x1b[3;1H\x1b[K\x1b[32m※ 發信站: 批踢踢實業坊(ptt.cc), 來自: 114.34.238.12 (臺灣)\x1b[m\x1b[24;1H\x1b[K  瀏覽 第 2/2 頁 (100%)  目前顯示: 第 24~26 行',
                 ),
               );
             }, 55);
@@ -9272,6 +9272,23 @@ describe('PttBbsSession protocol state machine', () => {
       const detail = await s5.fetchMailDetail(1);
       expect(detail.lines.join('\n')).toContain('第一頁內容');
       expect(detail.lines.join('\n')).toContain('第二頁最後一行');
+      expect(detail.richLines).toBeDefined();
+      const yellowLine = detail.richLines!.find((l) =>
+        l.segments.some((seg) => seg.type === 'text' && seg.text.includes('第二頁最後一行')),
+      );
+      expect(yellowLine?.segments).toEqual([
+        { type: 'text', text: '第二頁最後一行', colorClass: 'f3 hl' },
+      ]);
+      const sigLine = detail.richLines!.find((l) => l.isSignature);
+      expect(sigLine?.segments).toEqual([{ type: 'text', text: '--' }]);
+      const originLine = detail.richLines!.find((l) => l.isMeta);
+      expect(originLine?.segments).toEqual([
+        {
+          type: 'text',
+          text: '※ 發信站: 批踢踢實業坊(ptt.cc), 來自: 114.34.238.12 (臺灣)',
+          colorClass: 'f2',
+        },
+      ]);
       s5.disconnect(false);
       env5.restore();
 
@@ -9437,6 +9454,292 @@ describe('PttBbsSession protocol state machine', () => {
       expect(s9.getCachedMailList().updatedAt).toBe(0);
       s9.disconnect(false);
       env9.restore();
+    });
+
+    it('v0.5.3 Option A: supersedes concurrent loginSavedAccount, blocks rate_limit cooldown, guards 2FA/kick with activeLoginPromise, cancels removed pending account, and detects disjoint fetchOlderMails shrink', async () => {
+      // 1. Newer loginSavedAccount('bob') supersedes earlier pending loginSavedAccount('alice')
+      //    while alice's loadCredentials IPC is still unresolved, avoiding any wasted alice WS.
+      let resolveAliceCreds!: (v: { username: string; password: string }) => void;
+      let env1!: ReturnType<typeof setupNativeTestHarness>;
+      let loginStage = 'user';
+      env1 = setupNativeTestHarness({
+        onSend: (raw) => {
+          if (loginStage === 'user' && raw.includes(',')) {
+            loginStage = 'pass';
+            env1.controls.emitScreen({ 20: '請輸入您的密碼：' });
+          } else if (loginStage === 'pass') {
+            loginStage = 'main';
+            env1.controls.emitScreen({ 0: '【主功能表】', 5: '(F)avorite', 6: '(M)ail' });
+          }
+        },
+      });
+      cleanup = env1.restore;
+      nativeBridge.vaultAccounts = [
+        { username: 'alice', password: 'pwA' },
+        { username: 'bob', password: 'pwB' },
+      ];
+      nativeBridge.loadCredentials.mockImplementation(async (opts?: { username?: string }) => {
+        if (opts?.username === 'alice') {
+          return new Promise<{ username: string; password: string }>((resolve) => {
+            resolveAliceCreds = resolve;
+          });
+        }
+        return { username: 'bob', password: 'pwB' };
+      });
+      const s1 = new PttBbsSession();
+      const aliceLoginP = s1.loginSavedAccount('alice');
+      const bobLoginP = s1.loginSavedAccount('bob');
+      resolveAliceCreds({ username: 'alice', password: 'pwA' });
+      await expect(aliceLoginP).rejects.toThrow('登入已取消');
+      await bobLoginP;
+      expect(s1.getSnapshot().username).toBe('bob');
+      expect(nativeBridge.wsConnect).toHaveBeenCalledTimes(1);
+      s1.disconnect(false);
+      env1.restore();
+
+      // 2. assertNotInDdosCooldown blocks loginSavedAccount when a rate_limit cooldown is active
+      const now = Date.now();
+      const env2 = setupNativeTestHarness({
+        initialStorage: {
+          minptt_bbs_saved_user: 'alice',
+          minptt_bbs_login_cooldown_v2: JSON.stringify({
+            alice: {
+              until: now + 5 * 60_000,
+              hardGuardUntil: 0,
+              reason: '登入太頻繁，請稍候再試',
+              kind: 'rate_limit',
+            },
+          }),
+        },
+      });
+      cleanup = env2.restore;
+      const s2 = new PttBbsSession();
+      await expect(s2.loginSavedAccount('alice')).rejects.toThrow('登入太頻繁');
+      expect(nativeBridge.loadCredentials).not.toHaveBeenCalled();
+      s2.disconnect(false);
+      env2.restore();
+
+      // 3. respondKickDuplicate & submit2faCode hold activeLoginPromise so concurrent tryAutoLogin yields
+      let env3!: ReturnType<typeof setupNativeTestHarness>;
+      env3 = setupNativeTestHarness({
+        initialStorage: { minptt_bbs_saved_user: 'alice' },
+        onSend: (raw) => {
+          if (raw === 'n\r') {
+            setTimeout(() => {
+              env3.controls.emitScreen({ 0: '【主功能表】', 5: '(F)avorite', 6: '(M)ail' });
+            }, 35);
+          }
+        },
+      });
+      cleanup = env3.restore;
+      const s3 = new PttBbsSession();
+      await s3.connect({ forceReconnect: true });
+      const p3 = s3 as unknown as {
+        username: string | null;
+        status: string;
+        decoder: { setEncoding: (e: 'utf-8') => void };
+        setStatus: (s: string, m: string) => void;
+      };
+      p3.username = 'alice';
+      p3.decoder.setEncoding('utf-8');
+      p3.setStatus('needs_kick_confirm', '是否剔除其他重複登入？');
+      const wsBeforeKick = nativeBridge.wsConnect.mock.calls.length;
+      const kickP = s3.respondKickDuplicate(false);
+      // Concurrent tryAutoLogin while kick response is awaiting PTT must yield without opening a new WS
+      const autoDuringKick = await s3.tryAutoLogin(true);
+      await kickP;
+      expect(autoDuringKick).toBe(true);
+      expect(s3.getSnapshot().accountState).toBe('connected');
+      expect(nativeBridge.wsConnect.mock.calls.length).toBe(wsBeforeKick);
+
+      // Same activeLoginPromise protection for submit2faCode
+      let env3b!: ReturnType<typeof setupNativeTestHarness>;
+      env3b = setupNativeTestHarness({
+        initialStorage: { minptt_bbs_saved_user: 'alice' },
+        onSend: (raw) => {
+          if (raw === '123456\r') {
+            setTimeout(() => {
+              env3b.controls.emitScreen({ 0: '【主功能表】', 5: '(F)avorite', 6: '(M)ail' });
+            }, 35);
+          }
+        },
+      });
+      cleanup = env3b.restore;
+      const s3b = new PttBbsSession();
+      await s3b.connect({ forceReconnect: true });
+      const p3b = s3b as unknown as typeof p3;
+      p3b.username = 'alice';
+      p3b.decoder.setEncoding('utf-8');
+      p3b.setStatus('needs_2fa', '請輸入兩步驟驗證碼');
+      const wsBefore2fa = nativeBridge.wsConnect.mock.calls.length;
+      const twoFaP = s3b.submit2faCode('123456');
+      const autoDuring2fa = await s3b.tryAutoLogin(true);
+      await twoFaP;
+      expect(autoDuring2fa).toBe(true);
+      expect(s3b.getSnapshot().accountState).toBe('connected');
+      expect(nativeBridge.wsConnect.mock.calls.length).toBe(wsBefore2fa);
+      s3.disconnect(false);
+      s3b.disconnect(false);
+      env3.restore();
+      env3b.restore();
+
+      // 4. removeSavedAccount('bob') cancels an in-flight switch to bob without dropping active alice
+      let resolveBobCreds!: (v: { username: string; password: string }) => void;
+      const env4 = setupNativeTestHarness({
+        initialStorage: { minptt_bbs_saved_user: 'alice' },
+      });
+      cleanup = env4.restore;
+      nativeBridge.vaultAccounts = [
+        { username: 'alice', password: 'pwA' },
+        { username: 'bob', password: 'pwB' },
+      ];
+      nativeBridge.activeUsername = 'alice';
+      nativeBridge.loadCredentials.mockImplementationOnce(
+        () =>
+          new Promise<{ username: string; password: string }>((resolve) => {
+            resolveBobCreds = resolve;
+          }),
+      );
+      const s4 = new PttBbsSession();
+      await s4.connect({ forceReconnect: true });
+      const p4 = s4 as unknown as {
+        authenticated: boolean;
+        username: string | null;
+        savedAccounts: string[];
+      };
+      p4.authenticated = true;
+      p4.username = 'alice';
+      p4.savedAccounts = ['alice', 'bob'];
+      const pendingBobSwitch = s4.loginSavedAccount('bob');
+      await s4.removeSavedAccount('bob');
+      resolveBobCreds({ username: 'bob', password: 'pwB' });
+      await expect(pendingBobSwitch).rejects.toThrow('登入已取消');
+      expect(s4.getSnapshot().username).toBe('alice');
+      expect(s4.getSnapshot().isAuthenticated).toBe(true);
+      expect(s4.getSnapshot().savedAccounts).toEqual(['alice']);
+      s4.disconnect(false);
+      env4.restore();
+
+      // 5. fetchOlderMails detects disjoint inbox shrink (maxSeenIndex < target with zero overlap)
+      //    and clears stale cachedMailDetails & cachedMailUpdatedAt
+      let env5!: ReturnType<typeof setupNativeTestHarness>;
+      env5 = setupNativeTestHarness({
+        onSend: (raw) => {
+          if (raw === 'm\r') {
+            env5.controls.emitScreen({ 0: '【電子郵件】', 5: '(R)ead 讀取信件' });
+          } else if (raw === 'r\r') {
+            env5.controls.emitScreen({
+              0: '【郵件選單】',
+              2: '  編號    日 期  作  者       信  件  標  題',
+              3: '  ●  4  12/30 carol        □ 舊信 4',
+              4: '     3  12/29 dave         □ 舊信 3',
+              23: ' 郵件選單  (h)說明',
+            });
+          } else if (/^\d+\r$/.test(raw)) {
+            // pttbbs clamps jump target=10 down to inbox max=4 (zero overlap with cached 20..21!)
+            env5.controls.emitScreen({
+              0: '【郵件選單】',
+              2: '  編號    日 期  作  者       信  件  標  題',
+              3: '  ●  4  12/30 carol        □ 舊信 4',
+              4: '     3  12/29 dave         □ 舊信 3',
+              23: ' 郵件選單  (h)說明',
+            });
+          } else if (raw === '\x1b[D') {
+            env5.controls.emitScreen({ 0: '【主功能表】', 5: '(F)avorite', 6: '(M)ail' });
+          }
+        },
+      });
+      cleanup = env5.restore;
+      const s5 = new PttBbsSession();
+      await s5.connect({ forceReconnect: true });
+      const p5 = s5 as unknown as {
+        authenticated: boolean;
+        username: string | null;
+        decoder: { setEncoding: (e: 'utf-8') => void };
+        cachedMailOwner: string | null;
+        cachedMailUpdatedAt: number;
+        cachedMailList: Array<Record<string, unknown>>;
+        cachedMailDetails: Map<number, Record<string, unknown>>;
+      };
+      p5.authenticated = true;
+      p5.username = 'alice';
+      p5.decoder.setEncoding('utf-8');
+      p5.cachedMailOwner = 'alice';
+      p5.cachedMailUpdatedAt = Date.now();
+      p5.cachedMailList = [
+        { index: 21, date: '12/30', author: 'alice', title: '舊快取 21', isUnread: false, isReplied: false, isMarked: false, isReply: false },
+        { index: 20, date: '12/30', author: 'bob', title: '舊快取 20', isUnread: false, isReplied: false, isMarked: false, isReply: false },
+      ];
+      p5.cachedMailDetails.set(21, { index: 21, author: 'alice', title: '舊快取 21', date: '12/30', lines: ['stale'] });
+      env5.controls.emitScreen({ 0: '【主功能表】', 5: '(F)avorite', 6: '(M)ail' });
+      const olderShrunk = await s5.fetchOlderMails(20);
+      expect(olderShrunk.map((m) => m.index)).toEqual([4, 3]);
+      expect(s5.getCachedMailDetail(21)).toBeNull();
+      expect(s5.getCachedMailList().updatedAt).toBe(0);
+      s5.disconnect(false);
+      env5.restore();
+
+      // 6. loginSavedAccount aborting an unauthenticated login then failing loadCredentials
+      //    returns cleanly to standby/disconnected instead of wedging in reconnecting/logging_in
+      const env6 = setupNativeTestHarness({
+        initialStorage: { minptt_bbs_saved_user: 'alice' },
+      });
+      cleanup = env6.restore;
+      nativeBridge.loadCredentials.mockResolvedValueOnce({ username: null, password: null });
+      const s6 = new PttBbsSession();
+      const p6 = s6 as unknown as {
+        authenticated: boolean;
+        username: string | null;
+        autoLoginPromise: Promise<boolean> | null;
+        pendingRememberCreds: { username: string; password: string; remember: boolean } | null;
+        setStatus: (s: string, m: string) => void;
+      };
+      p6.authenticated = false;
+      p6.username = 'alice';
+      p6.autoLoginPromise = new Promise(() => {});
+      p6.pendingRememberCreds = { username: 'alice', password: 'pw', remember: true };
+      p6.setStatus('logging_in', '登入中...');
+      await expect(s6.loginSavedAccount('bob')).rejects.toThrow('找不到該帳號的已儲存密碼');
+      expect(s6.getSnapshot()).toMatchObject({
+        status: 'disconnected',
+        accountState: 'offline_ready',
+        isReconnecting: false,
+        username: null,
+        savedUsername: 'alice',
+      });
+      expect(p6.pendingRememberCreds).toBeNull();
+      s6.disconnect(false);
+      env6.restore();
+
+      // 7. removeSavedAccount('bob') during unauthenticated post-password/2FA login for bob
+      //    cancels bob's pending login while preserving alice's standby savedUsername!
+      const env7 = setupNativeTestHarness({
+        initialStorage: { minptt_bbs_saved_user: 'alice' },
+      });
+      cleanup = env7.restore;
+      const s7 = new PttBbsSession();
+      await s7.connect({ forceReconnect: true });
+      const p7 = s7 as unknown as {
+        authenticated: boolean;
+        username: string | null;
+        savedAccounts: string[];
+        setStatus: (s: string, m: string) => void;
+      };
+      p7.authenticated = false;
+      p7.username = 'bob';
+      p7.savedAccounts = ['alice', 'bob'];
+      p7.setStatus('needs_2fa', '請輸入兩步驟驗證碼');
+      await s7.removeSavedAccount('bob');
+      expect(s7.getSnapshot()).toMatchObject({
+        status: 'disconnected',
+        accountState: 'offline_ready',
+        username: null,
+        savedUsername: 'alice',
+        hasSavedCredentials: true,
+        savedAccounts: ['alice'],
+      });
+      s7.disconnect(false);
+      env7.restore();
     });
 
     it('detects Big5 wrong-password, locked account, and reverted login prompt immediately after UTF-8 switch (Issue #39)', async () => {

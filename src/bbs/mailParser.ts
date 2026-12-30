@@ -1,4 +1,9 @@
-import type { MailSummary } from '../../shared/types';
+import {
+  buildMailRichLines,
+  hasNonBlackAnsiBackground,
+  type AnsiTextRun,
+} from '../../shared/mailLines';
+import type { ArticleLine, MailSummary } from '../../shared/types';
 
 // Column 0..2 selection cursor glyphs (matches pttbbs standard `●`/`>` and custom cursors).
 const MAIL_CURSOR_SRC =
@@ -28,6 +33,8 @@ export interface MailListScreenRow extends MailSummary {
 export interface ParsedMailListScreen {
   rows: MailListScreenRow[];
   cursorEntry: MailListScreenRow | null;
+  /** Highest parsed mail index visible on rows 3..22, including `D`-marked rows. */
+  maxSeenIndex: number;
 }
 
 /**
@@ -82,9 +89,13 @@ function parseMailRow(raw: string, row: number): MailListScreenRow | null {
 export function parseMailListScreen(lines: readonly string[]): ParsedMailListScreen {
   const rows: MailListScreenRow[] = [];
   let cursorEntry: MailListScreenRow | null = null;
+  let maxSeenIndex = 0;
   for (let r = 3; r <= 22; r++) {
     const parsed = parseMailRow(lines[r] ?? '', r);
     if (!parsed) continue;
+    if (parsed.index > maxSeenIndex) {
+      maxSeenIndex = parsed.index;
+    }
     if (parsed.isCursor) {
       cursorEntry = parsed;
     }
@@ -92,7 +103,7 @@ export function parseMailListScreen(lines: readonly string[]): ParsedMailListScr
       rows.push(parsed);
     }
   }
-  return { rows, cursorEntry };
+  return { rows, cursorEntry, maxSeenIndex };
 }
 
 /**
@@ -153,6 +164,51 @@ export function parseMailPagerFooter(footerLine: string): MailPagerStatus {
   return { startLine, endLine, percent, isEnd };
 }
 
+export interface RawMailScreenLine {
+  text: string;
+  runs?: AnsiTextRun[];
+}
+
+/**
+ * Merge newly scrolled pager screen items into accumulated items using pttbbs's
+ * exact displayed line range to eliminate overlaps without dropping lines.
+ */
+export function mergePagerPageEntries<T>(
+  accumulated: T[],
+  pageItems: T[],
+  prevEndLine: number | null,
+  nextStartLine: number | null,
+  getText: (item: T) => string,
+): T[] {
+  if (accumulated.length === 0) {
+    return [...pageItems];
+  }
+  if (prevEndLine !== null && nextStartLine !== null) {
+    const overlap = prevEndLine - nextStartLine + 1;
+    if (overlap >= 0 && overlap < pageItems.length) {
+      return [...accumulated, ...pageItems.slice(overlap)];
+    }
+    if (overlap >= pageItems.length) {
+      return accumulated;
+    }
+  }
+  // Fallback when line range is absent: find suffix/prefix overlap
+  const maxOverlap = Math.min(accumulated.length, pageItems.length);
+  for (let k = maxOverlap; k > 0; k--) {
+    let matches = true;
+    for (let i = 0; i < k; i++) {
+      if (getText(accumulated[accumulated.length - k + i]) !== getText(pageItems[i])) {
+        matches = false;
+        break;
+      }
+    }
+    if (matches) {
+      return [...accumulated, ...pageItems.slice(k)];
+    }
+  }
+  return [...accumulated, ...pageItems];
+}
+
 /**
  * Merge newly scrolled pager screen lines into accumulated lines using pttbbs's
  * exact displayed line range to eliminate overlaps without dropping lines.
@@ -163,48 +219,24 @@ export function mergePagerPageLines(
   prevEndLine: number | null,
   nextStartLine: number | null,
 ): string[] {
-  if (accumulated.length === 0) {
-    return [...pageLines];
-  }
-  if (prevEndLine !== null && nextStartLine !== null) {
-    const overlap = prevEndLine - nextStartLine + 1;
-    if (overlap >= 0 && overlap < pageLines.length) {
-      return [...accumulated, ...pageLines.slice(overlap)];
-    }
-    if (overlap >= pageLines.length) {
-      return accumulated;
-    }
-  }
-  // Fallback when line range is absent: find suffix/prefix overlap
-  const maxOverlap = Math.min(accumulated.length, pageLines.length);
-  for (let k = maxOverlap; k > 0; k--) {
-    let matches = true;
-    for (let i = 0; i < k; i++) {
-      if (accumulated[accumulated.length - k + i] !== pageLines[i]) {
-        matches = false;
-        break;
-      }
-    }
-    if (matches) {
-      return [...accumulated, ...pageLines.slice(k)];
-    }
-  }
-  return [...accumulated, ...pageLines];
+  return mergePagerPageEntries(accumulated, pageLines, prevEndLine, nextStartLine, (l) => l);
 }
 
 /**
- * Extract mail metadata (author, title, date) and clean body lines from raw
- * accumulated pttbbs mail lines.
+ * Extract mail metadata (author, title, date) and clean body lines (plus
+ * ANSI-styled `richLines`) from raw accumulated pttbbs mail lines.
  */
 export function parseMailContent(
   rawLines: string[],
   fallback: { author?: string; title?: string; date?: string } = {},
+  rawRuns?: readonly (readonly AnsiTextRun[] | undefined)[],
 ): {
   author: string;
   authorId: string;
   title: string;
   date: string;
   bodyLines: string[];
+  richLines: ArticleLine[];
 } {
   let author = fallback.author || '';
   let title = fallback.title || '';
@@ -240,9 +272,18 @@ export function parseMailContent(
     }
   }
 
-  const bodyLines = rawLines.slice(bodyStart).map((l) => l.replace(/\s+$/, ''));
-  while (bodyLines.length > 0 && bodyLines[0].trim() === '') bodyLines.shift();
-  while (bodyLines.length > 0 && bodyLines[bodyLines.length - 1].trim() === '') bodyLines.pop();
+  const rawBodyLines = rawLines.slice(bodyStart).map((l) => l.replace(/\s+$/, ''));
+  const rawBodyRuns = rawRuns ? rawRuns.slice(bodyStart) : undefined;
+  let start = 0;
+  let end = rawBodyLines.length;
+  const isBlankRow = (idx: number) =>
+    rawBodyLines[idx].trim() === '' && !hasNonBlackAnsiBackground(rawBodyRuns?.[idx]);
+  while (start < end && isBlankRow(start)) start++;
+  while (end > start && isBlankRow(end - 1)) end--;
+
+  const bodyLines = rawBodyLines.slice(start, end);
+  const bodyRuns = rawBodyRuns?.slice(start, end);
+  const richLines = buildMailRichLines(bodyLines, bodyRuns);
 
   const authorId =
     stripMailAuthorNickname(author) || stripMailAuthorNickname(fallback.author || '');
@@ -252,5 +293,6 @@ export function parseMailContent(
     title: title || fallback.title || '(無標題)',
     date: date || fallback.date || '',
     bodyLines,
+    richLines,
   };
 }

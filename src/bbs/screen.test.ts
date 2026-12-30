@@ -70,5 +70,12 @@ describe('AnsiScreen 24x80 emulator', () => {
     screen.reset();
     screen.feed(`\x1b[${'1'.repeat(80)}After`);
     expect(screen.getLineText(0)).toContain('After');
+
+    // Negative CSI cursor-movement parameters are clamped and never throw OOB
+    screen.reset();
+    expect(() => {
+      screen.feed('\x1b[-100A\x1b[-100B\x1b[-100C\x1b[-100DX');
+    }).not.toThrow();
+    expect(screen.getPlainText()).toContain('X');
   });
 });

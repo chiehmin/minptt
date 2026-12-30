@@ -1739,9 +1739,8 @@ export class PttBbsSession {
 
     const prevUser = this.getEffectiveUser();
     const isSwitchingUser = Boolean(prevUser && !this.isSameUser(prevUser, storedUser));
-    if (isSwitchingUser) {
-      this.disconnectSeq++;
-    }
+    // Unconditionally invalidate any queued ops enqueued before an explicit saved-account login.
+    this.disconnectSeq++;
     this.autoLoginPromise = null;
     this.pendingRememberCreds = null;
     if (isSwitchingUser || !this.isSameUser(this.cachedMailOwner, storedUser)) {
@@ -1750,7 +1749,6 @@ export class PttBbsSession {
     if (isSwitchingUser || !this.isSameUser(this.cachedFavoritesOwner, storedUser)) {
       this.clearFavoritesCache();
     }
-    this.clearLoginCooldown(storedUser);
     if (
       this.authenticated ||
       this.isTransportOpen() ||
@@ -2171,6 +2169,7 @@ export class PttBbsSession {
         const isCurrent = this.ws === ws;
         if (isCurrent) {
           this.ws = null;
+          this.clearUnauthenticatedLoginState();
           if (!settled) {
             settled = true;
             if (this.pendingConnectReject === cancelConnect) {
@@ -2297,6 +2296,7 @@ export class PttBbsSession {
             clearTimeout(timeout);
             const msg = ev?.message || '連線發生網路錯誤';
             this.nativeConnected = false;
+            this.clearUnauthenticatedLoginState();
             void this.clearNativeListeners();
             if (!settled) {
               settled = true;
@@ -2323,6 +2323,7 @@ export class PttBbsSession {
             pendingEvents = [];
             clearTimeout(timeout);
             this.nativeConnected = false;
+            this.clearUnauthenticatedLoginState();
             void this.clearNativeListeners();
             if (!settled) {
               settled = true;
@@ -2414,6 +2415,13 @@ export class PttBbsSession {
     });
   }
 
+  private clearUnauthenticatedLoginState(): void {
+    if (!this.authenticated) {
+      this.username = null;
+      this.pendingRememberCreds = null;
+    }
+  }
+
   private teardownTransportOnly(): void {
     this.stopKeepalive();
     const cancelConnect = this.pendingConnectReject;
@@ -2491,6 +2499,7 @@ export class PttBbsSession {
         this.nativeConnected = false;
         this.nativeConnId++;
         this.stopKeepalive();
+        this.clearUnauthenticatedLoginState();
         PttNative.wsClose().catch(() => {});
         void this.clearNativeListeners();
         if (this.status !== 'error') {
@@ -2828,11 +2837,14 @@ export class PttBbsSession {
     this.pendingRememberCreds = null;
     if (!pending || !this.authenticated || !isNativeApp() || epoch !== this.authEpoch) return;
     if (pending.remember) {
-      await PttNative.saveCredentials({
+      const saved = await PttNative.saveCredentials({
         username: pending.username,
         password: pending.password,
-      }).catch(() => {});
-      if (epoch !== this.authEpoch || !this.authenticated) return;
+      }).then(
+        () => true,
+        () => false,
+      );
+      if (!saved || epoch !== this.authEpoch || !this.authenticated) return;
       this.hasSavedCredentials = true;
       this.persistSavedUsername(pending.username);
       this.upsertSavedAccountLocal(pending.username);
@@ -2865,16 +2877,14 @@ export class PttBbsSession {
       this.assertNotInDdosHardGuard(cleanId);
     }
 
-    const prevUser = this.getEffectiveUser();
-    const isDifferentUser = Boolean(prevUser && !this.isSameUser(prevUser, cleanId));
-    if (!opts.isAutoLogin && (isDifferentUser || this.authenticated)) {
+    if (!opts.isAutoLogin) {
+      // Unconditionally invalidate queued ops enqueued before an explicit manual login.
       this.disconnectSeq++;
     }
     const epoch =
       opts.isAutoLogin && this.autoLoginPromise ? this.authEpoch : this.bumpAuthEpoch('開始登入');
     if (!opts.isAutoLogin) {
       this.autoLoginPromise = null;
-      this.clearLoginCooldown(cleanId);
     }
     if (this.username && !this.isSameUser(this.username, cleanId)) {
       this.username = null;
@@ -3700,9 +3710,10 @@ export class PttBbsSession {
           throw new Error(postBlock.message);
         }
         if (text.includes('已超過最大重複登入') && !isStaleMaxDuplicatePrompt(text)) {
+          const isSilentAuto = Boolean(opts.isSilentAutoLogin && this.autoLoginSilent);
           if (
             !sentDuplicate &&
-            (!autoKeepDuplicate || !opts.isSilentAutoLogin) &&
+            (!autoKeepDuplicate || !isSilentAuto) &&
             text.includes('您想刪除其他重複登入')
           ) {
             this.setStatus(
@@ -3714,6 +3725,8 @@ export class PttBbsSession {
             return;
           }
           this.username = null;
+          this.pendingRememberCreds = null;
+          this.teardownTransportOnly();
           const msg = '已超過 PTT 最大重複登入連線數上限，請先登出其他裝置或選擇刪除其他連線';
           this.setStatus('error', '登入失敗', msg, loginUser);
           throw new Error(msg);
@@ -3801,6 +3814,9 @@ export class PttBbsSession {
         this.setStatus('logged_in', `已登入 PTT（${this.username}）`);
         return;
       }
+      this.username = null;
+      this.pendingRememberCreds = null;
+      this.teardownTransportOnly();
       this.setStatus('error', '登入逾時', '登入流程未完成，請重試', loginUser);
       throw new Error('登入流程未完成，請重試');
     } finally {
@@ -3964,6 +3980,14 @@ export class PttBbsSession {
         continue;
       } else if (isArticleReaderScreen(lines) || isPagerScreen(lines)) {
         this.sendRaw('q', startEpoch);
+      } else if (
+        !hasListChrome &&
+        /收信人\s*[：:]|使用者代號\s*[：:]|主題\s*[：:]/.test(
+          `${lines.slice(0, 4).join('\n')}\n${bottom}`,
+        )
+      ) {
+        // Cancel pttbbs `sendMail()` `usercomplete`/`getdata` prompts (`Ctrl-U` + empty Enter).
+        this.sendRaw('\x15\r', startEpoch);
       } else if (
         hasListChrome
           ? row23.includes('任意鍵')
@@ -4684,7 +4708,10 @@ export class PttBbsSession {
             return echo !== null && echo.toLowerCase() === targetLower;
           },
           2_000,
-        ).catch(() => this.getScreenLines());
+        ).catch((err) => {
+          if (!this.isTransportOpen()) throw err;
+          return this.getScreenLines();
+        });
 
         const echoed = parseAddFavoriteEcho(afterTypeLines) ?? '';
         if (echoed.toLowerCase() !== targetLower) {
@@ -6649,7 +6676,10 @@ export class PttBbsSession {
             !isBoardListScreen(l) ||
             this.screen.getPlainText() !== beforeDelete,
           2_500,
-        ).catch(() => this.getScreenLines());
+        ).catch((err) => {
+          if (!this.isTransportOpen()) throw err;
+          return this.getScreenLines();
+        });
 
         const rejection = detectDeleteRejection(afterD);
         if (rejection) {
@@ -6827,7 +6857,10 @@ export class PttBbsSession {
         !isBoardListScreen(l) ||
         this.screen.getPlainText() !== beforeT,
       2_500,
-    ).catch(() => this.getScreenLines());
+    ).catch((err) => {
+      if (!this.isTransportOpen()) throw err;
+      return this.getScreenLines();
+    });
 
     const rejection = detectEditRejection(afterT);
     if (rejection) {
@@ -7025,7 +7058,10 @@ export class PttBbsSession {
         !isBoardListScreen(l) ||
         this.screen.getPlainText() !== beforeE,
       2_500,
-    ).catch(() => this.getScreenLines());
+    ).catch((err) => {
+      if (!this.isTransportOpen()) throw err;
+      return this.getScreenLines();
+    });
 
     if (isEditChoicePrompt(afterE)) {
       this.sendRaw('1\r');
@@ -8468,7 +8504,10 @@ export class PttBbsSession {
           },
           4_000,
           '讀取評分明細',
-        ).catch(() => this.getScreenLines());
+        ).catch((err) => {
+          if (!this.isTransportOpen()) throw err;
+          return this.getScreenLines();
+        });
 
         const vRestriction = detectBbsRestriction(afterV);
         if (vRestriction) {
@@ -8567,7 +8606,10 @@ export class PttBbsSession {
         Boolean(detectEditRejection(l)),
       4_000,
       '開啟我的留言',
-    ).catch(() => this.getScreenLines());
+    ).catch((err) => {
+      if (!this.isTransportOpen()) throw err;
+      return this.getScreenLines();
+    });
 
     const restriction = detectBbsRestriction(afterE);
     if (restriction) {
@@ -9315,12 +9357,13 @@ export class PttBbsSession {
           freshByIndex.set(item.index, item);
           if (item.index < minIdx) minIdx = item.index;
         }
+        let shifted = false;
         if (this.isEpochActive(opEpoch)) {
-          this.invalidateShiftedMailDetails(freshByIndex, minIdx, false);
+          shifted = this.invalidateShiftedMailDetails(freshByIndex, minIdx, false);
         }
 
         const byIndex = new Map<number, MailSummary>();
-        if (this.isSameUser(this.cachedMailOwner, this.username)) {
+        if (!shifted && this.isSameUser(this.cachedMailOwner, this.username)) {
           for (const existing of this.cachedMailList) {
             byIndex.set(existing.index, existing);
           }
@@ -9461,10 +9504,26 @@ export class PttBbsSession {
           let advanced = false;
           for (let retry = 0; retry < 2; retry++) {
             const beforeNext = this.screen.getPlainText();
-            const beforeNextRev = this.screenRevision;
             this.sendRaw(' ');
-            const afterNext = await this.waitForScreenUpdate(beforeNext, 1_200, beforeNextRev);
-            const nextLines = this.getScreenLines();
+            const nextLines = await this.waitForLines(
+              (l) => {
+                if (!isMailReaderScreen(l)) return true;
+                const candidateFooter = l[23] ?? '';
+                if (candidateFooter !== footer) return true;
+                const candidateStatus = parseMailPagerFooter(candidateFooter);
+                return (
+                  candidateStatus.endLine !== null &&
+                  status.endLine !== null &&
+                  candidateStatus.endLine > status.endLine
+                );
+              },
+              1_200,
+              '信件翻頁',
+            ).catch((err) => {
+              if (!this.isTransportOpen()) throw err;
+              return this.getScreenLines();
+            });
+            const afterNext = this.screen.getPlainText();
             const nextFooter = nextLines[23] ?? '';
             if (afterNext !== beforeNext || nextFooter !== footer) {
               if (!isMailReaderScreen(nextLines)) {
@@ -9476,7 +9535,7 @@ export class PttBbsSession {
                 (nextStatus.endLine !== null &&
                   status.endLine !== null &&
                   nextStatus.endLine > status.endLine) ||
-                afterNext !== beforeNext;
+                (status.endLine === null && nextStatus.endLine === null && afterNext !== beforeNext);
               if (progressed) {
                 advanced = true;
                 break;

@@ -154,4 +154,16 @@ describe('PttStreamDecoder', () => {
     ]);
     expect(decoder.feed(payload)).toBe('AB');
   });
+
+  it('buffers trailing incomplete UTF-8 character across frame boundary during autoSwitchUtf8', () => {
+    const decoder = new PttStreamDecoder();
+    decoder.armAutoUtf8Switch();
+    const promptBytes = new TextEncoder().encode('\x1b[21;1H請輸入您的密碼: ');
+    // Cut right inside the first 3-byte UTF-8 character '請' (E8 AB | 8B ...)
+    const splitAt = 7 + 2;
+    const part1 = decoder.feed(promptBytes.subarray(0, splitAt));
+    const part2 = decoder.feed(promptBytes.subarray(splitAt));
+    expect(decoder.getEncoding()).toBe('utf-8');
+    expect(part1 + part2).toBe('\x1b[21;1H請輸入您的密碼: ');
+  });
 });

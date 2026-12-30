@@ -1374,10 +1374,21 @@ export function isEditTitleConfirmPrompt(lines: string[]): boolean {
  */
 export function detectEditRejection(lines: string[]): string | null {
   if (isMainMenuScreen(lines) || isBoardListScreen(lines) || hasVeditStatusBar(lines)) return null;
-  const isBoardOrReader = hasBoardListChrome(lines) || hasArticleReaderChrome(lines);
+  const hasBoardChrome = hasBoardListChrome(lines);
+  const isBoardOrReader = hasBoardChrome || hasArticleReaderChrome(lines);
   const row23 = lines[23] ?? '';
-  const promptLine = hasBoardListChrome(lines) ? row23 : getBottomPromptText(lines);
-  const inspectText = !isBoardOrReader || row23.includes('任意鍵') ? lines.join('\n') : promptLine;
+  const promptLine = hasBoardChrome ? row23 : getBottomPromptText(lines);
+  const inspectText =
+    !isBoardOrReader || row23.includes('任意鍵')
+      ? hasBoardChrome
+        ? [
+            ...lines
+              .slice(3, 23)
+              .filter((line) => !/^\s*(?:[●>]\s*)?(?:\d+|★)\s/.test(line)),
+            row23,
+          ].join('\n')
+        : lines.join('\n')
+      : promptLine;
 
   if (inspectText.includes('系統錯誤，無法準備編輯檔案')) {
     return '系統錯誤，無法準備編輯檔案，請稍後再試';

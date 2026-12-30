@@ -243,7 +243,10 @@ export class AnsiScreen {
 
   private handleCsi(cmd: string, rawParams: string): void {
     const cleaned = rawParams.replace(/^\?/, '');
-    const params = cleaned === '' ? [] : cleaned.split(';').map((s) => (s === '' ? 0 : parseInt(s, 10) || 0));
+    const params =
+      cleaned === ''
+        ? []
+        : cleaned.split(';').map((s) => (s === '' ? 0 : Math.max(0, parseInt(s, 10) || 0)));
 
     switch (cmd) {
       case 'H':
@@ -255,16 +258,16 @@ export class AnsiScreen {
         break;
       }
       case 'A':
-        this.row = Math.max(0, this.row - (params[0] || 1));
+        this.row = Math.max(0, Math.min(this.rowsCount - 1, this.row - (params[0] || 1)));
         break;
       case 'B':
-        this.row = Math.min(this.rowsCount - 1, this.row + (params[0] || 1));
+        this.row = Math.max(0, Math.min(this.rowsCount - 1, this.row + (params[0] || 1)));
         break;
       case 'C':
-        this.col = Math.min(this.colsCount - 1, this.col + (params[0] || 1));
+        this.col = Math.max(0, Math.min(this.colsCount - 1, this.col + (params[0] || 1)));
         break;
       case 'D':
-        this.col = Math.max(0, this.col - (params[0] || 1));
+        this.col = Math.max(0, Math.min(this.colsCount - 1, this.col - (params[0] || 1)));
         break;
       case 'J': {
         const mode = params[0] || 0;

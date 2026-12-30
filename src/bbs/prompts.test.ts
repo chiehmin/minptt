@@ -2032,5 +2032,23 @@ describe('BBS 24x80 bottom-line prompt detection', () => {
       23: ' 瀏覽 第 1/2 頁 ( 50%)  目前顯示: 第 01~23 行',
     });
     expect(extractBbsCooldownSeconds(readerWithCooldownBody)).toBeNull();
+
+    // Board article titles containing 無法寫入 must NOT spoof edit rejection even when row 23 shows 任意鍵
+    const boardTitleSpoof = makeScreen({
+      0: '【板主:SYSOP】 測試板                                     看板《Test》',
+      2: '   編號    日 期 作  者       文  章  標  題                             人氣:3',
+      5: '  12345   12/30 alice        □ [問題] SSD 無法寫入資料',
+      23: '禁止修改文章                                            [請按任意鍵繼續]',
+    });
+    expect(detectEditRejection(boardTitleSpoof)).toContain('禁止編輯');
+    expect(detectEditRejection(boardTitleSpoof)).not.toContain('無法寫入');
+
+    const benignAnyKeyWithSpoofTitle = makeScreen({
+      0: '【板主:SYSOP】 測試板                                     看板《Test》',
+      2: '   編號    日 期 作  者       文  章  標  題                             人氣:3',
+      6: '  ★       12/30 mod          □ [公告] 硬碟無法寫入排查',
+      23: '                                                    請按任意鍵繼續',
+    });
+    expect(detectEditRejection(benignAnyKeyWithSpoofTitle)).toBeNull();
   });
 });

@@ -8828,6 +8828,94 @@ describe('PttBbsSession protocol state machine', () => {
       expect(session.getSnapshot().savedAccounts).not.toContain('staleUser');
     });
 
+    it('v0.5.3 regressions: clears unauth username & pendingRememberCreds on 2FA drop (D-1), keeps ddos cooldown until auth (D-4), skips saved flag on Keychain reject (D-15), unwinds 收信人 prompt (D-11)', async () => {
+      // D-1
+      const env1 = setupNativeTestHarness({ initialStorage: { minptt_bbs_saved_user: 'alice' } });
+      cleanup = env1.restore;
+      const s1 = new PttBbsSession();
+      await s1.connect({ forceReconnect: true });
+      const p1 = s1 as unknown as {
+        username: string | null;
+        pendingRememberCreds: { username: string; password: string; remember: boolean } | null;
+        setStatus: (s: string, m: string, e?: string | null) => void;
+      };
+      p1.username = 'bob';
+      p1.pendingRememberCreds = { username: 'bob', password: 'secret', remember: true };
+      p1.setStatus('needs_2fa', '請輸入 2FA');
+      env1.controls.emitClose();
+      await new Promise((r) => setTimeout(r, 10));
+      expect(s1.getSnapshot().username).toBeNull();
+      expect(s1.getSnapshot().effectiveUsername).toBe('alice');
+      expect(p1.pendingRememberCreds).toBeNull();
+      s1.disconnect(false);
+      env1.restore();
+
+      // D-4
+      const now = Date.now();
+      const cooldownUntil = now + 20 * 60_000;
+      const env2 = setupNativeTestHarness({
+        initialStorage: {
+          minptt_bbs_saved_user: 'alice',
+          minptt_bbs_login_cooldown_v2: JSON.stringify({
+            alice: { until: cooldownUntil, hardGuardUntil: now - 1_000, reason: 'PTT DDoS' },
+          }),
+        },
+      });
+      cleanup = env2.restore;
+      const s2 = new PttBbsSession();
+      const loginP = s2.login('alice', 'pw', { remember: true });
+      setTimeout(() => env2.controls.emitError('network timeout'), 20);
+      await expect(loginP).rejects.toThrow();
+      expect(s2.getSnapshot().autoLoginBlockedUntil).toBeGreaterThanOrEqual(cooldownUntil);
+      s2.disconnect(false);
+      env2.restore();
+
+      // D-15
+      const env3 = setupNativeTestHarness({});
+      cleanup = env3.restore;
+      nativeBridge.saveCredentials.mockRejectedValueOnce(new Error('Keychain locked'));
+      const s3 = new PttBbsSession();
+      const p3 = s3 as unknown as {
+        authenticated: boolean;
+        username: string | null;
+        authEpoch: number;
+        pendingRememberCreds: { username: string; password: string; remember: boolean } | null;
+        finalizeSavedCredentials: (epoch: number) => Promise<void>;
+      };
+      p3.authenticated = true;
+      p3.username = 'bob';
+      p3.pendingRememberCreds = { username: 'bob', password: 'pw', remember: true };
+      await p3.finalizeSavedCredentials(p3.authEpoch);
+      expect(s3.getSnapshot().hasSavedCredentials).toBe(false);
+      expect(s3.getSnapshot().savedAccounts).toEqual([]);
+      s3.disconnect(false);
+      env3.restore();
+
+      // D-11
+      const sent: string[] = [];
+      let env4!: ReturnType<typeof setupNativeTestHarness>;
+      env4 = setupNativeTestHarness({
+        onSend: (raw) => {
+          sent.push(raw);
+          if (raw === '\x15\r') {
+            env4.controls.emitScreen({ 0: '【主功能表】', 5: '(F)avorite', 6: '(M)ail' });
+          }
+        },
+      });
+      cleanup = env4.restore;
+      const s4 = new PttBbsSession();
+      await s4.connect({ forceReconnect: true });
+      (s4 as unknown as { authenticated: boolean; username: string | null }).authenticated = true;
+      (s4 as unknown as { username: string | null }).username = 'alice';
+      (s4 as unknown as { decoder: { setEncoding: (e: 'utf-8') => void } }).decoder.setEncoding('utf-8');
+      env4.controls.emitScreen({ 0: '【 寫 信 】', 2: '收信人：' });
+      await new Promise((r) => setTimeout(r, 10));
+      await (s4 as unknown as { ensureMainMenu: () => Promise<void> }).ensureMainMenu();
+      expect(sent).toContain('\x15\r');
+      s4.disconnect(false);
+      env4.restore();
+    });
+
     it('detects Big5 wrong-password, locked account, and reverted login prompt immediately after UTF-8 switch (Issue #39)', async () => {
       vi.useFakeTimers();
       try {

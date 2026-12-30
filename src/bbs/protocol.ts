@@ -128,6 +128,7 @@ export class PttStreamDecoder {
   private allowBig5Fallback = false;
   private fellBackToBig5 = false;
   private utf8PendingBytes: Uint8Array = new Uint8Array(0);
+  private autoSwitchPendingBytes: Uint8Array = new Uint8Array(0);
   private big5Decoder = new TextDecoder('big5');
   private utf8Decoder = new TextDecoder('utf-8');
   private utf8FatalStream = new TextDecoder('utf-8', { fatal: true });
@@ -148,6 +149,7 @@ export class PttStreamDecoder {
     this.allowBig5Fallback = false;
     this.fellBackToBig5 = false;
     this.utf8PendingBytes = new Uint8Array(0);
+    this.autoSwitchPendingBytes = new Uint8Array(0);
     this.big5Decoder = new TextDecoder('big5');
     this.utf8Decoder = new TextDecoder('utf-8');
     this.utf8FatalStream = new TextDecoder('utf-8', { fatal: true });
@@ -159,6 +161,7 @@ export class PttStreamDecoder {
    */
   armAutoUtf8Switch(): void {
     this.autoSwitchUtf8 = true;
+    this.autoSwitchPendingBytes = new Uint8Array(0);
   }
 
   /**
@@ -209,6 +212,7 @@ export class PttStreamDecoder {
     this.allowBig5Fallback = false;
     this.fellBackToBig5 = false;
     this.utf8PendingBytes = new Uint8Array(0);
+    this.autoSwitchPendingBytes = new Uint8Array(0);
     this.big5Decoder = new TextDecoder('big5');
     this.utf8Decoder = new TextDecoder('utf-8');
     this.utf8FatalStream = new TextDecoder('utf-8', { fatal: true });
@@ -226,24 +230,38 @@ export class PttStreamDecoder {
   }
 
   feed(chunk: Uint8Array): string {
-    const cleanBytes = this.stripPreambleAndTelnet(chunk);
+    let cleanBytes = this.stripPreambleAndTelnet(chunk);
     if (cleanBytes.length === 0) return '';
 
     if (this.autoSwitchUtf8 && this.encoding === 'big5') {
-      const probeBytes = trimIncompleteUtf8Tail(cleanBytes);
+      const combined =
+        this.autoSwitchPendingBytes.length > 0
+          ? concatBytes(this.autoSwitchPendingBytes, cleanBytes)
+          : cleanBytes;
+      this.autoSwitchPendingBytes = new Uint8Array(0);
+      const probeBytes = trimIncompleteUtf8Tail(combined);
       const hasHighBytes = probeBytes.some((b) => b >= 0x80);
       if (hasHighBytes) {
         try {
           this.utf8Strict.decode(probeBytes);
-          // Valid non-ASCII UTF-8 confirmed -> switch session to UTF-8
+          // Valid non-ASCII UTF-8 confirmed -> switch session to UTF-8 and decode full combined bytes
           this.encoding = 'utf-8';
           this.autoSwitchUtf8 = false;
           this.utf8PendingBytes = new Uint8Array(0);
           this.utf8Decoder = new TextDecoder('utf-8');
           this.utf8FatalStream = new TextDecoder('utf-8', { fatal: true });
+          cleanBytes = combined;
         } catch {
-          // Still Big5 bytes, fall through to Big5 stream decoder
+          // Still Big5 bytes, fall through to Big5 stream decoder with full combined bytes
+          cleanBytes = combined;
         }
+      } else if (probeBytes.length < combined.length) {
+        // Buffer trailing incomplete multi-byte UTF-8 sequence across frame boundary so
+        // the first post-username UTF-8 character isn't mis-fed into the Big5 decoder.
+        this.autoSwitchPendingBytes = combined.slice(probeBytes.length);
+        cleanBytes = probeBytes;
+      } else {
+        cleanBytes = combined;
       }
     }
 

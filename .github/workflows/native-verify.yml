@@ -245,9 +245,7 @@ jobs:
             adb shell settings put global hide_error_dialogs 1 || true
             adb shell settings put secure anr_show_background 0 || true
             node scripts/verify-android-emu.mjs --skip-build --keep-booted
-            if [ "${RUN_LIVE_HTTP}" = "true" ]; then
-              node scripts/verify-android-emu.mjs --live-http --skip-typecheck --keep-booted
-            fi
+            test "${RUN_LIVE_HTTP}" != "true" || node scripts/verify-android-emu.mjs --live-http --skip-typecheck --keep-booted
 
       - name: Upload Android Emulator logs & screenshots on failure
         if: failure()

@@ -178,10 +178,8 @@ function runSmokeOnDevice(sim, appPath, outDir, xcodeEnv, { keepBooted, grantPho
   const wasBooted = sim.state === 'Booted';
   const bootStart = Date.now();
 
-  console.log(
-    `\n[verify:ios] Waiting for ${sim.name} (${sim.runtime}, ${sim.udid}, prebooted=${Boolean(sim.prebootStarted)})...`,
-  );
-  if (!wasBooted && !sim.prebootStarted) {
+  console.log(`\n[verify:ios] Booting ${sim.name} (${sim.runtime}, ${sim.udid})...`);
+  if (!wasBooted) {
     const t0 = Date.now();
     runCmd('xcrun', ['simctl', 'boot', sim.udid], { env: xcodeEnv, allowFail: true });
     console.log(`[verify:ios]   simctl boot issued in ${Date.now() - t0}ms`);
@@ -413,24 +411,15 @@ async function main() {
   }
 
   let bundleHandle = null;
-  let prebootedTarget = null;
   try {
-    // Overlap iOS Simulator cold boot with web bundling + xcodebuild to cut wall-clock CI time.
-    if (!opts.skipBuild && targets[0] && targets[0].state !== 'Booted') {
-      console.log(
-        `[verify:ios] Pre-booting ${targets[0].name} (${targets[0].runtime}) in background during build...`,
-      );
-      const bootProc = spawn('xcrun', ['simctl', 'boot', targets[0].udid], {
-        env: xcodeEnv,
-        stdio: 'ignore',
-        detached: true,
-      });
-      bootProc.unref();
-      targets[0].prebootStarted = true;
-      prebootedTarget = targets[0];
-    }
-
+    // Always finish web bundling + xcodebuild BEFORE booting the simulator: on 3-vCPU CI
+    // macOS VMs, overlapping simulator cold-boot with vite/xcodebuild thrashes CPU/RAM/I/O
+    // (empirically slowing vite build 5s -> 209s and xcodebuild 69s -> 306s).
     if (!opts.skipBuild) {
+      if (process.env.CI) {
+        const rtSummary = inventory.runtimes.map((r) => r.name || r.identifier).join(', ');
+        console.log(`[verify:ios] Available iOS runtimes: ${rtSummary}`);
+      }
       console.log(`[verify:ios] Building ${mode} native smoke bundle & syncing iOS...`);
       bundleHandle = prepareNativeSmokeBundle('ios', {
         mode,
@@ -520,12 +509,6 @@ async function main() {
       console.log(`\n[verify:ios] ALL PASSED. Artifacts: ${opts.outDir}`);
     }
   } finally {
-    if (prebootedTarget && !opts.keepBooted) {
-      runCmd('xcrun', ['simctl', 'shutdown', prebootedTarget.udid], {
-        env: xcodeEnv,
-        allowFail: true,
-      });
-    }
     liveBbsGuard?.cleanup();
     restoreNativeSmokeBundle(bundleHandle);
   }

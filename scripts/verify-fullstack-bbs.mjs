@@ -822,11 +822,12 @@ async function main() {
 
     if (IS_NEST) {
       await step('8. CONFIG_NEST UI: publish on TestNest, send multiline comment, upvote, and delete', async () => {
-        // Re-authenticate after Page.reload if the web PWA session was cleared.
+        // Re-authenticate after Page.reload (web PWA does not persist password).
+        // Never match `USER1` in document.body because the tombstone & saved ID also contain it.
         await clickButtonByText(cdp, '[data-testid="mobile-bottom-nav"]', '設定');
         await waitUntil(
           cdp,
-          `(document.body.textContent || '').includes('尚未登入 PTT') || (document.body.textContent || '').includes(${JSON.stringify(USER1)})`,
+          `(document.body.textContent || '').includes('尚未登入 PTT') || (document.body.textContent || '').includes('已連線')`,
           10_000,
           'SettingsPanel auth status before Nest step',
         );
@@ -844,7 +845,7 @@ async function main() {
           await clickButtonByText(cdp, null, '登入 PTT');
           await waitUntil(
             cdp,
-            `!document.querySelector('input[placeholder="輸入你的 PTT 帳號"]') && (document.body.textContent || '').includes(${JSON.stringify(USER1)})`,
+            `!document.querySelector('input[placeholder="輸入你的 PTT 帳號"]') && (document.body.textContent || '').includes('已連線')`,
             15_000,
             'authenticated UI state (Nest)',
           );

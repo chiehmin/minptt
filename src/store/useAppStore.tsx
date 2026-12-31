@@ -88,6 +88,7 @@ import {
   loadState,
   makeArticleKey,
   makePushKey,
+  normalizeArticleKey,
   MAX_BLOCKED_AUTHORS,
   MAX_BLOCKED_KEYWORDS,
   MAX_BOARD_READ_WATERMARKS,
@@ -171,9 +172,11 @@ interface AppStoreValue extends PersistedState {
   removeFavoriteSeparator: (separatorOrdinal: number) => Promise<boolean>;
   isFavorite: (board: string) => boolean;
   toggleBookmark: (item: Omit<BookmarkedArticle, 'savedAt'>) => void;
+  removeBookmarks: (keys: readonly string[]) => void;
   isBookmarked: (board: string, id: string) => boolean;
   recordArticleVisit: (item: Omit<ReadingHistoryEntry, 'visitedAt'>) => void;
   removeHistoryItem: (board: string, id: string) => void;
+  removeHistoryItems: (keys: readonly string[]) => void;
   clearHistory: () => void;
   isRead: (board: string, id: string) => boolean;
   hasBoardUnread: (board: string, latest: BoardLatestArticleRef | null | undefined) => boolean;
@@ -243,8 +246,10 @@ export type AppStoreActionsSlice = Pick<
   | 'addFavoriteSeparator'
   | 'removeFavoriteSeparator'
   | 'toggleBookmark'
+  | 'removeBookmarks'
   | 'recordArticleVisit'
   | 'removeHistoryItem'
+  | 'removeHistoryItems'
   | 'clearHistory'
   | 'markBoardReadUpTo'
   | 'restoreBoardReadSnapshot'
@@ -1727,6 +1732,15 @@ export function AppStoreProvider({
     });
   }, []);
 
+  const removeBookmarks = useCallback((keys: readonly string[]) => {
+    if (keys.length === 0) return;
+    const removeSet = new Set(keys.map(normalizeArticleKey));
+    setState((prev) => {
+      const next = prev.bookmarks.filter((b) => !removeSet.has(makeArticleKey(b.board, b.id)));
+      return next.length === prev.bookmarks.length ? prev : { ...prev, bookmarks: next };
+    });
+  }, []);
+
   const isBookmarked = useCallback(
     (board: string, id: string) => bookmarkKeySet.has(makeArticleKey(board, id)),
     [bookmarkKeySet],
@@ -1766,10 +1780,19 @@ export function AppStoreProvider({
 
   const removeHistoryItem = useCallback((board: string, id: string) => {
     const key = makeArticleKey(board, id);
-    setState((prev) => ({
-      ...prev,
-      history: prev.history.filter((h) => makeArticleKey(h.board, h.id) !== key),
-    }));
+    setState((prev) => {
+      const next = prev.history.filter((h) => makeArticleKey(h.board, h.id) !== key);
+      return next.length === prev.history.length ? prev : { ...prev, history: next };
+    });
+  }, []);
+
+  const removeHistoryItems = useCallback((keys: readonly string[]) => {
+    if (keys.length === 0) return;
+    const removeSet = new Set(keys.map(normalizeArticleKey));
+    setState((prev) => {
+      const next = prev.history.filter((h) => !removeSet.has(makeArticleKey(h.board, h.id)));
+      return next.length === prev.history.length ? prev : { ...prev, history: next };
+    });
   }, []);
 
   const clearHistory = useCallback(() => {
@@ -2232,8 +2255,10 @@ export function AppStoreProvider({
       addFavoriteSeparator,
       removeFavoriteSeparator,
       toggleBookmark,
+      removeBookmarks,
       recordArticleVisit,
       removeHistoryItem,
+      removeHistoryItems,
       clearHistory,
       markBoardReadUpTo,
       restoreBoardReadSnapshot,
@@ -2261,8 +2286,10 @@ export function AppStoreProvider({
       addFavoriteSeparator,
       removeFavoriteSeparator,
       toggleBookmark,
+      removeBookmarks,
       recordArticleVisit,
       removeHistoryItem,
+      removeHistoryItems,
       clearHistory,
       markBoardReadUpTo,
       restoreBoardReadSnapshot,

@@ -192,6 +192,12 @@ export function makeArticleKey(board: string, id: string): string {
   return `${board.toLowerCase()}:${id}`;
 }
 
+/** Normalizes a `board:articleId` key so the board prefix matches `makeArticleKey` casing. */
+export function normalizeArticleKey(raw: string): string {
+  const sep = raw.indexOf(':');
+  return sep > 0 ? makeArticleKey(raw.slice(0, sep), raw.slice(sep + 1)) : raw;
+}
+
 export function makePushKey(board: string, id: string, floor: number): string {
   return `${board.toLowerCase()}:${id}:${floor}`;
 }

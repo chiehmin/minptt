@@ -3541,5 +3541,50 @@ describe('useAppStore', () => {
         mounted.unmount();
       }
     });
+
+    it('removes multiple bookmarks and history items atomically with case-insensitive board keys', () => {
+      const now = Date.now();
+      window.localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({
+          bookmarks: [
+            { id: 'M.100.A.001', board: 'NBA', title: 'BM 1', author: 'a', date: '12/30', savedAt: now },
+            { id: 'M.100.A.002', board: 'C_Chat', title: 'BM 2', author: 'b', date: '12/30', savedAt: now - 10 },
+            { id: 'M.100.A.003', board: 'Stock', title: 'BM 3', author: 'c', date: '12/30', savedAt: now - 20 },
+          ],
+          history: [
+            { id: 'M.200.A.001', board: 'Gossiping', title: 'H 1', author: 'a', visitedAt: now },
+            { id: 'M.200.A.002', board: 'NBA', title: 'H 2', author: 'b', visitedAt: now - 10 },
+            { id: 'M.200.A.003', board: 'Baseball', title: 'H 3', author: 'c', visitedAt: now - 20 },
+          ],
+        }),
+      );
+
+      const mounted = mountStore();
+      try {
+        const prevBookmarks = mounted.store.bookmarks;
+        const prevHistory = mounted.store.history;
+
+        // Empty or unknown keys are strict no-ops (preserve array identity)
+        act(() => {
+          mounted.store.removeBookmarks([]);
+          mounted.store.removeBookmarks(['nba:M.999.A.999']);
+          mounted.store.removeHistoryItems([]);
+          mounted.store.removeHistoryItems(['gossiping:M.999.A.999']);
+        });
+        expect(mounted.store.bookmarks).toBe(prevBookmarks);
+        expect(mounted.store.history).toBe(prevHistory);
+
+        // Mixed-case board prefix removes matching entries while preserving articleId casing
+        act(() => {
+          mounted.store.removeBookmarks(['nba:M.100.A.001', 'C_CHAT:M.100.A.002']);
+          mounted.store.removeHistoryItems(['GOSSIPING:M.200.A.001', 'baseball:M.200.A.003']);
+        });
+        expect(mounted.store.bookmarks.map((b) => `${b.board}:${b.id}`)).toEqual(['Stock:M.100.A.003']);
+        expect(mounted.store.history.map((h) => `${h.board}:${h.id}`)).toEqual(['NBA:M.200.A.002']);
+      } finally {
+        mounted.unmount();
+      }
+    });
   });
 });

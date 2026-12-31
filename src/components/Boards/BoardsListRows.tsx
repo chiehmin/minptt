@@ -1,8 +1,10 @@
-import React from 'react';
-import { Star, Trash2 } from 'lucide-react';
+import React, { useCallback } from 'react';
+import { Check, Star } from 'lucide-react';
 import type { BoardInfo } from '../../../shared/types';
 import { formatRelativeAge } from '../../../shared/hotRank';
+import { useLongPress } from '../../hooks/useLongPress';
 import { triggerIconPop } from '../../lib/motion';
+import { makeArticleKey } from '../../store/appStorePersistence';
 import type { BookmarkedArticle, ReadingHistoryEntry } from '../../store/useAppStore';
 import { getHotnessColor, type BoardFontScaleConfig } from './boardsPanelUtils';
 
@@ -167,110 +169,208 @@ export const HotBoardRow = React.memo(function HotBoardRow({
   );
 });
 
-export interface BookmarkItemRowProps {
-  bookmark: BookmarkedArticle;
+export type SavedArticleActionSource = 'touch' | 'contextmenu';
+
+interface SavedArticleRowInteractionProps {
   isUltraDensity: boolean;
   boardItemPadding: string;
   fontScale: BoardFontScaleConfig;
+  selectionMode: boolean;
+  selected: boolean;
   onSelectBookmark: (board: string, id: string) => void;
-  onToggleBookmark: (item: BookmarkedArticle) => void;
+  onToggleSelect: (key: string) => void;
+  onOpenActions: (key: string, source: SavedArticleActionSource) => void;
+  onLongPressTouchEnd: () => void;
+  isGhostClickSuppressed: () => boolean;
 }
 
-export const BookmarkItemRow = React.memo(function BookmarkItemRow({
-  bookmark: bm,
+interface SavedArticleItemRowProps extends SavedArticleRowInteractionProps {
+  itemKey: string;
+  dataAttr: 'bookmark' | 'history';
+  board: string;
+  id: string;
+  title: string;
+  author: string;
+  metaRight: string;
+}
+
+/**
+ * Shared full-width row for Bookmarks and Reading History matching `BoardDirectoryRow` padding
+ * (`px-2`) and `MailListRow` multi-select styling, with long-press / right-click actions and a
+ * smoothly animated selection checkbox instead of inline per-row delete buttons.
+ */
+const SavedArticleItemRow = React.memo(function SavedArticleItemRow({
+  itemKey,
+  dataAttr,
+  board,
+  id,
+  title,
+  author,
+  metaRight,
   isUltraDensity,
   boardItemPadding,
   fontScale,
+  selectionMode,
+  selected,
   onSelectBookmark,
-  onToggleBookmark,
-}: BookmarkItemRowProps) {
+  onToggleSelect,
+  onOpenActions,
+  onLongPressTouchEnd,
+  isGhostClickSuppressed,
+}: SavedArticleItemRowProps) {
+  const longPress = useLongPress({
+    touchDisabled: selectionMode,
+    resetSuppressOnTouchStart: true,
+    handleTouchContextMenu: false,
+    isExternalGhostClickSuppressed: isGhostClickSuppressed,
+    onOpen: (source) => {
+      if (selectionMode) {
+        onToggleSelect(itemKey);
+      } else {
+        onOpenActions(itemKey, source);
+      }
+    },
+    onLongPressTouchEnd,
+  });
+
+  const handleActivate = useCallback(
+    (e?: React.MouseEvent) => {
+      if (longPress.consumeSuppressedClick() || isGhostClickSuppressed()) {
+        e?.preventDefault();
+        return;
+      }
+      if (selectionMode) {
+        onToggleSelect(itemKey);
+      } else {
+        onSelectBookmark(board, id);
+      }
+    },
+    [
+      longPress.consumeSuppressedClick,
+      isGhostClickSuppressed,
+      selectionMode,
+      onToggleSelect,
+      itemKey,
+      onSelectBookmark,
+      board,
+      id,
+    ],
+  );
+
+  const dataProps =
+    dataAttr === 'bookmark'
+      ? { 'data-bookmark-item': `${board}:${id}` }
+      : { 'data-history-item': `${board}:${id}` };
+
   return (
     <div
-      data-bookmark-item={`${bm.board}:${bm.id}`}
-      className={`no-touch-callout flex select-none items-start justify-between gap-2 rounded-xl px-3 transition hover:bg-[var(--bg-hover)] ${boardItemPadding}`}
+      {...dataProps}
+      data-selected={selectionMode && selected ? 'true' : undefined}
+      onTouchStart={longPress.onTouchStart}
+      onTouchMove={longPress.onTouchMove}
+      onTouchEnd={longPress.onTouchEnd}
+      onTouchCancel={longPress.onTouchCancel}
+      onClickCapture={longPress.onClickCapture}
+      onContextMenu={longPress.onContextMenu}
+      onClick={handleActivate}
+      className={`no-touch-callout flex cursor-pointer select-none items-center rounded-xl px-2 transition-[background-color,opacity] active:bg-[var(--bg-active)] ${boardItemPadding} ${
+        selectionMode && selected
+          ? 'bg-[var(--accent-soft)]/55 hover:bg-[var(--accent-soft)]/70'
+          : 'hover:bg-[var(--bg-hover)]'
+      }`}
     >
+      <span
+        aria-hidden="true"
+        className={`pointer-events-none flex shrink-0 items-center overflow-hidden transition-[width,opacity,transform,margin] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
+          selectionMode
+            ? 'mr-2.5 w-5 translate-x-0 opacity-100'
+            : 'mr-0 w-0 -translate-x-2 opacity-0'
+        }`}
+      >
+        <span
+          className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition-[background-color,border-color,color,transform] duration-150 motion-reduce:transition-none ${
+            selectionMode && selected
+              ? 'scale-100 border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]'
+              : 'scale-95 border-[var(--border-strong)] bg-[var(--bg-surface)] text-transparent'
+          }`}
+        >
+          <Check
+            className={`h-3.5 w-3.5 stroke-[2.5] transition-transform duration-150 motion-reduce:transition-none ${
+              selectionMode && selected ? 'scale-100' : 'scale-50'
+            }`}
+          />
+        </span>
+      </span>
       <button
         type="button"
-        onClick={() => onSelectBookmark(bm.board, bm.id)}
+        aria-pressed={selectionMode ? selected : undefined}
+        onClick={(e) => {
+          e.stopPropagation();
+          handleActivate(e);
+        }}
         className="no-touch-callout min-w-0 flex-1 select-none text-left"
       >
         <div
           className={`flex min-w-0 items-center gap-1.5 text-[var(--accent-strong)] ${fontScale.subtitle}`}
         >
-          <span className="shrink-0 font-semibold">{bm.board}</span>
-          <span className="truncate text-[var(--text-muted)]">· {bm.author}</span>
-          <span className="shrink-0 text-[var(--text-muted)]">· {bm.date}</span>
+          <span className="shrink-0 font-semibold">{board}</span>
+          <span className="min-w-0 truncate text-[var(--text-muted)]">· {author || '-'}</span>
+          {metaRight && (
+            <span className="font-mono-num ml-auto shrink-0 whitespace-nowrap text-[var(--text-muted)]">
+              {metaRight}
+            </span>
+          )}
         </div>
         <p
           className={`${isUltraDensity ? 'mt-0 truncate' : 'mt-0.5 line-clamp-2'} font-medium text-[var(--text-primary)] ${fontScale.boardName}`}
         >
-          {bm.title}
+          {title}
         </p>
-      </button>
-      <button
-        type="button"
-        onClick={() => onToggleBookmark(bm)}
-        title="移除收藏"
-        aria-label="移除收藏"
-        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[var(--text-muted)] transition active:scale-95 hover:bg-rose-500/10 hover:text-rose-400 md:h-8 md:w-8"
-      >
-        <Trash2 className="h-4 w-4" />
       </button>
     </div>
   );
 });
 
-export interface HistoryItemRowProps {
+export interface BookmarkItemRowProps extends SavedArticleRowInteractionProps {
+  bookmark: BookmarkedArticle;
+}
+
+export const BookmarkItemRow = React.memo(function BookmarkItemRow({
+  bookmark: bm,
+  ...rest
+}: BookmarkItemRowProps) {
+  return (
+    <SavedArticleItemRow
+      {...rest}
+      itemKey={makeArticleKey(bm.board, bm.id)}
+      dataAttr="bookmark"
+      board={bm.board}
+      id={bm.id}
+      title={bm.title}
+      author={bm.author}
+      metaRight={bm.date}
+    />
+  );
+});
+
+export interface HistoryItemRowProps extends SavedArticleRowInteractionProps {
   item: ReadingHistoryEntry;
-  isUltraDensity: boolean;
-  boardItemPadding: string;
-  fontScale: BoardFontScaleConfig;
-  onSelectBookmark: (board: string, id: string) => void;
-  onRemoveHistoryItem: (board: string, id: string) => void;
 }
 
 export const HistoryItemRow = React.memo(function HistoryItemRow({
   item,
-  isUltraDensity,
-  boardItemPadding,
-  fontScale,
-  onSelectBookmark,
-  onRemoveHistoryItem,
+  ...rest
 }: HistoryItemRowProps) {
   return (
-    <div
-      data-history-item={`${item.board}:${item.id}`}
-      className={`no-touch-callout flex select-none items-start justify-between gap-2 rounded-xl px-3 transition hover:bg-[var(--bg-hover)] ${boardItemPadding}`}
-    >
-      <button
-        type="button"
-        onClick={() => onSelectBookmark(item.board, item.id)}
-        className="no-touch-callout min-w-0 flex-1 select-none text-left"
-      >
-        <div
-          className={`flex min-w-0 items-center gap-1.5 text-[var(--accent-strong)] ${fontScale.subtitle}`}
-        >
-          <span className="shrink-0 font-semibold">{item.board}</span>
-          <span className="truncate text-[var(--text-muted)]">· {item.author}</span>
-          <span className="font-mono-num shrink-0 text-[var(--text-muted)]">
-            · {formatRelativeAge(Math.floor(item.visitedAt / 1000))}
-          </span>
-        </div>
-        <p
-          className={`${isUltraDensity ? 'mt-0 truncate' : 'mt-0.5 line-clamp-2'} font-medium text-[var(--text-primary)] ${fontScale.boardName}`}
-        >
-          {item.title}
-        </p>
-      </button>
-      <button
-        type="button"
-        onClick={() => onRemoveHistoryItem(item.board, item.id)}
-        title="移除此筆紀錄"
-        aria-label="移除此筆紀錄"
-        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[var(--text-muted)] transition active:scale-95 hover:bg-rose-500/10 hover:text-rose-400 md:h-8 md:w-8"
-      >
-        <Trash2 className="h-4 w-4" />
-      </button>
-    </div>
+    <SavedArticleItemRow
+      {...rest}
+      itemKey={makeArticleKey(item.board, item.id)}
+      dataAttr="history"
+      board={item.board}
+      id={item.id}
+      title={item.title}
+      author={item.author}
+      metaRight={formatRelativeAge(Math.floor(item.visitedAt / 1000))}
+    />
   );
 });

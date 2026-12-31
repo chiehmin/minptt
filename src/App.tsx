@@ -2449,6 +2449,39 @@ function MinPttAppShell() {
     setListScrollTopTick((n) => n + 1);
   }, [applyRecentArticleOverrides]);
 
+  const activateArticleReaderState = useCallback(
+    (
+      board: string,
+      articleId: string,
+      opts?: { preserveDetail?: boolean; keepPendingJump?: boolean },
+    ) => {
+      const boardLower = board.toLowerCase();
+      if (
+        !selectedArticleRef.current ||
+        selectedArticleRef.current.board.toLowerCase() !== boardLower ||
+        selectedArticleRef.current.id !== articleId
+      ) {
+        setLiveModeActive(false);
+      }
+      setArticleDetail((prev) =>
+        opts?.preserveDetail !== false &&
+        prev &&
+        prev.board.toLowerCase() === boardLower &&
+        prev.id === articleId
+          ? prev
+          : null,
+      );
+      setArticleError(null);
+      setArticleRequiresOver18(false);
+      if (!opts?.keepPendingJump) {
+        setPendingArticleJump(null);
+      }
+      setSelectedArticle({ board, id: articleId });
+      setMobileView('reader');
+    },
+    [],
+  );
+
   const handleSelectArticle = useCallback(
     (article: ArticleSummary) => {
       if (article.id.startsWith('optimistic-') && !isValidArticleId(article.id)) {
@@ -2463,27 +2496,9 @@ function MinPttAppShell() {
         author: article.author,
         date: article.date,
       });
-      if (
-        !selectedArticleRef.current ||
-        selectedArticleRef.current.board.toLowerCase() !== article.board.toLowerCase() ||
-        selectedArticleRef.current.id !== article.id
-      ) {
-        setLiveModeActive(false);
-      }
-      setArticleDetail((prev) =>
-        prev &&
-        prev.board.toLowerCase() === article.board.toLowerCase() &&
-        prev.id === article.id
-          ? prev
-          : null,
-      );
-      setArticleError(null);
-      setArticleRequiresOver18(false);
-      setPendingArticleJump(null);
-      setSelectedArticle({ board: article.board, id: article.id });
-      setMobileView('reader');
+      activateArticleReaderState(article.board, article.id);
     },
-    [showGlobalToast, loadBoard, rememberArticleMeta],
+    [showGlobalToast, loadBoard, rememberArticleMeta, activateArticleReaderState],
   );
 
   const handleArticleDeleted = useCallback(
@@ -2814,50 +2829,55 @@ function MinPttAppShell() {
   );
 
   const handleSelectBookmark = useCallback(
-    (board: string, articleId: string) => {
+    (board: string, articleId: string, opts?: { preserveBoardsList?: boolean }) => {
+      // When opened directly from BoardsPanel (收藏 / 紀錄 / #AID jump), keep BoardsPanel as
+      // the active pane / live push & swipe-back underlay across both mobile and 2-pane without
+      // mutating `selectedBoard` or triggering an unnecessary fetch for the target board.
+      const stayInBoardsList = Boolean(
+        opts?.preserveBoardsList &&
+          board !== HOT_ARTICLES_BOARD &&
+          activeSectionRef.current === 'boards' &&
+          !boardDrillOpenRef.current,
+      );
+      if (stayInBoardsList) {
+        setActiveSection('boards');
+        activateArticleReaderState(board, articleId);
+        return;
+      }
       if (
         board.toLowerCase() !== selectedBoardRef.current.toLowerCase() ||
         activeQueryRef.current !== ''
       ) {
         resetBoardFeedState(board);
       }
-      if (
-        !selectedArticleRef.current ||
-        selectedArticleRef.current.board.toLowerCase() !== board.toLowerCase() ||
-        selectedArticleRef.current.id !== articleId
-      ) {
-        setLiveModeActive(false);
-      }
-      setArticleDetail((prev) =>
-        prev &&
-        prev.board.toLowerCase() === board.toLowerCase() &&
-        prev.id === articleId
-          ? prev
-          : null,
-      );
-      setArticleError(null);
-      setArticleRequiresOver18(false);
       setSelectedBoard(board);
       setActiveQuery('');
-      setSelectedArticle({ board, id: articleId });
       if (board === HOT_ARTICLES_BOARD) {
         setActiveSection('hot');
         setBoardDrillOpen(false);
       } else {
         setActiveSection('boards');
-        // On 2-pane tablet/desktop, keep BoardsPanel open while picking from Bookmarks/History
-        // so users can read saved entries sequentially without getting kicked into the board list.
-        const stayInBoardsList =
-          isDesktopViewportRef.current &&
-          activeSectionRef.current === 'boards' &&
-          !boardDrillOpenRef.current;
-        if (!stayInBoardsList) {
-          setBoardDrillOpen(true);
-        }
+        setBoardDrillOpen(true);
       }
-      setMobileView('reader');
+      activateArticleReaderState(board, articleId);
     },
-    [resetBoardFeedState],
+    [resetBoardFeedState, activateArticleReaderState],
+  );
+
+  const handleOpenFromBoardsPanel = useCallback(
+    (board: string, articleId: string) => {
+      handleSelectBookmark(board, articleId, { preserveBoardsList: true });
+    },
+    [handleSelectBookmark],
+  );
+
+  const handleJumpToArticleFromReader = useCallback(
+    (board: string, articleId: string) => {
+      handleSelectBookmark(board, articleId, {
+        preserveBoardsList: activeSectionRef.current === 'boards' && !boardDrillOpenRef.current,
+      });
+    },
+    [handleSelectBookmark],
   );
 
   const handleOpenTrackedArticle = useCallback<OpenTrackedArticleHandler>(
@@ -2894,29 +2914,13 @@ function MinPttAppShell() {
       if (!isDesktopViewportRef.current) {
         // Stay inside `activeSection === 'mail'` on mobile so MailPanel (追蹤 tab) remains mounted
         // directly underneath as the live push/swipe-back underlay with zero board fetch or flash.
-        if (
-          !selectedArticleRef.current ||
-          selectedArticleRef.current.board.toLowerCase() !== board.toLowerCase() ||
-          selectedArticleRef.current.id !== articleId
-        ) {
-          setLiveModeActive(false);
-        }
-        setArticleDetail((prev) =>
-          !detailLacksTarget &&
-          !(sameLoadedDetail && hasUnreadBeyondLoaded) &&
-          prev &&
-          prev.board.toLowerCase() === board.toLowerCase() &&
-          prev.id === articleId
-            ? prev
-            : null,
-        );
-        setArticleError(null);
-        setArticleRequiresOver18(false);
         setMailInitialTab('tracked');
         lastMailTabRef.current = 'tracked';
-        setSelectedArticle({ board, id: articleId });
         setActiveSection('mail');
-        setMobileView('reader');
+        activateArticleReaderState(board, articleId, {
+          preserveDetail: !detailLacksTarget && !(sameLoadedDetail && hasUnreadBeyondLoaded),
+          keepPendingJump: true,
+        });
         return;
       }
       handleSelectBookmark(board, articleId);
@@ -2926,7 +2930,7 @@ function MinPttAppShell() {
         setArticleDetail(null);
       }
     },
-    [rememberArticleMeta, handleSelectBookmark],
+    [rememberArticleMeta, handleSelectBookmark, activateArticleReaderState],
   );
 
   const handleMailTabChange = useCallback((tab: MailSubTab) => {
@@ -2957,11 +2961,21 @@ function MinPttAppShell() {
       updateSettings({ over18Confirmed: true });
       return;
     }
-    void loadBoard(selectedBoardRef.current, {
-      query: activeQueryRef.current,
-      over18Override: true,
-      refresh: true,
-    });
+    const skipBoardReload = Boolean(
+      selectedArticleRef.current &&
+        ((selectedBoardRef.current === HOT_ARTICLES_BOARD && deferInitialHotFetchRef.current) ||
+          (activeSectionRef.current === 'boards' &&
+            !boardDrillOpenRef.current &&
+            selectedBoardRef.current.toLowerCase() !==
+              selectedArticleRef.current.board.toLowerCase())),
+    );
+    if (!skipBoardReload) {
+      void loadBoard(selectedBoardRef.current, {
+        query: activeQueryRef.current,
+        over18Override: true,
+        refresh: true,
+      });
+    }
     if (selectedArticleRef.current) {
       void loadArticle(selectedArticleRef.current.board, selectedArticleRef.current.id, {
         over18Override: true,
@@ -3705,7 +3719,7 @@ function MinPttAppShell() {
       onTabChange: setBoardTab,
       scrollTopByTabRef: boardsScrollTopByTabRef,
       onSelectBoard: handleSelectBoard,
-      onSelectBookmark: handleSelectBookmark,
+      onSelectBookmark: handleOpenFromBoardsPanel,
       onRefreshHot: handleRefreshHotBoards,
       onRefreshFavorites: handleRefreshFavoritesForPanel,
     }),
@@ -3717,7 +3731,7 @@ function MinPttAppShell() {
       selectedBoard,
       boardTab,
       handleSelectBoard,
-      handleSelectBookmark,
+      handleOpenFromBoardsPanel,
       handleRefreshHotBoards,
       handleRefreshFavoritesForPanel,
     ],
@@ -4239,7 +4253,7 @@ function MinPttAppShell() {
                   onRatingChanged={handleArticleRatingChanged}
                   onSearchInBoard={handleSearchInBoard}
                   onSelectBoard={handleSelectBoard}
-                  onJumpToArticle={handleSelectBookmark}
+                  onJumpToArticle={handleJumpToArticleFromReader}
                   onComposeReply={handleComposeReply}
                   onEditArticle={handleEditArticleFromReader}
                   onSendMailToUser={handleSendMailToUser}

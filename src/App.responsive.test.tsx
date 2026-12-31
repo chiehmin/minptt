@@ -561,12 +561,14 @@ describe('Unified responsive 4-tab App navigation shell', () => {
       (b) => b.textContent?.includes('熱門測試文章'),
     ) as HTMLButtonElement;
     expect(bookmarkBtn).toBeDefined();
+    appMocks.fetchBoardPage.mockClear();
     await act(async () => {
       bookmarkBtn.click();
       await Promise.resolve();
       await Promise.resolve();
     });
     expect(container.querySelector('[data-testid="boards-pane"]')).not.toBeNull();
+    expect(appMocks.fetchBoardPage).not.toHaveBeenCalled();
     expect(appMocks.fetchArticleDetail).toHaveBeenCalledWith(
       expect.objectContaining({ board: 'NBA', articleId: 'M.1798265140.A.C62' }),
     );
@@ -1170,6 +1172,321 @@ describe('Unified responsive 4-tab App navigation shell', () => {
       document.documentElement.removeAttribute('data-platform');
       document.documentElement.removeAttribute('data-ios-h-size-class');
       document.documentElement.removeAttribute('data-ios-vertical-bar-edge');
+    }
+  });
+
+  it('Mobile (390px): returns directly to BoardsPanel (收藏/紀錄) with swipe-back underlay & zero board fetch, while normal board articles still return to ArticleList', async () => {
+    window.localStorage.clear();
+    window.history.replaceState(null, '', '#/_hot');
+    const now = Date.now();
+    window.localStorage.setItem(
+      'minptt_state_v1',
+      JSON.stringify({
+        favorites: ['NBA', 'Gossiping'],
+        bookmarks: [
+          {
+            id: 'M.1798600001.A.111',
+            board: 'C_Chat',
+            title: '[閒聊] 收藏測試文章',
+            author: 'chatuser',
+            date: '12/30',
+            savedAt: now,
+          },
+        ],
+        history: [
+          {
+            id: 'M.1798600002.A.222',
+            board: 'Gossiping',
+            title: '[問卦] 紀錄測試文章',
+            author: 'gossipuser',
+            date: '12/30',
+            visitedAt: now - 60_000,
+          },
+        ],
+      }),
+    );
+    mockViewport(390);
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+    appMocks.isNative = true;
+    appMocks.fetchArticleDetail.mockImplementation(
+      async ({ board, articleId }: { board: string; articleId: string }) => ({
+        id: articleId,
+        board,
+        aid: '#1abcdefg',
+        author: 'tester (測試)',
+        authorId: 'tester',
+        title: `[測試] ${board} ${articleId}`,
+        category: '測試',
+        cleanTitle: `${board} ${articleId}`,
+        date: 'Wed Dec 30 09:00:00 2026',
+        url: `https://www.ptt.cc/bbs/${board}/${articleId}.html`,
+        lines: [{ segments: [{ type: 'text', text: '內文' }] }],
+        pushes: [],
+        media: [],
+        stats: { total: 0, push: 0, boo: 0, arrow: 0, score: 0 },
+      }),
+    );
+    const { container, unmount } = await renderApp();
+    try {
+      const bottomNav = container.querySelector('[data-testid="mobile-bottom-nav"]') as HTMLElement;
+      const boardsNavBtn = Array.from(bottomNav.querySelectorAll('button')).find((b) =>
+        b.textContent?.includes('看板'),
+      )!;
+      await act(async () => {
+        boardsNavBtn.click();
+        await Promise.resolve();
+      });
+
+      const boardsPane = container.querySelector('[data-testid="boards-pane"]') as HTMLElement;
+      const listPane = container.querySelector('[data-testid="article-list-pane"]') as HTMLElement;
+      const readerPane = container.querySelector('[data-testid="article-reader-pane"]') as HTMLElement;
+      expect(boardsPane.classList.contains('hidden')).toBe(false);
+
+      // Switch to 收藏 and scroll down
+      act(() => {
+        (container.querySelector('[data-testid="boards-tab-bookmarks"]') as HTMLButtonElement).click();
+      });
+      const boardsScroll = container.querySelector(
+        '[data-testid="boards-list-scroll"]',
+      ) as HTMLElement;
+      boardsScroll.scrollTop = 180;
+      act(() => {
+        boardsScroll.dispatchEvent(new Event('scroll'));
+      });
+
+      const bookmarkRow = container.querySelector(
+        '[data-bookmark-item="C_Chat:M.1798600001.A.111"]',
+      ) as HTMLElement;
+      expect(bookmarkRow).not.toBeNull();
+      appMocks.fetchBoardPage.mockClear();
+
+      // Open bookmark -> stays anchored on BoardsPanel, zero fetchBoardPage for C_Chat
+      await act(async () => {
+        (bookmarkRow.querySelector('button') as HTMLButtonElement).click();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      await waitForSelector(container, '[aria-label="返回列表"]');
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 260));
+      });
+
+      expect(readerPane.classList.contains('hidden')).toBe(false);
+      expect(listPane.classList.contains('hidden')).toBe(true);
+      expect(boardsPane.getAttribute('aria-hidden')).toBe('true');
+      expect(container.querySelector('[data-testid="boards-pane"]')).toBe(boardsPane);
+      expect(appMocks.fetchBoardPage).not.toHaveBeenCalled();
+      expect(appMocks.fetchArticleDetail).toHaveBeenCalledWith(
+        expect.objectContaining({ board: 'C_Chat', articleId: 'M.1798600001.A.111' }),
+      );
+
+      // Simulate WebKit resetting scrollTop to 0 while hidden
+      boardsScroll.scrollTop = 0;
+
+      vi.spyOn(readerPane, 'getBoundingClientRect').mockReturnValue({
+        width: 390,
+        height: 844,
+        top: 0,
+        left: 0,
+        right: 390,
+        bottom: 844,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      });
+      const makeTouch = (type: string, x: number, y: number) => {
+        const list =
+          type === 'touchend' ? [] : [{ clientX: x, clientY: y, identifier: 1, target: readerPane }];
+        const ev = new Event(type, { bubbles: true, cancelable: true }) as TouchEvent;
+        Object.defineProperty(ev, 'touches', { value: list });
+        Object.defineProperty(ev, 'changedTouches', {
+          value: [{ clientX: x, clientY: y, identifier: 1, target: readerPane }],
+        });
+        return ev;
+      };
+      const swipeTarget = () => readerPane.firstElementChild as HTMLElement;
+
+      // Interactive swipe-back from bookmark reveals BoardsPanel (not ArticleList) with scrollTop restored
+      vi.useFakeTimers();
+      try {
+        act(() => {
+          swipeTarget().dispatchEvent(makeTouch('touchstart', 40, 240));
+          vi.advanceTimersByTime(16);
+          swipeTarget().dispatchEvent(makeTouch('touchmove', 58, 240));
+          vi.advanceTimersByTime(200);
+          swipeTarget().dispatchEvent(makeTouch('touchmove', 258, 240));
+        });
+        expect(boardsPane.classList.contains('hidden')).toBe(false);
+        expect(boardsPane.className).toContain('pointer-events-none');
+        expect(boardsPane.style.transform).toContain('translate3d(');
+        expect(boardsScroll.scrollTop).toBe(180);
+        expect(listPane.classList.contains('hidden')).toBe(true);
+
+        act(() => {
+          vi.advanceTimersByTime(16);
+          swipeTarget().dispatchEvent(makeTouch('touchend', 258, 240));
+          vi.advanceTimersByTime(400);
+        });
+      } finally {
+        vi.useRealTimers();
+      }
+
+      expect(readerPane.classList.contains('hidden')).toBe(true);
+      expect(boardsPane.classList.contains('hidden')).toBe(false);
+      expect(boardsPane.style.transform).toBe('');
+      expect(listPane.classList.contains('hidden')).toBe(true);
+      expect(boardsScroll.scrollTop).toBe(180);
+      expect(container.querySelector('[data-bookmark-item="C_Chat:M.1798600001.A.111"]')).not.toBeNull();
+      expect(appMocks.fetchBoardPage).not.toHaveBeenCalled();
+
+      // Switch to 紀錄 -> open article -> header ← and Android backButton both return directly to 紀錄
+      act(() => {
+        (container.querySelector('[data-testid="boards-tab-history"]') as HTMLButtonElement).click();
+      });
+      const historyBtn = container.querySelector(
+        '[data-history-item="Gossiping:M.1798600002.A.222"] button',
+      ) as HTMLButtonElement;
+      expect(historyBtn).not.toBeNull();
+      await act(async () => {
+        historyBtn.click();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      const backBtn = (await waitForSelector(container, '[aria-label="返回列表"]')) as HTMLButtonElement;
+      expect(appMocks.fetchBoardPage).not.toHaveBeenCalled();
+      await act(async () => {
+        backBtn.click();
+        await Promise.resolve();
+      });
+      expect(readerPane.classList.contains('hidden')).toBe(true);
+      expect(boardsPane.classList.contains('hidden')).toBe(false);
+      expect(listPane.classList.contains('hidden')).toBe(true);
+      expect(container.querySelector('[data-history-item="Gossiping:M.1798600002.A.222"]')).not.toBeNull();
+
+      // Re-open history article and press Android backButton
+      await act(async () => {
+        (
+          container.querySelector(
+            '[data-history-item="Gossiping:M.1798600002.A.222"] button',
+          ) as HTMLButtonElement
+        ).click();
+        await Promise.resolve();
+      });
+      await waitForSelector(container, '[aria-label="返回列表"]');
+      await act(async () => {
+        for (const cb of appMocks.backButtonListeners) cb();
+        await Promise.resolve();
+      });
+      expect(readerPane.classList.contains('hidden')).toBe(true);
+      expect(boardsPane.classList.contains('hidden')).toBe(false);
+      expect(listPane.classList.contains('hidden')).toBe(true);
+      expect(appMocks.fetchBoardPage).not.toHaveBeenCalled();
+
+      // Tapping the board pill inside ArticleReader explicitly drills into that board
+      act(() => {
+        (container.querySelector('[data-testid="boards-tab-bookmarks"]') as HTMLButtonElement).click();
+      });
+      await act(async () => {
+        (
+          container.querySelector(
+            '[data-bookmark-item="C_Chat:M.1798600001.A.111"] button',
+          ) as HTMLButtonElement
+        ).click();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      const boardPill = (await waitForSelector(
+        container,
+        'button[title="前往 C_Chat 看板"]',
+      )) as HTMLButtonElement;
+      await act(async () => {
+        boardPill.click();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(readerPane.classList.contains('hidden')).toBe(true);
+      expect(listPane.classList.contains('hidden')).toBe(false);
+      expect(appMocks.fetchBoardPage).toHaveBeenCalledWith(
+        expect.objectContaining({ board: 'C_Chat' }),
+      );
+
+      // No regression: return to 最愛, drill into NBA, open article -> swipe-back & ← still return to ArticleList (NBA)
+      await act(async () => {
+        (container.querySelector('button[aria-label="返回看板列表"]') as HTMLButtonElement).click();
+        await Promise.resolve();
+      });
+      const favTab = Array.from(boardsPane.querySelectorAll('button')).find(
+        (b) => b.textContent?.trim() === '最愛',
+      ) as HTMLButtonElement;
+      act(() => favTab.click());
+      await act(async () => {
+        (container.querySelector('[data-favorite-board="NBA"] button') as HTMLButtonElement).click();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      const nbaArticleBtn = Array.from(listPane.querySelectorAll('button, [data-article-key]')).find(
+        (el) => el.textContent?.includes('看板文章測試'),
+      ) as HTMLElement;
+      expect(nbaArticleBtn).toBeDefined();
+      await act(async () => {
+        nbaArticleBtn.click();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      await waitForSelector(container, '[aria-label="返回列表"]');
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 260));
+      });
+
+      vi.useFakeTimers();
+      try {
+        act(() => {
+          swipeTarget().dispatchEvent(makeTouch('touchstart', 40, 240));
+          vi.advanceTimersByTime(16);
+          swipeTarget().dispatchEvent(makeTouch('touchmove', 58, 240));
+          vi.advanceTimersByTime(200);
+          swipeTarget().dispatchEvent(makeTouch('touchmove', 258, 240));
+        });
+        expect(listPane.classList.contains('hidden')).toBe(false);
+        expect(listPane.style.transform).toContain('translate3d(');
+        expect(boardsPane.classList.contains('hidden')).toBe(true);
+
+        act(() => {
+          vi.advanceTimersByTime(16);
+          swipeTarget().dispatchEvent(makeTouch('touchend', 258, 240));
+          vi.advanceTimersByTime(400);
+        });
+      } finally {
+        vi.useRealTimers();
+      }
+
+      expect(readerPane.classList.contains('hidden')).toBe(true);
+      expect(listPane.classList.contains('hidden')).toBe(false);
+      expect(listPane.style.transform).toBe('');
+      expect(boardsPane.classList.contains('hidden')).toBe(true);
+
+      // Header ← on drilled board article also returns to ArticleList
+      await act(async () => {
+        const btn = Array.from(listPane.querySelectorAll('button, [data-article-key]')).find((el) =>
+          el.textContent?.includes('看板文章測試'),
+        ) as HTMLElement;
+        btn.click();
+        await Promise.resolve();
+      });
+      const nbaBackBtn = (await waitForSelector(
+        container,
+        '[aria-label="返回列表"]',
+      )) as HTMLButtonElement;
+      await act(async () => {
+        nbaBackBtn.click();
+        await Promise.resolve();
+      });
+      expect(readerPane.classList.contains('hidden')).toBe(true);
+      expect(listPane.classList.contains('hidden')).toBe(false);
+      expect(boardsPane.classList.contains('hidden')).toBe(true);
+    } finally {
+      vi.useRealTimers();
+      unmount();
     }
   });
 

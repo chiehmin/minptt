@@ -26,6 +26,7 @@ import {
   RefreshCw,
   Search,
   Star,
+  Trash2,
   X,
 } from 'lucide-react';
 import type {
@@ -36,6 +37,7 @@ import type {
   FavoriteTreeNode,
 } from '../../../shared/types';
 import { isValidBoardName, parseArticleJumpTarget } from '../../../shared/aid';
+import { formatRelativeAge } from '../../../shared/hotRank';
 import { PTT_ROOT_CLASS_ID } from '../../../shared/pttParserCore';
 import { isAbortError } from '../../api/http';
 import { fetchBoardClass, fetchBoardPage } from '../../api/pttApi';
@@ -44,6 +46,7 @@ import { isDemoMode } from '../../lib/demoMode';
 import { getNativePlatform } from '../../native/pttNative';
 import { useBackHandler } from '../../lib/backButton';
 import { triggerIconPop, tryVibrate } from '../../lib/motion';
+import { makeArticleKey } from '../../store/appStorePersistence';
 import {
   useAppFavorites,
   useAppReadingState,
@@ -54,7 +57,9 @@ import {
 import { useBbsSessionSelector } from '../../hooks/useBbsSession';
 import { resolveBbsAccountState } from '../../lib/bbsAccountState';
 import { clearWindowSelection, useGhostClickGuard } from '../../hooks/useGhostClickGuard';
+import { DEFAULT_LONG_PRESS_GHOST_CLICK_MS } from '../../hooks/useLongPress';
 import { usePullToRefresh } from '../../hooks/useMobileGestures';
+import { useMultiSelect } from '../../hooks/useMultiSelect';
 import {
   HORIZONTAL_SWIPE_EDGE_EXCLUSION_PX,
   useHorizontalSwipe,
@@ -104,8 +109,18 @@ import {
   BookmarkItemRow,
   HistoryItemRow,
   HotBoardRow,
+  type SavedArticleActionSource,
 } from './BoardsListRows';
-import { BoardActionSheet, FavoriteSeparatorActionSheet } from './BoardsActionSheets';
+import {
+  BoardActionSheet,
+  FavoriteSeparatorActionSheet,
+  SavedArticleActionSheet,
+} from './BoardsActionSheets';
+
+const EMPTY_STRING_KEYS: readonly string[] = [];
+const SAVED_ARTICLE_SHEET_GHOST_CLICK_MS = 2_000;
+
+type SavedArticleTabKind = 'bookmarks' | 'history';
 
 export { BOARD_FONT_SCALE_CLASSES, FAV_LONG_PRESS_DELAY_MS, getBoardFontScaleClasses };
 export type { BoardFontScaleConfig, BoardTab };
@@ -176,6 +191,11 @@ export const BoardsPanel = React.memo(function BoardsPanel({
   const [expandedFolders, setExpandedFolders] = useState<Record<string, boolean>>({});
   const [actionSheetBoard, setActionSheetBoard] = useState<string | null>(null);
   const [actionSheetSeparator, setActionSheetSeparator] = useState<number | null>(null);
+  const [savedArticleAction, setSavedArticleAction] = useState<{
+    kind: SavedArticleTabKind;
+    key: string;
+  } | null>(null);
+  const [confirmBatchDelete, setConfirmBatchDelete] = useState(false);
   const [confirmClearHistory, setConfirmClearHistory] = useState(false);
   const [dragState, setDragState] = useState<ActiveDragVisualState | null>(null);
   const [ptrRefreshing, setPtrRefreshing] = useState(false);
@@ -220,8 +240,8 @@ export const BoardsPanel = React.memo(function BoardsPanel({
     moveFavoriteToTop,
     addFavoriteSeparator,
     removeFavoriteSeparator,
-    toggleBookmark,
-    removeHistoryItem,
+    removeBookmarks,
+    removeHistoryItems,
     clearHistory,
     markBoardReadUpTo,
   } = useAppStoreActions();
@@ -300,6 +320,31 @@ export const BoardsPanel = React.memo(function BoardsPanel({
     lastTouchTimeRef,
     disarmOnPointerAndMouse: true,
   });
+
+  const {
+    arm: armSavedArticleGhostGuard,
+    isSuppressed: isSavedArticleClickSuppressed,
+  } = useGhostClickGuard();
+
+  const isSavedArticleTab = tab === 'bookmarks' || tab === 'history';
+  const activeSavedArticleKeys = useMemo(() => {
+    if (tab === 'bookmarks') {
+      return bookmarks.map((bm) => makeArticleKey(bm.board, bm.id));
+    }
+    if (tab === 'history') {
+      return history.map((item) => makeArticleKey(item.board, item.id));
+    }
+    return EMPTY_STRING_KEYS;
+  }, [tab, bookmarks, history]);
+
+  const savedArticleMultiSelect = useMultiSelect(activeSavedArticleKeys);
+  const {
+    active: savedArticleSelectActive,
+    selectedCount: savedArticleSelectedCount,
+    enter: enterSavedArticleSelect,
+    exit: exitSavedArticleSelect,
+    toggle: toggleSavedArticleSelect,
+  } = savedArticleMultiSelect;
 
   const stopAutoScroll = useCallback(() => {
     if (autoScrollRafRef.current !== null) {
@@ -779,15 +824,18 @@ export const BoardsPanel = React.memo(function BoardsPanel({
       cancelAllDrag();
       setActionSheetBoard(null);
       setActionSheetSeparator(null);
+      setSavedArticleAction(null);
+      setConfirmBatchDelete(false);
+      exitSavedArticleSelect();
     }
-  }, [isVisible, cancelAllDrag]);
+  }, [isVisible, cancelAllDrag, exitSavedArticleSelect]);
 
   // Defense-in-depth: clear accidental WKWebView/browser text selection during drag or action sheet open
   useEffect(() => {
-    if (actionSheetBoard !== null || isDragging) {
+    if (actionSheetBoard !== null || savedArticleAction !== null || isDragging) {
       clearWindowSelection();
     }
-  }, [actionSheetBoard, isDragging]);
+  }, [actionSheetBoard, savedArticleAction, isDragging]);
 
   const clearSeparatorHold = useCallback(() => {
     if (separatorHoldTimerRef.current) {
@@ -818,6 +866,56 @@ export const BoardsPanel = React.memo(function BoardsPanel({
     setActionSheetSeparator(null);
   }, []);
 
+  const closeSavedArticleSheet = useCallback(() => {
+    setSavedArticleAction(null);
+  }, []);
+
+  const openSavedArticleActions = useCallback(
+    (kind: SavedArticleTabKind, key: string, source: SavedArticleActionSource) => {
+      clearWindowSelection();
+      if (source === 'touch') {
+        armSavedArticleGhostGuard(SAVED_ARTICLE_SHEET_GHOST_CLICK_MS);
+      }
+      setConfirmClearHistory(false);
+      setSavedArticleAction({ kind, key });
+    },
+    [armSavedArticleGhostGuard],
+  );
+
+  const handleOpenBookmarkActions = useCallback(
+    (key: string, source: SavedArticleActionSource) => {
+      openSavedArticleActions('bookmarks', key, source);
+    },
+    [openSavedArticleActions],
+  );
+
+  const handleOpenHistoryActions = useCallback(
+    (key: string, source: SavedArticleActionSource) => {
+      openSavedArticleActions('history', key, source);
+    },
+    [openSavedArticleActions],
+  );
+
+  const handleSavedArticleLongPressTouchEnd = useCallback(() => {
+    clearWindowSelection();
+    armSavedArticleGhostGuard(DEFAULT_LONG_PRESS_GHOST_CLICK_MS);
+  }, [armSavedArticleGhostGuard]);
+
+  const handleEnterSavedArticleMultiSelect = useCallback(
+    (initialKey?: string) => {
+      setConfirmClearHistory(false);
+      setConfirmBatchDelete(false);
+      setSavedArticleAction(null);
+      enterSavedArticleSelect(initialKey);
+    },
+    [enterSavedArticleSelect],
+  );
+
+  const handleExitSavedArticleMultiSelect = useCallback(() => {
+    setConfirmBatchDelete(false);
+    exitSavedArticleSelect();
+  }, [exitSavedArticleSelect]);
+
   const boardActionSwipe = useSheetSwipeDismiss({
     enabled: isVisible && actionSheetBoard !== null,
     onClose: closeActionSheet,
@@ -828,11 +926,23 @@ export const BoardsPanel = React.memo(function BoardsPanel({
     onClose: closeSeparatorSheet,
   });
 
+  const savedArticleActionSwipe = useSheetSwipeDismiss({
+    enabled: isVisible && savedArticleAction !== null,
+    onClose: closeSavedArticleSheet,
+  });
+
   // Android hardware / gesture Back button LIFO handlers:
-  // Action Sheet dismisses before Batch-Reorder Mode; Batch-Reorder Mode exits before leaving panel.
+  // Action Sheets dismiss before Batch-Reorder / Multi-Select; those exit before leaving panel.
   useBackHandler(isVisible && batchReorderMode, () => {
     cancelAllDrag();
     setBatchReorderMode(false);
+  });
+  useBackHandler(isVisible && savedArticleSelectActive, () => {
+    if (confirmBatchDelete) {
+      setConfirmBatchDelete(false);
+      return;
+    }
+    exitSavedArticleSelect();
   });
   useBackHandler(isVisible && actionSheetBoard !== null, () => {
     setActionSheetBoard(null);
@@ -840,17 +950,25 @@ export const BoardsPanel = React.memo(function BoardsPanel({
   useBackHandler(isVisible && actionSheetSeparator !== null, () => {
     setActionSheetSeparator(null);
   });
+  useBackHandler(isVisible && savedArticleAction !== null, () => {
+    setSavedArticleAction(null);
+  });
 
-  // Escape dismisses active drag, Action Sheet, or Batch-Reorder Mode
+  // Escape dismisses active drag, Action Sheet, Multi-Select, or Batch-Reorder Mode
   useEffect(() => {
     if (
       !isVisible ||
-      (!isDragging && actionSheetBoard === null && actionSheetSeparator === null && !batchReorderMode)
+      (!isDragging &&
+        actionSheetBoard === null &&
+        actionSheetSeparator === null &&
+        savedArticleAction === null &&
+        !savedArticleSelectActive &&
+        !batchReorderMode)
     ) {
       return;
     }
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
       if (activeDragRef.current) {
         e.preventDefault();
         cancelAllDrag();
@@ -860,6 +978,16 @@ export const BoardsPanel = React.memo(function BoardsPanel({
       } else if (actionSheetBoard !== null) {
         e.preventDefault();
         setActionSheetBoard(null);
+      } else if (savedArticleAction !== null) {
+        e.preventDefault();
+        setSavedArticleAction(null);
+      } else if (savedArticleSelectActive) {
+        e.preventDefault();
+        if (confirmBatchDelete) {
+          setConfirmBatchDelete(false);
+        } else {
+          exitSavedArticleSelect();
+        }
       } else if (batchReorderMode) {
         e.preventDefault();
         setBatchReorderMode(false);
@@ -867,7 +995,18 @@ export const BoardsPanel = React.memo(function BoardsPanel({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isVisible, isDragging, actionSheetBoard, actionSheetSeparator, batchReorderMode, cancelAllDrag]);
+  }, [
+    isVisible,
+    isDragging,
+    actionSheetBoard,
+    actionSheetSeparator,
+    savedArticleAction,
+    savedArticleSelectActive,
+    confirmBatchDelete,
+    batchReorderMode,
+    cancelAllDrag,
+    exitSavedArticleSelect,
+  ]);
 
   const activeFavoriteBoards = useMemo(
     () => collectActiveFavoriteBoards(favoriteTree, favorites, expandedFolders),
@@ -1238,9 +1377,11 @@ export const BoardsPanel = React.memo(function BoardsPanel({
       isVisible &&
       !isBoardSearchMode &&
       !batchReorderMode &&
+      !savedArticleSelectActive &&
       !isDragging &&
       actionSheetBoard === null &&
-      actionSheetSeparator === null,
+      actionSheetSeparator === null &&
+      savedArticleAction === null,
   });
   const tabSlide = useTabSlideAnimation(tabIndex, !isBoardSearchMode);
   const tabSlideElRef = useRef<HTMLDivElement | null>(null);
@@ -1341,6 +1482,89 @@ export const BoardsPanel = React.memo(function BoardsPanel({
         h.author.toLowerCase().includes(lower),
     );
   }, [history, lower]);
+
+  const visibleSavedArticleKeys = useMemo(() => {
+    if (tab === 'bookmarks') {
+      return filteredBookmarks.map((bm) => makeArticleKey(bm.board, bm.id));
+    }
+    if (tab === 'history') {
+      return filteredHistory.map((item) => makeArticleKey(item.board, item.id));
+    }
+    return EMPTY_STRING_KEYS;
+  }, [tab, filteredBookmarks, filteredHistory]);
+
+  const allVisibleSavedSelected = savedArticleMultiSelect.areAllSelected(visibleSavedArticleKeys);
+
+  const resolvedSavedArticleAction = useMemo(() => {
+    if (!savedArticleAction) return null;
+    if (savedArticleAction.kind === 'bookmarks') {
+      const bm = bookmarks.find(
+        (item) => makeArticleKey(item.board, item.id) === savedArticleAction.key,
+      );
+      if (!bm) return null;
+      return {
+        kind: 'bookmarks' as const,
+        key: savedArticleAction.key,
+        board: bm.board,
+        title: bm.title,
+        author: bm.author,
+        metaRight: bm.date,
+      };
+    }
+    const entry = history.find(
+      (item) => makeArticleKey(item.board, item.id) === savedArticleAction.key,
+    );
+    if (!entry) return null;
+    return {
+      kind: 'history' as const,
+      key: savedArticleAction.key,
+      board: entry.board,
+      title: entry.title,
+      author: entry.author,
+      metaRight: formatRelativeAge(Math.floor(entry.visitedAt / 1000)),
+    };
+  }, [savedArticleAction, bookmarks, history]);
+
+  useEffect(() => {
+    setSavedArticleAction(null);
+    setConfirmBatchDelete(false);
+    exitSavedArticleSelect();
+  }, [tab, exitSavedArticleSelect]);
+
+  useEffect(() => {
+    if (savedArticleSelectActive && (!isSavedArticleTab || activeSavedArticleKeys.length === 0)) {
+      setConfirmBatchDelete(false);
+      exitSavedArticleSelect();
+    }
+  }, [savedArticleSelectActive, isSavedArticleTab, activeSavedArticleKeys.length, exitSavedArticleSelect]);
+
+  useEffect(() => {
+    setConfirmBatchDelete(false);
+  }, [savedArticleSelectedCount]);
+
+  useEffect(() => {
+    if (savedArticleAction !== null && resolvedSavedArticleAction === null) {
+      setSavedArticleAction(null);
+    }
+  }, [savedArticleAction, resolvedSavedArticleAction]);
+
+  const handleConfirmSavedArticleBatchDelete = useCallback(() => {
+    const keys = Array.from(savedArticleMultiSelect.selectedKeys);
+    if (keys.length === 0) return;
+    if (tab === 'bookmarks') {
+      removeBookmarks(keys);
+    } else if (tab === 'history') {
+      removeHistoryItems(keys);
+    }
+    setConfirmBatchDelete(false);
+    exitSavedArticleSelect();
+  }, [
+    savedArticleMultiSelect.selectedKeys,
+    tab,
+    removeBookmarks,
+    removeHistoryItems,
+    exitSavedArticleSelect,
+  ]);
 
   useEffect(() => {
     if (tab !== 'history' || history.length === 0) {
@@ -1630,6 +1854,7 @@ export const BoardsPanel = React.memo(function BoardsPanel({
             </button>
             <button
               type="button"
+              data-testid="boards-tab-bookmarks"
               onClick={() => setTab('bookmarks')}
               className={`relative z-10 flex min-h-[2.25rem] items-center justify-center gap-1 whitespace-nowrap rounded-lg px-0.5 py-2 transition-colors @max-[22rem]:gap-0.5 ${
                 tab === 'bookmarks'
@@ -1642,6 +1867,7 @@ export const BoardsPanel = React.memo(function BoardsPanel({
             </button>
             <button
               type="button"
+              data-testid="boards-tab-history"
               onClick={() => setTab('history')}
               className={`relative z-10 flex min-h-[2.25rem] items-center justify-center gap-1 whitespace-nowrap rounded-lg px-0.5 py-2 transition-colors @max-[22rem]:gap-0.5 ${
                 tab === 'history'
@@ -1706,6 +1932,19 @@ export const BoardsPanel = React.memo(function BoardsPanel({
                   <span>完成</span>
                 </button>
               )}
+
+            {isSavedArticleTab && savedArticleSelectActive && (
+              <button
+                type="button"
+                data-testid="saved-article-multiselect-cancel"
+                onClick={handleExitSavedArticleMultiSelect}
+                title="取消多選"
+                aria-label="取消多選"
+                className="minptt-confirm-in inline-flex shrink-0 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 text-xs font-semibold text-[var(--text-primary)] transition active:scale-95 hover:bg-[var(--bg-hover)]"
+              >
+                取消
+              </button>
+            )}
           </div>
           {parsedJump && parsedJump.board && (
             <button
@@ -2818,6 +3057,29 @@ export const BoardsPanel = React.memo(function BoardsPanel({
 
         {tab === 'bookmarks' && (
           <div className="space-y-1 pt-1">
+            {bookmarks.length > 0 && (
+              <div className="flex min-h-[2rem] items-center justify-between gap-2 px-2 pb-1 text-[0.6875rem] text-[var(--text-muted)]">
+                <span className="truncate">
+                  {savedArticleSelectActive
+                    ? trimmed
+                      ? `已選取 ${savedArticleSelectedCount} 篇（顯示 ${filteredBookmarks.length} 篇）`
+                      : `已選取 ${savedArticleSelectedCount} / ${filteredBookmarks.length} 篇`
+                    : trimmed
+                      ? `已收藏 ${filteredBookmarks.length} / ${bookmarks.length} 篇`
+                      : `已收藏 ${bookmarks.length} 篇`}
+                </span>
+                {!savedArticleSelectActive && (
+                  <button
+                    type="button"
+                    data-testid="saved-article-enter-select"
+                    onClick={() => handleEnterSavedArticleMultiSelect()}
+                    className="min-h-[2rem] shrink-0 rounded-lg px-2 py-1 text-xs font-medium text-[var(--text-secondary)] transition active:scale-95 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                  >
+                    選取
+                  </button>
+                )}
+              </div>
+            )}
             {filteredBookmarks.length === 0 ? (
               <div className="px-4 py-12 text-center">
                 <Bookmark className="mx-auto mb-2 h-8 w-8 text-[var(--text-muted)] opacity-40" />
@@ -2831,17 +3093,25 @@ export const BoardsPanel = React.memo(function BoardsPanel({
                 )}
               </div>
             ) : (
-              filteredBookmarks.map((bm) => (
-                <BookmarkItemRow
-                  key={`${bm.board}:${bm.id}`}
-                  bookmark={bm}
-                  isUltraDensity={isUltraDensity}
-                  boardItemPadding={boardItemPadding}
-                  fontScale={fontScale}
-                  onSelectBookmark={onSelectBookmark}
-                  onToggleBookmark={toggleBookmark}
-                />
-              ))
+              filteredBookmarks.map((bm) => {
+                const key = makeArticleKey(bm.board, bm.id);
+                return (
+                  <BookmarkItemRow
+                    key={key}
+                    bookmark={bm}
+                    isUltraDensity={isUltraDensity}
+                    boardItemPadding={boardItemPadding}
+                    fontScale={fontScale}
+                    selectionMode={savedArticleSelectActive}
+                    selected={savedArticleMultiSelect.isSelected(key)}
+                    onSelectBookmark={onSelectBookmark}
+                    onToggleSelect={toggleSavedArticleSelect}
+                    onOpenActions={handleOpenBookmarkActions}
+                    onLongPressTouchEnd={handleSavedArticleLongPressTouchEnd}
+                    isGhostClickSuppressed={isSavedArticleClickSuppressed}
+                  />
+                );
+              })
             )}
           </div>
         )}
@@ -2849,37 +3119,56 @@ export const BoardsPanel = React.memo(function BoardsPanel({
         {tab === 'history' && (
           <div className="space-y-1 pt-1">
             {history.length > 0 && (
-              <div className="flex items-center justify-between gap-2 px-2.5 pb-1 text-[0.6875rem] text-[var(--text-muted)]">
-                <span>最近閱讀 {history.length} 篇</span>
-                {confirmClearHistory ? (
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => setConfirmClearHistory(false)}
-                      className="min-h-[2rem] rounded-lg bg-[var(--bg-elevated)] px-2 py-1 text-xs font-medium text-[var(--text-secondary)] transition hover:text-[var(--text-primary)]"
-                    >
-                      取消
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setConfirmClearHistory(false);
-                        clearHistory();
-                      }}
-                      className="min-h-[2rem] rounded-lg bg-rose-600 px-2.5 py-1 text-xs font-bold text-white transition active:scale-95"
-                    >
-                      確認清除？
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setConfirmClearHistory(true)}
-                    className="min-h-[2rem] rounded-lg px-2 py-1 text-xs font-medium text-rose-400 transition active:scale-95 hover:bg-rose-500/10"
-                  >
-                    清除紀錄
-                  </button>
-                )}
+              <div className="flex min-h-[2rem] items-center justify-between gap-2 px-2 pb-1 text-[0.6875rem] text-[var(--text-muted)]">
+                <span className="truncate">
+                  {savedArticleSelectActive
+                    ? trimmed
+                      ? `已選取 ${savedArticleSelectedCount} 篇（顯示 ${filteredHistory.length} 篇）`
+                      : `已選取 ${savedArticleSelectedCount} / ${filteredHistory.length} 篇`
+                    : trimmed
+                      ? `最近閱讀 ${filteredHistory.length} / ${history.length} 篇`
+                      : `最近閱讀 ${history.length} 篇`}
+                </span>
+                {!savedArticleSelectActive &&
+                  (confirmClearHistory ? (
+                    <div className="minptt-confirm-in flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setConfirmClearHistory(false)}
+                        className="min-h-[2rem] rounded-lg bg-[var(--bg-elevated)] px-2 py-1 text-xs font-medium text-[var(--text-secondary)] transition hover:text-[var(--text-primary)]"
+                      >
+                        取消
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmClearHistory(false);
+                          clearHistory();
+                        }}
+                        className="min-h-[2rem] rounded-lg bg-rose-600 px-2.5 py-1 text-xs font-bold text-white transition active:scale-95"
+                      >
+                        確認清除？
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex shrink-0 items-center gap-0.5">
+                      <button
+                        type="button"
+                        data-testid="saved-article-enter-select"
+                        onClick={() => handleEnterSavedArticleMultiSelect()}
+                        className="min-h-[2rem] rounded-lg px-2 py-1 text-xs font-medium text-[var(--text-secondary)] transition active:scale-95 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                      >
+                        選取
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmClearHistory(true)}
+                        className="min-h-[2rem] rounded-lg px-2 py-1 text-xs font-medium text-rose-400 transition active:scale-95 hover:bg-rose-500/10"
+                      >
+                        清除紀錄
+                      </button>
+                    </div>
+                  ))}
               </div>
             )}
             {filteredHistory.length === 0 ? (
@@ -2895,23 +3184,97 @@ export const BoardsPanel = React.memo(function BoardsPanel({
                 )}
               </div>
             ) : (
-              filteredHistory.map((item) => (
-                <HistoryItemRow
-                  key={`${item.board}:${item.id}`}
-                  item={item}
-                  isUltraDensity={isUltraDensity}
-                  boardItemPadding={boardItemPadding}
-                  fontScale={fontScale}
-                  onSelectBookmark={onSelectBookmark}
-                  onRemoveHistoryItem={removeHistoryItem}
-                />
-              ))
+              filteredHistory.map((item) => {
+                const key = makeArticleKey(item.board, item.id);
+                return (
+                  <HistoryItemRow
+                    key={key}
+                    item={item}
+                    isUltraDensity={isUltraDensity}
+                    boardItemPadding={boardItemPadding}
+                    fontScale={fontScale}
+                    selectionMode={savedArticleSelectActive}
+                    selected={savedArticleMultiSelect.isSelected(key)}
+                    onSelectBookmark={onSelectBookmark}
+                    onToggleSelect={toggleSavedArticleSelect}
+                    onOpenActions={handleOpenHistoryActions}
+                    onLongPressTouchEnd={handleSavedArticleLongPressTouchEnd}
+                    isGhostClickSuppressed={isSavedArticleClickSuppressed}
+                  />
+                );
+              })
             )}
           </div>
         )}
           </div>
         </div>
       </div>
+
+      {/* Docked Multi-Select Batch Action Bar for Bookmarks / History */}
+      {isSavedArticleTab && savedArticleSelectActive && (
+        <div
+          data-testid="saved-article-multiselect-bar"
+          className="minptt-preview-in shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 px-3 py-2.5 backdrop-blur-sm md:pb-[max(0.625rem,env(safe-area-inset-bottom,0px))]"
+        >
+          {confirmBatchDelete && savedArticleSelectedCount > 0 ? (
+            <div
+              key="confirm"
+              className="minptt-confirm-in flex items-center justify-between gap-2"
+            >
+              <span className="min-w-0 truncate text-xs font-medium text-[var(--text-primary)]">
+                確定移除 {savedArticleSelectedCount} 篇{tab === 'bookmarks' ? '收藏' : '紀錄'}？
+              </span>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  data-testid="saved-article-batch-delete-cancel"
+                  onClick={() => setConfirmBatchDelete(false)}
+                  className="min-h-[2.25rem] rounded-xl bg-[var(--bg-elevated)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] transition active:scale-95 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  data-testid="saved-article-batch-delete-confirm"
+                  onClick={handleConfirmSavedArticleBatchDelete}
+                  className="min-h-[2.25rem] rounded-xl bg-rose-600 px-3.5 py-1.5 text-xs font-bold text-white transition active:scale-95 hover:bg-rose-500"
+                >
+                  確認移除
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div key="actions" className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                data-testid="saved-article-select-all"
+                disabled={visibleSavedArticleKeys.length === 0}
+                onClick={() => savedArticleMultiSelect.toggleSelectAll(visibleSavedArticleKeys)}
+                className="min-h-[2.25rem] shrink-0 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-[var(--accent-strong)] transition active:scale-95 hover:bg-[var(--accent-soft)]/50 disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                {allVisibleSavedSelected ? '取消全選' : '全選'}
+              </button>
+              <span className="font-mono-num truncate text-xs text-[var(--text-secondary)]">
+                已選 {savedArticleSelectedCount} 篇
+              </span>
+              <button
+                type="button"
+                data-testid="saved-article-batch-delete"
+                disabled={savedArticleSelectedCount === 0}
+                onClick={() => setConfirmBatchDelete(true)}
+                className="inline-flex min-h-[2.25rem] shrink-0 items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 py-1.5 text-xs font-semibold text-white transition active:scale-95 hover:bg-rose-500 disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                <span>
+                  {savedArticleSelectedCount > 0
+                    ? `移除 (${savedArticleSelectedCount})`
+                    : '移除'}
+                </span>
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Long-Press / Right-Click Favorite Board Action Bottom Sheet */}
       {actionSheetBoard && (
@@ -2935,6 +3298,31 @@ export const BoardsPanel = React.memo(function BoardsPanel({
           addFavoriteSeparator={addFavoriteSeparator}
           toggleFavorite={toggleFavorite}
           closeActionSheet={closeActionSheet}
+        />
+      )}
+
+      {/* Long-Press / Right-Click Saved Article (Bookmark / History) Action Bottom Sheet */}
+      {resolvedSavedArticleAction && (
+        <SavedArticleActionSheet
+          kind={resolvedSavedArticleAction.kind}
+          board={resolvedSavedArticleAction.board}
+          title={resolvedSavedArticleAction.title}
+          author={resolvedSavedArticleAction.author}
+          metaRight={resolvedSavedArticleAction.metaRight}
+          fontScale={fontScale}
+          swipe={savedArticleActionSwipe}
+          onOpenBoard={() => onSelectBoard(resolvedSavedArticleAction.board)}
+          onEnterMultiSelect={() =>
+            handleEnterSavedArticleMultiSelect(resolvedSavedArticleAction.key)
+          }
+          onRemove={() => {
+            if (resolvedSavedArticleAction.kind === 'bookmarks') {
+              removeBookmarks([resolvedSavedArticleAction.key]);
+            } else {
+              removeHistoryItems([resolvedSavedArticleAction.key]);
+            }
+          }}
+          onClose={closeSavedArticleSheet}
         />
       )}
 

@@ -1,6 +1,8 @@
 import {
+  ArrowUpRight,
   ArrowUpToLine,
   CheckCheck,
+  CheckSquare,
   GripVertical,
   SeparatorHorizontal,
   Trash2,
@@ -296,5 +298,119 @@ export function FavoriteSeparatorActionSheet({
               </button>
             </div>
         </BottomSheet>
+  );
+}
+
+export interface SavedArticleActionSheetProps {
+  kind: 'bookmarks' | 'history';
+  board: string;
+  title: string;
+  author: string;
+  metaRight: string;
+  fontScale: Pick<BoardFontScaleConfig, 'boardName' | 'subtitle'>;
+  swipe: ReturnType<typeof useSheetSwipeDismiss>;
+  onOpenBoard: () => void;
+  onEnterMultiSelect: () => void;
+  onRemove: () => void;
+  onClose: () => void;
+}
+
+export function SavedArticleActionSheet({
+  kind,
+  board,
+  title,
+  author,
+  metaRight,
+  fontScale,
+  swipe,
+  onOpenBoard,
+  onEnterMultiSelect,
+  onRemove,
+  onClose,
+}: SavedArticleActionSheetProps) {
+  const isBookmark = kind === 'bookmarks';
+
+  return (
+    <BottomSheet
+      ariaLabel={isBookmark ? '收藏文章選單' : '瀏覽紀錄選單'}
+      testId="saved-article-action-sheet"
+      onClose={onClose}
+      swipe={swipe}
+    >
+      <div
+        {...swipe.handleProps}
+        className="no-touch-callout flex shrink-0 cursor-grab select-none items-start justify-between gap-2 border-b border-[var(--border-subtle)] pb-3 active:cursor-grabbing"
+      >
+        <div className="no-touch-callout min-w-0 flex-1 select-none">
+          <h2
+            className={`no-touch-callout line-clamp-2 select-none font-bold leading-snug text-[var(--text-primary)] ${fontScale.boardName}`}
+          >
+            {title}
+          </h2>
+          <p
+            className={`no-touch-callout mt-1 truncate select-none text-[var(--text-muted)] ${fontScale.subtitle}`}
+          >
+            <span className="font-semibold text-[var(--accent-strong)]">{board}</span>
+            {' · '}
+            {author || '-'}
+            {metaRight ? ` · ${metaRight}` : ''}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="關閉文章選單"
+          className="no-touch-callout flex h-10 w-10 shrink-0 select-none items-center justify-center rounded-xl text-[var(--text-muted)] transition active:scale-95 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+
+      <div
+        ref={swipe.scrollRef}
+        className="no-touch-callout mt-2.5 flex-1 select-none space-y-1 overflow-y-auto overscroll-contain pb-3 sm:pb-0"
+      >
+        <button
+          type="button"
+          data-testid="saved-article-action-open-board"
+          onClick={() => {
+            onClose();
+            onOpenBoard();
+          }}
+          className="no-touch-callout flex min-h-[2.75rem] w-full select-none items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]"
+        >
+          <ArrowUpRight className="h-4 w-4 shrink-0 text-[var(--accent-strong)]" />
+          前往 {board} 看板
+        </button>
+
+        <button
+          type="button"
+          data-testid="saved-article-action-multi-select"
+          onClick={() => {
+            onClose();
+            onEnterMultiSelect();
+          }}
+          className="no-touch-callout flex min-h-[2.75rem] w-full select-none items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]"
+        >
+          <CheckSquare className="h-4 w-4 shrink-0 text-[var(--text-secondary)]" />
+          多選刪除
+        </button>
+
+        <div className="mt-1.5 border-t border-[var(--border-subtle)] pt-1.5">
+          <button
+            type="button"
+            data-testid="saved-article-action-remove"
+            onClick={() => {
+              onRemove();
+              onClose();
+            }}
+            className="no-touch-callout flex min-h-[2.75rem] w-full select-none items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-rose-400 transition active:bg-rose-500/15 hover:bg-rose-500/10"
+          >
+            <Trash2 className="h-4 w-4 shrink-0" />
+            {isBookmark ? '移除收藏' : '移除此筆紀錄'}
+          </button>
+        </div>
+      </div>
+    </BottomSheet>
   );
 }

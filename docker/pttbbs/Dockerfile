@@ -48,7 +48,6 @@ RUN mkdir -p /home/bbs/pttbbs /home/bbs/.cache \
     && git checkout --detach FETCH_HEAD
 
 COPY --chown=bbs:bbs pttbbs.conf.append /tmp/pttbbs.conf.append
-COPY --chown=bbs:bbs minptt_seed.c /home/bbs/pttbbs/util/minptt_seed.c
 
 RUN --mount=type=cache,target=/home/bbs/.cache/go-mod,uid=9999,gid=99 \
     --mount=type=cache,target=/home/bbs/.cache/go-build,uid=9999,gid=99 \
@@ -62,16 +61,23 @@ RUN --mount=type=cache,target=/home/bbs/.cache/go-mod,uid=9999,gid=99 \
       echo "Unsupported PTTBBS_PROFILE=${PTTBBS_PROFILE} (expected classic or nest)" >&2; \
       exit 1; \
     fi; \
-    make -j"$(nproc)" all install; \
-    make -C util CPROG_WITHOUT_UTIL="initbbs merge_board bbsmail minptt_seed" minptt_seed; \
-    install -c -m 755 util/minptt_seed /home/bbs/bin/minptt_seed; \
+    make -j"$(nproc)" all; \
+    make install; \
     make -C sample BBSHOME=/home/bbs install; \
     if [ -f sample/etc/reg.methods ] && [ ! -f /home/bbs/etc/reg.methods ]; then \
       cp sample/etc/reg.methods /home/bbs/etc/reg.methods; \
     fi; \
     printf '%s\n' "${PTTBBS_REF}" > /home/bbs/.pttbbs-ref; \
     printf '%s\n' "${PTTBBS_PROFILE}" > /home/bbs/.pttbbs-profile; \
-    rm -rf /home/bbs/pttbbs /tmp/pttbbs.conf.append
+    rm -f /tmp/pttbbs.conf.append
+
+# Compile our small pure-ASCII seeding helper in its own layer so seed tweaks reuse the cached pttbbs build.
+COPY --chown=bbs:bbs minptt_seed.c /home/bbs/pttbbs/util/minptt_seed.c
+RUN set -eux; \
+    cd /home/bbs/pttbbs; \
+    make -C util CPROG_WITHOUT_UTIL="initbbs merge_board bbsmail minptt_seed" minptt_seed; \
+    install -c -m 755 util/minptt_seed /home/bbs/bin/minptt_seed; \
+    rm -rf /home/bbs/pttbbs
 
 COPY --chown=bbs:bbs --chmod=0755 entrypoint.sh /home/bbs/entrypoint.sh
 

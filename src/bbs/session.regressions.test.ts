@@ -5410,4 +5410,312 @@ describe('PttBbsSession protocol state machine (regressions)', () => {
       }
     });
   });
+
+  describe('v0.5.15 store-release BBS hardening regressions', () => {
+    it('persists DDoS/BOT cooldown when socket closes inside 65ms settle after respondKickDuplicate, submit2faCode, or MOTD', async () => {
+      vi.useFakeTimers();
+      try {
+        for (const scenario of ['kick', '2fa', 'motd'] as const) {
+          let stage = 'login_user';
+          const env = installMockWs((text, ws) => {
+            if (stage === 'login_user' && text.includes(',')) {
+              stage = 'login_pass';
+              ws.emitScreen({ 20: '請輸入您的密碼：' });
+            } else if (stage === 'login_pass') {
+              if (scenario === 'kick') {
+                stage = 'kick';
+                ws.emitScreen({ 22: '注意: 您有其他連線，您想刪除其他重複登入嗎？[y/N]' });
+              } else if (scenario === '2fa') {
+                stage = '2fa';
+                ws.emitScreen({ 20: '請輸入兩步驟驗證碼 (2FA)：' });
+              } else {
+                stage = 'motd';
+                ws.emitScreen({ 23: '歡迎光臨 [請按任意鍵繼續]' });
+              }
+            } else if (
+              (scenario === 'kick' && stage === 'kick' && text === 'n\r') ||
+              (scenario === '2fa' && stage === '2fa' && text === '123456\r') ||
+              (scenario === 'motd' && stage === 'motd' && text === ' ')
+            ) {
+              stage = 'blocked';
+              ws.emitScreen({
+                10: '[PTT DDoS/BOT 偵測系統] 疑似不當連續登入，暫停連線，約 2 小時後恢復',
+              });
+              setTimeout(() => ws.close(), 10);
+            }
+          });
+          const storage = new Map<string, string>([['minptt_analytics_opt_out', '1']]);
+          (globalThis as unknown as { window: { localStorage: Storage } }).window.localStorage = {
+            getItem: (k: string) => (storage.has(k) ? storage.get(k)! : null),
+            setItem: (k: string, v: string) => {
+              storage.set(k, String(v));
+            },
+            removeItem: (k: string) => {
+              storage.delete(k);
+            },
+            clear: () => {
+              storage.clear();
+            },
+            key: () => null,
+            length: 0,
+          };
+          const user = `u_${scenario}`;
+          const session = new PttBbsSession();
+          try {
+            if (scenario === 'motd') {
+              const errP = session.login(user, 'secret', { remember: false }).catch((e) => e as Error);
+              await vi.advanceTimersByTimeAsync(10);
+              env.getWs().emitScreen({ 20: '請輸入代號，或以 guest 參觀：' });
+              await vi.advanceTimersByTimeAsync(300);
+              expect(((await errP) as Error).message).toContain('2 小時');
+            } else {
+              const loginP = session.login(user, 'secret', { remember: false });
+              await vi.advanceTimersByTimeAsync(10);
+              env.getWs().emitScreen({ 20: '請輸入代號，或以 guest 參觀：' });
+              await vi.advanceTimersByTimeAsync(200);
+              await loginP;
+              const stepP =
+                scenario === 'kick'
+                  ? session.respondKickDuplicate(false).catch((e) => e as Error)
+                  : session.submit2faCode('123456').catch((e) => e as Error);
+              await vi.advanceTimersByTimeAsync(250);
+              expect(((await stepP) as Error).message).toContain('2 小時');
+            }
+            expect(session.getSnapshot().status).toBe('error');
+            expect(session.getDdosBlockedUntil(user)).not.toBeNull();
+            expect(storage.get('minptt_bbs_login_cooldown_v2') ?? '').toContain(user);
+          } finally {
+            session.disconnect(false);
+            env.restore();
+          }
+        }
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('rejects anonymous=false on trailing-dot Anonymous. and skips captureLatestPublishedMeta on anonymous=true', async () => {
+      let stage = 'login_user';
+      let sentQ = false;
+      const runPost = async (anonymous: boolean, shown: string) => {
+        stage = 'login_user';
+        sentQ = false;
+        const env = installMockWs((text, ws) => {
+          if (stage === 'login_user' && text.includes(',')) {
+            stage = 'login_pass';
+            ws.emitScreen({ 20: '請輸入您的密碼：' });
+          } else if (stage === 'login_pass') {
+            stage = 'main';
+            ws.emitScreen(MAIN_MENU_SCREEN);
+          } else if (stage === 'main' && text === 's') {
+            ws.emitScreen({ 0: '【 選擇看板 】', 1: '請輸入看板名稱(按空白鍵自動搜尋): ' });
+          } else if (stage === 'main' && text === 'Test\r') {
+            stage = 'board';
+            ws.emitScreen({
+              ...BOARD_LIST_SCREEN,
+              3: '●  100     12/31 demo         □ [閒聊] old real post',
+            });
+          } else if (stage === 'board' && text === '\x10') {
+            stage = 'title';
+            ws.emitScreen({ 19: '發表文章於【 Test 】 看板', 22: '標題：' });
+          } else if (stage === 'title' && text.endsWith('\r')) {
+            stage = 'editor';
+            ws.emitScreen({ 0: '編輯文章', 23: '編輯文章 (^X)存檔 輔助說明' });
+          } else if (stage === 'editor' && text === '\x18') {
+            stage = 'save';
+            ws.emitScreen({
+              0: '【檔案處理】',
+              1: '[S/V]發文 (T)改標題 (A)放棄 (E)繼續 (R/W/D)讀寫刪暫存檔',
+              2: '確定要儲存檔案嗎？ ',
+            });
+          } else if (stage === 'save' && text === 's\r') {
+            stage = 'anon';
+            ws.emitScreen({
+              0: '【檔案處理】',
+              1: '[S/V]發文 (T)改標題 (A)放棄 (E)繼續 (R/W/D)讀寫刪暫存檔',
+              2: '確定要儲存檔案嗎？ s',
+              3: '請輸入你想用的ID，或直接按[Enter]暱名，或按[r][R]用真名：',
+            });
+          } else if (stage === 'anon' && (text === '\r' || text === 'r\r')) {
+            stage = 'anon_confirm';
+            ws.emitScreen({
+              0: '【檔案處理】',
+              3: `使用名稱: ${shown}`,
+              4: '確定[y/N]? ',
+            });
+          } else if (stage === 'anon_confirm' && text === 'y\r') {
+            stage = 'board_after';
+            ws.emitScreen({
+              ...BOARD_LIST_SCREEN,
+              3: '   100     12/31 demo         □ [閒聊] old real post',
+              4: '●  101     12/31 Anonymous.   □ [閒聊] new anon post',
+            });
+          } else if (text === 'Q') {
+            sentQ = true;
+            ws.emitScreen({
+              ...BOARD_LIST_SCREEN,
+              14: '│ 文章代碼(AID): #1Kd-77xF (Test) [ptt.cc] [閒聊] old real post        │',
+              23: ' 文章資訊  (Q)價格列表 (V)推噓明細',
+            });
+          } else if (text.includes('\x1b[D')) {
+            stage = 'main';
+            ws.emitScreen(MAIN_MENU_SCREEN);
+          }
+        });
+        const session = new PttBbsSession();
+        try {
+          const loginP = session.login('demo', 'secret', { remember: false });
+          await new Promise((r) => setTimeout(r, 10));
+          env.getWs().emitScreen({ 20: '請輸入代號，或以 guest 參觀：' });
+          await loginP;
+          return await session.postArticle({
+            board: 'Test',
+            title: 'hello',
+            body: 'body',
+            anonymous,
+          });
+        } finally {
+          session.disconnect(false);
+          env.restore();
+        }
+      };
+
+      await expect(runPost(false, 'Anonymous.')).rejects.toThrow(/匿名/);
+      const anonRes = await runPost(true, 'Anonymous.');
+      expect(anonRes).toEqual({});
+      expect(sentQ).toBe(false);
+    });
+
+    it('pushArticle does not resolve on transiently cleared row 23 before rejection vmsg', async () => {
+      let stage = 'login_user';
+      const env = installMockWs((text, ws) => {
+        if (stage === 'login_user' && text.includes(',')) {
+          stage = 'login_pass';
+          ws.emitScreen({ 20: '請輸入您的密碼：' });
+        } else if (stage === 'login_pass') {
+          stage = 'main';
+          ws.emitScreen(MAIN_MENU_SCREEN);
+        } else if (stage === 'main' && text === 's') {
+          ws.emitScreen({ 0: '【 選擇看板 】', 1: '請輸入看板名稱(按空白鍵自動搜尋): ' });
+        } else if (stage === 'main' && text === 'Test\r') {
+          stage = 'board';
+          ws.emitScreen(BOARD_LIST_SCREEN);
+        } else if (stage === 'board' && text.startsWith('#')) {
+          ws.emitScreen({ ...BOARD_LIST_SCREEN, 23: `搜尋文章代碼(AID): ${text.trim()}` });
+          setTimeout(() => ws.emitScreen(BOARD_LIST_SCREEN), 5);
+        } else if (stage === 'board' && text === 'X') {
+          stage = 'push_choice';
+          ws.emitScreen({
+            ...BOARD_LIST_SCREEN,
+            23: '您覺得這篇文章 1.值得推薦 2.給它噓聲 3.只加→註解 [1]?',
+          });
+        } else if (stage === 'push_choice' && (text === '1' || text === '2' || text === '3')) {
+          stage = 'push_input';
+          ws.emitScreen({ ...BOARD_LIST_SCREEN, 23: '→ demo: ' });
+        } else if (stage === 'push_input' && text.endsWith('\r')) {
+          stage = 'push_confirm';
+          ws.emitScreen({ ...BOARD_LIST_SCREEN, 23: '確定[y/N]: ' });
+        } else if (stage === 'push_confirm' && text === 'y\r') {
+          stage = 'cleared';
+          // First packet clears row 23 before vmsg arrives
+          ws.emitScreen({ ...BOARD_LIST_SCREEN, 23: '' });
+          setTimeout(() => {
+            ws.emitScreen({ ...BOARD_LIST_SCREEN, 23: '無法推文：權限不足 [請按任意鍵繼續]' });
+          }, 30);
+        } else if (stage === 'cleared' && text === ' ') {
+          stage = 'board';
+          ws.emitScreen(BOARD_LIST_SCREEN);
+        } else if (text.includes('\x1b[D')) {
+          stage = 'main';
+          ws.emitScreen(MAIN_MENU_SCREEN);
+        }
+      });
+      const session = new PttBbsSession();
+      try {
+        const loginP = session.login('demo', 'secret', { remember: false });
+        await new Promise((r) => setTimeout(r, 10));
+        env.getWs().emitScreen({ 20: '請輸入代號，或以 guest 參觀：' });
+        await loginP;
+        await expect(session.pushArticle('Test', '#1Kd-77xF', 'arrow', 'hi')).rejects.toThrow(
+          /無法推文/,
+        );
+      } finally {
+        session.disconnect(false);
+        env.restore();
+      }
+    });
+
+    it('editArticleBody refuses to skip mismatched boundary lines when originalBody is stale', async () => {
+      let stage = 'login_user';
+      let ctrlYCount = 0;
+      const env = installMockWs((text, ws) => {
+        if (stage === 'login_user' && text.includes(',')) {
+          stage = 'login_pass';
+          ws.emitScreen({ 20: '請輸入您的密碼：' });
+        } else if (stage === 'login_pass') {
+          stage = 'main';
+          ws.emitScreen(MAIN_MENU_SCREEN);
+        } else if (stage === 'main' && text === 's') {
+          ws.emitScreen({ 0: '【 選擇看板 】', 1: '請輸入看板名稱(按空白鍵自動搜尋): ' });
+        } else if (stage === 'main' && text === 'Test\r') {
+          stage = 'board';
+          ws.emitScreen(BOARD_LIST_SCREEN);
+        } else if (stage === 'board' && text.startsWith('#')) {
+          ws.emitScreen({ ...BOARD_LIST_SCREEN, 23: `搜尋文章代碼(AID): ${text.trim()}` });
+          setTimeout(() => ws.emitScreen(BOARD_LIST_SCREEN), 5);
+        } else if (stage === 'board' && text === 'Q') {
+          ws.emitScreen({
+            ...BOARD_LIST_SCREEN,
+            14: '│ 文章代碼(AID): #1Kd-77xF (Test) [ptt.cc] [測試] Title                │',
+            23: ' 文章資訊  (Q)價格列表 (V)推噓明細',
+          });
+        } else if (stage === 'board' && text === ' ') {
+          ws.emitScreen(BOARD_LIST_SCREEN);
+        } else if (stage === 'board' && text === 'E') {
+          stage = 'editor';
+          const raw = [
+            '\x1b[2J',
+            '\x1b[1;1H作者: demo (demo) 看板: Test',
+            '\x1b[2;1H標題: [測試] Title',
+            '\x1b[3;1H時間: Thu Dec 31 12:00:00 2026',
+            '\x1b[5;1H--',
+            '\x1b[6;1H※ 發信站: 批踢踢實業坊(ptt.cc), 來自: 1.2.3.4',
+            '\x1b[7;1H※ 文章網址: https://www.ptt.cc/bbs/Test/M.1419764167.A.ECF.html',
+            '\x1b[24;1H 編輯文章  (^X)存檔 (^C)色碼         (Esc-h)按鍵 (^Z)說明║插入│aipr║  5:  1',
+            '\x1b[5;1H',
+          ].join('');
+          const bytes = new TextEncoder().encode(raw);
+          ws.onmessage?.({ data: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) });
+        } else if (stage === 'editor' && text === '\x19') {
+          ctrlYCount++;
+        } else if (stage === 'editor' && text.startsWith('\x18')) {
+          stage = 'board';
+          ws.emitScreen(BOARD_LIST_SCREEN);
+        } else if (text.includes('\x1b[D')) {
+          stage = 'main';
+          ws.emitScreen(MAIN_MENU_SCREEN);
+        }
+      });
+      const session = new PttBbsSession();
+      try {
+        const loginP = session.login('demo', 'secret', { remember: false });
+        await new Promise((r) => setTimeout(r, 10));
+        env.getWs().emitScreen({ 20: '請輸入代號，或以 guest 參觀：' });
+        await loginP;
+        // Stale originalBody claims there was a quoted `-- / ※ 發信站: 舊站` that no longer exists
+        await expect(
+          session.editArticleBody({
+            board: 'Test',
+            aid: '#1Kd-77xF',
+            body: 'updated',
+            originalBody: '--\n※ 發信站: 舊站\n※ 文章網址: https://www.ptt.cc/bbs/Test/M.1419764167.A.ECF.html',
+          }),
+        ).rejects.toThrow(/保護/);
+        expect(ctrlYCount).toBe(0);
+      } finally {
+        session.disconnect(false);
+        env.restore();
+      }
+    });
+  });
 });

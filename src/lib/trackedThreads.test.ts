@@ -1746,4 +1746,83 @@ describe('trackedThreadsStore lifecycle & throttled HTTPS checker', () => {
     expect(firstAutoAborted).toBe(true);
     await Promise.all([auto1, auto2]);
   });
+
+  it('trips IP-level rate-limit breaker on HTTP 403 across accounts and stops after 3 consecutive errors', async () => {
+    trackedThreadsStore.resetForTests();
+    const baseNow = 1_800_000_000_000;
+    for (let i = 1; i <= 5; i++) {
+      trackedThreadsStore.upsert('alice', {
+        board: 'Test',
+        articleId: `M.170000000${i}.A.001`,
+        title: `Post ${i}`,
+        author: 'op',
+        source: 'manual',
+        now: baseNow,
+      });
+    }
+    trackedThreadsStore.upsert('bob', {
+      board: 'Test',
+      articleId: 'M.1700000099.A.001',
+      title: 'Bob Post',
+      author: 'op',
+      source: 'manual',
+      now: baseNow,
+    });
+
+    // 3 consecutive transient errors abort the remaining batch without issuing all 5 calls
+    const errFetch = vi.fn(async () => {
+      throw new Error('network down');
+    });
+    const errRes = await trackedThreadsStore.checkForUpdates('alice', {
+      over18Confirmed: true,
+      force: false,
+      now: baseNow + 1_000,
+      deps: {
+        fetchDetail: errFetch,
+        pollOnce: vi.fn(async () => ({ status: 'idle' as const })),
+        hasPollingSession: () => false,
+        isNative: () => false,
+        isDemo: () => false,
+      },
+    });
+    expect(errFetch.mock.calls.length).toBeLessThanOrEqual(4);
+    expect(errRes.rateLimited).toBeUndefined();
+
+    // HTTP 403 sets IP-level cooldown shared with bob
+    const forbiddenFetch = vi.fn(async () => {
+      const err = new Error('HTTP 403 Forbidden') as Error & { status?: number };
+      err.status = 403;
+      throw err;
+    });
+    const forbiddenRes = await trackedThreadsStore.checkForUpdates('alice', {
+      over18Confirmed: true,
+      force: true,
+      now: baseNow + 2_000,
+      deps: {
+        fetchDetail: forbiddenFetch,
+        pollOnce: vi.fn(async () => ({ status: 'idle' as const })),
+        hasPollingSession: () => false,
+        isNative: () => false,
+        isDemo: () => false,
+      },
+    });
+    expect(forbiddenRes.rateLimited).toBe(true);
+
+    const bobFetch = vi.fn();
+    const bobRes = await trackedThreadsStore.checkForUpdates('bob', {
+      over18Confirmed: true,
+      force: true,
+      now: baseNow + 3_000,
+      deps: {
+        fetchDetail: bobFetch,
+        pollOnce: vi.fn(async () => ({ status: 'idle' as const })),
+        hasPollingSession: () => false,
+        isNative: () => false,
+        isDemo: () => false,
+      },
+    });
+    expect(bobRes.skippedByCooldown).toBe(true);
+    expect(bobRes.rateLimited).toBe(true);
+    expect(bobFetch).not.toHaveBeenCalled();
+  });
 });

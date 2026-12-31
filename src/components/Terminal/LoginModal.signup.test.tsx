@@ -236,11 +236,19 @@ describe('LoginModal PTT signup guide', () => {
     const inputs = form.querySelectorAll('input');
     const userInput = inputs[0] as HTMLInputElement;
     const passInput = inputs[1] as HTMLInputElement;
+    const termsCheckbox = form.querySelector(
+      '[data-testid="login-accept-terms-checkbox"]',
+    ) as HTMLInputElement;
     const submitBtn = form.querySelector('button[type="submit"]') as HTMLButtonElement;
 
     act(() => {
       setInputValue(userInput, 'alice');
       setInputValue(passInput, 'secret123');
+    });
+    // Must stay disabled until explicit EULA/zero-tolerance checkbox is checked (Apple 1.2)
+    expect(submitBtn.disabled).toBe(true);
+    act(() => {
+      termsCheckbox.click();
     });
     expect(submitBtn.disabled).toBe(false);
 

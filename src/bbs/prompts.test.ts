@@ -13,6 +13,7 @@ import {
   detectPttLoginBlock,
   detectVeditBodyStartRow,
   extractBbsCooldownSeconds,
+  extractVeditOriginBoundariesInBody,
   findLatestRegularBoardArticle,
   findReplyDestPromptLine,
   formatSanitizedLoginSnippet,
@@ -2353,5 +2354,77 @@ describe('BBS 24x80 bottom-line prompt detection', () => {
       22: '請問要引用原文嗎(Y/N/All/Repost)?[Y] ',
     });
     expect(isReplyQuotePrompt(realQuotePrompt)).toBe(true);
+  });
+
+  it('v0.5.15 hardening: custom cursors, comment-editor row-22 immunity, reverse-video TODO:, split-packet ?, and boundary text extraction', () => {
+    // 1. Custom PTT cursor glyphs in psb_comment_editor and vote details
+    const myComments = makeScreen({
+      0: '我的留言',
+      1: '  樓層  作者     內容',
+      2: '◆  1F   alice    第一則',
+      3: '   -2F  alice    <已刪除>',
+      4: '=> 3F   alice    第三則',
+    });
+    const parsedRows = parseMyCommentsScreenRows(myComments);
+    expect(parsedRows.map((r) => [r.floor, r.isCursor, Boolean(r.isDeleted)])).toEqual([
+      [1, true, false],
+      [2, false, true],
+      [3, true, false],
+    ]);
+
+    const votes = makeScreen({
+      0: '文章評分明細 推: 2 噓: 0',
+      2: '► [  1] 2026/12/31 12:00:00 推(+1) alice',
+      3: '  [  2] 2026/12/31 12:01:00 推(+1) bob',
+    });
+    expect(parseVoteDetailsScreen(votes).items.map((v) => v.userId)).toEqual(['alice', 'bob']);
+
+    // 2. detectBbsRestriction ignores row-22 and full-screen text inside editMyComment / vtextarea
+    const vtaWithRestrictionText = makeScreen({
+      0: '修改留言  樓層 1F',
+      5: '  使用者不可發言 只是舉例',
+      20: '請輸入留言 (Enter換行, ^Y刪行, ^X送出, ^C取消)',
+      22: '  不要講太快了，唯讀也不代表禁止留言',
+      23: ' 留言 1/15  ^X送出  Enter換行  ^C放棄',
+    });
+    expect(detectBbsRestriction(vtaWithRestrictionText)).toBeNull();
+    // Genuine row-23 restriction banner still triggers
+    vtaWithRestrictionText[23] = '系統禁止短時間內大量留言 [請按任意鍵繼續]';
+    expect(detectBbsRestriction(vtaWithRestrictionText)).toBe('RATE_LIMIT');
+
+    // 3. Reverse-video `TODO:` in prefix-less vtextarea is NOT empty
+    const screen = new AnsiScreen();
+    screen.feed('\x1b[2J');
+    screen.feed('\x1b[21;1H請輸入留言 (Enter換行, ^Y刪行, ^X送出, ^C取消)');
+    screen.feed('\x1b[22;1H  \x1b[0;7mTODO:\x1b[0m');
+    screen.feed('\x1b[24;1H 留言 1/15  ^X送出  Enter換行  ^C放棄');
+    const lines = Array.from({ length: 24 }, (_, r) => screen.getLineText(r));
+    expect(isNewCommentMultilineEditorEmpty(lines, screen.getRows())).toBe(false);
+
+    // Non-reverse `alice: ` prefix with blank rules IS empty
+    const screenPrefix = new AnsiScreen();
+    screenPrefix.feed('\x1b[2J');
+    screenPrefix.feed('\x1b[21;1H請輸入留言 (Enter換行, ^Y刪行, ^X送出, ^C取消)');
+    screenPrefix.feed('\x1b[22;1Halice: \x1b[0;1;30m_____\x1b[0m');
+    screenPrefix.feed('\x1b[24;1H 留言 1/15  ^X送出  Enter換行  ^C放棄');
+    const pLines = Array.from({ length: 24 }, (_, r) => screenPrefix.getLineText(r));
+    expect(isNewCommentMultilineEditorEmpty(pLines, screenPrefix.getRows())).toBe(true);
+
+    // 4. Split-packet push/vote/rating prompts without `?` / `？` do not match prematurely
+    const partialPrompt = makeScreen({ 23: '您覺得這篇文章 1.值得推薦 2.給它噓聲 ' });
+    expect(isLegacyPushTypePrompt(partialPrompt)).toBe(false);
+    expect(isLegacyCompatVotePrompt(partialPrompt)).toBe(false);
+    expect(isIndependentRatingPrompt(partialPrompt)).toBe(false);
+
+    const compatPrompt = makeScreen({
+      23: '您覺得這篇文章 1.值得推薦 2.給它噓聲 3.只留言 [1]? ',
+    });
+    expect(isLegacyCompatVotePrompt(compatPrompt)).toBe(true);
+    expect(isLegacyPushTypePrompt(compatPrompt)).toBe(false);
+
+    // 5. extractVeditOriginBoundariesInBody preserves ordered normalized text
+    expect(
+      extractVeditOriginBoundariesInBody('hi\n--\n※ 發信站: 舊站\n推 alice: good\nbye'),
+    ).toEqual(['--', '※ 發信站: 舊站', '推 alice: good']);
   });
 });

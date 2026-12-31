@@ -236,7 +236,12 @@ export function createPttPollingClient(config: PttPollingClientConfig): PttPolli
         timeoutMs: 4_000,
         signal,
       });
-      if (pollRes.status === 429 || pollRes.status === 503) {
+      if (
+        pollRes.status === 403 ||
+        pollRes.status === 429 ||
+        pollRes.status === 503 ||
+        (pollRes.status >= 520 && pollRes.status <= 526)
+      ) {
         return { payload: null, serverError: true, httpStatus: pollRes.status };
       }
       if (pollRes.status >= 500) {
@@ -505,7 +510,12 @@ export function createPttPollingClient(config: PttPollingClientConfig): PttPolli
       session.etag = null;
       return { status: 'idle' };
     }
-    if (lpRes.status === 429 || lpRes.status === 503) {
+    if (
+      lpRes.status === 403 ||
+      lpRes.status === 429 ||
+      lpRes.status === 503 ||
+      (lpRes.status >= 520 && lpRes.status <= 526)
+    ) {
       return { status: 'error', httpStatus: lpRes.status };
     }
     if (lpRes.status >= 500) {
@@ -568,7 +578,12 @@ export function createPttPollingClient(config: PttPollingClientConfig): PttPolli
     }
 
     if (!payload) {
-      if (deltaHttpStatus === 429 || deltaHttpStatus === 503) {
+      if (
+        deltaHttpStatus === 403 ||
+        deltaHttpStatus === 429 ||
+        deltaHttpStatus === 503 ||
+        (typeof deltaHttpStatus === 'number' && deltaHttpStatus >= 520 && deltaHttpStatus <= 526)
+      ) {
         return { status: 'error', httpStatus: deltaHttpStatus };
       }
       return { status: deltaServerError ? 'error' : 'idle' };

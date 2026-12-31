@@ -102,10 +102,11 @@
 3. **Which of the following methods of account creation does your app support?** → **My app does not allow users to create an account**（第三方 PTT 客戶端，無自有帳號系統）
 4. **Do you provide a way for users to request that their data is deleted?** → **No**（僅收集無法識別個人身分之匿名統計，且可於設定一鍵關閉；無個人資料儲存於開發者伺服器）
 5. **Data types collected（僅勾選 Collected，全部 NOT Shared）**：
-   - **App activity → App interactions**：Collected = Yes, Shared = No, Optional = Yes（設定可一鍵關閉）, Purpose = **Analytics**
-   - **App info and performance → Diagnostics**：Collected = Yes, Shared = No, Optional = Yes, Purpose = **Analytics**, **App functionality**
-   - **Device or other IDs**：若將本機隨機安裝 UUID 視為 App-specific ID，可勾選 Collected = Yes, Shared = No, Optional = Yes, Purpose = **Analytics**（完全不關聯身分、非 Advertising ID）
-   - 其餘所有個人資料（帳號密碼、姓名、Email、訊息、照片等）：**不勾選**（帳密僅存本機 AndroidKeyStore 並直連 PTT，不經由開發者伺服器）。
+   > 因首次冷啟動預設即發送當日第 1 次匿名統計（使用者須進入「設定 → 匿名使用統計」方可關閉後續所有統計），依 Google Play Data Safety 規範 `Optional` 請填 **No（Required）**。
+   - **Location → Approximate location**：Collected = Yes, Shared = No, Optional = No, Purpose = **Analytics**（Umami Cloud 依標準 HTTPS 連線 IP 推算之粗略地區；不請求裝置定位權限）
+   - **App activity → App interactions**：Collected = Yes, Shared = No, Optional = No, Purpose = **Analytics**
+   - **Device or other IDs**：**必須勾選** Collected = Yes, Shared = No, Optional = No, Purpose = **Analytics**（對應本機 `localStorage` 隨機安裝 UUID，用於每日匿名去重；完全不關聯身分、非 Advertising ID）
+   - 其餘所有個人資料（帳號密碼、姓名、Email、訊息、照片、Diagnostics 等）：**不勾選**（帳密僅存本機 AndroidKeyStore 並直連 PTT，不經由開發者伺服器）。
 
 ---
 

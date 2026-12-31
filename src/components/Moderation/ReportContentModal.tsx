@@ -1,5 +1,15 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Ban, CheckCircle2, ExternalLink, Flag, Mail, ShieldAlert, X } from 'lucide-react';
+import {
+  Ban,
+  Check,
+  CheckCircle2,
+  Copy,
+  ExternalLink,
+  Flag,
+  Mail,
+  ShieldAlert,
+  X,
+} from 'lucide-react';
 import { useSheetSwipeDismiss } from '../../hooks/useSheetSwipeDismiss';
 import {
   BottomSheet,
@@ -8,9 +18,12 @@ import {
   SHEET_FLUSH_HEADER_CLASS,
 } from '../UI/BottomSheet';
 import { useBackHandler } from '../../lib/backButton';
-import { openExternalUrl } from '../../native/pttNative';
+import { copyTextNative, openExternalUrl } from '../../native/pttNative';
 import {
+  buildReportCopyText,
   buildReportMailtoUrl,
+  FEEDBACK_FORM_URL,
+  MODERATION_REPORT_EMAIL,
   REPORT_REASON_OPTIONS,
   SUPPORT_URL,
   TERMS_OF_USE_URL,
@@ -44,6 +57,7 @@ export function ReportContentModal({
   const [alsoBlockAuthor, setAlsoBlockAuthor] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [submittedBlockedAuthor, setSubmittedBlockedAuthor] = useState(false);
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
 
   const targetIdentity = target
     ? `${target.kind}:${target.board}:${target.articleId}:${target.floor ?? ''}`
@@ -54,6 +68,7 @@ export function ReportContentModal({
     setAlsoBlockAuthor(false);
     setSubmitted(false);
     setSubmittedBlockedAuthor(false);
+    setCopyState('idle');
   }, [targetIdentity]);
 
   const sheetSwipe = useSheetSwipeDismiss({
@@ -88,9 +103,34 @@ export function ReportContentModal({
     return buildReportMailtoUrl(target, selectedReason.label);
   }, [target, selectedReason.label]);
 
+  const copyText = useMemo(() => {
+    if (!target) return '';
+    return buildReportCopyText(target, selectedReason.label);
+  }, [target, selectedReason.label]);
+
+  const handleCopyReport = async () => {
+    if (!copyText) return;
+    let ok = false;
+    try {
+      ok = await copyTextNative(copyText);
+    } catch {
+      ok = false;
+    }
+    if (!ok && typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(copyText);
+        ok = true;
+      } catch {
+        ok = false;
+      }
+    }
+    setCopyState(ok ? 'copied' : 'failed');
+  };
+
   if (!target) return null;
 
   const isPush = target.kind === 'push';
+  const isMail = target.kind === 'mail';
   const showBlockOption = Boolean(
     canBlockAuthor && target.authorId && target.authorId !== '-' && !authorAlreadyBlocked,
   );
@@ -109,7 +149,7 @@ export function ReportContentModal({
 
   return (
     <BottomSheet
-      ariaLabel={isPush ? '檢舉或隱藏推文' : '檢舉或隱藏文章'}
+      ariaLabel={isPush ? '檢舉或隱藏推文' : isMail ? '檢舉或隱藏信件' : '檢舉或隱藏文章'}
       testId="report-content-modal"
       onClose={onClose}
       swipe={sheetSwipe}
@@ -139,13 +179,15 @@ export function ReportContentModal({
             <div>
               <h2 className="text-sm font-bold text-[var(--text-primary)]">
                 {submitted
-                  ? '已隱藏並建立回報'
+                  ? '已在本機隱藏，請寄出回報'
                   : isPush
                     ? '檢舉／隱藏此推文'
-                    : '檢舉／隱藏此文章'}
+                    : isMail
+                      ? '檢舉／隱藏此信件'
+                      : '檢舉／隱藏此文章'}
               </h2>
               <p className="text-[0.6875rem] text-[var(--text-muted)]">
-                {target.board}
+                {isMail ? '站內信' : target.board}
                 {isPush && target.floor ? ` · #${target.floor} 樓` : ''}
                 {target.authorId ? ` · ${target.authorId}` : ''}
               </p>
@@ -169,19 +211,27 @@ export function ReportContentModal({
             <div data-testid="report-content-submitted" className="space-y-3">
               <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3.5 py-3 text-xs leading-relaxed text-emerald-300">
                 <p className="font-semibold">
-                  {isPush ? '已立即在您的裝置隱藏這則推文。' : '已立即在您的裝置隱藏這篇文章。'}
+                  {isPush
+                    ? '已立即在您的裝置隱藏這則推文。'
+                    : isMail
+                      ? '已立即在您的裝置隱藏這封信件。'
+                      : '已立即在您的裝置隱藏這篇文章。'}
                   {submittedBlockedAuthor && target.authorId
-                    ? `同時已封鎖 ${target.authorId} 的所有文章與推文。`
+                    ? `同時已封鎖 ${target.authorId}。`
                     : ''}
                 </p>
                 <p className="mt-1 text-[0.6875rem] opacity-90">
-                  您隨時可於「設定 → 資料管理」還原已隱藏內容或管理黑名單。
+                  您隨時可於「設定 → 資料管理」或「黑名單與關鍵字過濾」管理已隱藏內容與封鎖名單。
                 </p>
               </div>
 
               <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-3 text-xs leading-relaxed text-[var(--text-secondary)]">
                 <p>
-                  MinPtt 為獨立第三方開源閱讀器，文章與推文存放於批踢踢實業坊（PTT）官方站台。若需進一步處理違規內容，您可點擊下方按鈕直接寄送檢舉信給 MinPtt 開發者（我們將於 24 小時內審核與協助），亦可依 PTT 站規向該板板主申訴。
+                  MinPtt 無自建開發者伺服器，不會自動上傳檢舉。請點下方開啟郵件 App 寄出，或複製回報內容寄至{' '}
+                  <span className="select-text font-mono font-semibold text-[var(--text-primary)]">
+                    {MODERATION_REPORT_EMAIL}
+                  </span>
+                  （我們將於 24 小時內審核協助），亦可透過線上表單或依 PTT 站規向板主申訴。
                 </p>
               </div>
 
@@ -196,12 +246,49 @@ export function ReportContentModal({
                 </a>
                 <button
                   type="button"
-                  onClick={() => void openExternalUrl(SUPPORT_URL)}
-                  className="flex min-h-[2.5rem] w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--bg-elevated)] px-4 py-2 text-xs font-semibold text-[var(--text-secondary)] ring-1 ring-[var(--border-subtle)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                  data-testid="report-content-copy"
+                  onClick={() => void handleCopyReport()}
+                  className="flex min-h-[2.5rem] w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--bg-elevated)] px-4 py-2 text-xs font-semibold text-[var(--text-primary)] ring-1 ring-[var(--border-subtle)] transition hover:bg-[var(--bg-hover)]"
                 >
-                  <ExternalLink className="h-3.5 w-3.5 shrink-0" />
-                  查看檢舉與社群支援說明
+                  {copyState === 'copied' ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                      已複製回報內容與信箱
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5 shrink-0" />
+                      複製回報內容與信箱（無郵件 App 備援）
+                    </>
+                  )}
                 </button>
+                {copyState === 'failed' && (
+                  <pre
+                    data-testid="report-content-copy-fallback"
+                    className="max-h-36 select-all overflow-y-auto whitespace-pre-wrap break-words rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-app)] p-2.5 font-mono text-[0.6875rem] leading-relaxed text-[var(--text-secondary)]"
+                  >
+                    {copyText}
+                  </pre>
+                )}
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    data-testid="report-content-form"
+                    onClick={() => void openExternalUrl(FEEDBACK_FORM_URL)}
+                    className="flex min-h-[2.5rem] w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--bg-elevated)] px-3 py-2 text-xs font-semibold text-[var(--text-secondary)] ring-1 ring-[var(--border-subtle)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                    線上回報表單
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void openExternalUrl(SUPPORT_URL)}
+                    className="flex min-h-[2.5rem] w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--bg-elevated)] px-3 py-2 text-xs font-semibold text-[var(--text-secondary)] ring-1 ring-[var(--border-subtle)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                    檢舉與支援說明
+                  </button>
+                </div>
                 <button
                   type="button"
                   onClick={onClose}
@@ -281,7 +368,7 @@ export function ReportContentModal({
               <div className="flex items-start gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-app)]/60 px-3 py-2 text-[0.6875rem] leading-relaxed text-[var(--text-muted)]">
                 <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
                 <span>
-                  送出後會立即在本機隱藏此內容，並可透過 Email 通報開發者依{' '}
+                  點擊後會立即在本機隱藏此內容，並於下一步產生預填回報供您透過 Email 或複製內容寄給開發者，依{' '}
                   <button
                     type="button"
                     onClick={() => void openExternalUrl(TERMS_OF_USE_URL)}
@@ -306,7 +393,7 @@ export function ReportContentModal({
                   data-testid="report-content-submit"
                   className="min-h-[2.75rem] flex-1 rounded-xl bg-rose-600 px-4 py-2.5 text-xs font-bold text-white transition active:scale-[0.98] hover:brightness-110"
                 >
-                  隱藏並提交回報
+                  隱藏並準備回報
                 </button>
               </div>
             </form>

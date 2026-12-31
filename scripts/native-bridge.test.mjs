@@ -853,6 +853,8 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     expect(privacyManifest).toContain('<false/>');
     expect(privacyManifest).toContain('<key>NSPrivacyCollectedDataTypes</key>');
     expect(privacyManifest).toContain('<string>NSPrivacyCollectedDataTypeDeviceID</string>');
+    expect(privacyManifest).toContain('<string>NSPrivacyCollectedDataTypeCoarseLocation</string>');
+    expect(privacyManifest).not.toContain('NSPrivacyCollectedDataTypeOtherDiagnosticData');
     expect(privacyManifest).toContain('<key>NSPrivacyAccessedAPITypes</key>');
     expect(privacyManifest).toContain('<string>NSPrivacyAccessedAPICategoryUserDefaults</string>');
     expect(privacyManifest).toContain('<string>CA92.1</string>');

@@ -572,6 +572,10 @@ async function main() {
       );
       await setInputValue(cdp, 'input[placeholder="輸入你的 PTT 帳號"]', USER1);
       await setInputValue(cdp, 'input[placeholder="輸入密碼"]', PASS1);
+      await evalJs(
+        cdp,
+        `(() => { const cb = document.querySelector('[data-testid="login-accept-terms-checkbox"]'); if (cb && !cb.checked) cb.click(); })()`,
+      );
       await clickButtonByText(cdp, null, '登入 PTT');
       await waitUntil(
         cdp,
@@ -842,6 +846,10 @@ async function main() {
           );
           await setInputValue(cdp, 'input[placeholder="輸入你的 PTT 帳號"]', USER1);
           await setInputValue(cdp, 'input[placeholder="輸入密碼"]', PASS1);
+          await evalJs(
+            cdp,
+            `(() => { const cb = document.querySelector('[data-testid="login-accept-terms-checkbox"]'); if (cb && !cb.checked) cb.click(); })()`,
+          );
           await clickButtonByText(cdp, null, '登入 PTT');
           await waitUntil(
             cdp,

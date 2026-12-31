@@ -5,10 +5,12 @@ import android.content.res.Configuration;
 import androidx.activity.result.ActivityResult;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import com.getcapacitor.Bridge;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
+import com.getcapacitor.PluginResult;
 import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.util.ArrayList;
@@ -35,6 +37,101 @@ public class PttNativePlugin extends Plugin {
     private final PttNativeBillingManager billingManager = new PttNativeBillingManager(this);
     private final Object listenerLock = new Object();
     private final Map<String, List<PluginCall>> safeListeners = new HashMap<>();
+    private volatile long bridgeThreadId = -1L;
+
+    /**
+     * Routes `resolve`/`reject` back onto Capacitor's single-threaded `CapacitorPlugins` handler
+     * so `Bridge.releaseCall` does not mutate Capacitor's unsynchronized `savedCalls` HashMap
+     * concurrently from OkHttp, Play Billing, timeout, or UI threads.
+     */
+    private final class BridgeThreadPluginCall extends PluginCall {
+        @NonNull
+        final PluginCall delegate;
+
+        BridgeThreadPluginCall(@NonNull PluginCall delegate) {
+            super(
+                null,
+                delegate.getPluginId(),
+                delegate.getCallbackId(),
+                delegate.getMethodName(),
+                delegate.getData()
+            );
+            this.delegate = delegate;
+        }
+
+        private void runOnBridgeThread(@NonNull Runnable task) {
+            long targetId = bridgeThreadId;
+            if (targetId != -1L && Thread.currentThread().getId() == targetId) {
+                task.run();
+                return;
+            }
+            Bridge currentBridge = bridge;
+            if (currentBridge != null) {
+                currentBridge.execute(task);
+            } else {
+                task.run();
+            }
+        }
+
+        @Override
+        public void successCallback(PluginResult successResult) {
+            runOnBridgeThread(() -> delegate.successCallback(successResult));
+        }
+
+        @Override
+        public void resolve(JSObject data) {
+            runOnBridgeThread(() -> delegate.resolve(data));
+        }
+
+        @Override
+        public void resolve() {
+            runOnBridgeThread(delegate::resolve);
+        }
+
+        @Override
+        public void errorCallback(String msg) {
+            runOnBridgeThread(() -> delegate.errorCallback(msg));
+        }
+
+        @Override
+        public void reject(String msg, String code, Exception ex, JSObject data) {
+            runOnBridgeThread(() -> delegate.reject(msg, code, ex, data));
+        }
+
+        @Override
+        public void setKeepAlive(Boolean keepAlive) {
+            delegate.setKeepAlive(keepAlive);
+        }
+
+        @Override
+        public boolean isKeptAlive() {
+            return delegate.isKeptAlive();
+        }
+
+        @Override
+        public void save() {
+            delegate.save();
+        }
+
+        @Override
+        public void release(Bridge bridge) {
+            runOnBridgeThread(() -> delegate.release(bridge));
+        }
+    }
+
+    @NonNull
+    private PluginCall wrapCall(@NonNull PluginCall call) {
+        if (bridgeThreadId == -1L && "CapacitorPlugins".equals(Thread.currentThread().getName())) {
+            bridgeThreadId = Thread.currentThread().getId();
+        }
+        if (call instanceof BridgeThreadPluginCall) return call;
+        return new BridgeThreadPluginCall(call);
+    }
+
+    @NonNull
+    private static PluginCall unwrapCall(@NonNull PluginCall call) {
+        return call instanceof BridgeThreadPluginCall ? ((BridgeThreadPluginCall) call).delegate : call;
+    }
 
     @Override
     public void load() {
@@ -139,7 +236,7 @@ public class PttNativePlugin extends Plugin {
     }
 
     void startSaveImageDocumentPicker(@NonNull PluginCall call, @NonNull Intent intent) {
-        startActivityForResult(call, intent, "handleSaveImageDocumentResult");
+        startActivityForResult(unwrapCall(call), intent, "handleSaveImageDocumentResult");
     }
 
     void emitPluginEvent(@NonNull String eventName, @NonNull JSObject payload) {
@@ -148,32 +245,32 @@ public class PttNativePlugin extends Plugin {
 
     @PluginMethod
     public void httpGet(PluginCall call) {
-        httpManager.httpGet(call);
+        httpManager.httpGet(wrapCall(call));
     }
 
     @PluginMethod
     public void cancelHttpRequest(PluginCall call) {
-        httpManager.cancelHttpRequest(call);
+        httpManager.cancelHttpRequest(wrapCall(call));
     }
 
     @PluginMethod
     public void fetchLinkPreview(PluginCall call) {
-        httpManager.fetchLinkPreview(call);
+        httpManager.fetchLinkPreview(wrapCall(call));
     }
 
     @PluginMethod
     public void shortenUrl(PluginCall call) {
-        mediaManager.shortenUrl(call);
+        mediaManager.shortenUrl(wrapCall(call));
     }
 
     @PluginMethod
     public void cancelUpload(PluginCall call) {
-        mediaManager.cancelUpload(call);
+        mediaManager.cancelUpload(wrapCall(call));
     }
 
     @PluginMethod
     public void uploadImage(PluginCall call) {
-        mediaManager.uploadImage(call);
+        mediaManager.uploadImage(wrapCall(call));
     }
 
     @PluginMethod
@@ -198,72 +295,72 @@ public class PttNativePlugin extends Plugin {
 
     @PluginMethod
     public void openBrowser(PluginCall call) {
-        systemHelper.openBrowser(call);
+        systemHelper.openBrowser(wrapCall(call));
     }
 
     @PluginMethod
     public void getAppLinkStatus(PluginCall call) {
-        systemHelper.getAppLinkStatus(call);
+        systemHelper.getAppLinkStatus(wrapCall(call));
     }
 
     @PluginMethod
     public void openAppLinkSettings(PluginCall call) {
-        systemHelper.openAppLinkSettings(call);
+        systemHelper.openAppLinkSettings(wrapCall(call));
     }
 
     @PluginMethod
     public void copyToClipboard(PluginCall call) {
-        systemHelper.copyToClipboard(call);
+        systemHelper.copyToClipboard(wrapCall(call));
     }
 
     @ActivityCallback
     private void handleSaveImageDocumentResult(@Nullable PluginCall call, @NonNull ActivityResult result) {
-        mediaManager.handleSaveImageDocumentResult(call, result);
+        mediaManager.handleSaveImageDocumentResult(call != null ? wrapCall(call) : null, result);
     }
 
     @PluginMethod
     public void saveImage(PluginCall call) {
-        mediaManager.saveImage(call);
+        mediaManager.saveImage(wrapCall(call));
     }
 
     @PluginMethod
     public void share(PluginCall call) {
-        systemHelper.share(call);
+        systemHelper.share(wrapCall(call));
     }
 
     @PluginMethod
     public void getDeviceInfo(PluginCall call) {
-        systemHelper.getDeviceInfo(call);
+        systemHelper.getDeviceInfo(wrapCall(call));
     }
 
     @PluginMethod
     public void getTipProducts(PluginCall call) {
-        billingManager.getTipProducts(call);
+        billingManager.getTipProducts(wrapCall(call));
     }
 
     @PluginMethod
     public void purchaseTip(PluginCall call) {
-        billingManager.purchaseTip(call);
+        billingManager.purchaseTip(wrapCall(call));
     }
 
     @PluginMethod
     public void setSystemBarBackground(PluginCall call) {
-        systemHelper.setSystemBarBackground(call);
+        systemHelper.setSystemBarBackground(wrapCall(call));
     }
 
     @PluginMethod
     public void wsConnect(PluginCall call) {
-        webSocketManager.wsConnect(call);
+        webSocketManager.wsConnect(wrapCall(call));
     }
 
     @PluginMethod
     public void wsSend(PluginCall call) {
-        webSocketManager.wsSend(call);
+        webSocketManager.wsSend(wrapCall(call));
     }
 
     @PluginMethod
     public void wsClose(PluginCall call) {
-        webSocketManager.wsClose(call);
+        webSocketManager.wsClose(wrapCall(call));
     }
 
     @Override

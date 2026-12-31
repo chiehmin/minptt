@@ -69,6 +69,7 @@ import {
   resolveDeviceSignatureLine,
   SIGNATURE_SEPARATOR,
 } from '../../lib/deviceSignature';
+import { resolveDistributionChannel, STORE_MANAGED_CHANNELS } from '../../lib/update/config';
 import {
   GITHUB_REPO_URL,
   PRIVACY_POLICY_URL,
@@ -1503,56 +1504,71 @@ export const SettingsPanel = React.memo(function SettingsPanel({
           );
         })()}
 
-        {/* Minimal Footer (miband-pulse style) */}
-        <footer className="border-t border-[var(--border-subtle)] pt-3 pb-4 text-center text-[0.6875rem] leading-snug text-[var(--text-muted)]">
-          <div>
-            © 2026{' '}
-            <a
-              href="https://cmwang.dev"
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={(e) => {
-                e.preventDefault();
-                void openExternalUrl('https://cmwang.dev');
-              }}
-              className="font-medium text-[var(--text-secondary)] underline-offset-2 transition hover:text-[var(--accent-strong)] hover:underline"
-            >
-              cmwang.dev
-            </a>
-            {' · '}
-            <a
-              href={GITHUB_REPO_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={(e) => {
-                e.preventDefault();
-                void openExternalUrl(GITHUB_REPO_URL);
-              }}
-              className="font-medium text-[var(--text-secondary)] underline-offset-2 transition hover:text-[var(--accent-strong)] hover:underline"
-            >
-              GitHub
-            </a>
-          </div>
-          <div className="font-mono-num mt-1 text-[0.65625rem] opacity-80">
-            MinPtt · v{APP_VERSION}
-            {CAN_USE_DEMO_SNAPSHOT && isDemoMode() && (() => {
-              const snapshotTime = formatSnapshotTimestamp(getLoadedDemoSnapshotMeta()?.generatedAt);
-              const label =
-                getDemoChannel() === 'nightly' ? 'Nightly 試用快照' : '試用快照';
-              return (
-                <>
-                  {' · '}
-                  <a
-                    href={DEMO_SITE_URL}
-                    className="font-sans font-medium text-[var(--accent-strong)] underline-offset-2 hover:underline"
-                  >
-                    {snapshotTime ? `${label} (${snapshotTime}) · 返回官網` : `${label} · 返回官網`}
-                  </a>
-                </>
-              );
-            })()}
-          </div>
-        </footer>
+        {/* Minimal Footer (plain text on store-managed builds to avoid outbound sideload links) */}
+        {(() => {
+          const isStoreManaged = STORE_MANAGED_CHANNELS.has(resolveDistributionChannel());
+          return (
+            <footer className="border-t border-[var(--border-subtle)] pt-3 pb-4 text-center text-[0.6875rem] leading-snug text-[var(--text-muted)]">
+              <div>
+                © 2026{' '}
+                {isStoreManaged ? (
+                  <>
+                    <span className="font-medium text-[var(--text-secondary)]">cmwang.dev</span>
+                    {' · '}
+                    <span className="font-medium text-[var(--text-secondary)]">GitHub</span>
+                  </>
+                ) : (
+                  <>
+                    <a
+                      href="https://cmwang.dev"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        void openExternalUrl('https://cmwang.dev');
+                      }}
+                      className="font-medium text-[var(--text-secondary)] underline-offset-2 transition hover:text-[var(--accent-strong)] hover:underline"
+                    >
+                      cmwang.dev
+                    </a>
+                    {' · '}
+                    <a
+                      href={GITHUB_REPO_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        void openExternalUrl(GITHUB_REPO_URL);
+                      }}
+                      className="font-medium text-[var(--text-secondary)] underline-offset-2 transition hover:text-[var(--accent-strong)] hover:underline"
+                    >
+                      GitHub
+                    </a>
+                  </>
+                )}
+              </div>
+              <div className="font-mono-num mt-1 text-[0.65625rem] opacity-80">
+                MinPtt · v{APP_VERSION}
+                {CAN_USE_DEMO_SNAPSHOT && isDemoMode() && (() => {
+                  const snapshotTime = formatSnapshotTimestamp(getLoadedDemoSnapshotMeta()?.generatedAt);
+                  const label =
+                    getDemoChannel() === 'nightly' ? 'Nightly 試用快照' : '試用快照';
+                  return (
+                    <>
+                      {' · '}
+                      <a
+                        href={DEMO_SITE_URL}
+                        className="font-sans font-medium text-[var(--accent-strong)] underline-offset-2 hover:underline"
+                      >
+                        {snapshotTime ? `${label} (${snapshotTime}) · 返回官網` : `${label} · 返回官網`}
+                      </a>
+                    </>
+                  );
+                })()}
+              </div>
+            </footer>
+          );
+        })()}
         </div>
       </div>
 
@@ -1561,6 +1577,7 @@ export const SettingsPanel = React.memo(function SettingsPanel({
           bugReportDiagnostics={bugReportDiagnostics}
           bugReportSwipe={bugReportSwipe}
           copiedDiagnostics={copiedDiagnostics}
+          hideExternalRepoLink={STORE_MANAGED_CHANNELS.has(resolveDistributionChannel())}
           closeBugReport={closeBugReport}
           handleCopyDiagnostics={handleCopyDiagnostics}
         />

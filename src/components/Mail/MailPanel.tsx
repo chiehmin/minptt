@@ -13,6 +13,10 @@ import {
 import type { MailDetail, MailSummary } from '../../../shared/types';
 import { pttBbsSession } from '../../backend';
 import { useBbsSessionSelector } from '../../hooks/useBbsSession';
+import { useAppModeration, useAppStoreActions } from '../../store/useAppStore';
+import { parsePttAuthorDisplay } from '../../lib/formatArticleMeta';
+import type { ReportContentTarget } from '../../lib/legalLinks';
+import { ReportContentModal } from '../Moderation/ReportContentModal';
 import { ToastHost, useScopedToast } from '../UI/ToastHost';
 import { MultiSelectActionBar } from '../UI/MultiSelectActionBar';
 import { resolveBbsAccountState } from '../../lib/bbsAccountState';
@@ -180,9 +184,28 @@ export const MailPanel = React.memo(function MailPanel({
   const [detailError, setDetailError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [reportMailTarget, setReportMailTarget] = useState<ReportContentTarget | null>(null);
+  const { blockedAuthors, hiddenArticleKeys, isBlockedAuthor, isHiddenArticle } =
+    useAppModeration();
+  const { addBlockedAuthor, removeBlockedAuthor, hideArticle, unhideArticle } =
+    useAppStoreActions();
+  const mailHiddenId = useCallback(
+    (mail: Pick<MailSummary, 'author' | 'date' | 'title'>) =>
+      `${mail.author.trim().toLowerCase()}|${mail.date.trim()}|${mail.title.trim()}`,
+    [],
+  );
+  const visibleMails = useMemo(
+    () =>
+      mails.filter((mail) => {
+        const senderId = parsePttAuthorDisplay(mail.author).id;
+        if (senderId && senderId !== '-' && isBlockedAuthor(senderId)) return false;
+        return !isHiddenArticle('__mail__', mailHiddenId(mail));
+      }),
+    [mails, blockedAuthors, hiddenArticleKeys, isBlockedAuthor, isHiddenArticle, mailHiddenId],
+  );
 
   // Batch multi-select & delete (shared `useMultiSelect` + docked `MultiSelectActionBar`)
-  const loadedMailIndices = useMemo(() => mails.map((m) => m.index), [mails]);
+  const loadedMailIndices = useMemo(() => visibleMails.map((m) => m.index), [visibleMails]);
   const mailMultiSelect = useMultiSelect<number>(loadedMailIndices);
   const {
     active: selectionMode,
@@ -1434,25 +1457,68 @@ export const MailPanel = React.memo(function MailPanel({
       <ToastHost standaloneScope={toastScope} />
 
       {/* Reader View when a mail is open */}
-      {selectedMail && (
-        <MailReaderView
-          selectedMail={selectedMail}
-          mailDetail={mailDetail}
-          loadingDetail={loadingDetail}
-          detailError={detailError}
-          isPeekingInbox={isPeekingInbox}
-          isMailPushing={isMailPushing}
-          deleting={deleting}
-          confirmDelete={confirmDelete}
-          isAuthenticated={isAuthenticated || isDemoPreview}
-          setReaderEl={setReaderEl}
-          setConfirmDelete={setConfirmDelete}
-          handleCloseReader={handleCloseReader}
-          handleReplyCurrent={handleReplyCurrent}
-          handleDeleteCurrent={handleDeleteCurrent}
-          handleOpenMail={handleOpenMail}
-        />
-      )}
+      {selectedMail && (() => {
+        const rawSender = mailDetail?.author || selectedMail.author;
+        const senderId = parsePttAuthorDisplay(rawSender).id;
+        const canModerateSender = Boolean(
+          senderId &&
+            senderId !== '-' &&
+            senderId.toLowerCase() !== (displayUsername || '').trim().toLowerCase(),
+        );
+        const hiddenKeyId = mailHiddenId(selectedMail);
+        return (
+          <MailReaderView
+            selectedMail={selectedMail}
+            mailDetail={mailDetail}
+            loadingDetail={loadingDetail}
+            detailError={detailError}
+            isPeekingInbox={isPeekingInbox}
+            isMailPushing={isMailPushing}
+            deleting={deleting}
+            confirmDelete={confirmDelete}
+            isAuthenticated={isAuthenticated || isDemoPreview}
+            senderId={canModerateSender ? senderId : null}
+            isSenderBlocked={canModerateSender && isBlockedAuthor(senderId)}
+            isMailHidden={isHiddenArticle('__mail__', hiddenKeyId)}
+            onToggleBlockSender={(id) => {
+              if (isBlockedAuthor(id)) {
+                removeBlockedAuthor(id);
+                showScopedToast({ kind: 'ok', text: `已解除封鎖 ${id}`, durationMs: 2600 });
+              } else {
+                addBlockedAuthor(id);
+                showScopedToast({
+                  kind: 'ok',
+                  text: `已封鎖 ${id} 並隱藏其信件`,
+                  durationMs: 2600,
+                });
+              }
+            }}
+            onUnhideMail={() => {
+              unhideArticle('__mail__', hiddenKeyId);
+            }}
+            onRequestReportMail={
+              !isDemoPreview
+                ? () => {
+                    setReportMailTarget({
+                      kind: 'mail',
+                      board: '__mail__',
+                      articleId: String(selectedMail.index),
+                      title: mailDetail?.title || selectedMail.title,
+                      authorId: canModerateSender ? senderId : undefined,
+                      snippet: mailDetail?.lines?.slice(0, 6).join(' ').slice(0, 140),
+                    });
+                  }
+                : undefined
+            }
+            setReaderEl={setReaderEl}
+            setConfirmDelete={setConfirmDelete}
+            handleCloseReader={handleCloseReader}
+            handleReplyCurrent={handleReplyCurrent}
+            handleDeleteCurrent={handleDeleteCurrent}
+            handleOpenMail={handleOpenMail}
+          />
+        );
+      })()}
 
       {isPeekingInbox && (
         <div
@@ -1945,10 +2011,16 @@ export const MailPanel = React.memo(function MailPanel({
                     </div>
                   ))}
                 </div>
-              ) : mails.length === 0 ? (
+              ) : visibleMails.length === 0 ? (
                 <div className="flex flex-col items-center justify-center px-6 py-16 text-center text-xs text-[var(--text-muted)]">
                   <MailOpen className="mb-2.5 h-8 w-8 opacity-40" />
-                  <p>{isDemoPreview ? '已清空範例信件' : '信箱目前沒有信件'}</p>
+                  <p>
+                    {mails.length > 0
+                      ? '目前所有信件皆已因封鎖或檢舉而隱藏'
+                      : isDemoPreview
+                        ? '已清空範例信件'
+                        : '信箱目前沒有信件'}
+                  </p>
                   {isDemoPreview && (
                     <button
                       type="button"
@@ -1963,7 +2035,7 @@ export const MailPanel = React.memo(function MailPanel({
               ) : (
                 <>
                   <div className="divide-y divide-[var(--border-subtle)]">
-                    {mails.map((mail) => (
+                    {visibleMails.map((mail) => (
                       <MailListRow
                         key={mail.index}
                         mail={mail}
@@ -2078,6 +2150,24 @@ export const MailPanel = React.memo(function MailPanel({
             />
           )}
       </div>
+
+      {/* Mail Report / Hide Modal */}
+      <ReportContentModal
+        target={reportMailTarget}
+        canBlockAuthor
+        authorAlreadyBlocked={Boolean(
+          reportMailTarget?.authorId && isBlockedAuthor(reportMailTarget.authorId),
+        )}
+        onConfirm={({ alsoBlockAuthor }) => {
+          if (selectedMail) {
+            hideArticle('__mail__', mailHiddenId(selectedMail));
+          }
+          if (alsoBlockAuthor && reportMailTarget?.authorId) {
+            addBlockedAuthor(reportMailTarget.authorId);
+          }
+        }}
+        onClose={() => setReportMailTarget(null)}
+      />
 
       {/* Compose / Reply Modal */}
       {composeOpen && (

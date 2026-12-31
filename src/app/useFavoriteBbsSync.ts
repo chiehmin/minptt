@@ -125,17 +125,17 @@ export function useFavoriteBbsSync({
             }
             return false;
           }
-        } else if (snapState === 'offline_ready') {
+        } else if (snapState === 'offline_ready' && notify) {
           const ok = await pttBbsSession.reconnectNow();
           if (!ok) {
-            if (notify) {
-              showGlobalToast(
-                pttBbsSession.getSnapshot().lastError || '重新連線失敗，無法同步我的最愛',
-                'err',
-              );
-            }
+            showGlobalToast(
+              pttBbsSession.getSnapshot().lastError || '重新連線失敗，無法同步我的最愛',
+              'err',
+            );
             return false;
           }
+        } else if (snapState === 'offline_ready') {
+          return false;
         }
         const result = await pttBbsSession.fetchFavoriteTree({ force: Boolean(opts.force) });
         const afterSnap = pttBbsSession.getSnapshot();

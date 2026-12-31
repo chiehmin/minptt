@@ -72,6 +72,9 @@ export function SettingsAccountSection({
             const isSignedIn = isConnected || isReconnecting || isOfflineReady;
             const savedAccounts = bbs.savedAccounts ?? [];
             const activeLower = (bbs.effectiveUsername || bbs.username || '').trim().toLowerCase();
+            const activeSavedAccount = savedAccounts.find(
+              (u) => u.trim().toLowerCase() === activeLower,
+            );
             const otherSavedAccounts = savedAccounts.filter(
               (u) => u.trim().toLowerCase() !== activeLower,
             );
@@ -346,7 +349,53 @@ export function SettingsAccountSection({
                         ＋ 新增其他帳號
                       </button>
                     </div>
+                    {activeSavedAccount && (
+                      <div className="border-t border-[var(--border-subtle)] p-1">
+                        {confirmingRemoveAccount === activeSavedAccount ? (
+                          <div className="flex items-center justify-between gap-2 px-2 py-1 text-xs">
+                            <span className="min-w-0 flex-1 truncate text-rose-300">
+                              清除 {activeSavedAccount} 本機憑證？
+                            </span>
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              <button
+                                type="button"
+                                disabled={accountOpBusy}
+                                onClick={() => setConfirmingRemoveAccount(null)}
+                                className="min-h-[1.875rem] rounded-lg bg-[var(--bg-app)] px-2.5 py-1 text-xs font-medium text-[var(--text-secondary)] ring-1 ring-[var(--border-subtle)]"
+                              >
+                                取消
+                              </button>
+                              <button
+                                type="button"
+                                disabled={accountOpBusy}
+                                data-testid="settings-confirm-remove-active-account"
+                                onClick={() => void handleRemoveSavedAccount(activeSavedAccount)}
+                                className="min-h-[1.875rem] rounded-lg bg-rose-600 px-2.5 py-1 text-xs font-bold text-white"
+                              >
+                                確定清除
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={accountOpBusy}
+                            data-testid="settings-remove-active-account"
+                            onClick={() => setConfirmingRemoveAccount(activeSavedAccount)}
+                            className="flex min-h-[2rem] w-full items-center justify-center gap-1.5 rounded-lg px-3 py-1 text-xs font-medium text-rose-400 transition active:scale-[0.98] hover:bg-rose-500/10 disabled:opacity-50"
+                          >
+                            移除本機已存帳號憑證
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
+                )}
+
+                {!demoMode && (
+                  <p className="px-0.5 text-[0.6875rem] leading-relaxed text-[var(--text-muted)]">
+                    MinPtt 為第三方開源客戶端，不建立或代管 PTT 帳號；「移除」僅清除儲存於本機系統金鑰庫的登入憑證，不會刪除您的 PTT 站方帳號。
+                  </p>
                 )}
               </div>
             );

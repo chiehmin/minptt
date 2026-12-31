@@ -504,4 +504,57 @@ describe('App Store UGC moderation, legal links, and platform compliance', () =>
       view.unmount();
     }
   });
+
+  it('includes CSAE reason, supports mail reporting, and provides copy-report fallback after hiding', async () => {
+    mocks.copyTextNative.mockResolvedValueOnce(true);
+    const onConfirm = vi.fn();
+    const view = mount(
+      <AppStoreProvider>
+        <ReportContentModal
+          target={{
+            kind: 'mail',
+            board: '__mail__',
+            articleId: '42',
+            title: 'Spam DM',
+            authorId: 'spammer',
+          }}
+          canBlockAuthor
+          onConfirm={onConfirm}
+          onClose={vi.fn()}
+        />
+      </AppStoreProvider>,
+    );
+    try {
+      const csaeRadio = document.body.querySelector('input[value="csae"]') as HTMLInputElement;
+      expect(csaeRadio).not.toBeNull();
+      act(() => {
+        csaeRadio.click();
+      });
+      const submitBtn = document.body.querySelector(
+        '[data-testid="report-content-submit"]',
+      ) as HTMLButtonElement;
+      act(() => {
+        submitBtn.click();
+      });
+      expect(onConfirm).toHaveBeenCalledWith(
+        expect.objectContaining({ reasonId: 'csae', alsoBlockAuthor: false }),
+      );
+      expect(document.body.textContent).toContain('已在本機隱藏，請寄出回報');
+      expect(document.body.textContent).toContain(MODERATION_REPORT_EMAIL);
+
+      const copyBtn = document.body.querySelector(
+        '[data-testid="report-content-copy"]',
+      ) as HTMLButtonElement;
+      await act(async () => {
+        copyBtn.click();
+        await Promise.resolve();
+      });
+      expect(mocks.copyTextNative).toHaveBeenCalledTimes(1);
+      expect(mocks.copyTextNative.mock.calls[0][0]).toContain(MODERATION_REPORT_EMAIL);
+      expect(mocks.copyTextNative.mock.calls[0][0]).toContain('CSAE');
+      expect(copyBtn.textContent).toContain('已複製');
+    } finally {
+      view.unmount();
+    }
+  });
 });

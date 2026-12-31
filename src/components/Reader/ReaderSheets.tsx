@@ -159,7 +159,7 @@ export function ArticleMoreSheet({
         ref={swipe.sheetRef}
         style={swipe.sheetStyle}
         onClick={(e) => e.stopPropagation()}
-        className={`no-touch-callout minptt-sheet-up relative z-10 flex max-h-[85dvh] select-none flex-col border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-2xl ${
+        className={`no-touch-callout minptt-sheet-up relative z-10 flex max-h-[min(85dvh,100%)] select-none flex-col border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-2xl ${
           anchor === 'bottom'
             ? 'pb-sheet-safe w-full max-w-md rounded-t-3xl border-t px-4'
             : 'minptt-popover-desktop w-64 origin-top-right rounded-2xl border p-1.5'

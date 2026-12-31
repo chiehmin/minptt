@@ -41,7 +41,6 @@ import {
 } from './mailParser';
 import {
   choosePushOptionKey,
-  countVeditOriginBoundariesInBody,
   detectBbsRestriction,
   detectDeleteRejection,
   detectEditRejection,
@@ -50,6 +49,7 @@ import {
   detectPttLoginBlock,
   detectVeditBodyStartRow,
   extractBbsCooldownSeconds,
+  extractVeditOriginBoundariesInBody,
   findLatestRegularBoardArticle,
   findReplyDestPromptLine,
   formatSanitizedLoginSnippet,
@@ -3121,6 +3121,9 @@ export class PttBbsSession {
       : null;
 
     let accountRemovedByCredsRejection = false;
+    let initialBannerHadBlock = false;
+    let lastLoginStepText = '';
+    let lastLoginStepRev = -1;
     this.recordLoginAttempt(cleanId);
 
     const runLogin = async (): Promise<void> => {
@@ -3172,8 +3175,10 @@ export class PttBbsSession {
       }
 
       // Trailing comma instructs PTT to switch output stream to UTF-8
-      const initialBannerHadBlock = Boolean(detectPttLoginBlock(initialScreen));
+      initialBannerHadBlock = Boolean(detectPttLoginBlock(initialScreen));
       const beforeUserRev = this.screenRevision;
+      lastLoginStepText = initialScreen;
+      lastLoginStepRev = beforeUserRev;
       this.decoder.armAutoUtf8Switch();
       this.sendRaw(`${cleanId},\r`);
       this.setStatus(
@@ -3276,6 +3281,7 @@ export class PttBbsSession {
         allowClearSavedCredentials,
         verifyPassword: true,
         isSilentAutoLogin: Boolean(opts.isSilentAutoLogin),
+        initialBannerHadBlock,
       });
       this.assertAuthEpoch(epoch);
 
@@ -3291,17 +3297,29 @@ export class PttBbsSession {
         this.emit();
       }
     } catch (err) {
+      let finalErr: unknown = err;
       if (epoch === this.authEpoch) {
         this.pendingRememberCreds = null;
-        const isWrongPassword = err instanceof Error && err.message === '密碼不對';
+        const blockErr = this.captureDisconnectedLoginBlock(
+          err,
+          epoch,
+          cleanId,
+          lastLoginStepText,
+          lastLoginStepRev,
+          initialBannerHadBlock,
+        );
+        if (blockErr) {
+          finalErr = blockErr;
+        }
+        const isWrongPassword = finalErr instanceof Error && finalErr.message === '密碼不對';
         if (!accountRemovedByCredsRejection && !isWrongPassword) {
           this.recordLoginFailure(cleanId);
         }
-        if (!this.isolateForeignLoginFailure(cleanId)) {
-          this.failIfStillLoggingIn(err, '登入失敗，請稍後重試', cleanId);
+        if (!blockErr && !this.isolateForeignLoginFailure(cleanId)) {
+          this.failIfStillLoggingIn(finalErr, '登入失敗，請稍後重試', cleanId);
         }
       }
-      throw err;
+      throw finalErr;
     } finally {
       if (epoch === this.authEpoch) {
         this.decoder.setBig5Fallback(false);
@@ -3355,6 +3373,44 @@ export class PttBbsSession {
     }
   }
 
+  /**
+   * Inspects the last terminal screen when a login / duplicate-confirm / 2FA / post-login step
+   * fails (e.g. PTT emits `[PTT DDoS/BOT 偵測系統]` and drops the WebSocket inside the 65 ms
+   * `waitForScreenUpdate` settle window), persisting the cooldown and setting `status: 'error'`
+   * even after `wsClose` has transitioned status to `'disconnected'`.
+   */
+  private captureDisconnectedLoginBlock(
+    _err: unknown,
+    epoch: number,
+    owner: string | null | undefined,
+    beforeText: string,
+    beforeRev: number,
+    initialBannerHadBlock = false,
+  ): Error | null {
+    if (this.authenticated || epoch !== this.authEpoch) return null;
+    const snapText = this.screen.getPlainText();
+    if (initialBannerHadBlock && snapText.includes('請輸入代號')) return null;
+    if (beforeRev >= 0 && this.screenRevision === beforeRev && snapText === beforeText) return null;
+    const block = detectPttLoginBlock(snapText);
+    if (!block) return null;
+    if (this.status === 'error') {
+      return null;
+    }
+    this.username = null;
+    this.pendingRememberCreds = null;
+    if (block.kind === 'ddos_bot' || block.kind === 'rate_limit') {
+      this.recordLoginBlockCooldown(block, owner);
+    }
+    this.teardownTransportOnly();
+    this.setStatus(
+      'error',
+      block.kind === 'ddos_bot' ? 'PTT 暫時限制連線' : '登入失敗',
+      block.message,
+      owner,
+    );
+    return new Error(block.message);
+  }
+
   async respondKickDuplicate(kick: boolean): Promise<void> {
     if (this.status !== 'needs_kick_confirm') return;
     const epoch = this.authEpoch;
@@ -3379,14 +3435,25 @@ export class PttBbsSession {
           this.emit();
         }
       } catch (err) {
+        let finalErr: unknown = err;
         if (epoch === this.authEpoch) {
           this.pendingRememberCreds = null;
+          const blockErr = this.captureDisconnectedLoginBlock(
+            err,
+            epoch,
+            attemptingUser,
+            before,
+            beforeRev,
+          );
+          if (blockErr) {
+            finalErr = blockErr;
+          }
           this.recordLoginFailure(attemptingUser);
-          if (!this.isolateForeignLoginFailure(attemptingUser)) {
-            this.failIfStillLoggingIn(err, '處理重複登入失敗，請稍後重試', attemptingUser);
+          if (!blockErr && !this.isolateForeignLoginFailure(attemptingUser)) {
+            this.failIfStillLoggingIn(finalErr, '處理重複登入失敗，請稍後重試', attemptingUser);
           }
         }
-        throw err;
+        throw finalErr;
       }
     };
     const pendingPromise = run();
@@ -3431,14 +3498,25 @@ export class PttBbsSession {
           this.emit();
         }
       } catch (err) {
+        let finalErr: unknown = err;
         if (epoch === this.authEpoch) {
           this.pendingRememberCreds = null;
+          const blockErr = this.captureDisconnectedLoginBlock(
+            err,
+            epoch,
+            attemptingUser,
+            before,
+            beforeRev,
+          );
+          if (blockErr) {
+            finalErr = blockErr;
+          }
           this.recordLoginFailure(attemptingUser);
-          if (!this.isolateForeignLoginFailure(attemptingUser)) {
-            this.failIfStillLoggingIn(err, '兩步驟驗證失敗，請稍後重試', attemptingUser);
+          if (!blockErr && !this.isolateForeignLoginFailure(attemptingUser)) {
+            this.failIfStillLoggingIn(finalErr, '兩步驟驗證失敗，請稍後重試', attemptingUser);
           }
         }
-        throw err;
+        throw finalErr;
       }
     };
     const pendingPromise = run();
@@ -3513,10 +3591,19 @@ export class PttBbsSession {
       allowClearSavedCredentials?: boolean;
       verifyPassword?: boolean;
       isSilentAutoLogin?: boolean;
+      initialBannerHadBlock?: boolean;
     } = {},
   ): Promise<void> {
     const epoch = opts.epoch ?? this.authEpoch;
     const loginUser = opts.loginUsername ?? this.username;
+    const initialBannerHadBlock = Boolean(opts.initialBannerHadBlock);
+    let lastStepText = this.screen.getPlainText();
+    let lastStepRev = this.screenRevision;
+    const waitPostStep = async (before: string, timeoutMs: number, beforeRev: number) => {
+      lastStepText = before;
+      lastStepRev = beforeRev;
+      await this.waitForScreenUpdate(before, timeoutMs, beforeRev);
+    };
     let sentDuplicate = Boolean(opts.initialSentDuplicate);
     let submitted2fa = Boolean(opts.initialSubmitted2fa);
     const before2faText = opts.before2faText;
@@ -3822,7 +3909,7 @@ export class PttBbsSession {
           const beforeRev = this.screenRevision;
           this.sendRaw('n\r');
           sentSkipRecover = true;
-          await this.waitForScreenUpdate(text, 2_000, beforeRev);
+          await waitPostStep(text, 2_000, beforeRev);
           continue;
         }
         if (isRestoreBackupHeader(curLines)) {
@@ -4005,7 +4092,7 @@ export class PttBbsSession {
             const beforeRev = this.screenRevision;
             this.sendRaw('n\r');
             sentDuplicate = true;
-            await this.waitForScreenUpdate(text, 2_500, beforeRev);
+            await waitPostStep(text, 2_500, beforeRev);
             continue;
           }
           this.setStatus('needs_kick_confirm', '偵測到其他重複登入連線，是否刪除？');
@@ -4017,7 +4104,7 @@ export class PttBbsSession {
             submitted2fa = false;
             const beforeRev = this.screenRevision;
             this.sendRaw(' ');
-            await this.waitForScreenUpdate(text, 2_000, beforeRev);
+            await waitPostStep(text, 2_000, beforeRev);
             continue;
           }
           this.setStatus(
@@ -4039,14 +4126,14 @@ export class PttBbsSession {
           if (!text.includes('您想刪除其他重複登入')) {
             sentDuplicate = false;
           }
-          await this.waitForScreenUpdate(text, 2_000, beforeRev);
+          await waitPostStep(text, 2_000, beforeRev);
           continue;
         }
         if (isNewFavPromptText(text)) {
           const beforeRev = this.screenRevision;
           this.sendRaw('n\r');
           sentSkipNewFav = true;
-          await this.waitForScreenUpdate(text, 2_000, beforeRev);
+          await waitPostStep(text, 2_000, beforeRev);
           continue;
         }
         if (text.includes('請按任意鍵繼續') || text.includes('任意鍵')) {
@@ -4058,13 +4145,13 @@ export class PttBbsSession {
           if (!is2faChallengeText(text)) {
             submitted2fa = false;
           }
-          await this.waitForScreenUpdate(text, 2_000, beforeRev);
+          await waitPostStep(text, 2_000, beforeRev);
           continue;
         }
         if (isPagerScreen(this.getScreenLines())) {
           const beforeRev = this.screenRevision;
           this.sendRaw('q');
-          await this.waitForScreenUpdate(text, 2_000, beforeRev);
+          await waitPostStep(text, 2_000, beforeRev);
           continue;
         }
         await this.delay(250);
@@ -4088,6 +4175,17 @@ export class PttBbsSession {
       this.teardownTransportOnly();
       this.setStatus('error', '登入逾時', '登入流程未完成，請重試', loginUser);
       throw new Error('登入流程未完成，請重試');
+    } catch (err) {
+      const blockErr = this.captureDisconnectedLoginBlock(
+        err,
+        epoch,
+        loginUser || this.username,
+        lastStepText,
+        lastStepRev,
+        initialBannerHadBlock,
+      );
+      if (blockErr) throw blockErr;
+      throw err;
     } finally {
       if (opts.verifyPassword && epoch === this.authEpoch) {
         this.decoder.setBig5Fallback(false);
@@ -6170,14 +6268,18 @@ export class PttBbsSession {
       if (options.mode === 'post' && sentAnon && !sentConfirm && isAnonymousConfirmPrompt(lines)) {
         const nameMatch = /使用名稱\s*[:：]\s*(\S+)/.exec(lines[3] ?? '');
         const shownName = nameMatch?.[1]?.trim().toLowerCase() ?? '';
+        const baseShown = shownName.replace(/\.$/, '');
         const activeUser = (this.username || this.savedUsername || '').trim().toLowerCase();
-        if (options.anonymous === true && shownName && activeUser && shownName === activeUser) {
-          this.abortTrappedAnonymousSave('匿名板確認名稱與真實 ID 相同');
-          throw new Error('匿名板確認名稱與真實 ID 相同，已中止送出以避免身分外洩');
+        if (options.anonymous === true && (!baseShown || !activeUser || baseShown === activeUser)) {
+          this.abortTrappedAnonymousSave('匿名板確認名稱與真實 ID 相同或無法辨識');
+          throw new Error('匿名板確認名稱與真實 ID 相同或無法辨識，已中止送出以避免身分外洩');
         }
-        if (options.anonymous === false && shownName === 'anonymous') {
-          this.abortTrappedAnonymousSave('匿名板確認名稱為匿名');
-          throw new Error('匿名板確認名稱為匿名而非真實 ID，已中止送出');
+        if (
+          options.anonymous === false &&
+          (!baseShown || baseShown === 'anonymous' || (activeUser && baseShown !== activeUser))
+        ) {
+          this.abortTrappedAnonymousSave('匿名板確認名稱非真實 ID');
+          throw new Error('匿名板確認名稱為匿名或非真實 ID，已中止送出');
         }
         const snap = this.screen.getPlainText();
         this.sendRaw('y\r');
@@ -6271,9 +6373,10 @@ export class PttBbsSession {
       incompleteErrorMessage: '文章存檔後未收到看板完成回應，請重新確認是否已發表',
     });
 
-    const publishedMeta = isBoardListScreen(this.getScreenLines())
-      ? await this.captureLatestPublishedMeta(2_500)
-      : {};
+    const publishedMeta =
+      options?.anonymous !== true && isBoardListScreen(this.getScreenLines())
+        ? await this.captureLatestPublishedMeta(2_500)
+        : {};
 
     await this.ensureMainMenu().catch(() => {});
     return publishedMeta;
@@ -7354,6 +7457,7 @@ export class PttBbsSession {
   private async performEditArticleBodyOnBoard(
     body: string,
     originalBody?: string,
+    normalizedAid?: string,
   ): Promise<void> {
     const beforeE = this.screen.getPlainText();
     this.sendRaw('E');
@@ -7525,10 +7629,34 @@ export class PttBbsSession {
       isVeditEofTilde(lines, row + 1);
 
     // Delete ONLY body lines strictly BEFORE the protected origin/footer/push boundary.
-    // Skip the first `k` in-body quoted boundary matches when `originalBody` is provided.
-    let remainingSkipBoundaries = originalBody
-      ? countVeditOriginBoundariesInBody(originalBody)
-      : 0;
+    // Skip only in-body quoted boundary lines whose stripped text matches `originalBody` in order,
+    // and never skip the article's own `※ 文章網址:` line.
+    const expectedBoundaries = originalBody
+      ? extractVeditOriginBoundariesInBody(originalBody)
+      : [];
+    const ownArticleId = normalizedAid ? aidToArticleId(normalizedAid) : null;
+    let nextBoundaryIdx = 0;
+    const remainingSkipCount = () => expectedBoundaries.length - nextBoundaryIdx;
+    const matchesExpectedBoundary = (lines: string[], row: number): boolean => {
+      const expected = expectedBoundaries[nextBoundaryIdx];
+      if (expected === undefined) return false;
+      const curNorm = stripVeditAnsiEscapes(lines[row] ?? '').trim();
+      if (ownArticleId && curNorm.startsWith('※ 文章網址:') && curNorm.includes(ownArticleId)) {
+        return false;
+      }
+      const lineMatches = (actual: string, target: string) =>
+        actual === target || (actual.length >= 40 && target.startsWith(actual));
+      if (!lineMatches(curNorm, expected)) return false;
+      // When skipping `--`, require the paired following origin line to match too so a deleted
+      // quoted origin block cannot cause the real trailing `--` to be removed.
+      if (curNorm === '--') {
+        const expectedNext = expectedBoundaries[nextBoundaryIdx + 1];
+        if (expectedNext === undefined || row + 1 > 22) return false;
+        const nextNorm = stripVeditAnsiEscapes(lines[row + 1] ?? '').trim();
+        if (!lineMatches(nextNorm, expectedNext)) return false;
+      }
+      return true;
+    };
     let totalDeleted = 0;
     let noResponseRounds = 0;
     let steppedUpOntoPrevAtEof = false;
@@ -7557,11 +7685,11 @@ export class PttBbsSession {
       if (isVeditEofTilde(curLines, curRow)) {
         break;
       }
-      if (remainingSkipBoundaries === 0 && isVeditEmptyEofLine(curLines, curRow)) {
+      if (remainingSkipCount() === 0 && isVeditEmptyEofLine(curLines, curRow)) {
         break;
       }
       if (isVeditOriginBoundary(curLines, curRow)) {
-        if (remainingSkipBoundaries > 0) {
+        if (remainingSkipCount() > 0 && matchesExpectedBoundary(curLines, curRow)) {
           // Delete 1 known in-body quoted origin/push boundary line at a time
           const snapBeforeDel = this.screen.getPlainText();
           const revBeforeDel = this.screenRevision;
@@ -7588,7 +7716,7 @@ export class PttBbsSession {
               throw new Error('編輯器刪除回應逾時或不完整，已取消編輯以保護原文與推文');
             }
             noResponseRounds = 0;
-            remainingSkipBoundaries--;
+            nextBoundaryIdx++;
             totalDeleted += 1;
             if (didStepUpOntoPrevAtEof(curRow, deletingLastLineBeforeEof)) {
               steppedUpOntoPrevAtEof = true;
@@ -7704,10 +7832,10 @@ export class PttBbsSession {
     }
     const preInsertRow = this.getEditorCursorRow(preInsertLines, bodyStartRow);
     const reachedBoundary =
-      (remainingSkipBoundaries === 0 && isVeditOriginBoundary(preInsertLines, preInsertRow)) ||
+      (remainingSkipCount() === 0 && isVeditOriginBoundary(preInsertLines, preInsertRow)) ||
       isVeditEofTilde(preInsertLines, preInsertRow) ||
-      (remainingSkipBoundaries === 0 && isVeditEmptyEofLine(preInsertLines, preInsertRow)) ||
-      (remainingSkipBoundaries === 0 &&
+      (remainingSkipCount() === 0 && isVeditEmptyEofLine(preInsertLines, preInsertRow)) ||
+      (remainingSkipCount() === 0 &&
         steppedUpOntoPrevAtEof &&
         isVeditEofTilde(preInsertLines, preInsertRow + 1));
     if (!reachedBoundary) {
@@ -7804,7 +7932,7 @@ export class PttBbsSession {
         await this.enterBoard(cleanBoard);
         const normalizedAid = await this.jumpToAid(cleanBoard, cleanAid);
         await this.verifyArticleAidViaQ(cleanBoard, normalizedAid);
-        await this.performEditArticleBodyOnBoard(params.body, params.originalBody);
+        await this.performEditArticleBodyOnBoard(params.body, params.originalBody, normalizedAid);
 
         if (this.isEpochActive(opEpoch)) {
           await this.ensureMainMenu().catch(() => {});
@@ -7868,7 +7996,7 @@ export class PttBbsSession {
         await this.verifyArticleAidViaQ(cleanBoard, normalizedAid);
 
         try {
-          await this.performEditArticleBodyOnBoard(params.body!, params.originalBody);
+          await this.performEditArticleBodyOnBoard(params.body!, params.originalBody, normalizedAid);
           bodyUpdated = true;
         } catch (bodyErr) {
           throw bodyErr;
@@ -8306,14 +8434,16 @@ export class PttBbsSession {
                       : confirmRestriction,
                   );
                 }
-                const beforeCommit = this.screen.getPlainText();
+                const isRow23PressAnyKey = (l: string[]) => {
+                  const r23 = (l[23] ?? '').trim();
+                  return r23 !== '' && r23.includes('任意鍵');
+                };
                 this.sendRaw('y\r');
                 const afterCommit = await this.waitForLines(
                   (l) =>
                     isBoardListScreen(l) ||
                     Boolean(detectBbsRestriction(l)) ||
-                    (!isNewCommentSingleLineSubmitConfirmPrompt(l) &&
-                      this.screen.getPlainText() !== beforeCommit),
+                    isRow23PressAnyKey(l),
                   5_000,
                   '等待留言完成',
                 );
@@ -8325,6 +8455,13 @@ export class PttBbsSession {
                       ? '推文冷卻時間尚未結束，請稍候幾秒再試'
                       : commitRestriction,
                   );
+                }
+                if (!isBoardListScreen(afterCommit) && isRow23PressAnyKey(afterCommit)) {
+                  const banner = (afterCommit[23] ?? '')
+                    .replace(/\[?請?按任意鍵繼續\]?/g, '')
+                    .trim();
+                  this.sendRaw(' ');
+                  throw new Error(banner || '留言未完成，請稍候再試');
                 }
                 sentLinesTotal = 1;
                 pushResult = {
@@ -8371,15 +8508,17 @@ export class PttBbsSession {
                   );
                 }
 
-                const beforeCommit = this.screen.getPlainText();
+                const isRow23PressAnyKey = (l: string[]) => {
+                  const r23 = (l[23] ?? '').trim();
+                  return r23 !== '' && r23.includes('任意鍵');
+                };
                 // pttbbs vtextarea Ctrl-X uses vans(), which calls vgets(buf, 3) and requires '\r'
                 this.sendRaw('y\r');
                 const afterCommit = await this.waitForLines(
                   (l) =>
                     isBoardListScreen(l) ||
                     Boolean(detectBbsRestriction(l)) ||
-                    (!isNewCommentMultilineSubmitConfirmPrompt(l) &&
-                      this.screen.getPlainText() !== beforeCommit),
+                    isRow23PressAnyKey(l),
                   5_000,
                   '等待留言完成',
                 );
@@ -8391,6 +8530,13 @@ export class PttBbsSession {
                       ? '推文冷卻時間尚未結束，請稍候幾秒再試'
                       : commitRestriction,
                   );
+                }
+                if (!isBoardListScreen(afterCommit) && isRow23PressAnyKey(afterCommit)) {
+                  const banner = (afterCommit[23] ?? '')
+                    .replace(/\[?請?按任意鍵繼續\]?/g, '')
+                    .trim();
+                  this.sendRaw(' ');
+                  throw new Error(banner || '留言未完成，請稍候再試');
                 }
                 sentLinesTotal = Math.max(1, wrapped.rowCount);
                 pushResult = {
@@ -8445,22 +8591,31 @@ export class PttBbsSession {
               throwClassicRestriction(confirmLines, confirmRestriction, idx);
             }
 
-            const beforeConfirm = this.screen.getPlainText();
+            const isRow23PressAnyKey = (l: string[]) => {
+              const r23 = (l[23] ?? '').trim();
+              return r23 !== '' && r23.includes('任意鍵');
+            };
             this.sendRaw('y\r', opEpoch);
-            // Wait until PTT actually commits and returns to the board list footer!
+            // Wait until PTT actually commits and returns to the board list footer (never resolve
+            // on a transiently cleared row 23 before a rejection vmsg arrives in the next packet).
             const afterCommit = await this.waitForLines(
               (l) =>
                 isBoardListScreen(l) ||
                 Boolean(detectBbsRestriction(l)) ||
-                (!isPushConfirmPrompt(l) &&
-                  !isPushTextInputPrompt(l) &&
-                  this.screen.getPlainText() !== beforeConfirm),
+                isRow23PressAnyKey(l) ||
+                isNewCommentMultilinePrompt(l),
               5_000,
               '等待推文完成',
             );
             const commitRestriction = detectBbsRestriction(afterCommit);
             if (commitRestriction) {
               throwClassicRestriction(afterCommit, commitRestriction, idx);
+            }
+            if (!isBoardListScreen(afterCommit) && isRow23PressAnyKey(afterCommit)) {
+              const banner = (afterCommit[23] ?? '')
+                .replace(/\[?請?按任意鍵繼續\]?/g, '')
+                .trim();
+              throwClassicRestriction(afterCommit, banner || '推文未完成，請稍候再試', idx);
             }
 
             sentLinesTotal++;

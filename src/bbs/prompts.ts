@@ -1019,7 +1019,19 @@ export function isNewCommentMultilineEditorEmpty(
     const cellRow = rows?.[r];
     if (cellRow) {
       const visible = cellRow.filter((cell) => cell.width !== 0);
-      const startIdx = prefixMatch ? prefixMatch[0].length : 0;
+      let startIdx = 0;
+      if (prefixMatch) {
+        // Only treat leading `word:` as a `line_prefix` when none of its non-space cells are
+        // drawn in reverse video (`VCLR_INPUT_FIELD`), so user-typed `TODO:`/`Re:` in
+        // prefix-less `editMyComment` is never mistaken for an empty editor.
+        const prefixLen = prefixMatch[0].length;
+        const hasReverseCell = visible
+          .slice(0, prefixLen)
+          .some((cell) => cell.char !== ' ' && cell.char !== '\0' && cell.char !== '' && cell.reverse);
+        if (!hasReverseCell) {
+          startIdx = prefixLen;
+        }
+      }
       for (let i = startIdx; i < visible.length; i++) {
         const cell = visible[i];
         if (cell.char === ' ' || cell.char === '\0' || cell.char === '') continue;
@@ -1078,10 +1090,15 @@ export function isNewCommentDiscardConfirmPrompt(lines: string[]): boolean {
  * `您覺得這篇文章 1.值得推薦 [2.給它噓聲 ]3.只留言 [1]? `
  * Strictly excludes legacy `只加→註解` and independent `%` rating (`0.取消評分`).
  */
+function hasPromptQuestionMark(text: string): boolean {
+  return text.includes('?') || text.includes('？');
+}
+
 export function isLegacyCompatVotePrompt(lines: string[]): boolean {
   if (isMainMenuScreen(lines) || isBoardListScreen(lines)) return false;
   const target = hasBoardListChrome(lines) ? (lines[23] ?? '') : getBottomPromptText(lines);
   return (
+    hasPromptQuestionMark(target) &&
     target.includes('您覺得這篇文章') &&
     target.includes('3.只留言') &&
     !target.includes('只加→註解') &&
@@ -1097,6 +1114,7 @@ export function isIndependentRatingPrompt(lines: string[]): boolean {
   if (isMainMenuScreen(lines) || isBoardListScreen(lines)) return false;
   const target = hasBoardListChrome(lines) ? (lines[23] ?? '') : getBottomPromptText(lines);
   return (
+    hasPromptQuestionMark(target) &&
     target.includes('您覺得這篇文章') &&
     (target.includes('0.取消評分') || target.includes('值得推薦(推)'))
   );
@@ -1111,6 +1129,7 @@ export function isLegacyPushTypePrompt(lines: string[]): boolean {
   if (isLegacyCompatVotePrompt(lines) || isIndependentRatingPrompt(lines)) return false;
   const target = hasBoardListChrome(lines) ? (lines[23] ?? '') : getBottomPromptText(lines);
   return (
+    hasPromptQuestionMark(target) &&
     target.includes('您覺得這篇') &&
     (target.includes('只加→註解') ||
       target.includes('給它噓聲') ||
@@ -1249,7 +1268,7 @@ export function extractBbsCooldownSeconds(lines: string[]): number | null {
     // On board-list screens, rows 3..22 hold article titles (including pinned row 22);
     // only check row 22 when it is clearly not an article list row.
     const row22 = lines[22] ?? '';
-    const looksLikeBoardArticleRow = /^\s*[●>]?\s*(?:\d+|★)/.test(row22);
+    const looksLikeBoardArticleRow = BOARD_ROW_COOLDOWN_GUARD_RE.test(row22);
     if (!looksLikeBoardArticleRow) {
       return matchCooldownSecondsInText(row22);
     }
@@ -1274,8 +1293,22 @@ export function extractBbsCooldownSeconds(lines: string[]): number | null {
  */
 export function detectBbsRestriction(lines: string[]): 'RATE_LIMIT' | string | null {
   if (isMainMenuScreen(lines) || isBoardListScreen(lines)) return null;
+  const topHeader = `${lines[0] ?? ''}\n${lines[1] ?? ''}`;
+  const colBar = `${lines[1] ?? ''}\n${lines[2] ?? ''}\n${lines[3] ?? ''}`;
+  const hasMyCommentsChrome =
+    (topHeader.includes('我的留言') ||
+      topHeader.includes('修改留言') ||
+      topHeader.includes('我的推文') ||
+      topHeader.includes('修改推文')) &&
+    (colBar.includes('樓 層') || colBar.includes('樓層'));
+  const hasActiveCommentEditor =
+    isNewCommentSingleLinePrompt(lines) || isNewCommentMultilinePrompt(lines);
   const isBoardOrReader =
-    hasBoardListChrome(lines) || hasMailListChrome(lines) || hasArticleReaderChrome(lines);
+    hasBoardListChrome(lines) ||
+    hasMailListChrome(lines) ||
+    hasArticleReaderChrome(lines) ||
+    hasMyCommentsChrome ||
+    hasActiveCommentEditor;
   const rawBottomLines = isBoardOrReader
     ? [lines[23] ?? '']
     : [lines[22] ?? '', lines[23] ?? ''];
@@ -1688,16 +1721,25 @@ export function isVeditOriginBoundary(lines: string[], row: number): boolean {
  * `--` immediately followed by origin metadata) so `editArticleBody` skips known quoted
  * origin/push lines instead of stopping early and duplicating the lower half of the article.
  */
-export function countVeditOriginBoundariesInBody(body: string): number {
-  if (!body) return 0;
+/**
+ * Extracts normalized (ANSI-stripped, trimmed) lines from an editable body string that match
+ * `isVeditOriginBoundary` in order, so `editArticleBody` skips only quoted origin/push lines
+ * whose text matches `originalBody` instead of blindly skipping by integer count.
+ */
+export function extractVeditOriginBoundariesInBody(body: string): string[] {
+  if (!body) return [];
   const bodyLines = body.replace(/\r\n?/g, '\n').split('\n');
-  let count = 0;
+  const boundaries: string[] = [];
   for (let i = 0; i < bodyLines.length; i++) {
     if (isVeditOriginBoundary([bodyLines[i], bodyLines[i + 1] ?? ''], 0)) {
-      count++;
+      boundaries.push(stripVeditAnsiEscapes(bodyLines[i]).trim());
     }
   }
-  return count;
+  return boundaries;
+}
+
+export function countVeditOriginBoundariesInBody(body: string): number {
+  return extractVeditOriginBoundariesInBody(body).length;
 }
 
 /**
@@ -1771,12 +1813,22 @@ export interface RegularBoardArticleRow {
 // Match selection cursors anchored at col 0..1 for `★` (so pinned rows with `   ★` at col 4+
 // never false-match) and col 0..2 for other glyphs; when no cursor glyph is present, allow
 // arbitrary leading spaces before right-aligned article numbers (e.g. `      1`, `   708`).
-const BOARD_CURSOR_LINE_RE =
-  /^(?:\s{0,1}★|\s{0,2}(?:>>|=>|->|[●>＞》◆◇☆◎■□▲△▼▽►▶▸▹▷→⇒➔➜➤➢➣»❯›※♠♥♣♦•‣⁃◉○◈❖*]))/;
-const BOARD_REGULAR_ROW_RE =
-  /^(?:(?:\s{0,1}(★)|\s{0,2}(>>|=>|->|[●>＞》◆◇☆◎■□▲△▼▽►▶▸▹▷→⇒➔➜➤➢➣»❯›※♠♥♣♦•‣⁃◉○◈❖*]))\s*|\s*)(\d{1,7})(?:\s+|(?=[+~=\-!msXSD*]))(.*)$/;
-const BOARD_LIST_ROW_PREFIX_RE =
-  /^(?:(?:\s{0,1}★|\s{0,2}(?:>>|=>|->|[●>＞》◆◇☆◎■□▲△▼▽►▶▸▹▷→⇒➔➜➤➢➣»❯›※♠♥♣♦•‣⁃◉○◈❖*]))\s*|\s*)(?:\d{1,7}|★)(?:\s|(?=[+~=\-!msSMXSDgGLr*]))/;
+const CUSTOM_CURSOR_NON_STAR_SRC =
+  '(?:>>|=>|->|[●>＞》◆◇☆◎■□▲△▼▽►▶▸▹▷→⇒➔➜➤➢➣»❯›※♠♥♣♦•‣⁃◉○◈❖*])';
+const CUSTOM_CURSOR_ALL_SRC =
+  '(?:>>|=>|->|[●>＞》◆◇★☆◎■□▲△▼▽►▶▸▹▷→⇒➔➜➤➢➣»❯›※♠♥♣♦•‣⁃◉○◈❖*])';
+const BOARD_CURSOR_LINE_RE = new RegExp(
+  `^(?:\\s{0,1}★|\\s{0,2}${CUSTOM_CURSOR_NON_STAR_SRC})`,
+);
+const BOARD_ROW_COOLDOWN_GUARD_RE = new RegExp(
+  `^(?:(?:\\s{0,1}★|\\s{0,2}${CUSTOM_CURSOR_NON_STAR_SRC})\\s*|\\s*)(?:\\d+|★)`,
+);
+const BOARD_REGULAR_ROW_RE = new RegExp(
+  `^(?:(?:\\s{0,1}(★)|\\s{0,2}(${CUSTOM_CURSOR_NON_STAR_SRC}))\\s*|\\s*)(\\d{1,7})(?:\\s+|(?=[+~=\\-!msXSD*]))(.*)$`,
+);
+const BOARD_LIST_ROW_PREFIX_RE = new RegExp(
+  `^(?:(?:\\s{0,1}★|\\s{0,2}${CUSTOM_CURSOR_NON_STAR_SRC})\\s*|\\s*)(?:\\d{1,7}|★)(?:\\s|(?=[+~=\\-!msSMXSDgGLr*]))`,
+);
 
 /**
  * Lists all regular (non-pinned `★`) numbered article rows on a board list screen (rows 3..22)
@@ -1977,8 +2029,9 @@ export function parsePostInfoRating(lines: string[]): ArticleRatingInfo | null {
 const VOTE_DETAIL_SUMMARY_RE =
   /推\s*[:：]\s*(\d+)\s+噓\s*[:：]\s*(\d+)(?:\s+淨分\s*[:：]\s*([+-]?\d+))?/;
 
-const VOTE_DETAIL_ROW_RE =
-  /^\s*[●>]?\s*\[\s*(\d+)\]\s+(\d{4}\/\d{2}\/\d{2}\s+\d{2}:\d{2}:\d{2})\s+(?:推|噓|取消)\s*\(\s*([+-]?\d+)\s*\)\s+([A-Za-z0-9_.-]+)(?:\s+(\S+))?/;
+const VOTE_DETAIL_ROW_RE = new RegExp(
+  `^(?:\\s{0,2}${CUSTOM_CURSOR_ALL_SRC}\\s*|\\s*)\\[\\s*(\\d+)\\]\\s+(\\d{4}\\/\\d{2}\\/\\d{2}\\s+\\d{2}:\\d{2}:\\d{2})\\s+(?:推|噓|取消)\\s*\\(\\s*([+-]?\\d+)\\s*\\)\\s+([A-Za-z0-9_.-]+)(?:\\s+(\\S+))?`,
+);
 
 /**
  * Parses pttbbs `view_post_votes` (`文章評分明細`) PSB screen into summary + vote rows.
@@ -2028,8 +2081,9 @@ export interface MyCommentScreenRow extends MyCommentEntry {
   isCursor: boolean;
 }
 
-const MY_COMMENT_ROW_RE =
-  /^\s*([●>])?\s*([-!~])?\s*(\d+)(?:F|樓)?\s*(?:\|\s*)?([A-Za-z0-9_.-]{2,20})(?:\s*\|\s*|\s+)?(.*)$/;
+const MY_COMMENT_ROW_RE = new RegExp(
+  `^(?:\\s{0,2}(${CUSTOM_CURSOR_ALL_SRC})\\s*|\\s*)([-!~])?\\s*(\\d+)(?:F|樓)?\\s*(?:\\|\\s*)?([A-Za-z0-9_.-]{2,20})(?:\\s*\\|\\s*|\\s+)?(.*)$`,
+);
 
 // pttbbs mbbsd/psb.c:psb_comment_gone() renders angle-bracket `<已刪除>` / `<已移除>`.
 const DELETED_PREVIEW_RE = /^(?:\(已刪除\)|（已刪除）|\[已刪除\]|<已刪除>|此留言已(?:由作者)?刪除)/;

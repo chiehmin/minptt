@@ -1,0 +1,176 @@
+// @vitest-environment happy-dom
+import { beforeEach, describe, expect, it } from 'vitest';
+import {
+  areSearchResultsStaleOrEmpty,
+  BOARD_CATEGORY_HALF_LIFE_MS,
+  BOARD_CATEGORY_MAX_BOARDS,
+  BOARD_CATEGORY_MAX_IDLE_MS,
+  BOARD_CATEGORY_MAX_PER_BOARD,
+  BOARD_CATEGORY_MEMORY_STORAGE_KEY,
+  BOARD_CATEGORY_STALE_RESULT_AGE_MS,
+  evictRememberedBoardCategory,
+  previewBoardCategories,
+  recordBoardCategories,
+} from './boardCategoryMemory';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const BASE_NOW = new Date('2027-01-01T00:00:00Z').getTime();
+
+function createMemoryStorage(): Storage {
+  const map = new Map<string, string>();
+  return {
+    get length() {
+      return map.size;
+    },
+    clear() {
+      map.clear();
+    },
+    getItem(key: string) {
+      return map.has(key) ? map.get(key)! : null;
+    },
+    key(index: number) {
+      return Array.from(map.keys())[index] ?? null;
+    },
+    removeItem(key: string) {
+      map.delete(key);
+    },
+    setItem(key: string, value: string) {
+      map.set(key, String(value));
+    },
+  };
+}
+
+function makeArt(id: string, category: string | null, isDeleted = false) {
+  return { id, category, isDeleted };
+}
+
+describe('boardCategoryMemory (Option 2+3)', () => {
+  beforeEach(() => {
+    Object.defineProperty(window, 'localStorage', {
+      value: createMemoryStorage(),
+      configurable: true,
+      writable: true,
+    });
+  });
+
+  it('seeds major boards on first visit and merges observed counts without mutating on preview', () => {
+    const batch = [makeArt('M.1798761000.A.001', '問題'), makeArt('M.1798761001.A.002', '問題')];
+    const preview = previewBoardCategories('iOS', batch, { now: BASE_NOW });
+    expect(preview[0]).toBe('問題');
+    expect(preview).toHaveLength(6);
+    expect(preview).toEqual(expect.arrayContaining(['討論', '情報', '心得', '新聞', '教學']));
+    expect(window.localStorage.getItem(BOARD_CATEGORY_MEMORY_STORAGE_KEY)).toBeNull();
+
+    const recorded = recordBoardCategories('iOS', batch, { now: BASE_NOW });
+    expect(recorded).toEqual(preview);
+    expect(window.localStorage.getItem(BOARD_CATEGORY_MEMORY_STORAGE_KEY)).not.toBeNull();
+  });
+
+  it('leaves unseeded boards purely driven by observed categories and ignores deleted/invalid labels', () => {
+    const cats = recordBoardCategories(
+      'CustomSmallBoard',
+      [
+        makeArt('M.1798761000.A.001', '雜談'),
+        makeArt('M.1798761001.A.002', '雜談'),
+        makeArt('M.1798761002.A.003', '已刪', true),
+        makeArt('M.1798761003.A.004', '[壞掉]'),
+        makeArt('M.1798761004.A.005', '__proto__'),
+        makeArt('M.1798761005.A.006', '   '),
+      ],
+      { now: BASE_NOW },
+    );
+    expect(cats).toEqual(['雜談']);
+  });
+
+  it('decays and eventually prunes retired categories across visits and idle time (including seeds)', () => {
+    // Visit 1 on iOS (seeds 教學 at 1.0)
+    recordBoardCategories('iOS', [makeArt('M.1798761000.A.001', '討論')], { now: BASE_NOW });
+    expect(previewBoardCategories('iOS', [], { now: BASE_NOW })).toContain('教學');
+
+    // Simulate 8 subsequent distinct visits without 教學 -> 1.0 * 0.8^8 = 0.167 < 0.25 -> pruned
+    let now = BASE_NOW;
+    for (let i = 1; i <= 8; i += 1) {
+      now += 60 * 60 * 1000;
+      recordBoardCategories(
+        'iOS',
+        [
+          makeArt(`M.${1798761000 + i}.A.001`, '討論'),
+          makeArt(`M.${1798761000 + i}.A.002`, '情報'),
+        ],
+        { now },
+      );
+    }
+    const afterVisits = previewBoardCategories('iOS', [], { now });
+    expect(afterVisits).not.toContain('教學');
+    expect(afterVisits[0]).toBe('討論');
+
+    // Time decay: after 1 half-life score halves; after > MAX_IDLE_MS (30d) unseen category is dropped
+    recordBoardCategories(
+      'QuietBoard',
+      [makeArt('M.1798761000.A.001', '舊分類'), makeArt('M.1798761000.A.002', '舊分類')],
+      { now: BASE_NOW },
+    );
+    expect(
+      previewBoardCategories('QuietBoard', [], { now: BASE_NOW + BOARD_CATEGORY_HALF_LIFE_MS }),
+    ).toEqual(['舊分類']);
+    expect(
+      previewBoardCategories('QuietBoard', [], { now: BASE_NOW + BOARD_CATEGORY_MAX_IDLE_MS + DAY_MS }),
+    ).toEqual([]);
+  });
+
+  it('skips double-decaying when recording the exact same cached batch signature unless forced', () => {
+    const batch = [makeArt('M.1798761000.A.001', '討論')];
+    recordBoardCategories('UnseededA', batch, { now: BASE_NOW });
+    const raw1 = window.localStorage.getItem(BOARD_CATEGORY_MEMORY_STORAGE_KEY);
+    recordBoardCategories('UnseededA', batch, { now: BASE_NOW + 10_000 });
+    expect(window.localStorage.getItem(BOARD_CATEGORY_MEMORY_STORAGE_KEY)).toBe(raw1);
+
+    recordBoardCategories('UnseededA', batch, { now: BASE_NOW + 20_000, force: true });
+    expect(window.localStorage.getItem(BOARD_CATEGORY_MEMORY_STORAGE_KEY)).not.toBe(raw1);
+  });
+
+  it('evicts a category on demand without re-seeding removed seeds while other entries remain', () => {
+    recordBoardCategories('Gossiping', [makeArt('M.1798761000.A.001', '問卦')], { now: BASE_NOW });
+    expect(previewBoardCategories('Gossiping', [], { now: BASE_NOW })).toContain('協尋');
+    expect(evictRememberedBoardCategory('Gossiping', '協尋')).toBe(true);
+    expect(evictRememberedBoardCategory('Gossiping', '協尋')).toBe(false);
+    expect(previewBoardCategories('Gossiping', [], { now: BASE_NOW })).not.toContain('協尋');
+  });
+
+  it('bounds stored categories per board and LRU-evicts oldest boards past limit', () => {
+    const many = Array.from({ length: 20 }, (_, i) =>
+      makeArt(`M.${1798761000 + i}.A.001`, `分類${i}`),
+    );
+    recordBoardCategories('Crowded', many, { now: BASE_NOW });
+    const parsed1 = JSON.parse(window.localStorage.getItem(BOARD_CATEGORY_MEMORY_STORAGE_KEY)!);
+    expect(Object.keys(parsed1.boards.crowded.categories).length).toBe(BOARD_CATEGORY_MAX_PER_BOARD);
+
+    for (let b = 0; b < BOARD_CATEGORY_MAX_BOARDS + 5; b += 1) {
+      recordBoardCategories(`Board_${b}`, [makeArt(`M.${1798761000 + b}.A.001`, '閒聊')], {
+        now: BASE_NOW + b * 1000,
+      });
+    }
+    const parsed2 = JSON.parse(window.localStorage.getItem(BOARD_CATEGORY_MEMORY_STORAGE_KEY)!);
+    expect(Object.keys(parsed2.boards).length).toBe(BOARD_CATEGORY_MAX_BOARDS);
+    expect(parsed2.boards.board_0).toBeUndefined();
+    expect(parsed2.boards[`board_${BOARD_CATEGORY_MAX_BOARDS + 4}`]).toBeDefined();
+  });
+
+  it('rejects prototype keys and ignores __hot__ sentinel', () => {
+    expect(recordBoardCategories('constructor', [makeArt('M.1.A.1', '新聞')], { now: BASE_NOW })).toEqual([
+      '新聞',
+    ]);
+    expect(window.localStorage.getItem(BOARD_CATEGORY_MEMORY_STORAGE_KEY)).toBeNull();
+  });
+
+  it('detects empty or stale (> 90d) category search results while sparing synthetic IDs', () => {
+    expect(areSearchResultsStaleOrEmpty([], BASE_NOW)).toBe(true);
+    expect(areSearchResultsStaleOrEmpty([{ id: 'M.1798761000.A.001', isDeleted: true }], BASE_NOW)).toBe(true);
+
+    const recentSec = Math.floor((BASE_NOW - 10 * DAY_MS) / 1000);
+    const staleSec = Math.floor((BASE_NOW - BOARD_CATEGORY_STALE_RESULT_AGE_MS - DAY_MS) / 1000);
+    expect(areSearchResultsStaleOrEmpty([{ id: `M.${recentSec}.A.001`, isDeleted: false }], BASE_NOW)).toBe(false);
+    expect(areSearchResultsStaleOrEmpty([{ id: `M.${staleSec}.A.001`, isDeleted: false }], BASE_NOW)).toBe(true);
+    expect(areSearchResultsStaleOrEmpty([{ id: 'synthetic-id', isDeleted: false }], BASE_NOW)).toBe(false);
+  });
+});

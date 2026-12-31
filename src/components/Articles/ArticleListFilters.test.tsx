@@ -1777,4 +1777,147 @@ describe('ArticleList filters, search presets, #AID/URL jump, Escape, Over-18 & 
       vi.useRealTimers();
     }
   });
+
+  it('locks category chips per visit across pagination, refreshes on manual reload, and silently searches & evicts missing/stale remembered chips', () => {
+    const getChipLabels = (container: HTMLElement) =>
+      Array.from(
+        container.querySelectorAll<HTMLButtonElement>('[data-testid="board-category-strip"] button'),
+      )
+        .map((b) => b.textContent?.trim() || '')
+        .filter((t) => t && t !== '全部' && t !== '爆' && !t.endsWith('推+'));
+
+    // 1. Seeded first visit on an unseeded board with >= 12 articles locks chips on entry
+    const page1 = Array.from({ length: 12 }, (_, i) =>
+      makeArticle({
+        id: `M.${1798761100 - i}.A.001`,
+        board: 'LockBoard',
+        category: i < 8 ? '閒聊' : '情報',
+        title: `[${i < 8 ? '閒聊' : '情報'}] 第 ${i} 篇`,
+      }),
+    );
+    const onRefresh = vi.fn();
+    const view = renderWithStore(
+      <ArticleList {...makeDefaultProps({ board: 'LockBoard', articles: page1, onRefresh })} />,
+    );
+    expect(getChipLabels(view.container)).toEqual(['閒聊', '情報']);
+
+    // Paginating older articles with brand-new dominant categories must NOT add or reorder chips
+    const page2 = Array.from({ length: 15 }, (_, i) =>
+      makeArticle({
+        id: `M.${1798760900 - i}.A.001`,
+        board: 'LockBoard',
+        category: '新分類',
+        title: `[新分類] 舊頁 ${i}`,
+      }),
+    );
+    view.rerender(
+      <ArticleList
+        {...makeDefaultProps({ board: 'LockBoard', articles: [...page1, ...page2], onRefresh })}
+      />,
+    );
+    expect(getChipLabels(view.container)).toEqual(['閒聊', '情報']);
+
+    // Explicit manual refresh updates & re-locks when fresh articles arrive
+    const refreshBtn = view.container.querySelector<HTMLButtonElement>(
+      'button[aria-label="重新整理文章列表"]',
+    )!;
+    act(() => refreshBtn.click());
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+    const refreshed = Array.from({ length: 12 }, (_, i) =>
+      makeArticle({
+        id: `M.${1798762000 - i}.A.001`,
+        board: 'LockBoard',
+        category: i < 9 ? '討論' : '閒聊',
+        title: `[${i < 9 ? '討論' : '閒聊'}] 刷新 ${i}`,
+      }),
+    );
+    view.rerender(
+      <ArticleList
+        {...makeDefaultProps({ board: 'LockBoard', articles: refreshed, loading: false, onRefresh })}
+      />,
+    );
+    // Decayed 閒聊 (8 * 0.8 + 3 = 9.4) stays #1, newly dominant 討論 (9) becomes #2, 情報 (3.2) #3
+    expect(getChipLabels(view.container)).toEqual(['閒聊', '討論', '情報']);
+    view.unmount();
+
+    // 2. Short initial page (< 12) performs a one-time top-up before user scroll
+    const shortPage1 = [
+      makeArticle({ id: 'M.1798761500.A.001', board: 'ShortBoard', category: '開箱', title: '[開箱] 1' }),
+      makeArticle({ id: 'M.1798761499.A.001', board: 'ShortBoard', category: '開箱', title: '[開箱] 2' }),
+    ];
+    const shortView = renderWithStore(
+      <ArticleList {...makeDefaultProps({ board: 'ShortBoard', articles: shortPage1 })} />,
+    );
+    expect(getChipLabels(shortView.container)).toEqual(['開箱']);
+    const shortTopUp = Array.from({ length: 10 }, (_, i) =>
+      makeArticle({
+        id: `M.${1798761400 - i}.A.001`,
+        board: 'ShortBoard',
+        category: '心得',
+        title: `[心得] 補頁 ${i}`,
+      }),
+    );
+    shortView.rerender(
+      <ArticleList
+        {...makeDefaultProps({ board: 'ShortBoard', articles: [...shortPage1, ...shortTopUp] })}
+      />,
+    );
+    expect(getChipLabels(shortView.container)).toEqual(['心得', '開箱']);
+    shortView.unmount();
+
+    // 3. Seeded board chip absent from page 1 triggers silent search & evicts on 0 results
+    const onSearch = vi.fn();
+    const gossipArticles = Array.from({ length: 12 }, (_, i) =>
+      makeArticle({
+        id: `M.${1798761800 - i}.A.001`,
+        board: 'Gossiping',
+        category: '問卦',
+        title: `[問卦] #${i}`,
+      }),
+    );
+    const gView = renderWithStore(
+      <ArticleList {...makeDefaultProps({ board: 'Gossiping', articles: gossipArticles, onSearch })} />,
+    );
+    expect(getChipLabels(gView.container)).toContain('協尋');
+
+    // Tapping locally present 問卦 does NOT trigger onSearch
+    const findBtn = (label: string) =>
+      Array.from(
+        gView.container.querySelectorAll<HTMLButtonElement>('[data-testid="board-category-strip"] button'),
+      ).find((b) => b.textContent?.trim() === label)!;
+    act(() => findBtn('問卦').click());
+    expect(onSearch).not.toHaveBeenCalled();
+
+    // Tapping seeded-only 協尋 silently issues [協尋] without opening search bar
+    act(() => findBtn('協尋').click());
+    expect(onSearch).toHaveBeenLastCalledWith('[協尋]');
+    gView.rerender(
+      <ArticleList
+        {...makeDefaultProps({
+          board: 'Gossiping',
+          articles: [],
+          loading: false,
+          activeQuery: '[協尋]',
+          onSearch,
+        })}
+      />,
+    );
+    expect(gView.container.querySelector('input[placeholder*="搜尋標題"]')).toBeNull();
+    expect(gView.container.querySelector('h1')?.textContent).not.toContain('搜:');
+    expect(gView.container.querySelector('[data-testid="article-list-empty-reset"]')?.textContent).toBe(
+      '切回全部',
+    );
+
+    // Tapping 爆 while on silent [協尋] replaces it with recommend:100 (not compound)
+    act(() => findBtn('爆').click());
+    expect(onSearch).toHaveBeenLastCalledWith('recommend:100');
+    gView.unmount();
+
+    // Next fresh visit confirms 協尋 was evicted from localStorage and is NOT re-seeded
+    const gView2 = renderWithStore(
+      <ArticleList {...makeDefaultProps({ board: 'Gossiping', articles: gossipArticles, onSearch })} />,
+    );
+    expect(getChipLabels(gView2.container)).not.toContain('協尋');
+    gView2.unmount();
+  });
 });

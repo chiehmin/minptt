@@ -34,6 +34,13 @@ import { formatRelativeAge } from '../../../shared/hotRank';
 import { getThumbCacheKey, hydrateHotThumbnails } from '../../lib/hotThumbnailHydrator';
 import { useBackHandler } from '../../lib/backButton';
 import { EASE_OUT_EXPO, triggerIconPop } from '../../lib/motion';
+import {
+  areSearchResultsStaleOrEmpty,
+  BOARD_CATEGORY_INITIAL_MIN_SAMPLE,
+  evictRememberedBoardCategory,
+  previewBoardCategories,
+  recordBoardCategories,
+} from '../../lib/boardCategoryMemory';
 import { makeArticleKey, normalizeArticleKey } from '../../store/appStorePersistence';
 import {
   DEFAULT_BOARD_PUSH_THRESHOLD,
@@ -249,16 +256,24 @@ export const ArticleList = React.memo(function ArticleList({
   const filterDockScrollRef = useRef<FilterDockScrollState>(createFilterDockScrollState(false));
   const categoryStripRef = useRef<HTMLDivElement | null>(null);
   const categoryStripFadeRef = useRef<HorizontalFadeClass>('');
-  const lastBoardCategoriesRef = useRef<{ board: string; categories: string[] }>({
-    board: '',
-    categories: [],
-  });
+  const [lockedCategories, setLockedCategories] = useState<{
+    board: string;
+    categories: string[];
+  } | null>(null);
+  const lockedCategoryMetaRef = useRef<{
+    board: string;
+    headId: string | null;
+    count: number;
+  } | null>(null);
+  const pendingCategoryRefreshRef = useRef(false);
+  const hasUserScrolledBoardRef = useRef(false);
   const dockSawLoadingKeyRef = useRef<string | null>(null);
   const { scope: toastScope, show: showScopedToast, dismiss: dismissScopedToast } = useScopedToast();
   const [ptrRefreshing, setPtrRefreshing] = useState(false);
   const [pullUpRefreshing, setPullUpRefreshing] = useState(false);
   const [reversedManualFallback, setReversedManualFallback] = useState(false);
   const chipRecommendQueryRef = useRef<string | null>(null);
+  const chipCategoryQueryRef = useRef<{ category: string; query: string } | null>(null);
   const suppressAutoOpenSearchForQueryRef = useRef<string | null>(null);
   const prevActiveQueryRef = useRef(activeQuery.trim());
 
@@ -500,6 +515,8 @@ export const ArticleList = React.memo(function ArticleList({
     };
     reversedZeroGrowthRef.current = { key: '', count: 0, lastVisibleCount: -1 };
     setReversedZeroGrowthCapped(false);
+    pendingCategoryRefreshRef.current = true;
+    hasUserScrolledBoardRef.current = false;
     setPtrRefreshing(true);
     onRefresh();
   }, [onRefresh]);
@@ -534,6 +551,8 @@ export const ArticleList = React.memo(function ArticleList({
     };
     reversedZeroGrowthRef.current = { key: '', count: 0, lastVisibleCount: -1 };
     setReversedZeroGrowthCapped(false);
+    pendingCategoryRefreshRef.current = true;
+    hasUserScrolledBoardRef.current = false;
     if (isReversedBoardList) {
       pendingPrependScrollHeightRef.current = null;
       reversedAnchorRef.current = null;
@@ -687,11 +706,13 @@ export const ArticleList = React.memo(function ArticleList({
     if (isHotFeed) {
       setLocalHotFilter('');
     } else {
+      const hadChipCat = chipCategoryQueryRef.current !== null;
       chipRecommendQueryRef.current = null;
+      chipCategoryQueryRef.current = null;
       suppressAutoOpenSearchForQueryRef.current = null;
       setSearchInput('');
       setSelectedCategory((prev) =>
-        prev === '__boom__' || prev === '__hot30__' ? '__all__' : prev,
+        hadChipCat || prev === '__boom__' || prev === '__hot30__' ? '__all__' : prev,
       );
       if (activeQuery) onSearch('');
     }
@@ -907,17 +928,30 @@ export const ArticleList = React.memo(function ArticleList({
         setSearchOpen(true);
       }
       if (!isHotFeed && !trimmed) {
+        const hadChipCat = chipCategoryQueryRef.current !== null;
         chipRecommendQueryRef.current = null;
+        chipCategoryQueryRef.current = null;
         setSelectedCategory((prev) =>
-          prev === '__boom__' || prev === '__hot30__' ? '__all__' : prev,
+          hadChipCat || prev === '__boom__' || prev === '__hot30__' ? '__all__' : prev,
         );
       } else if (!isHotFeed && trimmed && chipRecommendQueryRef.current !== trimmed) {
         chipRecommendQueryRef.current = null;
+        const staleChipCat =
+          chipCategoryQueryRef.current && chipCategoryQueryRef.current.query !== trimmed
+            ? chipCategoryQueryRef.current.category
+            : null;
+        if (staleChipCat !== null) {
+          chipCategoryQueryRef.current = null;
+        }
         const exactRec = parseRecommendThreshold(trimmed);
         const inlineRec = parseInlineRecommendThreshold(trimmed);
         if (inlineRec === 100) {
           setSelectedCategory((prev) =>
-            prev === '__all__' || prev === '__boom__' || prev === '__hot30__' || exactRec === 100
+            prev === '__all__' ||
+            prev === '__boom__' ||
+            prev === '__hot30__' ||
+            prev === staleChipCat ||
+            exactRec === 100
               ? '__boom__'
               : prev,
           );
@@ -926,12 +960,14 @@ export const ArticleList = React.memo(function ArticleList({
             prev === '__all__' ||
             prev === '__boom__' ||
             prev === '__hot30__' ||
+            prev === staleChipCat ||
             exactRec === pushThreshold
               ? '__hot30__'
               : prev,
           );
         } else {
           setSelectedCategory((prev) => {
+            if (prev === staleChipCat) return '__all__';
             if (prev === '__boom__' && inlineRec !== 100) return '__all__';
             if (prev === '__hot30__' && inlineRec !== pushThreshold) return '__all__';
             return prev;
@@ -961,7 +997,12 @@ export const ArticleList = React.memo(function ArticleList({
   // Reset filters & transient UI state when switching board or hot scope
   React.useEffect(() => {
     chipRecommendQueryRef.current = null;
+    chipCategoryQueryRef.current = null;
     suppressAutoOpenSearchForQueryRef.current = null;
+    lockedCategoryMetaRef.current = null;
+    pendingCategoryRefreshRef.current = false;
+    hasUserScrolledBoardRef.current = false;
+    setLockedCategories(null);
     const trimmed = activeQueryRef.current.trim();
     const exactRec = board === HOT_ARTICLES_BOARD ? null : parseRecommendThreshold(trimmed);
     const inlineRec = board === HOT_ARTICLES_BOARD ? null : parseInlineRecommendThreshold(trimmed);
@@ -1024,29 +1065,123 @@ export const ArticleList = React.memo(function ArticleList({
     return map;
   }, [hotBoards]);
 
-  // Extract top categories present in loaded articles for instant category pills
+  const trimmedActiveQuery = activeQuery.trim();
+  const isStaleBoardDuringLoad =
+    !isHotFeed &&
+    loading &&
+    articles.length > 0 &&
+    Boolean(articles[0]?.board) &&
+    articles[0].board.toLowerCase() !== boardLower;
+  const hasLockedBoardCategories = lockedCategories !== null && lockedCategories.board === boardLower;
+
+  // Lock each board's top categories per visit using decayed per-board memory (+ curated initial
+  // seeds for major boards on first visit) so scrolling/pagination never adds or reorders pills.
+  // Only re-records on initial board entry, one-time initial auto-fill of short (< 12) pages before
+  // user scroll, or explicit refresh / full head reload — never on filtered/search queries.
+  useEffect(() => {
+    if (isHotFeed || requiresOver18 || isStaleBoardDuringLoad) return;
+    if (pendingCategoryRefreshRef.current && loading) return;
+    if (pendingCategoryRefreshRef.current && error) {
+      pendingCategoryRefreshRef.current = false;
+      return;
+    }
+    if (trimmedActiveQuery) {
+      pendingCategoryRefreshRef.current = false;
+      return;
+    }
+    if (articles.length === 0) return;
+
+    const headId = articles[0]?.id ?? null;
+    const prevMeta = lockedCategoryMetaRef.current;
+    const sameBoard = prevMeta !== null && prevMeta.board === boardLower;
+    const isPaginationAppend =
+      sameBoard && headId !== null && prevMeta.headId === headId && articles.length >= prevMeta.count;
+    const isManualRefresh = pendingCategoryRefreshRef.current;
+
+    const commitLock = (nextCats: string[], count: number) => {
+      lockedCategoryMetaRef.current = { board: boardLower, headId, count };
+      pendingCategoryRefreshRef.current = false;
+      setLockedCategories((prev) => {
+        if (
+          prev &&
+          prev.board === boardLower &&
+          prev.categories.length === nextCats.length &&
+          prev.categories.every((c, i) => c === nextCats[i])
+        ) {
+          return prev;
+        }
+        return { board: boardLower, categories: nextCats };
+      });
+    };
+
+    if (isPaginationAppend && !isManualRefresh) {
+      const needsInitialTopUp =
+        prevMeta.count < BOARD_CATEGORY_INITIAL_MIN_SAMPLE &&
+        articles.length > prevMeta.count &&
+        !hasUserScrolledBoardRef.current;
+      if (!needsInitialTopUp) return;
+      const incremental = articles.slice(prevMeta.count);
+      const tailId = articles[articles.length - 1]?.id ?? '';
+      const toppedUp = recordBoardCategories(board, incremental, {
+        applyVisitDecay: false,
+        force: true,
+        batchSig: `${headId ?? ''}:${tailId}:${articles.length}`,
+      });
+      commitLock(toppedUp, articles.length);
+      return;
+    }
+
+    const recorded = recordBoardCategories(board, articles, {
+      applyVisitDecay: true,
+      force: isManualRefresh,
+    });
+    commitLock(recorded, articles.length);
+  }, [isHotFeed, requiresOver18, isStaleBoardDuringLoad, loading, error, trimmedActiveQuery, articles, board, boardLower]);
+
+  // Evict a remembered/seeded category from localStorage if a silent chip search comes back empty
+  // or with only stale archived posts (> 90 days old), while keeping the current visit chip intact.
+  useEffect(() => {
+    const activeChip = chipCategoryQueryRef.current;
+    if (isHotFeed || requiresOver18 || loading || error || !activeChip) return;
+    if (trimmedActiveQuery !== activeChip.query) return;
+    if (areSearchResultsStaleOrEmpty(articles)) {
+      evictRememberedBoardCategory(board, activeChip.category);
+    }
+  }, [isHotFeed, requiresOver18, loading, error, trimmedActiveQuery, articles, board]);
+
+  const baseBoardCategories = useMemo(() => {
+    if (isHotFeed) return [];
+    if (hasLockedBoardCategories && lockedCategories) {
+      return lockedCategories.categories;
+    }
+    if (isStaleBoardDuringLoad) return [];
+    const preview = previewBoardCategories(board, articles, {
+      includeArticles: !trimmedActiveQuery && articles.length > 0,
+    });
+    if (preview.length > 0) return preview;
+    return previewBoardCategories(board, articles);
+  }, [
+    isHotFeed,
+    hasLockedBoardCategories,
+    lockedCategories,
+    isStaleBoardDuringLoad,
+    board,
+    articles,
+    trimmedActiveQuery,
+  ]);
+
   // Always keep an actively selected category chip visible even if it falls outside the top 6.
   const topCategories = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const a of articles) {
-      if (!a.isDeleted && a.category) {
-        counts.set(a.category, (counts.get(a.category) || 0) + 1);
-      }
-    }
-    const top = Array.from(counts.entries())
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 6)
-      .map(([cat]) => cat);
     if (
       selectedCategory !== '__all__' &&
       selectedCategory !== '__boom__' &&
       selectedCategory !== '__hot30__' &&
-      !top.includes(selectedCategory)
+      !baseBoardCategories.includes(selectedCategory)
     ) {
-      return [...top, selectedCategory];
+      return [...baseBoardCategories, selectedCategory];
     }
-    return top;
-  }, [articles, selectedCategory]);
+    return baseBoardCategories;
+  }, [baseBoardCategories, selectedCategory]);
 
   // Filter hot articles by selected time window (6h / 24h / 72h) instantaneously with 0 extra fetches
   const timeFilteredArticles = useMemo(() => {
@@ -1069,15 +1204,21 @@ export const ArticleList = React.memo(function ArticleList({
 
   const applyChipRecommendQuery = useCallback(
     (threshold: number) => {
-      const trimmed = activeQueryRef.current.trim();
-      if (hasSingleMatchingRecommendToken(trimmed, threshold)) {
-        chipRecommendQueryRef.current = trimmed;
+      const rawTrimmed = activeQueryRef.current.trim();
+      const isActiveChipCat =
+        chipCategoryQueryRef.current !== null && chipCategoryQueryRef.current.query === rawTrimmed;
+      if (isActiveChipCat) {
+        chipCategoryQueryRef.current = null;
+      }
+      const baseQuery = isActiveChipCat ? '' : rawTrimmed;
+      if (hasSingleMatchingRecommendToken(baseQuery, threshold)) {
+        chipRecommendQueryRef.current = baseQuery;
         return;
       }
-      const nextQuery = withRecommendQuery(trimmed, threshold);
+      const nextQuery = withRecommendQuery(baseQuery, threshold);
       if (nextQuery === null) return;
       chipRecommendQueryRef.current = nextQuery;
-      if (nextQuery !== trimmed) {
+      if (nextQuery !== rawTrimmed) {
         suppressAutoOpenSearchForQueryRef.current = nextQuery;
         onSearch(nextQuery);
       }
@@ -1088,6 +1229,14 @@ export const ArticleList = React.memo(function ArticleList({
   const clearChipRecommendQuery = useCallback(
     (includeMatchingToken: boolean) => {
       const trimmed = activeQueryRef.current.trim();
+      if (chipCategoryQueryRef.current !== null && chipCategoryQueryRef.current.query === trimmed) {
+        chipCategoryQueryRef.current = null;
+        if (trimmed) {
+          suppressAutoOpenSearchForQueryRef.current = '';
+          onSearch('');
+        }
+        return;
+      }
       const isTracked =
         chipRecommendQueryRef.current !== null && chipRecommendQueryRef.current === trimmed;
       const rec = parseInlineRecommendThreshold(trimmed);
@@ -1101,6 +1250,54 @@ export const ArticleList = React.memo(function ArticleList({
       }
     },
     [pushThreshold, onSearch],
+  );
+
+  const handleSelectCategoryChip = useCallback(
+    (cat: string) => {
+      if (cat === selectedCategory) {
+        setSelectedCategory('__all__');
+        clearChipRecommendQuery(false);
+        return;
+      }
+      const trimmed = activeQueryRef.current.trim();
+      const isActiveChipCat =
+        chipCategoryQueryRef.current !== null && chipCategoryQueryRef.current.query === trimmed;
+      const exactRec = parseRecommendThreshold(trimmed);
+      const isExactChipRec =
+        (chipRecommendQueryRef.current !== null &&
+          chipRecommendQueryRef.current === trimmed &&
+          exactRec !== null) ||
+        exactRec === 100 ||
+        exactRec === pushThreshold;
+      const canFilterLocally =
+        !isActiveChipCat &&
+        !isExactChipRec &&
+        articles.some((a) => !a.isDeleted && a.category === cat);
+
+      if (canFilterLocally) {
+        chipCategoryQueryRef.current = null;
+        setSelectedCategory(cat);
+        clearChipRecommendQuery(false);
+        return;
+      }
+
+      if (!trimmed || isActiveChipCat || isExactChipRec) {
+        const nextQuery = `[${cat}]`;
+        chipRecommendQueryRef.current = null;
+        chipCategoryQueryRef.current = { category: cat, query: nextQuery };
+        setSelectedCategory(cat);
+        if (nextQuery !== trimmed) {
+          suppressAutoOpenSearchForQueryRef.current = nextQuery;
+          onSearch(nextQuery);
+        }
+        return;
+      }
+
+      // Inside a user-entered keyword or thread: search, keep filtering locally without overwriting it.
+      setSelectedCategory(cat);
+      clearChipRecommendQuery(false);
+    },
+    [selectedCategory, pushThreshold, articles, clearChipRecommendQuery, onSearch],
   );
 
   const handleSelectAllCategory = useCallback(() => {
@@ -1873,11 +2070,14 @@ export const ArticleList = React.memo(function ArticleList({
       return;
     }
     if (isHotFeed) return;
+    const hadChipCat = chipCategoryQueryRef.current?.category ?? null;
     chipRecommendQueryRef.current = null;
+    chipCategoryQueryRef.current = null;
     suppressAutoOpenSearchForQueryRef.current = null;
     const next = searchInput.trim();
     const inlineRec = parseInlineRecommendThreshold(next);
     setSelectedCategory((prev) => {
+      if (prev === hadChipCat) return '__all__';
       if (!next && (prev === '__boom__' || prev === '__hot30__')) return '__all__';
       if (inlineRec === 100) return '__boom__';
       if (inlineRec !== null && inlineRec === pushThreshold) return '__hot30__';
@@ -1894,11 +2094,13 @@ export const ArticleList = React.memo(function ArticleList({
       setSearchOpen(false);
       return;
     }
+    const hadChipCat = chipCategoryQueryRef.current !== null;
     chipRecommendQueryRef.current = null;
+    chipCategoryQueryRef.current = null;
     suppressAutoOpenSearchForQueryRef.current = null;
     setSearchInput('');
     setSelectedCategory((prev) =>
-      prev === '__boom__' || prev === '__hot30__' ? '__all__' : prev,
+      hadChipCat || prev === '__boom__' || prev === '__hot30__' ? '__all__' : prev,
     );
     if (activeQueryRef.current) {
       onSearch('');
@@ -1960,12 +2162,6 @@ export const ArticleList = React.memo(function ArticleList({
 
   const fav = !isHotFeed && isFavorite(board);
   const isFeedEmptyLoading = loading && articles.length === 0;
-  const isStaleBoardDuringLoad =
-    !isHotFeed &&
-    loading &&
-    articles.length > 0 &&
-    Boolean(articles[0]?.board) &&
-    articles[0].board.toLowerCase() !== boardLower;
   const hasCurrentBoardArticles = articles.length > 0 && !isStaleBoardDuringLoad;
   const showBoardCategoryStrip =
     !isHotFeed &&
@@ -1991,17 +2187,7 @@ export const ArticleList = React.memo(function ArticleList({
     searchOpen ||
     (isReversedBoardList && isPullUpIndicatorVisible);
 
-  // Preserve the previous category pills during a same-board reload/filter skeleton so the capsule
-  // does not snap from wide to narrow while sliding out; reset immediately on board switch.
-  if (lastBoardCategoriesRef.current.board !== boardLower) {
-    lastBoardCategoriesRef.current = { board: boardLower, categories: isStaleBoardDuringLoad ? [] : topCategories };
-  } else if (!isFeedEmptyLoading && !isStaleBoardDuringLoad) {
-    lastBoardCategoriesRef.current = { board: boardLower, categories: topCategories };
-  }
-  const displayedCategories =
-    isFeedEmptyLoading && lastBoardCategoriesRef.current.board === boardLower
-      ? lastBoardCategoriesRef.current.categories
-      : topCategories;
+  const displayedCategories = topCategories;
 
   const revealFilterDock = useCallback(() => {
     filterDockScrollRef.current = createFilterDockScrollState(false);
@@ -2090,14 +2276,19 @@ export const ArticleList = React.memo(function ArticleList({
     return () => observer.disconnect();
   }, [showBoardCategoryStrip, displayedCategories, pushThreshold, selectedCategory, syncCategoryStripFade]);
 
+  const isExactChipCategoryQuery =
+    !isHotFeed &&
+    chipCategoryQueryRef.current !== null &&
+    trimmedActiveQuery === chipCategoryQueryRef.current.query;
   const showActiveQueryBadge =
     !isHotFeed &&
     Boolean(activeQuery) &&
     !(
       !searchOpen &&
-      exactRecommendThreshold !== null &&
-      ((selectedCategory === '__boom__' && exactRecommendThreshold === 100) ||
-        (selectedCategory === '__hot30__' && exactRecommendThreshold === pushThreshold))
+      (isExactChipCategoryQuery ||
+        (exactRecommendThreshold !== null &&
+          ((selectedCategory === '__boom__' && exactRecommendThreshold === 100) ||
+            (selectedCategory === '__hot30__' && exactRecommendThreshold === pushThreshold))))
     );
   const collapsedFilterBadge =
     showBoardCategoryStrip &&
@@ -2458,7 +2649,9 @@ export const ArticleList = React.memo(function ArticleList({
                     key={preset.label}
                     type="button"
                     onClick={() => {
+                      const hadChipCat = chipCategoryQueryRef.current?.category ?? null;
                       chipRecommendQueryRef.current = null;
+                      chipCategoryQueryRef.current = null;
                       suppressAutoOpenSearchForQueryRef.current = null;
                       setSearchInput(preset.q);
                       if (!preset.q.endsWith(':')) {
@@ -2466,7 +2659,7 @@ export const ArticleList = React.memo(function ArticleList({
                         setSelectedCategory((prev) => {
                           if (presetRec === 100) return '__boom__';
                           if (presetRec !== null && presetRec === pushThreshold) return '__hot30__';
-                          return prev === '__boom__' || prev === '__hot30__' ? '__all__' : prev;
+                          return prev === hadChipCat || prev === '__boom__' || prev === '__hot30__' ? '__all__' : prev;
                         });
                         onSearch(preset.q);
                       }
@@ -2575,10 +2768,7 @@ export const ArticleList = React.memo(function ArticleList({
                 <button
                   key={cat}
                   type="button"
-                  onClick={() => {
-                    setSelectedCategory(cat === selectedCategory ? '__all__' : cat);
-                    clearChipRecommendQuery(false);
-                  }}
+                  onClick={() => handleSelectCategoryChip(cat)}
                   className={`inline-flex min-h-[2rem] shrink-0 items-center rounded-full px-2.5 py-1 font-medium transition md:min-h-[2.125rem] md:px-3 md:py-1.5 ${
                     selectedCategory === cat
                       ? 'bg-[var(--text-primary)] font-semibold text-[var(--bg-app)]'
@@ -2653,6 +2843,19 @@ export const ArticleList = React.memo(function ArticleList({
               pendingAutoFillAnchorRef.current = null;
             }
             onScrollTopChange?.(st);
+            if (
+              !isHotFeed &&
+              isVisible &&
+              !hasUserScrolledBoardRef.current &&
+              (!isReversedBoardList || reversedInitialSettledKeyRef.current === scrollKey)
+            ) {
+              const distFromNewest = isReversedBoardList
+                ? Math.max(0, el.scrollHeight - el.clientHeight - st)
+                : st;
+              if (distFromNewest > 24) {
+                hasUserScrolledBoardRef.current = true;
+              }
+            }
             if (
               showBoardCategoryStrip &&
               isVisible &&
@@ -3099,16 +3302,18 @@ export const ArticleList = React.memo(function ArticleList({
                       data-testid="article-list-empty-reset"
                       onClick={
                         !searchOpen &&
-                        exactRecommendThreshold !== null &&
-                        (exactRecommendThreshold === 100 || exactRecommendThreshold === pushThreshold)
+                        (isExactChipCategoryQuery ||
+                          (exactRecommendThreshold !== null &&
+                            (exactRecommendThreshold === 100 || exactRecommendThreshold === pushThreshold)))
                           ? handleSelectAllCategory
                           : handleClearSearch
                       }
                       className="rounded-full bg-[var(--bg-elevated)] px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)]"
                     >
                       {!searchOpen &&
-                      exactRecommendThreshold !== null &&
-                      (exactRecommendThreshold === 100 || exactRecommendThreshold === pushThreshold)
+                      (isExactChipCategoryQuery ||
+                        (exactRecommendThreshold !== null &&
+                          (exactRecommendThreshold === 100 || exactRecommendThreshold === pushThreshold)))
                         ? '切回全部'
                         : '清除搜尋'}
                     </button>

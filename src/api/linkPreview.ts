@@ -250,7 +250,14 @@ async function performPreviewRequest(
     if (signal.aborted) {
       throw createAbortError();
     }
-    if (isAbortError(err)) {
+    const errCode =
+      err && typeof err === 'object' ? (err as { code?: unknown }).code : undefined;
+    const errMsg = err instanceof Error ? err.message : String(err ?? '');
+    if (
+      isAbortError(err) ||
+      errCode === 'REQUEST_TIMEOUT' ||
+      (errCode === 'NETWORK_ERROR' && /^HTTP\s+(?:429|5\d{2})\b/i.test(errMsg))
+    ) {
       return { data: null, cacheable: false };
     }
     // Preserve intentional 10-minute negative cache on thrown network/native errors so

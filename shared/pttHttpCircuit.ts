@@ -27,11 +27,13 @@ export interface HttpCircuitBreaker {
   isOpen(now?: number): boolean;
   remainingMs(now?: number): number;
   getOpenUntil(): number;
+  getTrippedAt(): number;
   trip(status?: number | null, cooldownMs?: number, now?: number): boolean;
   reset(): void;
 }
 
 export const DEFAULT_PTT_HTTP_CIRCUIT_COOLDOWN_MS = 60_000;
+export const MAX_PTT_HTTP_CIRCUIT_COOLDOWN_MS = 10 * 60_000;
 
 /**
  * Shared IP-level cooldown breaker for `www.ptt.cc` HTTPS 403/429/503/520-526 responses
@@ -42,6 +44,7 @@ export function createHttpCircuitBreaker(
   defaultCooldownMs = DEFAULT_PTT_HTTP_CIRCUIT_COOLDOWN_MS,
 ): HttpCircuitBreaker {
   let openUntil = 0;
+  let trippedAt = 0;
   return {
     isOpen(now = Date.now()): boolean {
       return openUntil > 0 && now < openUntil;
@@ -52,24 +55,29 @@ export function createHttpCircuitBreaker(
     getOpenUntil(): number {
       return openUntil;
     },
+    getTrippedAt(): number {
+      return trippedAt;
+    },
     trip(status?: number | null, cooldownMs?: number, now = Date.now()): boolean {
       if (status !== undefined && status !== null && !isPttRateLimitStatus(status)) {
         return false;
       }
       const duration =
         cooldownMs !== undefined && Number.isFinite(cooldownMs)
-          ? Math.max(1_000, cooldownMs)
+          ? Math.min(MAX_PTT_HTTP_CIRCUIT_COOLDOWN_MS, Math.max(1_000, cooldownMs))
           : status === 403 || status === 429
             ? Math.max(defaultCooldownMs, 120_000)
             : defaultCooldownMs;
       const nextUntil = now + duration;
       if (nextUntil > openUntil) {
         openUntil = nextUntil;
+        trippedAt = now;
       }
       return true;
     },
     reset(): void {
       openUntil = 0;
+      trippedAt = 0;
     },
   };
 }

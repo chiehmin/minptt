@@ -36,7 +36,7 @@ function hasHtmlClassToken(raw: string | undefined, className: string): boolean 
 
 function fastNodeText(node: AnyNode): string {
   if (node.type === 'text') return (node as { data?: string }).data || '';
-  if (node.type !== 'tag') return '';
+  if (node.type !== 'tag' && node.type !== 'script' && node.type !== 'style') return '';
   const children = (node as Element).children;
   if (!children || children.length === 0) return '';
   if (children.length === 1 && children[0].type === 'text') {
@@ -111,25 +111,45 @@ function createCheerioDocAdapter(html: string): HtmlDocAdapter<AnyNode, Element>
       let userId = '';
       let content = '';
       let ipDatetime = '';
+      let sawTag = false;
+      let sawUserId = false;
       let sawContent = false;
+      let sawIpDatetime = false;
       const children = el.children;
       for (let i = 0; i < children.length; i++) {
         const child = children[i];
         if (child.type !== 'tag') continue;
         const cls = (child as Element).attribs.class;
-        if (!cls || cls.indexOf('push-') === -1) continue;
-        if (!rawTag && hasHtmlClassToken(cls, 'push-tag')) {
+        if (!cls || cls.indexOf('push-') === -1) {
+          // Non-push wrapper element may contain nested push-* spans; fall back to selector scan for exact DOMParser parity.
+          return null;
+        }
+        let matched = false;
+        if (!sawTag && hasHtmlClassToken(cls, 'push-tag')) {
           rawTag = fastNodeText(child);
-        } else if (!userId && hasHtmlClassToken(cls, 'push-userid')) {
+          sawTag = true;
+          matched = true;
+        }
+        if (!sawUserId && hasHtmlClassToken(cls, 'push-userid')) {
           userId = fastNodeText(child);
-        } else if (!sawContent && hasHtmlClassToken(cls, 'push-content')) {
+          sawUserId = true;
+          matched = true;
+        }
+        if (!sawContent && hasHtmlClassToken(cls, 'push-content')) {
           content = fastNodeText(child);
           sawContent = true;
-        } else if (!ipDatetime && hasHtmlClassToken(cls, 'push-ipdatetime')) {
+          matched = true;
+        }
+        if (!sawIpDatetime && hasHtmlClassToken(cls, 'push-ipdatetime')) {
           ipDatetime = fastNodeText(child);
+          sawIpDatetime = true;
+          matched = true;
+        }
+        if (!matched) {
+          return null;
         }
       }
-      if (!userId.trim() || !sawContent) return null;
+      if (!sawUserId || !sawContent) return null;
       return { rawTag, userId, content, ipDatetime };
     },
   };

@@ -661,6 +661,7 @@ export async function fetchBoardPage(params: {
     }
 
     const executeNative = async (reqSignal?: AbortSignal): Promise<BoardPageResponse> => {
+      const reqStartedAt = Date.now();
       const { status, body } = await nativeFetchHtml(path, over18, {
         noCache: refresh,
         signal: reqSignal,
@@ -685,6 +686,9 @@ export async function fetchBoardPage(params: {
           markBoardOver18Skipped(board);
         }
       } else if (body.includes('r-list-container')) {
+        if (pttHttpCircuit.isOpen() && reqStartedAt > pttHttpCircuit.getTrippedAt()) {
+          pttHttpCircuit.reset();
+        }
         const isRecommendFirstPage = Boolean(
           trimmedQuery && /^recommend:\d+$/i.test(trimmedQuery) && !(page && page > 0),
         );
@@ -866,8 +870,8 @@ export async function fetchArticleDetail(params: {
             !hydrated.rewritten &&
             !isNestCommentArticle(preParsed) &&
             typeof rawDelta === 'string' &&
-            /^<div\s+class="[^"]*\bpush\b/i.test(rawDelta.trimStart()) &&
-            !rawDelta.includes('※ 編輯:');
+            /^<div\s+class="(?:[^"]*\s)?push(?:\s[^"]*)?"/i.test(rawDelta.trimStart()) &&
+            !/※\s*(?:編輯|轉錄者|發信站|文章網址):|轉錄至看板/.test(rawDelta);
           const parsedDelta = canIncremental
             ? parsePushDeltaDom(
                 rawDelta,
@@ -878,7 +882,9 @@ export async function fetchArticleDetail(params: {
               )
             : null;
           detail =
-            parsedDelta && parsedDelta.pushes.length > 0
+            parsedDelta &&
+            parsedDelta.pushes.length > 0 &&
+            !parsedDelta.pushes.some((p) => p.mode === 'nest')
               ? appendPushesToArticleDetail(preParsed, parsedDelta.pushes, parsedDelta.media)
               : parseArticleDom(hydrated.html, board, cleanId, over18);
         }
@@ -1100,6 +1106,9 @@ export async function fetchTrackedArticleHtml(params: {
 
   let detail = parseArticleDom(body, board, cleanId, over18);
   const hasMainContent = body.includes('main-content');
+  if (!hasMainContent && !detail.requiresOver18) {
+    throw new Error('PTT 回傳異常頁面內容，請稍後再試');
+  }
   const isFreshGen = nativePolling.getSessionGen(sessionKey) === startGen;
   if (isFreshGen && hasMainContent) {
     detail = nativePolling.reconcileAndStoreSession({

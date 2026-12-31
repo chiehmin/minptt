@@ -309,7 +309,7 @@ export function createPttPollingClient(config: PttPollingClientConfig): PttPolli
           liveSize = lp.size;
         }
         if (typeof lp.size === 'number' && lp.size > meta.offset && lp.sig) {
-          const { payload } = await fetchDeltaPayload(
+          const { payload, httpStatus: deltaHttpStatus } = await fetchDeltaPayload(
             meta.pollUrl,
             lp.size,
             lp.sig,
@@ -317,6 +317,9 @@ export function createPttPollingClient(config: PttPollingClientConfig): PttPolli
             lp.cacheKey,
             signal,
           );
+          if (isPttRateLimitStatus(deltaHttpStatus)) {
+            httpStatus = deltaHttpStatus;
+          }
           if (payload?.success === false) {
             rewritten = true;
             lastModified = lpRes.lastModified;

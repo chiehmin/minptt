@@ -114,7 +114,14 @@ export function useLiveArticlePolling({
         myGen !== loopGen ||
         (typeof document !== 'undefined' && document.hidden);
 
+      const withCircuitBackoff = (baseMs: number) =>
+        Math.min(300_000, Math.max(pttHttpCircuit.remainingMs(), baseMs));
+
       while (!isStale()) {
+        if (pttHttpCircuit.isOpen()) {
+          await sleep(Math.min(300_000, pttHttpCircuit.remainingMs()));
+          continue;
+        }
         const ctrl = new AbortController();
         activeCtrl = ctrl;
         try {
@@ -151,7 +158,9 @@ export function useLiveArticlePolling({
               if (ok === false) {
                 consecutiveErrors++;
                 consecutiveRefetches++;
-                const backoffMs = Math.min(15_000, 2_500 * 2 ** Math.min(consecutiveErrors - 1, 3));
+                const backoffMs = withCircuitBackoff(
+                  Math.min(15_000, 2_500 * 2 ** Math.min(consecutiveErrors - 1, 3)),
+                );
                 await sleep(backoffMs);
               } else {
                 consecutiveErrors = 0;
@@ -206,8 +215,7 @@ export function useLiveArticlePolling({
               if (isStale() || ctrl.signal.aborted) return;
               if (ok === false) {
                 consecutiveErrors++;
-                const backoffMs = Math.max(
-                  pttHttpCircuit.remainingMs(),
+                const backoffMs = withCircuitBackoff(
                   Math.min(15_000, 2_500 * 2 ** Math.min(consecutiveErrors - 1, 3)),
                 );
                 await sleep(backoffMs);
@@ -230,8 +238,7 @@ export function useLiveArticlePolling({
               );
               await sleep(rateLimitBackoffMs);
             } else {
-              const backoffMs = Math.max(
-                pttHttpCircuit.remainingMs(),
+              const backoffMs = withCircuitBackoff(
                 Math.min(15_000, 2_500 * 2 ** Math.min(consecutiveErrors - 1, 3)),
               );
               await sleep(backoffMs);
@@ -250,8 +257,7 @@ export function useLiveArticlePolling({
               if (isStale() || ctrl.signal.aborted) return;
               if (ok === false) {
                 consecutiveErrors++;
-                const backoffMs = Math.max(
-                  pttHttpCircuit.remainingMs(),
+                const backoffMs = withCircuitBackoff(
                   Math.min(60_000, 10_000 * 2 ** Math.min(consecutiveErrors - 1, 3)),
                 );
                 await sleep(backoffMs);
@@ -269,7 +275,9 @@ export function useLiveArticlePolling({
           if (isStale() || ctrl.signal.aborted) return;
           if (isAbortError(err) && (typeof document !== 'undefined' && document.hidden)) return;
           consecutiveErrors++;
-          const backoffMs = Math.min(15_000, 2_500 * 2 ** Math.min(consecutiveErrors - 1, 3));
+          const backoffMs = withCircuitBackoff(
+            Math.min(15_000, 2_500 * 2 ** Math.min(consecutiveErrors - 1, 3)),
+          );
           await sleep(backoffMs);
         } finally {
           if (activeCtrl === ctrl) {

@@ -207,6 +207,7 @@ export async function fetchHotArticles(
         } catch (err) {
           if (isAbortError(err)) {
             if (signal?.aborted) throw err;
+            failedBoards.push(board);
             break;
           }
           const status = extractHttpStatus(err);
@@ -243,13 +244,52 @@ export async function fetchHotArticles(
     };
 
     try {
-      const workerCount = Math.min(HOT_CONCURRENCY, targetBoards.length);
-      await Promise.all(Array.from({ length: workerCount }, () => worker()));
+      // Allow an explicit pull-to-refresh to send a single probe board while the shared
+      // circuit is open so a transient background throttle cannot lock out Hot Feed for 120s.
+      if (refresh && pttHttpCircuit.isOpen() && cursor < targetBoards.length) {
+        const probeBoard = targetBoards[cursor++];
+        try {
+          const isFav = favoriteSet.has(probeBoard.toLowerCase());
+          const query = getBoardHotSearchQuery(probeBoard, boardNuserMap, isFav);
+          const page = await fetchBoardPage({
+            board: probeBoard,
+            query,
+            over18,
+            refresh,
+            signal: scanController.signal,
+          });
+          pttHttpCircuit.reset();
+          if (page.requiresOver18) {
+            skippedOver18Boards.push(probeBoard);
+          } else {
+            scannedBoards.push(probeBoard);
+            collected.push(...page.articles);
+          }
+          completed++;
+        } catch (err) {
+          if (isAbortError(err)) {
+            if (signal?.aborted) throw err;
+            failedBoards.push(probeBoard);
+            scanController.abort();
+          } else {
+            const status = extractHttpStatus(err);
+            failedBoards.push(probeBoard);
+            if (isPttRateLimitStatus(status)) {
+              pttHttpCircuit.trip(status);
+            }
+            scanController.abort();
+          }
+        }
+      }
+      if (!scanController.signal.aborted && cursor < targetBoards.length) {
+        const workerCount = Math.min(HOT_CONCURRENCY, targetBoards.length - cursor);
+        await Promise.all(Array.from({ length: workerCount }, () => worker()));
+      }
     } finally {
       signal?.removeEventListener('abort', onOuterAbort);
     }
     throwIfAborted(signal);
-    if (cursor < targetBoards.length && pttHttpCircuit.isOpen()) {
+    if (cursor < targetBoards.length && (pttHttpCircuit.isOpen() || scanController.signal.aborted)) {
       for (let i = cursor; i < targetBoards.length; i++) {
         failedBoards.push(targetBoards[i]);
       }
@@ -303,8 +343,9 @@ export async function fetchHotArticles(
     signal,
   );
   if (gen === getHotFeedGeneration()) {
-    setCachedHotFeed(cacheKey, result, HOT_ARTICLES_TTL_MS);
-    if (result.articles.length > 0) {
+    const isDegradedPartial = result.failedBoards.length > result.scannedBoards.length;
+    setCachedHotFeed(cacheKey, result, isDegradedPartial ? 15_000 : HOT_ARTICLES_TTL_MS);
+    if (result.articles.length > 0 && !isDegradedPartial) {
       writeHotFeedSwr(over18, result);
     }
   }
@@ -405,6 +446,7 @@ export async function fetchMissingFavoriteHotBoards(
         } catch (err) {
           if (isAbortError(err)) {
             if (signal?.aborted) throw err;
+            newlyFailed.push(board);
             break;
           }
           const status = extractHttpStatus(err);
@@ -425,6 +467,11 @@ export async function fetchMissingFavoriteHotBoards(
       signal?.removeEventListener('abort', onOuterAbort);
     }
     throwIfAborted(signal);
+    if (cursor < missingBoards.length && (pttHttpCircuit.isOpen() || scanController.signal.aborted)) {
+      for (let i = cursor; i < missingBoards.length; i++) {
+        newlyFailed.push(missingBoards[i]);
+      }
+    }
   } else {
     const qs = new URLSearchParams();
     qs.set('mode', 'favorites');
@@ -465,8 +512,9 @@ export async function fetchMissingFavoriteHotBoards(
   const favSig = buildFavoriteSignature(favorites, hotBoards);
   const cacheKey = `hot-feed:${isNative ? 'native' : 'web'}:unified:over18=${over18 ? 1 : 0}:fav=${favSig}`;
   if (gen === getHotFeedGeneration()) {
-    setCachedHotFeed(cacheKey, merged, HOT_ARTICLES_TTL_MS);
-    if (merged.articles.length > 0) {
+    const isDegradedPartial = newlyFailed.length > newlyScanned.length;
+    setCachedHotFeed(cacheKey, merged, isDegradedPartial ? 15_000 : HOT_ARTICLES_TTL_MS);
+    if (merged.articles.length > 0 && !isDegradedPartial) {
       writeHotFeedSwr(over18, merged);
     }
   }

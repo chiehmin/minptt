@@ -272,6 +272,7 @@ export function parseNestRsComments(
   }
 
   const drafts: DraftComment[] = [];
+  let skipCurrent = false;
 
   for (const rawLine of rawLines) {
     const line = rawLine.replace(/\r$/, '');
@@ -279,6 +280,7 @@ export function parseNestRsComments(
 
     const contMatch = NEST_RS_CONTINUATION_REGEX.exec(line);
     if (contMatch) {
+      if (skipCurrent) continue;
       const current = drafts[drafts.length - 1];
       if (!current) continue;
       const kind = contMatch[2];
@@ -297,14 +299,21 @@ export function parseNestRsComments(
     }
 
     const headerMatch = NEST_RS_HEADER_REGEX.exec(line);
-    if (!headerMatch) continue;
+    if (!headerMatch) {
+      skipCurrent = true;
+      continue;
+    }
 
     const opStar = Boolean(headerMatch[1]);
     const statusFlag = headerMatch[2];
     const userId = headerMatch[3].trim();
     const isEdited = Boolean(headerMatch[4]);
     const floor = parseInt(headerMatch[5], 10);
-    if (!Number.isSafeInteger(floor) || floor <= 0 || floor > MAX_SAFE_FLOOR) continue;
+    if (!Number.isSafeInteger(floor) || floor <= 0 || floor > MAX_SAFE_FLOOR) {
+      skipCurrent = true;
+      continue;
+    }
+    skipCurrent = false;
     const datetime = headerMatch[6].trim();
     const ip = headerMatch[7].trim();
     const text = headerMatch[8];

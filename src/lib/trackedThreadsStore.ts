@@ -830,7 +830,6 @@ class TrackedThreadsStore {
     };
     this.inFlightByOwner.set(ownerKey, entry);
     this.checkingOwners.add(ownerKey);
-    this.emit(ownerKey);
     let lastEmitAt = Date.now();
 
     interface TailProbeTask {
@@ -1382,7 +1381,13 @@ class TrackedThreadsStore {
     });
 
     entry.promise = run;
-    return attachWaiter(entry, opts.signal);
+    const waiter = attachWaiter(entry, opts.signal);
+    if (entry.waiters === 0) {
+      entry.controller.abort();
+      void run.catch(() => {});
+    }
+    this.emit(ownerKey);
+    return waiter;
   }
 
   resetForTests(): void {

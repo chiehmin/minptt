@@ -28,7 +28,7 @@ import { pttHttpCircuit, isPttRateLimitStatus, isPttRateLimitError } from '../..
 import { createPttPollingClient } from '../../shared/pttPollingClient';
 import { isHardOver18Html } from '../../shared/pttHtmlParser';
 import { appendPushesToArticleDetail } from '../../shared/polling';
-import { tokenizeFloorRefs } from '../../shared/nestComments';
+import { parseNestRsComments, tokenizeFloorRefs } from '../../shared/nestComments';
 import { parseBbsTailLines, findMatchingRealPushIndex } from '../../shared/bbsTailPushes';
 import { parseLinkPreviewHtml } from '../../shared/linkPreview';
 import { parseArticle as parseArticleCheerio, parseBoardPage, parsePushDelta } from '../../server/pttParser';
@@ -556,5 +556,82 @@ describe('v0.5.18 API, parser, cache & store hardening', () => {
       uninstall();
       Object.defineProperty(window, 'visualViewport', { configurable: true, value: origVv });
     }
+  });
+
+  it('covers Round 2 API/parser edge cases (native timeout, script comment in head, RS skip continuation, legacy push parity, circuit clamp & hotFeed probe)', async () => {
+    // 1. Circuit breaker cooldown clamp (max 10 min)
+    pttHttpCircuit.trip(429, 999_999_999, 1_000_000);
+    expect(pttHttpCircuit.remainingMs(1_000_000)).toBe(10 * 60_000);
+    pttHttpCircuit.reset();
+
+    // 2. Native REQUEST_TIMEOUT and Android HTTP 429 rejection are NOT negatively cached
+    mockNative.isNative = true;
+    mockNative.fetchLinkPreview
+      .mockRejectedValueOnce(Object.assign(new Error('timeout'), { code: 'REQUEST_TIMEOUT' }))
+      .mockRejectedValueOnce(Object.assign(new Error('HTTP 429'), { code: 'NETWORK_ERROR' }));
+    await fetchLinkPreview('https://example.com/native-timeout');
+    await fetchLinkPreview('https://example.com/native-429');
+    expect(getCachedLinkPreview('https://example.com/native-timeout')).toBeUndefined();
+    expect(getCachedLinkPreview('https://example.com/native-429')).toBeUndefined();
+
+    // 3. `<!--` inside `<script>` does not swallow `</head>` or pull `<body>` og:title in
+    const lp = parseLinkPreviewHtml(
+      '<html><head><title>Real Head</title><script>const re = /<!--/;</script></head><body><!-- footer --><meta property="og:title" content="Body Leak"></body></html>',
+      'https://example.com/head',
+    );
+    expect(lp?.title).toBe('Real Head');
+
+    // 4. `<meta content="</head>">` and `<title></head>` do not truncate head
+    const lpMeta = parseLinkPreviewHtml(
+      '<html><head><meta name="x" content="</head>"><meta property="og:title" content="After Meta"></head><body></body></html>',
+      'https://example.com/meta',
+    );
+    expect(lpMeta?.title).toBe('After Meta');
+
+    // 5. Rejected out-of-range RS comment header skips its continuation lines
+    const rsParsed = parseNestRsComments(
+      [
+        '\x1ealice|1|12/31 12:00|1.1.1.1|first',
+        '\x1ebob|999999999|12/31 12:01|1.1.1.1|invalid floor',
+        '\x1e+bob|leaked line',
+        '\x1ecarol|2|12/31 12:02|1.1.1.1|second',
+      ],
+      'op',
+      (text) => [{ type: 'text', text }],
+    );
+    expect(rsParsed.map((p) => p.content)).toEqual(['first', 'second']);
+
+    // 6. extractLegacyPush matches DOMParser on empty first .push-userid and nested wrapper
+    const trickyHtml =
+      '<div id="main-content"><span class="f2">※ 發信站: 批踢踢實業坊(ptt.cc)</span>' +
+      '<div class="push"><span class="push-tag">推 </span><span class="push-userid"></span><span class="push-userid">alice</span><span class="push-content">: skipped</span><span class="push-ipdatetime"> 12/31 12:00</span></div>' +
+      '<div class="push"><div><span class="push-tag">噓 </span></div><span class="push-userid">bob</span><span class="push-content">: nested tag</span><span class="push-ipdatetime"> 12/31 12:01</span></div>' +
+      '</div>';
+    expect(parseArticleCheerio(trickyHtml, 'Test', 'M.1.A.001').pushes.map((p) => [p.tag, p.userId, p.content])).toEqual(
+      parseArticleDom(trickyHtml, 'Test', 'M.1.A.001').pushes.map((p) => [p.tag, p.userId, p.content]),
+    );
+    expect(parseArticleCheerio(trickyHtml, 'Test', 'M.1.A.001').pushes.map((p) => [p.tag, p.userId, p.content])).toEqual([
+      ['噓', 'bob', 'nested tag'],
+    ]);
+
+    // 7. hotFeed refresh: true runs a single-board probe when circuit is open and recovers on 200 OK
+    pttHttpCircuit.trip(429);
+    expect(pttHttpCircuit.isOpen()).toBe(true);
+    mockNative.httpGet.mockImplementation(async (opts) =>
+      makeOkRes(
+        opts.url,
+        '<div class="r-list-container"><div class="r-ent"><div class="nrec"><span class="hl f3">15</span></div><div class="title"><a href="/bbs/NBA/M.1700000099.A.001.html">[測試] recovered</a></div><div class="meta"><div class="author">op</div><div class="date">12/31</div></div></div></div>',
+      ),
+    );
+    const recovered = await fetchHotArticles({
+      hotBoards: [
+        { name: 'NBA', nuser: 500, nuserRaw: '500', className: '籃球', title: 'NBA' },
+        { name: 'C_Chat', nuser: 400, nuserRaw: '400', className: '閒聊', title: 'C_Chat' },
+      ],
+      over18: true,
+      refresh: true,
+    });
+    expect(pttHttpCircuit.isOpen()).toBe(false);
+    expect(recovered.scannedBoards).toEqual(['NBA', 'C_Chat']);
   });
 });

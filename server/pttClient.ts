@@ -586,10 +586,13 @@ export async function getArticlePreviewDetail(options: {
   });
   if (status === 404) {
     evictServerArticleCacheAndSession(board, cleanId);
-    throw new Error('文章不存在或已被刪除');
+    throw makeHttpStatusError('文章不存在或已被刪除', 404);
   }
   if (status >= 400) {
-    throw new Error(`PTT 回傳錯誤狀態碼 (${status})`);
+    throw makeHttpStatusError(`PTT 回傳錯誤狀態碼 (${status})`, status);
+  }
+  if (!html.includes('main-content') && !isHardOver18Html(html) && (over18 || !isOver18Html(html))) {
+    throw makeHttpStatusError('PTT 回傳異常頁面內容，請稍後再試', 502);
   }
   return parseArticle(html, board, cleanId, over18);
 }

@@ -459,71 +459,120 @@ function findClosingTag(
   return null;
 }
 
-function stripHtmlComments(input: string): string {
-  let start = input.indexOf('<!--');
-  if (start === -1) return input;
-  const parts: string[] = [];
-  let cursor = 0;
-  while (start !== -1) {
-    parts.push(input.slice(cursor, start));
-    const end = input.indexOf('-->', start + 4);
-    if (end === -1) {
-      // Unclosed comment runs to EOF (matches HTML5 and stays strictly O(N))
-      return parts.join('');
-    }
-    cursor = end + 3;
-    start = input.indexOf('<!--', cursor);
-  }
-  parts.push(input.slice(cursor));
-  return parts.join('');
-}
-
-function stripRawTextElement(input: string, tagName: string): string {
-  const lower = toAsciiLower(input);
-  const needle = `<${tagName}`;
-  const len = input.length;
-  const parts: string[] = [];
-  let copyFrom = 0;
-  let searchPos = 0;
-  while (searchPos < len) {
-    const start = lower.indexOf(needle, searchPos);
-    if (start === -1) break;
-    const afterName = start + needle.length;
-    if (afterName < len && isAsciiWordChar(lower.charCodeAt(afterName))) {
-      searchPos = afterName;
-      continue;
-    }
-    const openEnd = lower.indexOf('>', afterName);
-    if (openEnd === -1) {
-      parts.push(input.slice(copyFrom, start));
-      return parts.join('');
-    }
-    const close = findClosingTag(lower, tagName, openEnd + 1);
-    if (!close) {
-      parts.push(input.slice(copyFrom, start));
-      return parts.join('');
-    }
-    parts.push(input.slice(copyFrom, start));
-    copyFrom = close.end;
-    searchPos = close.end;
-  }
-  if (copyFrom === 0) return input;
-  parts.push(input.slice(copyFrom));
-  return parts.join('');
-}
-
 function extractHeadSlice(html: string): { head: string; lowerHead: string } {
   const bounded = html.length > LINK_PREVIEW_MAX_BYTES ? html.slice(0, LINK_PREVIEW_MAX_BYTES) : html;
-  // Strip comments and inline script/style blocks BEFORE searching for `</head>` so
-  // `<!-- </head> -->` or `"</head>"` inside `<script>` cannot truncate later meta/title tags.
-  const withoutComments = stripHtmlComments(bounded);
-  const withoutScripts = stripRawTextElement(withoutComments, 'script');
-  const cleaned = stripRawTextElement(withoutScripts, 'style');
-  const lowerCleaned = toAsciiLower(cleaned);
-  const headClose = findClosingTag(lowerCleaned, 'head', 0);
-  const head = headClose ? cleaned.slice(0, headClose.end) : cleaned;
-  const lowerHead = headClose ? lowerCleaned.slice(0, headClose.end) : lowerCleaned;
-  return { head, lowerHead };
+  const lower = toAsciiLower(bounded);
+  const len = bounded.length;
+  // Single linear O(N) scan up to the first real `</head>`: strips comments, `<script>`, and
+  // `<style>` while preserving `<title>` (ignoring `</head>` inside RCDATA/quoted attributes)
+  // so `<!--` inside `<script>` can never swallow `</head>` and pull `<body>` metadata in.
+  const parts: string[] = [];
+  let copyFrom = 0;
+  let i = 0;
+  while (i < len) {
+    const lt = bounded.indexOf('<', i);
+    if (lt === -1) break;
+    if (lower.startsWith('<!--', lt)) {
+      parts.push(bounded.slice(copyFrom, lt));
+      const end = bounded.indexOf('-->', lt + 4);
+      if (end === -1) {
+        copyFrom = len;
+        break;
+      }
+      i = end + 3;
+      copyFrom = i;
+      continue;
+    }
+    if (lower.startsWith('</head', lt)) {
+      let cur = lt + 6;
+      while (cur < len && isAsciiWhitespace(lower.charCodeAt(cur))) cur++;
+      if (cur < len && lower.charCodeAt(cur) === 62 /* '>' */) {
+        parts.push(bounded.slice(copyFrom, cur + 1));
+        const head = parts.join('');
+        return { head, lowerHead: toAsciiLower(head) };
+      }
+    }
+    const rawTag = lower.startsWith('<script', lt)
+      ? 'script'
+      : lower.startsWith('<style', lt)
+        ? 'style'
+        : lower.startsWith('<title', lt)
+          ? 'title'
+          : null;
+    if (rawTag) {
+      const afterName = lt + 1 + rawTag.length;
+      if (afterName >= len || !isAsciiWordChar(lower.charCodeAt(afterName))) {
+        let openEnd = afterName;
+        let quote = 0;
+        while (openEnd < len) {
+          const ch = bounded.charCodeAt(openEnd);
+          if (quote !== 0) {
+            if (ch === quote) quote = 0;
+          } else if (ch === 34 || ch === 39) {
+            quote = ch;
+          } else if (ch === 62) {
+            break;
+          }
+          openEnd++;
+        }
+        if (openEnd >= len) {
+          if (rawTag !== 'title') {
+            parts.push(bounded.slice(copyFrom, lt));
+            copyFrom = len;
+          }
+          break;
+        }
+        const close = findClosingTag(lower, rawTag, openEnd + 1);
+        if (rawTag === 'title') {
+          if (!close) break;
+          i = close.end;
+          continue;
+        }
+        parts.push(bounded.slice(copyFrom, lt));
+        if (!close) {
+          copyFrom = len;
+          break;
+        }
+        i = close.end;
+        copyFrom = i;
+        continue;
+      }
+    }
+    // Skip normal opening/closing tag while respecting quoted attribute values so
+    // `content="</head>"` inside `<meta>` cannot terminate the head slice early.
+    const nextCode = lt + 1 < len ? lower.charCodeAt(lt + 1) : 0;
+    if (
+      (nextCode >= 97 && nextCode <= 122) ||
+      nextCode === 47 /* '/' */ ||
+      nextCode === 33 /* '!' */
+    ) {
+      let cur = lt + 2;
+      let quote = 0;
+      while (cur < len) {
+        const ch = bounded.charCodeAt(cur);
+        if (quote !== 0) {
+          if (ch === quote) quote = 0;
+        } else if (ch === 34 || ch === 39) {
+          quote = ch;
+        } else if (ch === 62) {
+          cur++;
+          break;
+        }
+        cur++;
+      }
+      i = cur;
+      continue;
+    }
+    i = lt + 1;
+  }
+  if (copyFrom === 0) {
+    return { head: bounded, lowerHead: lower };
+  }
+  if (copyFrom < len) {
+    parts.push(bounded.slice(copyFrom));
+  }
+  const head = parts.join('');
+  return { head, lowerHead: toAsciiLower(head) };
 }
 
 function findMetaTagBodies(head: string, lowerHead: string): string[] {

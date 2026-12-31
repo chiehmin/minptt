@@ -2114,6 +2114,9 @@ export function AppStoreProvider({
       if (patch.hideHotThumbnailsInUltra !== undefined) {
         next.hideHotThumbnailsInUltra = Boolean(patch.hideHotThumbnailsInUltra);
       }
+      if (patch.showLinkPreviews !== undefined) {
+        next.showLinkPreviews = Boolean(patch.showLinkPreviews);
+      }
       if (patch.mergeConsecutivePushes !== undefined) {
         next.mergeConsecutivePushes = Boolean(patch.mergeConsecutivePushes);
       }

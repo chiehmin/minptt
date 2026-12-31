@@ -133,6 +133,7 @@ export const DEFAULT_STATE: PersistedState = {
     hideHotThumbnailsInUltra: true,
     showBoardUnreadIndicator: false,
     autoLoadImages: true,
+    showLinkPreviews: true,
     mergeConsecutivePushes: true,
     highlightSameIpPushes: false,
     autoTrackPosts: true,
@@ -623,6 +624,10 @@ export function loadState(): PersistedState {
           typeof rawSettings.autoLoadImages === 'boolean'
             ? rawSettings.autoLoadImages
             : DEFAULT_STATE.settings.autoLoadImages,
+        showLinkPreviews:
+          typeof rawSettings.showLinkPreviews === 'boolean'
+            ? rawSettings.showLinkPreviews
+            : DEFAULT_STATE.settings.showLinkPreviews,
         mergeConsecutivePushes:
           typeof rawSettings.mergeConsecutivePushes === 'boolean'
             ? rawSettings.mergeConsecutivePushes

@@ -7,6 +7,7 @@ import {
   type ArticleSummary,
   type HotArticleItem,
 } from '../../../shared/types';
+import { getArticleThreadKey, normalizeThreadTitleText } from './articleListUtils';
 import { articleIdToAid } from '../../../shared/aid';
 import { clearAllBackHandlers } from '../../lib/backButton';
 
@@ -1159,5 +1160,153 @@ describe('ArticleList filters, search presets, #AID/URL jump, Escape, Over-18 & 
     );
     expect(multiView.container.textContent).toContain('普通文章');
     multiView.unmount();
+  });
+
+  it('highlights same-title thread root and replies on selection, mobile return, and thread: search without cross-board or solo leakage', () => {
+    expect(normalizeThreadTitleText('Re: [問卦]  航母3艘')).toBe('[問卦] 航母3艘');
+    expect(normalizeThreadTitleText('Fw: Re: [問卦] ABC')).toBe('[問卦] abc');
+    expect(normalizeThreadTitleText('[公告]')).toBeNull();
+    expect(normalizeThreadTitleText('   ')).toBeNull();
+
+    const root = makeArticle({
+      id: 'M.1700001045.A.001',
+      board: 'Gossiping',
+      title: '[問卦] 航母3艘怎麼贏?',
+      cleanTitle: '[問卦] 航母3艘怎麼贏?',
+      isReply: false,
+    });
+    const reply1 = makeArticle({
+      id: 'M.1700001046.A.002',
+      board: 'Gossiping',
+      title: 'Re: [問卦]  航母3艘怎麼贏?',
+      cleanTitle: '[問卦]  航母3艘怎麼贏?',
+      isReply: true,
+    });
+    const reply2 = makeArticle({
+      id: 'M.1700001047.A.003',
+      board: 'Gossiping',
+      title: 'Re: [問卦] 航母3艘怎麼贏?',
+      cleanTitle: '[問卦] 航母3艘怎麼贏?',
+      isReply: true,
+    });
+    const deletedSibling = makeArticle({
+      id: 'M.1700001048.A.004',
+      board: 'Gossiping',
+      title: '(本文已被刪除)',
+      cleanTitle: '[問卦] 航母3艘怎麼贏?',
+      isReply: true,
+      isDeleted: true,
+    });
+    const unrelated = makeArticle({
+      id: 'M.1700001044.A.005',
+      board: 'Gossiping',
+      title: '[問卦] A流口服藥',
+      cleanTitle: '[問卦] A流口服藥',
+      isReply: false,
+    });
+    const bareNotice1 = makeArticle({
+      id: 'M.1700001049.A.006',
+      board: 'Gossiping',
+      title: '[公告]',
+      cleanTitle: '[公告]',
+      isReply: false,
+    });
+    const bareNotice2 = makeArticle({
+      id: 'M.1700001050.A.007',
+      board: 'Gossiping',
+      title: '[公告]',
+      cleanTitle: '[公告]',
+      isReply: false,
+    });
+    expect(getArticleThreadKey(deletedSibling)).toBeNull();
+    expect(getArticleThreadKey(bareNotice1)).toBeNull();
+
+    const articles = [reply2, reply1, root, deletedSibling, unrelated, bareNotice1, bareNotice2];
+    const props = makeDefaultProps({ board: 'Gossiping', articles, onSelectArticle: vi.fn() });
+    const roleOf = (container: HTMLElement, id: string, board = 'Gossiping') =>
+      container.querySelector(`[data-article-key="${board}:${id}"]`)?.getAttribute('data-same-thread') ??
+      null;
+
+    // 1. Desktop 2-pane: selecting reply1 highlights root and reply2, not selected/deleted/unrelated
+    const view = renderWithStore(
+      <ArticleList {...props} selectedArticleKey={`Gossiping:${reply1.id}`} />,
+    );
+    expect(roleOf(view.container, root.id)).toBe('root');
+    expect(roleOf(view.container, reply1.id)).toBeNull();
+    expect(roleOf(view.container, reply2.id)).toBe('reply');
+    expect(roleOf(view.container, deletedSibling.id)).toBeNull();
+    expect(roleOf(view.container, unrelated.id)).toBeNull();
+
+    // 2. Mobile return: clicking reply2 then clearing selectedArticleKey keeps the whole thread highlighted
+    act(() => {
+      view.container
+        .querySelector<HTMLButtonElement>(`[data-article-key="Gossiping:${reply2.id}"]`)!
+        .click();
+    });
+    view.rerender(<ArticleList {...props} selectedArticleKey={null} />);
+    expect(roleOf(view.container, root.id)).toBe('root');
+    expect(roleOf(view.container, reply1.id)).toBe('reply');
+    expect(roleOf(view.container, reply2.id)).toBe('reply');
+    expect(roleOf(view.container, unrelated.id)).toBeNull();
+
+    // 3. Selecting a solo article or bare `[公告]` clears thread highlight (no lone highlight)
+    view.rerender(<ArticleList {...props} selectedArticleKey={`Gossiping:${unrelated.id}`} />);
+    expect(view.container.querySelectorAll('[data-same-thread]')).toHaveLength(0);
+    view.rerender(<ArticleList {...props} selectedArticleKey={`Gossiping:${bareNotice1.id}`} />);
+    expect(view.container.querySelectorAll('[data-same-thread]')).toHaveLength(0);
+
+    // 4. Switching boards clears stale lastFocusedThread
+    act(() => {
+      view.container
+        .querySelector<HTMLButtonElement>(`[data-article-key="Gossiping:${reply1.id}"]`)!
+        .click();
+    });
+    const nbaArticles = [
+      { ...root, board: 'NBA' },
+      { ...reply1, board: 'NBA' },
+    ];
+    view.rerender(
+      <ArticleList {...props} board="NBA" articles={nbaArticles} selectedArticleKey={null} />,
+    );
+    expect(view.container.querySelectorAll('[data-same-thread]')).toHaveLength(0);
+
+    // 5. Direct thread: search highlights root vs reply even with selectedArticleKey=null and stale focus
+    view.rerender(
+      <ArticleList
+        {...props}
+        board="NBA"
+        articles={nbaArticles}
+        selectedArticleKey={null}
+        activeQuery="thread:[問卦] 航母3艘怎麼贏?"
+      />,
+    );
+    expect(roleOf(view.container, root.id, 'NBA')).toBe('root');
+    expect(roleOf(view.container, reply1.id, 'NBA')).toBe('reply');
+    view.unmount();
+
+    // 6. Hot feed isolates same titles by board (grouped layout keeps each board scoped)
+    const hotArticles: HotArticleItem[] = [
+      { ...root, board: 'NBA', hotScore: 99, createdAt: Date.now(), ageHours: 1 },
+      { ...reply1, board: 'Baseball', hotScore: 98, createdAt: Date.now(), ageHours: 1 },
+      { ...reply2, board: 'NBA', hotScore: 97, createdAt: Date.now(), ageHours: 1 },
+    ];
+    window.localStorage.setItem(
+      'minptt_state_v1',
+      JSON.stringify({ settings: { hotFeedLayout: 'by-board' } }),
+    );
+    const hotView = renderWithStore(
+      <ArticleList
+        {...makeDefaultProps({
+          board: HOT_ARTICLES_BOARD,
+          isHotFeed: true,
+          hotMode: 'all',
+          articles: hotArticles,
+          selectedArticleKey: `NBA:${root.id}`,
+        })}
+      />,
+    );
+    expect(roleOf(hotView.container, reply2.id, 'NBA')).toBe('reply');
+    expect(roleOf(hotView.container, reply1.id, 'Baseball')).toBeNull();
+    hotView.unmount();
   });
 });

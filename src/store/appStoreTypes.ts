@@ -123,6 +123,7 @@ export interface AppSettings {
   hideHotThumbnailsInUltra: boolean;
   showBoardUnreadIndicator: boolean;
   autoLoadImages: boolean;
+  showLinkPreviews: boolean;
   mergeConsecutivePushes: boolean;
   highlightSameIpPushes: boolean;
   autoTrackPosts: boolean;

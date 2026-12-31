@@ -286,4 +286,30 @@ describe('SettingsPanel Android app-link settings guide', () => {
     ).toBe('前往設定');
     view.unmount();
   });
+
+  it('exposes a single showLinkPreviews toggle independent of autoLoadImages (default true)', async () => {
+    mocks.getAndroidAppLinkStatus.mockResolvedValueOnce(null);
+    const view = await renderSettings();
+    const imgToggle = view.container.querySelector<HTMLButtonElement>(
+      '[data-testid="settings-auto-load-images"]',
+    )!;
+    const previewToggle = view.container.querySelector<HTMLButtonElement>(
+      '[data-testid="settings-show-link-previews"]',
+    )!;
+    expect(imgToggle.getAttribute('aria-checked')).toBe('true');
+    expect(previewToggle.getAttribute('aria-checked')).toBe('true');
+
+    // Only one link preview toggle exists (covers both article and push URLs)
+    expect(
+      view.container.querySelectorAll('[data-testid*="link-preview"]'),
+    ).toHaveLength(1);
+
+    await act(async () => {
+      previewToggle.click();
+      await flushMicrotasks();
+    });
+    expect(previewToggle.getAttribute('aria-checked')).toBe('false');
+    expect(imgToggle.getAttribute('aria-checked')).toBe('true');
+    view.unmount();
+  });
 });

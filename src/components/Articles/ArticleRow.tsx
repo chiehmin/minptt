@@ -10,6 +10,7 @@ import {
   canStackCategoryInGutter,
   getArticleFontScale,
   getPushCountStyle,
+  type SameThreadRole,
   useRowLongPress,
 } from './articleListUtils';
 
@@ -17,6 +18,7 @@ export interface ArticleRowProps {
   article: ArticleSummary;
   selected: boolean;
   read: boolean;
+  sameThreadRole?: SameThreadRole | null;
   bookmarked?: boolean;
   isHotFeed: boolean;
   showBoardBadge?: boolean;
@@ -35,6 +37,7 @@ export const ArticleRow = React.memo(function ArticleRow({
   article: art,
   selected,
   read,
+  sameThreadRole = null,
   bookmarked = false,
   isHotFeed,
   showBoardBadge = true,
@@ -91,6 +94,7 @@ export const ArticleRow = React.memo(function ArticleRow({
       data-article-key={`${art.board}:${art.id}`}
       data-density={listDensity}
       data-read={read ? 'true' : 'false'}
+      data-same-thread={sameThreadRole ?? undefined}
       {...pressHandlers}
       style={{
         ...(disableContentVisibility
@@ -120,7 +124,11 @@ export const ArticleRow = React.memo(function ArticleRow({
           ? 'cursor-default opacity-45'
           : selected
             ? 'bg-[var(--bg-active)]'
-            : 'active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]'
+            : sameThreadRole === 'root'
+              ? 'bg-[var(--thread-row-bg)] shadow-[inset_2px_0_0_var(--thread-root-bar)] active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]'
+              : sameThreadRole === 'reply'
+                ? 'bg-[var(--thread-row-bg)] shadow-[inset_2px_0_0_var(--thread-reply-bar)] active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]'
+                : 'active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]'
       }`}
     >
       {/* Stacked Category + Push Count Gutter (keeps a single crisp title axis even without a category) */}
@@ -172,9 +180,19 @@ export const ArticleRow = React.memo(function ArticleRow({
               ? 'text-[length:calc(0.84375rem*var(--list-font-scale,1))]'
               : LIST_TITLE_FONT_CLASS
           } ${
-            read && !selected
-              ? 'font-normal text-[var(--text-read)]'
-              : 'font-medium text-[var(--text-primary)]'
+            selected
+              ? 'font-medium text-[var(--text-primary)]'
+              : sameThreadRole === 'root'
+                ? read
+                  ? 'font-medium text-[var(--thread-root-title-read)]'
+                  : 'font-semibold text-[var(--thread-root-title)]'
+                : sameThreadRole === 'reply'
+                  ? read
+                    ? 'font-normal text-[var(--thread-reply-title-read)]'
+                    : 'font-medium text-[var(--thread-reply-title)]'
+                  : read
+                    ? 'font-normal text-[var(--text-read)]'
+                    : 'font-medium text-[var(--text-primary)]'
           }`}
         >
           {art.isReply && (

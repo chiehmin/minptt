@@ -1,6 +1,6 @@
 import { useCallback } from 'react';
 import type { ArticleSummary } from '../../../shared/types';
-import { articleIdToAid } from '../../../shared/aid';
+import { articleIdToAid, extractTitleParts } from '../../../shared/aid';
 import type { FontSizeScale } from '../../store/useAppStore';
 import {
   DEFAULT_LONG_PRESS_DELAY_MS,
@@ -186,6 +186,45 @@ const EXACT_RECOMMEND_RE = /^recommend:(\d+)$/i;
 
 export function isThreadSearchQuery(query: string): boolean {
   return /^thread:/i.test(query.trim());
+}
+
+export type SameThreadRole = 'root' | 'reply';
+
+/**
+ * Normalizes a PTT article title into a lowercase comparison key for same-title
+ * thread highlighting, stripping leading `Re:` / `Fw:` / `R:` prefixes and collapsing
+ * whitespace. Returns `null` when the subject after an optional `[category]` tag is
+ * empty so bare untitled posts like `[公告]` are never falsely grouped together.
+ */
+export function normalizeThreadTitleText(rawTitle: string | null | undefined): string | null {
+  if (!rawTitle) return null;
+  const trimmed = rawTitle.trim();
+  if (!trimmed) return null;
+  const base = extractTitleParts(trimmed).cleanTitle.replace(/\s+/g, ' ').trim();
+  if (!base) return null;
+  const subject = base.replace(/^\[[^\]]{1,12}\]\s*/, '').trim();
+  if (!subject) return null;
+  return base.toLowerCase();
+}
+
+export function getArticleThreadKey(
+  article: Pick<ArticleSummary, 'board' | 'title' | 'cleanTitle' | 'isDeleted'>,
+): string | null {
+  if (article.isDeleted) return null;
+  const boardKey = article.board.trim().toLowerCase();
+  if (!boardKey) return null;
+  const normalized = normalizeThreadTitleText(article.title || article.cleanTitle);
+  return normalized ? `${boardKey}\0${normalized}` : null;
+}
+
+export function getSameThreadRole(
+  article: Pick<ArticleSummary, 'board' | 'title' | 'cleanTitle' | 'isDeleted' | 'isReply'>,
+  selected: boolean,
+  activeThreadKey: string | null,
+): SameThreadRole | null {
+  if (selected || !activeThreadKey || article.isDeleted) return null;
+  if (getArticleThreadKey(article) !== activeThreadKey) return null;
+  return article.isReply ? 'reply' : 'root';
 }
 
 /**

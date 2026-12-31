@@ -191,6 +191,26 @@ export function isValidYouTubeVideoId(videoId: string | null | undefined): boole
   return typeof videoId === 'string' && YOUTUBE_VIDEO_ID_RE.test(videoId);
 }
 
+/**
+ * Formats a collapsed image's source URL so users can inspect the real host/path before
+ * tapping to expand. Omits `https://` for compactness while preserving `http://` and
+ * stripping any URL userinfo (`user@host`) so misleading hosts cannot be spoofed.
+ */
+export function formatCollapsedImageSource(originalUrl: string): string {
+  const trimmed = originalUrl.trim();
+  const safe = safeHttpUrl(trimmed);
+  if (!safe) return trimmed;
+  try {
+    const parsed = new URL(safe);
+    const prefix = parsed.protocol === 'http:' ? 'http://' : '';
+    const suffix =
+      parsed.pathname === '/' && !parsed.search ? '' : `${parsed.pathname}${parsed.search}`;
+    return `${prefix}${parsed.host}${suffix}`;
+  } catch {
+    return trimmed;
+  }
+}
+
 interface AutoImageProps {
   url: string;
   originalUrl: string;
@@ -352,15 +372,31 @@ export function AutoImage({
   }
 
   if (!expanded) {
+    const sourceLabel = formatCollapsedImageSource(originalUrl || url);
     return (
       <button
         ref={setWrapperEl}
         type="button"
+        data-testid="auto-image-expand-btn"
         onClick={() => setExpanded(true)}
-        className="my-1 inline-flex min-h-[2.25rem] items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs font-medium text-[var(--text-secondary)] transition hover:border-[var(--accent)] hover:text-[var(--text-primary)]"
+        title={sourceLabel || undefined}
+        className="my-1 inline-flex min-h-[2.25rem] max-w-full items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-left text-xs font-medium text-[var(--text-secondary)] transition-[border-color,color,background-color] hover:border-[var(--accent)] hover:text-[var(--text-primary)]"
       >
-        <ImageIcon className="h-3.5 w-3.5 text-[var(--accent-strong)]" />
-        點擊展開圖片
+        <ImageIcon className="h-3.5 w-3.5 shrink-0 text-[var(--accent-strong)]" />
+        <span className="shrink-0">點擊展開圖片</span>
+        {sourceLabel && (
+          <>
+            <span aria-hidden="true" className="shrink-0 text-[var(--text-muted)] opacity-60">
+              ·
+            </span>
+            <span
+              data-testid="auto-image-source-url"
+              className="min-w-0 truncate font-normal text-[var(--text-muted)]"
+            >
+              {sourceLabel}
+            </span>
+          </>
+        )}
       </button>
     );
   }

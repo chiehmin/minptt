@@ -94,8 +94,13 @@ import {
   LinkPreviewCard,
   YouTubeCard,
   clearMediaWidgetCachesForTests,
+  formatCollapsedImageSource,
 } from './MediaWidgets';
-import { ArticleReader, collectArticleLinkPreviews } from './ArticleReader';
+import {
+  ArticleReader,
+  collectArticleLinkPreviews,
+  collectPushLinkPreviews,
+} from './ArticleReader';
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -1445,5 +1450,293 @@ describe('ArticleReader link preview integration', () => {
       mocks.isNativeApp.mockReturnValue(false);
       clearMediaWidgetCachesForTests();
     }
+  });
+
+  it('shows sanitized source host/path on collapsed AutoImage buttons without userinfo spoofing and expands on click', () => {
+    expect(formatCollapsedImageSource('https://iili.io/xThF1sK9.jpg')).toBe('iili.io/xThF1sK9.jpg');
+    expect(formatCollapsedImageSource('http://legacy.example/a.png?v=1')).toBe(
+      'http://legacy.example/a.png?v=1',
+    );
+    expect(formatCollapsedImageSource('https://i.imgur.com@evil.example/fake.jpg')).toBe(
+      'evil.example/fake.jpg',
+    );
+
+    const view = renderNode(
+      <AutoImage
+        url="https://iili.io/xThF1sK9.jpg"
+        originalUrl="https://iili.io/xThF1sK9.jpg"
+        autoLoad={false}
+        onOpenLightbox={vi.fn()}
+      />,
+    );
+    const btn = view.container.querySelector<HTMLButtonElement>('[data-testid="auto-image-expand-btn"]');
+    expect(btn).not.toBeNull();
+    expect(btn?.textContent).toContain('點擊展開圖片');
+    expect(
+      view.container.querySelector('[data-testid="auto-image-source-url"]')?.textContent?.trim(),
+    ).toBe('iili.io/xThF1sK9.jpg');
+    expect(view.container.querySelector('img')).toBeNull();
+
+    act(() => {
+      btn!.click();
+    });
+    expect(view.container.querySelector('img')).not.toBeNull();
+    view.unmount();
+  });
+
+  it('collectPushLinkPreviews skips tombstones/optimistic/excluded/duplicate URLs and enforces per-push and total caps', () => {
+    const articleUrl = 'https://www.ptt.cc/bbs/MobileComm/M.1700000000.A.001.html';
+    const bodyUrl = 'https://cmwang.dev/minptt/';
+    const pushes: ArticleDetail['pushes'] = [
+      {
+        floor: 1,
+        tag: '推',
+        userId: 'del',
+        content: '',
+        ipDatetime: '12/31 10:00',
+        isOp: false,
+        media: [],
+        isDeleted: true,
+        segments: [{ type: 'link', url: 'https://example.com/deleted', label: 'deleted' }],
+      },
+      {
+        floor: 2,
+        tag: '推',
+        userId: 'opt',
+        content: '',
+        ipDatetime: '12/31 10:01',
+        isOp: false,
+        media: [],
+        isOptimistic: true,
+        segments: [{ type: 'link', url: 'https://example.com/optimistic', label: 'opt' }],
+      },
+      {
+        floor: 3,
+        tag: '推',
+        userId: 'u1',
+        content: '',
+        ipDatetime: '12/31 10:02',
+        isOp: false,
+        media: [],
+        segments: [
+          { type: 'link', url: articleUrl, label: articleUrl },
+          { type: 'link', url: bodyUrl, label: bodyUrl },
+          { type: 'link', url: 'https://b23.tv/EURk0KD', label: 'https://b23.tv/EURk0KD' },
+          { type: 'link', url: 'https://example.com/second', label: 'second' },
+          { type: 'link', url: 'https://example.com/third-over-cap', label: 'third' },
+        ],
+      },
+      {
+        floor: 4,
+        tag: '→',
+        userId: 'u2',
+        content: '',
+        ipDatetime: '12/31 10:03',
+        isOp: false,
+        media: [],
+        segments: [],
+        mode: 'nest',
+        commentLines: [
+          { isQuote: true, segments: [{ type: 'link', url: 'https://example.com/quoted', label: 'q' }] },
+          { segments: [{ type: 'link', url: 'https://b23.tv/EURk0KD', label: 'dup' }] },
+          { segments: [{ type: 'link', url: 'https://example.com/nest', label: 'nest' }] },
+        ],
+        inlineReplies: [
+          { segments: [{ type: 'link', url: 'https://example.com/op-reply', label: 'op' }] },
+        ],
+      },
+      ...Array.from({ length: 35 }, (_, i) => ({
+        floor: 10 + i,
+        tag: '推' as const,
+        userId: `bulk${i}`,
+        content: '',
+        ipDatetime: '12/31 10:10',
+        isOp: false,
+        media: [],
+        segments: [{ type: 'link' as const, url: `https://example.com/bulk/${i}`, label: `${i}` }],
+      })),
+    ];
+
+    expect(collectPushLinkPreviews(pushes, { enabled: false }).size).toBe(0);
+
+    const collected = collectPushLinkPreviews(pushes, {
+      enabled: true,
+      articleUrl,
+      excludeUrls: [bodyUrl],
+    });
+    expect(collected.get(1)).toBeUndefined();
+    expect(collected.get(2)).toBeUndefined();
+    expect(collected.get(3)?.body).toEqual([
+      'https://b23.tv/EURk0KD',
+      'https://example.com/second',
+    ]);
+    expect(collected.get(4)?.body).toEqual(['https://example.com/nest']);
+    expect(collected.get(4)?.inlineReplies).toEqual(['https://example.com/op-reply']);
+
+    let total = 0;
+    for (const entry of collected.values()) {
+      total += (entry.body?.length ?? 0) + (entry.inlineReplies?.length ?? 0);
+    }
+    expect(total).toBe(30);
+  });
+
+  it('decouples body and push link previews from autoLoadImages and gates both on showLinkPreviews', async () => {
+    const bodyUrl = 'https://cmwang.dev/minptt/';
+    const pushUrl = 'https://b23.tv/EURk0KD';
+    const mergedPushUrl = 'https://example.com/merged-link';
+    const inlineUrl = 'https://example.com/op-inline';
+
+    const previewMap: Record<string, { title: string; domain: string }> = {
+      [bodyUrl]: { title: 'MinPtt 首頁', domain: 'cmwang.dev' },
+      [pushUrl]: { title: 'Bilibili 影片', domain: 'b23.tv' },
+      [mergedPushUrl]: { title: '合併推文連結', domain: 'example.com' },
+      [inlineUrl]: { title: '原PO補充連結', domain: 'example.com' },
+    };
+    mocks.getCachedLinkPreview.mockImplementation((u) =>
+      previewMap[u] ? { url: u, ...previewMap[u] } : undefined,
+    );
+
+    const article: ArticleDetail = {
+      id: 'M.1700000099.A.001',
+      aid: '#1bTest99',
+      board: 'MobileComm',
+      title: '[分享] 預覽測試',
+      cleanTitle: '[分享] 預覽測試',
+      category: '分享',
+      author: 'op',
+      authorId: 'op',
+      date: 'Thu Dec 31 10:00:00 2026',
+      url: 'https://www.ptt.cc/bbs/MobileComm/M.1700000099.A.001.html',
+      hasAnsiArt: false,
+      lines: [
+        { segments: [{ type: 'link', url: bodyUrl, label: bodyUrl }] },
+      ],
+      pushes: [
+        {
+          floor: 1,
+          tag: '推',
+          userId: 'a619',
+          content: pushUrl,
+          ipDatetime: '12/31 10:41',
+          isOp: false,
+          media: [],
+          segments: [{ type: 'link', url: pushUrl, label: pushUrl }],
+        },
+        {
+          floor: 2,
+          tag: '→',
+          userId: 'a619',
+          content: mergedPushUrl,
+          ipDatetime: '12/31 10:41',
+          isOp: false,
+          media: [],
+          segments: [
+            { type: 'link', url: mergedPushUrl, label: mergedPushUrl },
+            {
+              type: 'image',
+              url: 'https://iili.io/xThF1sK9.jpg',
+              originalUrl: 'https://iili.io/xThF1sK9.jpg',
+            },
+          ],
+        },
+        {
+          floor: 3,
+          tag: '推',
+          userId: 'dup',
+          content: bodyUrl,
+          ipDatetime: '12/31 10:42',
+          isOp: false,
+          media: [],
+          segments: [{ type: 'link', url: bodyUrl, label: bodyUrl }],
+          inlineReplies: [{ segments: [{ type: 'link', url: inlineUrl, label: inlineUrl }] }],
+        },
+      ],
+      stats: { total: 3, push: 2, boo: 0, arrow: 1, score: 2 },
+      media: [],
+    };
+
+    // Legacy persisted state: autoLoadImages=false, showLinkPreviews omitted -> defaults to true
+    window.localStorage.setItem(
+      'minptt_state_v1',
+      JSON.stringify({ settings: { autoLoadImages: false, mergeConsecutivePushes: true } }),
+    );
+
+    const view1 = renderNode(
+      <AppStoreProvider>
+        <ArticleReader
+          article={article}
+          loading={false}
+          error={null}
+          onRefresh={() => {}}
+          onSearchInBoard={() => {}}
+          onOpenLogin={() => {}}
+        />
+      </AppStoreProvider>,
+    );
+    await flushMicrotasks();
+
+    // Body + 1F + merged 2F + 3F inline reply = 4 cards (3F duplicate of bodyUrl skipped)
+    const cards = Array.from(view1.container.querySelectorAll<HTMLAnchorElement>('[data-testid="link-preview-card"]'));
+    expect(cards.map((c) => c.getAttribute('href'))).toEqual([
+      bodyUrl,
+      pushUrl,
+      mergedPushUrl,
+      inlineUrl,
+    ]);
+    // Image in 2F stays collapsed and shows source host/path
+    expect(view1.container.querySelector('[data-testid="auto-image-source-url"]')?.textContent?.trim()).toBe(
+      'iili.io/xThF1sK9.jpg',
+    );
+    // Push link preview wrapper guards against long-press / click bubbling
+    expect(
+      view1.container.querySelector('[data-testid="push-link-previews-1"]')?.getAttribute('data-no-long-press'),
+    ).toBe('true');
+    // Board Mode hides body preview so 3F push preview of bodyUrl is NOT suppressed
+    view1.rerender(
+      <AppStoreProvider>
+        <ArticleReader
+          article={{ ...article, id: 'M.1700000099.A.002', hasAnsiArt: true }}
+          loading={false}
+          error={null}
+          onRefresh={() => {}}
+          onSearchInBoard={() => {}}
+          onOpenLogin={() => {}}
+        />
+      </AppStoreProvider>,
+    );
+    await flushMicrotasks();
+    const boardModeCards = Array.from(
+      view1.container.querySelectorAll<HTMLAnchorElement>('[data-testid="link-preview-card"]'),
+    );
+    expect(boardModeCards.map((c) => c.getAttribute('href'))).toEqual([
+      pushUrl,
+      mergedPushUrl,
+      bodyUrl,
+      inlineUrl,
+    ]);
+    view1.unmount();
+
+    // showLinkPreviews=false disables both body and push previews even when autoLoadImages=true
+    mocks.fetchLinkPreview.mockClear();
+    window.localStorage.setItem(
+      'minptt_state_v1',
+      JSON.stringify({ settings: { autoLoadImages: true, showLinkPreviews: false } }),
+    );
+    const view2 = renderNode(
+      <AppStoreProvider>
+        <ArticleReader
+          article={article}
+          loading={false}
+          error={null}
+          onRefresh={() => {}}
+          onSearchInBoard={() => {}}
+          onOpenLogin={() => {}}
+        />
+      </AppStoreProvider>,
+    );
+    await flushMicrotasks();
+    expect(view2.container.querySelectorAll('[data-testid="link-preview-card"]')).toHaveLength(0);
+    expect(mocks.fetchLinkPreview).not.toHaveBeenCalled();
+    view2.unmount();
   });
 });

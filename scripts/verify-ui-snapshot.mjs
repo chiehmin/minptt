@@ -117,6 +117,93 @@ function buildMergedSnapshotJson(origin) {
     }
   }
 
+  // Inject a deterministic same-title thread into `Test` board for visual & regression checks.
+  const threadFixtures = [
+    {
+      id: 'M.1798000602.A.003',
+      title: 'Re: [討論] 同一討論串標題上色驗證範例',
+      cleanTitle: '[討論] 同一討論串標題上色驗證範例',
+      isReply: true,
+      author: 'replyTwo',
+      pushRaw: '18',
+      pushScore: 18,
+    },
+    {
+      id: 'M.1798000601.A.002',
+      title: 'Re: [討論] 同一討論串標題上色驗證範例',
+      cleanTitle: '[討論] 同一討論串標題上色驗證範例',
+      isReply: true,
+      author: 'replyOne',
+      pushRaw: '7',
+      pushScore: 7,
+    },
+    {
+      id: 'M.1798000600.A.001',
+      title: '[討論] 同一討論串標題上色驗證範例',
+      cleanTitle: '[討論] 同一討論串標題上色驗證範例',
+      isReply: false,
+      author: 'threadOp',
+      pushRaw: '42',
+      pushScore: 42,
+    },
+    {
+      id: 'M.1798000599.A.000',
+      title: '[討論] 不同標題的對照文章不應上色',
+      cleanTitle: '[討論] 不同標題的對照文章不應上色',
+      isReply: false,
+      author: 'otherUser',
+      pushRaw: '5',
+      pushScore: 5,
+    },
+  ];
+  if (mergedBoards.test) {
+    const existingIds = new Set(mergedBoards.test.articles.map((x) => x.id));
+    const additions = threadFixtures
+      .filter((f) => !existingIds.has(f.id))
+      .map((f) => ({
+        id: f.id,
+        board: 'Test',
+        title: f.title,
+        category: '討論',
+        cleanTitle: f.cleanTitle,
+        isReply: f.isReply,
+        author: f.author,
+        date: '12/31',
+        pushRaw: f.pushRaw,
+        pushScore: f.pushScore,
+        url: `https://www.ptt.cc/bbs/Test/${f.id}.html`,
+        aid: `#1bThd${f.id.slice(-3)}`,
+        isPinned: false,
+        isDeleted: false,
+      }));
+    mergedBoards.test = {
+      ...mergedBoards.test,
+      articles: [...additions, ...mergedBoards.test.articles],
+    };
+    for (const f of threadFixtures) {
+      const key = `test:${f.id}`;
+      if (!mergedArticles[key]) {
+        mergedArticles[key] = {
+          id: f.id,
+          aid: `#1bThd${f.id.slice(-3)}`,
+          board: 'Test',
+          title: f.title,
+          cleanTitle: f.cleanTitle,
+          category: '討論',
+          author: f.author,
+          authorId: f.author,
+          date: 'Thu Dec 31 11:00:00 2026',
+          url: `https://www.ptt.cc/bbs/Test/${f.id}.html`,
+          hasAnsiArt: false,
+          lines: [{ segments: [{ type: 'text', text: `${f.title} 內文。` }] }],
+          pushes: [],
+          stats: { total: 0, push: 0, boo: 0, arrow: 0, score: f.pushScore },
+          media: [],
+        };
+      }
+    }
+  }
+
   return JSON.stringify({
     ...demo,
     boards: mergedBoards,
@@ -1591,6 +1678,163 @@ async function main() {
       await delay(250);
       await assertNoHorizontalOverflow(cdp, 'mobile-hot-light');
       await saveShot(cdp, opts.outDir, 'mobile-hot-light.png');
+    });
+
+    await runCheck('Mobile: Collapsed image shows source URL, single link preview toggle & same-title thread tint (Dark & Light)', async () => {
+      // 1. In Settings (currently Light), verify single link preview toggle and toggle autoLoadImages OFF
+      await clickButtonByText(cdp, '[data-testid="mobile-bottom-nav"]', '設定');
+      await waitUntil(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="settings-show-link-previews"]'))`,
+        4_000,
+        'showLinkPreviews toggle visible',
+      );
+      const toggleState = await evalJs(
+        cdp,
+        `(() => ({
+          count: document.querySelectorAll('[data-testid*="link-preview"]').length,
+          previewChecked: document.querySelector('[data-testid="settings-show-link-previews"]')?.getAttribute('aria-checked'),
+          imgChecked: document.querySelector('[data-testid="settings-auto-load-images"]')?.getAttribute('aria-checked'),
+        }))()`,
+      );
+      assert(toggleState.count === 1, `Expected 1 link-preview toggle, got ${toggleState.count}`);
+      assert(toggleState.previewChecked === 'true', `Expected showLinkPreviews default true, got ${toggleState.previewChecked}`);
+      assert(toggleState.imgChecked === 'true', `Expected autoLoadImages default true, got ${toggleState.imgChecked}`);
+
+      await clickSelector(cdp, '[data-testid="settings-auto-load-images"]');
+      await delay(120);
+      // Switch to Dark for collapsed-image and dark same-thread shots
+      await evalJs(
+        cdp,
+        `Array.from(document.querySelectorAll('button')).find((b) => (b.textContent || '').includes('深邃暗黑'))?.click()`,
+      );
+      await delay(180);
+
+      // 2. Open photo article with autoLoadImages OFF -> collapsed buttons show real source URL with zero overflow
+      await navigateHash(cdp, '#/C_Chat/M.1798340569.A.F34');
+      await waitUntil(
+        cdp,
+        `document.querySelectorAll('[data-testid="auto-image-source-url"]').length > 0`,
+        8_000,
+        'collapsed image button renders source URL',
+      );
+      const firstSource = await evalJs(
+        cdp,
+        `document.querySelector('[data-testid="auto-image-source-url"]')?.textContent?.trim() || ''`,
+      );
+      assert(firstSource.includes('.') && !firstSource.startsWith('https://'), `Unexpected collapsed image source: ${firstSource}`);
+      await evalJs(cdp, `document.querySelector('[data-testid="auto-image-expand-btn"]')?.scrollIntoView({ block: 'center' })`);
+      await delay(150);
+      await assertNoHorizontalOverflow(cdp, 'mobile-collapsed-image-dark');
+      await saveShot(cdp, opts.outDir, 'mobile-collapsed-image-dark.png');
+
+      // 3. Same-title thread highlighting on Test board (Dark, after returning from Re: reply)
+      await navigateHash(cdp, '#/Test');
+      await waitUntil(
+        cdp,
+        `Boolean(document.querySelector('[data-article-key="Test:M.1798000601.A.002"]'))`,
+        8_000,
+        'Test board thread fixture rows rendered',
+      );
+      await clickSelector(cdp, '[data-article-key="Test:M.1798000601.A.002"]');
+      await waitForArticleTitle(cdp, '同一討論串標題上色驗證範例');
+      await delay(200);
+      await clickSelector(cdp, '[aria-label="返回列表"]');
+      await waitUntil(
+        cdp,
+        `document.querySelector('[data-article-key="Test:M.1798000600.A.001"]')?.getAttribute('data-same-thread') === 'root'`,
+        6_000,
+        'same-thread root highlighted after mobile return',
+      );
+      const roles = await evalJs(
+        cdp,
+        `['M.1798000600.A.001','M.1798000601.A.002','M.1798000602.A.003','M.1798000599.A.000'].map((id) =>
+          document.querySelector('[data-article-key="Test:' + id + '"]')?.getAttribute('data-same-thread') || null
+        )`,
+      );
+      assert(
+        JSON.stringify(roles) === JSON.stringify(['root', 'reply', 'reply', null]),
+        `Unexpected same-thread roles: ${JSON.stringify(roles)}`,
+      );
+      await delay(220);
+      await assertNoHorizontalOverflow(cdp, 'mobile-same-thread-dark');
+      await saveShot(cdp, opts.outDir, 'mobile-same-thread-dark.png');
+
+      // 4. Switch to Light theme to verify same-thread contrast, and restore autoLoadImages ON
+      await clickButtonByText(cdp, '[data-testid="mobile-bottom-nav"]', '設定');
+      await waitUntil(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="settings-auto-load-images"]'))`,
+        4_000,
+        'settings returned',
+      );
+      await clickSelector(cdp, '[data-testid="settings-auto-load-images"]');
+      await clickButtonByText(cdp, null, '清爽淺色');
+      await waitUntil(
+        cdp,
+        `document.documentElement.getAttribute('data-theme') === 'light'`,
+        4_000,
+        'light theme applied',
+      );
+      await evalJs(
+        cdp,
+        `document.querySelector('[data-testid="settings-show-link-previews"]')?.scrollIntoView({ block: 'center' })`,
+      );
+      await delay(180);
+      await assertNoHorizontalOverflow(cdp, 'mobile-settings-link-preview-light');
+      await saveShot(cdp, opts.outDir, 'mobile-settings-link-preview-light.png');
+
+      // Open Test board cleanly via #/_hot -> #/Test (forces hashchange when selectedBoard is already Test),
+      // then tap the root post and return to verify read root + read/unread reply contrast in Light theme.
+      await navigateHash(cdp, '#/_hot');
+      await delay(120);
+      await navigateHash(cdp, '#/Test');
+      await waitUntil(
+        cdp,
+        `(() => {
+          const el = document.querySelector('[data-article-key="Test:M.1798000600.A.001"]');
+          return Boolean(el && el.getBoundingClientRect().height > 0);
+        })()`,
+        6_000,
+        'Test board visible in Light theme',
+      );
+      await clickSelector(cdp, '[data-article-key="Test:M.1798000600.A.001"]');
+      await waitUntil(
+        cdp,
+        `Boolean(document.querySelector('[aria-label="返回列表"]'))`,
+        6_000,
+        'reader back button visible',
+      );
+      await delay(180);
+      await clickSelector(cdp, '[aria-label="返回列表"]');
+      await waitUntil(
+        cdp,
+        `(() => {
+          const el = document.querySelector('[data-article-key="Test:M.1798000600.A.001"]');
+          return Boolean(el && el.getBoundingClientRect().height > 0 && el.getAttribute('data-same-thread') === 'root');
+        })()`,
+        6_000,
+        'same-thread root visibly highlighted in Light theme',
+      );
+      const lightColors = await evalJs(
+        cdp,
+        `(() => {
+          const root = document.querySelector('[data-article-key="Test:M.1798000600.A.001"]');
+          const other = document.querySelector('[data-article-key="Test:M.1798000599.A.000"]');
+          return {
+            theme: document.documentElement.getAttribute('data-theme'),
+            rootBg: root ? getComputedStyle(root).backgroundColor : null,
+            otherBg: other ? getComputedStyle(other).backgroundColor : null,
+          };
+        })()`,
+      );
+      assert(
+        lightColors.theme === 'light' && lightColors.rootBg !== lightColors.otherBg,
+        `Expected Light theme same-thread tint, got ${JSON.stringify(lightColors)}`,
+      );
+      await delay(200);
+      await assertNoHorizontalOverflow(cdp, 'mobile-same-thread-light');
+      await saveShot(cdp, opts.outDir, 'mobile-same-thread-light.png');
     });
 
     // =========================================================================

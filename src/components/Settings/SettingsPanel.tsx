@@ -584,20 +584,41 @@ export const SettingsPanel = React.memo(function SettingsPanel({
 
           <div
             onClick={() => updateSettings({ autoLoadImages: !settings.autoLoadImages })}
-            className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-3 transition active:bg-[var(--bg-hover)]"
+            className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-3 transition-[background-color] active:bg-[var(--bg-hover)]"
           >
             <div className="min-w-0 flex-1">
               <div className="text-[0.8125rem] font-semibold leading-snug">
                 自動展開文章與推文圖片
               </div>
               <div className="mt-0.5 text-[0.6875rem] leading-relaxed text-[var(--text-muted)]">
-                關閉後改為點擊才載入，可節省行動網路流量
+                關閉後改為點擊才載入（仍會顯示圖片網址），可節省行動網路流量
               </div>
             </div>
             <ToggleSwitch
               checked={settings.autoLoadImages}
               ariaLabel="自動展開文章與推文圖片"
+              testId="settings-auto-load-images"
               onChange={(next) => updateSettings({ autoLoadImages: next })}
+            />
+          </div>
+
+          <div
+            onClick={() => updateSettings({ showLinkPreviews: !settings.showLinkPreviews })}
+            className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-3 transition-[background-color] active:bg-[var(--bg-hover)]"
+          >
+            <div className="min-w-0 flex-1">
+              <div className="text-[0.8125rem] font-semibold leading-snug">
+                顯示網址預覽卡片
+              </div>
+              <div className="mt-0.5 text-[0.6875rem] leading-relaxed text-[var(--text-muted)]">
+                自動載入文章與推文網址的標題與縮圖預覽；關閉後不對外發送預覽請求
+              </div>
+            </div>
+            <ToggleSwitch
+              checked={settings.showLinkPreviews}
+              ariaLabel="顯示網址預覽卡片"
+              testId="settings-show-link-previews"
+              onChange={(next) => updateSettings({ showLinkPreviews: next })}
             />
           </div>
 

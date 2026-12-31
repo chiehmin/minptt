@@ -1,4 +1,4 @@
-import type { ArticleLine, PushItem, PushTag } from '../../../shared/types';
+import type { ArticleLine, PushItem, PushTag, RichSegment } from '../../../shared/types';
 import { findMatchingRealPushIndex } from '../../../shared/bbsTailPushes';
 import { isPreviewableUrl } from '../../../shared/linkPreview';
 import { formatUtc8PushTime } from '../../../shared/polling';
@@ -19,6 +19,8 @@ export const BBS_SYNC_LONG_PRESS_MS = 500;
 export const BBS_SYNC_LONG_PRESS_MOVE_PX = 10;
 export const BBS_SYNC_ERROR_DURATION_MS = 3500;
 export const MAX_LINK_PREVIEWS_PER_ARTICLE = 10;
+export const MAX_LINK_PREVIEWS_PER_PUSH = 2;
+export const MAX_PUSH_LINK_PREVIEWS_PER_ARTICLE = 30;
 export const CLASSIC_PUSH_MAX_LINES = 10;
 export const PUSH_DRAFT_STORAGE_KEY = 'minptt_push_drafts_v1';
 export const MAX_PUSH_DRAFTS = 30;
@@ -106,13 +108,40 @@ export function isPushPartialError(err: unknown): err is PushPartialError {
   );
 }
 
+function collectPreviewUrlsFromSegments(
+  segments: readonly RichSegment[],
+  seen: Set<string>,
+  remaining: number,
+  trimmedArticleUrl: string,
+  safeArticleUrl: string | undefined,
+): string[] {
+  if (remaining <= 0 || segments.length === 0) return [];
+  const urls: string[] = [];
+  for (const seg of segments) {
+    if (urls.length >= remaining) break;
+    if (seg.type !== 'link') continue;
+    const rawUrl = seg.url.trim();
+    if (!rawUrl) continue;
+    const safeUrl = safeHttpUrl(rawUrl);
+    if (!safeUrl) continue;
+    if (rawUrl === trimmedArticleUrl || (safeArticleUrl && safeUrl === safeArticleUrl)) {
+      continue;
+    }
+    if (!isPreviewableUrl(rawUrl)) continue;
+    if (seen.has(safeUrl)) continue;
+    seen.add(safeUrl);
+    urls.push(rawUrl);
+  }
+  return urls;
+}
+
 export function collectArticleLinkPreviews(
   lines: ArticleLine[],
   articleUrl?: string,
-  autoLoadImages = true,
+  enabled = true,
 ): Map<number, string[]> {
   const map = new Map<number, string[]>();
-  if (!autoLoadImages) return map;
+  if (!enabled) return map;
 
   const seen = new Set<string>();
   const trimmedArticleUrl = articleUrl?.trim() ?? '';
@@ -122,25 +151,109 @@ export function collectArticleLinkPreviews(
   for (let idx = 0; idx < lines.length && total < MAX_LINK_PREVIEWS_PER_ARTICLE; idx++) {
     const line = lines[idx];
     if (line.isMeta || line.isSignature || line.isQuote) continue;
-    const lineUrls: string[] = [];
-    for (const seg of line.segments) {
-      if (total >= MAX_LINK_PREVIEWS_PER_ARTICLE) break;
-      if (seg.type !== 'link') continue;
-      const rawUrl = seg.url.trim();
-      if (!rawUrl) continue;
-      const safeUrl = safeHttpUrl(rawUrl);
-      if (!safeUrl) continue;
-      if (rawUrl === trimmedArticleUrl || (safeArticleUrl && safeUrl === safeArticleUrl)) {
-        continue;
-      }
-      if (!isPreviewableUrl(rawUrl)) continue;
-      if (seen.has(safeUrl)) continue;
-      seen.add(safeUrl);
-      lineUrls.push(rawUrl);
-      total++;
-    }
+    const lineUrls = collectPreviewUrlsFromSegments(
+      line.segments,
+      seen,
+      MAX_LINK_PREVIEWS_PER_ARTICLE - total,
+      trimmedArticleUrl,
+      safeArticleUrl,
+    );
     if (lineUrls.length > 0) {
+      total += lineUrls.length;
       map.set(idx, lineUrls);
+    }
+  }
+
+  return map;
+}
+
+export interface PushLinkPreviewEntry {
+  body?: readonly string[];
+  inlineReplies?: readonly string[];
+}
+
+export function collectPushLinkPreviews(
+  pushes: readonly PushItem[],
+  opts: {
+    enabled?: boolean;
+    articleUrl?: string;
+    excludeUrls?: Iterable<string>;
+    maxPerPush?: number;
+    maxTotal?: number;
+  } = {},
+): Map<number, PushLinkPreviewEntry> {
+  const map = new Map<number, PushLinkPreviewEntry>();
+  const {
+    enabled = true,
+    articleUrl,
+    excludeUrls,
+    maxPerPush = MAX_LINK_PREVIEWS_PER_PUSH,
+    maxTotal = MAX_PUSH_LINK_PREVIEWS_PER_ARTICLE,
+  } = opts;
+  if (!enabled || maxPerPush <= 0 || maxTotal <= 0 || pushes.length === 0) {
+    return map;
+  }
+
+  const seen = new Set<string>();
+  if (excludeUrls) {
+    for (const raw of excludeUrls) {
+      const safe = safeHttpUrl(raw);
+      if (safe) seen.add(safe);
+    }
+  }
+  const trimmedArticleUrl = articleUrl?.trim() ?? '';
+  const safeArticleUrl = safeHttpUrl(trimmedArticleUrl);
+  let total = 0;
+
+  const collectFromLines = (lines: readonly ArticleLine[]): string[] => {
+    const out: string[] = [];
+    for (const line of lines) {
+      if (line.isMeta || line.isSignature || line.isQuote) continue;
+      const budget = Math.min(maxPerPush - out.length, maxTotal - total);
+      if (budget <= 0) break;
+      const found = collectPreviewUrlsFromSegments(
+        line.segments,
+        seen,
+        budget,
+        trimmedArticleUrl,
+        safeArticleUrl,
+      );
+      for (const u of found) {
+        out.push(u);
+        total++;
+      }
+    }
+    return out;
+  };
+
+  for (const push of pushes) {
+    if (total >= maxTotal) break;
+    if (push.isDeleted || push.isRemoved || push.isOptimistic) continue;
+
+    let bodyUrls: string[];
+    if (push.commentLines && push.commentLines.length > 0) {
+      bodyUrls = collectFromLines(push.commentLines);
+    } else {
+      bodyUrls = collectPreviewUrlsFromSegments(
+        push.segments,
+        seen,
+        Math.min(maxPerPush, maxTotal - total),
+        trimmedArticleUrl,
+        safeArticleUrl,
+      );
+      total += bodyUrls.length;
+    }
+
+    const inlineUrls =
+      push.inlineReplies && push.inlineReplies.length > 0 && total < maxTotal
+        ? collectFromLines(push.inlineReplies)
+        : [];
+
+    if (bodyUrls.length > 0 || inlineUrls.length > 0) {
+      map.set(push.floor, {
+        ...(bodyUrls.length > 0 ? { body: bodyUrls } : {}),
+        ...(inlineUrls.length > 0 ? { inlineReplies: inlineUrls } : {}),
+      });
     }
   }
 

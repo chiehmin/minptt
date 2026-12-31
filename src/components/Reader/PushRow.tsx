@@ -18,6 +18,7 @@ import {
 } from '../../lib/pushColorClasses';
 import { splitPushIpAndTime } from '../../lib/pushSameIp';
 import { renderRichSegments } from './ArticleBody';
+import { LinkPreviewCard } from './MediaWidgets';
 import {
   extractCommentPlainText,
   formatPushFloorLabel,
@@ -138,6 +139,8 @@ export interface PushRowProps {
   pushColorStyle: PushColorStyle;
   canManageOwnComment: boolean;
   autoLoadImages: boolean;
+  linkPreviewUrls?: readonly string[];
+  inlineReplyLinkPreviewUrls?: readonly string[];
   onSelectUser: (target: PushUserSheetTarget, source?: PushSheetOpenSource) => void;
   onFilterIp?: (ip: string) => void;
   onLongPressTouchEnd: () => void;
@@ -179,6 +182,8 @@ export const PushRow = React.memo(function PushRow({
   pushColorStyle,
   canManageOwnComment,
   autoLoadImages,
+  linkPreviewUrls,
+  inlineReplyLinkPreviewUrls,
   onSelectUser,
   onFilterIp,
   onLongPressTouchEnd,
@@ -378,16 +383,36 @@ export const PushRow = React.memo(function PushRow({
           }`}
         >
           {mergedWithPrev && !editing && !isTombstone ? (
-            <div className={`break-words ${pushContentColorClass} ${PUSH_TEXT_FONT_CLASS}`}>
-              {renderRichSegments(
-                p.segments,
-                autoLoadImages,
-                onOpenLightbox,
-                true,
-                handleFloorRefClick,
-                onOpenLink,
+            <>
+              <div className={`break-words ${pushContentColorClass} ${PUSH_TEXT_FONT_CLASS}`}>
+                {renderRichSegments(
+                  p.segments,
+                  autoLoadImages,
+                  onOpenLightbox,
+                  true,
+                  handleFloorRefClick,
+                  onOpenLink,
+                )}
+              </div>
+              {linkPreviewUrls && linkPreviewUrls.length > 0 && (
+                <div
+                  data-testid={`push-link-previews-${p.floor}`}
+                  data-no-long-press="true"
+                  onClick={(e) => e.stopPropagation()}
+                  onContextMenu={(e) => e.stopPropagation()}
+                >
+                  {linkPreviewUrls.map((previewUrl) => (
+                    <LinkPreviewCard
+                      key={previewUrl}
+                      url={previewUrl}
+                      autoLoad={true}
+                      compact={true}
+                      onOpenLink={onOpenLink}
+                    />
+                  ))}
+                </div>
               )}
-            </div>
+            </>
           ) : (
             <>
           <div className="flex items-center gap-1.5 text-xs">
@@ -644,6 +669,25 @@ export const PushRow = React.memo(function PushRow({
               </div>
             )}
 
+            {!editing && !isTombstone && linkPreviewUrls && linkPreviewUrls.length > 0 && (
+              <div
+                data-testid={`push-link-previews-${p.floor}`}
+                data-no-long-press="true"
+                onClick={(e) => e.stopPropagation()}
+                onContextMenu={(e) => e.stopPropagation()}
+              >
+                {linkPreviewUrls.map((previewUrl) => (
+                  <LinkPreviewCard
+                    key={previewUrl}
+                    url={previewUrl}
+                    autoLoad={true}
+                    compact={true}
+                    onOpenLink={onOpenLink}
+                  />
+                ))}
+              </div>
+            )}
+
             {canManageOwnComment && !editing && !isTombstone && (
               <div className="mt-1.5 flex flex-wrap items-center gap-2">
                 {!confirmingDelete ? (
@@ -769,6 +813,24 @@ export const PushRow = React.memo(function PushRow({
               );
             })}
           </div>
+          {inlineReplyLinkPreviewUrls && inlineReplyLinkPreviewUrls.length > 0 && (
+            <div
+              data-testid={`inline-reply-link-previews-${p.floor}`}
+              data-no-long-press="true"
+              onClick={(e) => e.stopPropagation()}
+              onContextMenu={(e) => e.stopPropagation()}
+            >
+              {inlineReplyLinkPreviewUrls.map((previewUrl) => (
+                <LinkPreviewCard
+                  key={previewUrl}
+                  url={previewUrl}
+                  autoLoad={true}
+                  compact={true}
+                  onOpenLink={onOpenLink}
+                />
+              ))}
+            </div>
+          )}
           {floorPreviewTarget && floorPreviewInInlineReply && (
             <FloorRefPreviewCard
               target={floorPreviewTarget}

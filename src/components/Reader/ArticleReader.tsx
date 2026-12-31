@@ -110,6 +110,7 @@ import {
   BOTTOM_SETTLE_TICKS_MS,
   canMergePushWithPrev,
   collectArticleLinkPreviews,
+  collectPushLinkPreviews,
   computePushMergeLayout,
   extractCommentPlainText,
   formatOptimisticPushTime,
@@ -138,14 +139,22 @@ import {
   type OptimisticPushEntry,
   type PushColorStyle,
   type PushFilter,
+  type PushLinkPreviewEntry,
   type PushPolarity,
   type PushSheetOpenSource,
   type PushUserSheetTarget,
   type ScrollAnchorOptions,
 } from './readerUtils';
 
-export { collectArticleLinkPreviews, formatOptimisticPushTime, reconcileOptimisticPushes };
-export type { ArticlePreviewMeta, OptimisticPushEntry };
+export {
+  collectArticleLinkPreviews,
+  collectPushLinkPreviews,
+  formatOptimisticPushTime,
+  reconcileOptimisticPushes,
+};
+export type { ArticlePreviewMeta, OptimisticPushEntry, PushLinkPreviewEntry };
+
+const EMPTY_PUSH_LINK_PREVIEWS: ReadonlyMap<number, PushLinkPreviewEntry> = new Map();
 
 interface ArticleReaderProps {
   article: ArticleDetail | null;
@@ -2098,6 +2107,22 @@ export const ArticleReader = React.memo(function ArticleReader({
     observer.observe(sentinel);
     return () => observer.disconnect();
   }, [scrollEl, hasMorePushesToRender]);
+
+  const pushLinkPreviewsByFloor = useMemo(() => {
+    if (!article || !settings.showLinkPreviews || article.pushes.length === 0) {
+      return EMPTY_PUSH_LINK_PREVIEWS;
+    }
+    const excludeUrls = boardMode
+      ? undefined
+      : Array.from(
+          collectArticleLinkPreviews(article.lines, article.url, true).values(),
+        ).flat();
+    return collectPushLinkPreviews(article.pushes, {
+      enabled: true,
+      articleUrl: article.url,
+      excludeUrls,
+    });
+  }, [article, boardMode, settings.showLinkPreviews]);
 
   const pushMergeLayout = useMemo(
     () =>
@@ -4077,6 +4102,7 @@ export const ArticleReader = React.memo(function ArticleReader({
                 boardMode={boardMode}
                 boardModeZoomed={boardModeZoomed}
                 autoLoadImages={settings.autoLoadImages}
+                showLinkPreviews={settings.showLinkPreviews}
                 onToggleBoardZoom={handleToggleBoardZoom}
                 onOpenLightbox={openLightboxByUrl}
                 onJumpToFloor={handleJumpToFloor}
@@ -4535,6 +4561,7 @@ export const ArticleReader = React.memo(function ArticleReader({
                         const hasInlineReplies = Boolean(p.inlineReplies?.length);
                         const rowHighlighted = highlightedPushIndexSet.has(idx);
                         const rowHighlightActive = idx === activeHighlightedPushIndex;
+                        const pushLinkPreviews = pushLinkPreviewsByFloor.get(p.floor);
                         return (
                           <PushRow
                             key={rowKey}
@@ -4566,6 +4593,8 @@ export const ArticleReader = React.memo(function ArticleReader({
                             pushColorStyle={pushColorStyle}
                             canManageOwnComment={canManageOwnComment}
                             autoLoadImages={settings.autoLoadImages}
+                            linkPreviewUrls={pushLinkPreviews?.body}
+                            inlineReplyLinkPreviewUrls={pushLinkPreviews?.inlineReplies}
                             onSelectUser={handleSelectPushUser}
                             onFilterIp={handleToggleFilterIp}
                             onLongPressTouchEnd={handlePushLongPressTouchEnd}

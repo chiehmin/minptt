@@ -7,6 +7,7 @@ import type { FontSizeScale, ListDensity } from '../../store/useAppStore';
 import { ArticleRow } from './ArticleRow';
 import {
   getArticleFontScale,
+  getSameThreadRole,
   HOT_GROUP_INITIAL_LIMIT,
   useRowLongPress,
 } from './articleListUtils';
@@ -23,6 +24,7 @@ export interface HotGroupedSectionProps {
   group: HotBoardGroup;
   isExpanded: boolean;
   selectedArticleKey: string | null;
+  activeThreadKey?: string | null;
   isRead: (board: string, id: string) => boolean;
   isBookmarked: (board: string, id: string) => boolean;
   listDensity: ListDensity;
@@ -46,6 +48,7 @@ export function areHotGroupedSectionPropsEqual(
     prev.group !== next.group ||
     prev.isExpanded !== next.isExpanded ||
     prev.selectedArticleKey !== next.selectedArticleKey ||
+    prev.activeThreadKey !== next.activeThreadKey ||
     prev.listDensity !== next.listDensity ||
     prev.fontSize !== next.fontSize ||
     prev.autoLoadImages !== next.autoLoadImages ||
@@ -91,6 +94,7 @@ export const HotGroupedSection = React.memo(function HotGroupedSection({
   group,
   isExpanded,
   selectedArticleKey,
+  activeThreadKey = null,
   isRead,
   isBookmarked,
   listDensity,
@@ -176,6 +180,7 @@ export const HotGroupedSection = React.memo(function HotGroupedSection({
   const renderGroupRow = (art: ArticleSummary, disableContentVisibility = false) => {
     const rowKey = `${art.board}:${art.id}`;
     const selected = selectedArticleKey === rowKey;
+    const sameThreadRole = getSameThreadRole(art, selected, activeThreadKey);
     const read = isRead(art.board, art.id);
     const bookmarked = isBookmarked(art.board, art.id);
     const thumbKey = getThumbCacheKey(art.board, art.id);
@@ -186,6 +191,7 @@ export const HotGroupedSection = React.memo(function HotGroupedSection({
         key={rowKey}
         article={art}
         selected={selected}
+        sameThreadRole={sameThreadRole}
         read={read}
         bookmarked={bookmarked}
         isHotFeed={true}

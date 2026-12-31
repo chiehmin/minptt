@@ -198,6 +198,7 @@ export interface ArticleBodyProps {
   boardMode: boolean;
   boardModeZoomed: boolean;
   autoLoadImages: boolean;
+  showLinkPreviews?: boolean;
   onToggleBoardZoom: () => void;
   onOpenLightbox: (url: string) => void;
   onJumpToFloor?: (floor: number) => void;
@@ -211,6 +212,7 @@ export const ArticleBody = React.memo(function ArticleBody({
   boardMode,
   boardModeZoomed,
   autoLoadImages,
+  showLinkPreviews = true,
   onToggleBoardZoom,
   onOpenLightbox,
   onJumpToFloor,
@@ -233,8 +235,8 @@ export const ArticleBody = React.memo(function ArticleBody({
     () =>
       boardMode
         ? new Map<number, string[]>()
-        : collectArticleLinkPreviews(lines, articleUrl, autoLoadImages),
-    [lines, articleUrl, autoLoadImages, boardMode],
+        : collectArticleLinkPreviews(lines, articleUrl, showLinkPreviews),
+    [lines, articleUrl, showLinkPreviews, boardMode],
   );
 
   if (boardMode) {
@@ -340,7 +342,7 @@ export const ArticleBody = React.memo(function ArticleBody({
                   <LinkPreviewCard
                     key={previewUrl}
                     url={previewUrl}
-                    autoLoad={autoLoadImages}
+                    autoLoad={showLinkPreviews}
                     onOpenLink={onOpenLink}
                   />
                 ))}

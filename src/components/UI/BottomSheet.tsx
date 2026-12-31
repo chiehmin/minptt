@@ -138,7 +138,7 @@ export function BottomSheet({
           <div
             {...(swipe?.handleProps ?? {})}
             data-sheet-grabber="true"
-            className={`${flush ? '' : '-mx-4 '}flex shrink-0 cursor-grab items-center justify-center py-3 touch-none active:cursor-grabbing sm:hidden ${grabberClassName}`.trim()}
+            className={`${flush ? '' : '-mx-4 '}flex shrink-0 cursor-grab items-center justify-center pt-2.5 pb-1.5 touch-none active:cursor-grabbing sm:hidden ${grabberClassName}`.trim()}
           >
             <div className="h-1 w-10 rounded-full bg-[var(--border-strong)]" />
           </div>

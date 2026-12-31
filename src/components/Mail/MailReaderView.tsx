@@ -3,7 +3,7 @@ import { ArrowLeft, Loader2, Reply, Trash2, User } from 'lucide-react';
 import { buildMailRichLines } from '../../../shared/mailLines';
 import type { MailDetail, MailSummary } from '../../../shared/types';
 import { formatPttArticleDate, parsePttAuthorDisplay } from '../../lib/formatArticleMeta';
-import { ARTICLE_BODY_FONT_CLASS } from '../../lib/pushColorClasses';
+import { ARTICLE_BODY_FONT_CLASS, ARTICLE_TITLE_FONT_CLASS } from '../../lib/pushColorClasses';
 import { renderMailRichLine } from './MailListRow';
 
 export interface MailReaderViewProps {
@@ -120,7 +120,7 @@ export function MailReaderView({
             </div>
 
             {/* Mail Reader Body */}
-            <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain px-3 py-5 sm:px-6">
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain px-3 py-3.5 sm:px-6 sm:py-5">
               {loadingDetail ? (
                 <div className="mx-auto max-w-2xl space-y-3">
                   <div
@@ -164,15 +164,15 @@ export function MailReaderView({
                 </div>
               ) : mailDetail ? (
                 <article className="mx-auto max-w-2xl pb-8">
-                  <header className="border-b border-[var(--border-subtle)] pb-4">
-                    <h1 className="text-lg font-bold leading-snug text-[var(--text-primary)]">
+                  <header className="border-b border-[var(--border-subtle)] pb-3">
+                    <h1 className={ARTICLE_TITLE_FONT_CLASS}>
                       {mailDetail.title}
                     </h1>
                     {(() => {
                       const authorMeta = parsePttAuthorDisplay(mailDetail.author);
                       const dateMeta = formatPttArticleDate(mailDetail.date);
                       return (
-                        <div className="mt-2.5 flex items-center justify-between gap-2.5 text-xs text-[var(--text-secondary)]">
+                        <div className="mt-2 flex items-center justify-between gap-2.5 text-xs text-[var(--text-secondary)]">
                           <span className="inline-flex min-w-0 items-center gap-1.5">
                             <User className="h-3.5 w-3.5 shrink-0 text-[var(--accent-strong)]" />
                             <span className="max-w-[11rem] shrink-0 truncate font-semibold text-[var(--text-primary)] sm:max-w-none">

@@ -1132,9 +1132,9 @@ export function PostComposerModal({
               disabled={submitting}
               onClick={handleCloseKeepingDraft}
               aria-label="關閉撰文視窗"
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-[var(--text-secondary)] transition active:scale-95 hover:bg-[var(--bg-hover)] disabled:opacity-40"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[var(--text-secondary)] transition active:scale-95 hover:bg-[var(--bg-hover)] disabled:opacity-40"
             >
-              <X className="h-4.5 w-4.5" />
+              <X className="h-4 w-4" />
             </button>
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">

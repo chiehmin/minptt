@@ -158,7 +158,7 @@ export function ArticleMoreSheet({
             <div
               {...swipe.handleProps}
               data-sheet-grabber="true"
-              className="-mx-4 flex shrink-0 cursor-grab items-center justify-center py-3 touch-none active:cursor-grabbing"
+              className="-mx-4 flex shrink-0 cursor-grab items-center justify-center pt-2.5 pb-1.5 touch-none active:cursor-grabbing"
             >
               <div className="h-1 w-10 rounded-full bg-[var(--border-strong)]" />
             </div>
@@ -179,7 +179,7 @@ export function ArticleMoreSheet({
                 disabled={deletingArticle}
                 onClick={onClose}
                 aria-label="關閉更多功能選單"
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-[var(--text-muted)] transition active:scale-95 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-40"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[var(--text-muted)] transition active:scale-95 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-40"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -555,7 +555,7 @@ export function AuthorActionSheet({
           type="button"
           onClick={onClose}
           aria-label="關閉作者選單"
-          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-[var(--text-muted)] transition active:scale-95 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[var(--text-muted)] transition active:scale-95 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
         >
           <X className="h-4 w-4" />
         </button>
@@ -717,7 +717,7 @@ export function PushUserActionSheet({
           type="button"
           onClick={onClose}
           aria-label="關閉 ID 選單"
-          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-[var(--text-muted)] transition active:scale-95 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[var(--text-muted)] transition active:scale-95 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
         >
           <X className="h-4 w-4" />
         </button>
@@ -1017,7 +1017,7 @@ export function ArticleRatingDetailsSheet({
           type="button"
           onClick={onClose}
           aria-label="關閉評分明細"
-          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-[var(--text-muted)] transition active:scale-95 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[var(--text-muted)] transition active:scale-95 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
         >
           <X className="h-4 w-4" />
         </button>

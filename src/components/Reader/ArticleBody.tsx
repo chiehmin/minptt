@@ -295,7 +295,7 @@ export const ArticleBody = React.memo(function ArticleBody({
     <>
       <div
         data-testid="article-body"
-        className={`mt-5 break-words whitespace-pre-wrap ${ARTICLE_BODY_FONT_CLASS} text-[var(--text-primary)]`}
+        className={`mt-4 break-words whitespace-pre-wrap ${ARTICLE_BODY_FONT_CLASS} text-[var(--text-primary)]`}
       >
         {lines.map((line, idx) => {
           if (line.segments.length === 0) {

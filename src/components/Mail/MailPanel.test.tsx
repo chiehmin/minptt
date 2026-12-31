@@ -2162,6 +2162,8 @@ describe('MailPanel reply, composePrefill handoff, iOS keyboard inset, and error
     });
     const body = view.container.querySelector('[data-testid="mail-body"]')!;
     expect(body).toBeTruthy();
+    const mailTitle = view.container.querySelector('article h1')!;
+    expect(mailTitle.className).toContain('--article-font-scale');
     expect(body.querySelector('.ptt-ansi-f3.ptt-ansi-hl')?.textContent).toBe('高亮');
     expect(body.querySelector('.ptt-ansi-b4')?.textContent).toBe('藍底');
     expect(body.querySelector('.ptt-ansi-f6')?.textContent).toBe(': 引用一段話');

@@ -3798,11 +3798,11 @@ export const ArticleReader = React.memo(function ArticleReader({
           )}
 
           {!requiresOver18 && loading && !article && (
-            <div className={`mx-auto ${readerWidthClass} px-3 pt-5 pb-8 @[30rem]/reader:px-6 @[30rem]/reader:pb-10`}>
+            <div className={`mx-auto ${readerWidthClass} px-3 pt-3.5 pb-8 @[30rem]/reader:px-6 @[30rem]/reader:pt-5 @[30rem]/reader:pb-10`}>
               {preview?.title ? (
                 <header
                   data-testid="reader-loading-preview"
-                  className="border-b border-[var(--border-subtle)] pb-3"
+                  className="border-b border-[var(--border-subtle)] pb-2.5"
                 >
                   <div className="mb-2 flex min-h-[1.875rem] items-center">
                     {preview.category && (
@@ -3819,7 +3819,7 @@ export const ArticleReader = React.memo(function ArticleReader({
                       const previewAuthor = parsePttAuthorDisplay(preview.author);
                       const previewDate = formatPttArticleDate(preview.date);
                       return (
-                        <div className="mt-2 flex min-h-[2.25rem] items-center justify-between gap-2.5 text-xs text-[var(--text-secondary)]">
+                        <div className="mt-1.5 flex min-h-[2rem] items-center justify-between gap-2.5 text-xs text-[var(--text-secondary)]">
                           {previewAuthor.id ? (
                             <span className="inline-flex min-w-0 items-center gap-1.5">
                               <User className="h-3.5 w-3.5 shrink-0 text-[var(--accent-strong)]" />
@@ -3887,7 +3887,7 @@ export const ArticleReader = React.memo(function ArticleReader({
                       />
                     ))}
                   </div>
-                  <div className="space-y-4 border-t border-[var(--border-subtle)]/70 pt-5">
+                  <div className="space-y-4 border-t border-[var(--border-subtle)]/70 pt-4">
                     <div className="minptt-skeleton h-3 w-16 rounded" />
                     {READER_SKELETON_PUSHES.map((width, i) => (
                       <div key={`push-${i}`} className="space-y-2">
@@ -3982,7 +3982,7 @@ export const ArticleReader = React.memo(function ArticleReader({
                   ? 'none'
                   : 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1)',
               }}
-              className={`mx-auto ${readerWidthClass} px-3 pt-5 pb-8 @[30rem]/reader:px-6 @[30rem]/reader:pb-10`}
+              className={`mx-auto ${readerWidthClass} px-3 pt-3.5 pb-8 @[30rem]/reader:px-6 @[30rem]/reader:pt-5 @[30rem]/reader:pb-10`}
             >
               {/* Inline error banner when a refresh or article switch fails while showing content */}
               {error && (
@@ -4013,7 +4013,7 @@ export const ArticleReader = React.memo(function ArticleReader({
               )}
 
               {/* Article Header Card */}
-              <header className="border-b border-[var(--border-subtle)] pb-3">
+              <header className="border-b border-[var(--border-subtle)] pb-2.5">
                 <div className="mb-2 flex items-center justify-between gap-2">
                   {article.category ? (
                     <span className="inline-block rounded-md bg-[var(--accent-soft)] px-2 py-0.5 text-xs font-semibold text-[var(--accent-strong)]">
@@ -4077,7 +4077,7 @@ export const ArticleReader = React.memo(function ArticleReader({
                     const authorMeta = parsePttAuthorDisplay(article.author, article.authorId);
                     const dateMeta = formatPttArticleDate(article.date);
                     return (
-                      <div className="mt-2 flex items-center justify-between gap-2.5 text-xs text-[var(--text-secondary)]">
+                      <div className="mt-1.5 flex items-center justify-between gap-2.5 text-xs text-[var(--text-secondary)]">
                         {authorMeta.id ? (
                           <button
                             type="button"
@@ -4088,7 +4088,7 @@ export const ArticleReader = React.memo(function ArticleReader({
                             }}
                             aria-haspopup={article.authorId ? 'dialog' : undefined}
                             aria-expanded={article.authorId ? showAuthorMenu : undefined}
-                            className="group -ml-1.5 inline-flex min-h-[2.25rem] min-w-0 max-w-full items-center gap-1.5 rounded-lg px-1.5 py-1 text-left transition hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)] disabled:cursor-default disabled:hover:bg-transparent"
+                            className="group -ml-1.5 inline-flex min-h-[2rem] min-w-0 max-w-full items-center gap-1.5 rounded-lg px-1.5 py-1 text-left transition hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)] disabled:cursor-default disabled:hover:bg-transparent"
                           >
                             <User className="h-3.5 w-3.5 shrink-0 text-[var(--accent-strong)]" />
                             <span className="max-w-[11rem] shrink-0 truncate font-semibold text-[var(--text-primary)] @[30rem]/reader:max-w-none">
@@ -4143,7 +4143,7 @@ export const ArticleReader = React.memo(function ArticleReader({
               <section
                 ref={pushSectionRef}
                 id="minptt-pushes"
-                className="mt-7"
+                className="mt-5"
               >
                 {/* Decoupled Article Rating Bar (Nest mode / rating-enabled boards) */}
                 {showRatingBar && (
@@ -4321,7 +4321,7 @@ export const ArticleReader = React.memo(function ArticleReader({
                     <div
                       role="tablist"
                       aria-label="篩選推文"
-                      className="no-scrollbar flex items-center gap-5 overflow-x-auto overflow-y-hidden overscroll-x-contain border-b border-[var(--border-subtle)] px-3 @[30rem]/reader:px-3.5"
+                      className="no-scrollbar flex items-center gap-3.5 overflow-x-auto overflow-y-hidden overscroll-x-contain border-b border-[var(--border-subtle)] px-3 @[30rem]/reader:gap-4 @[30rem]/reader:px-3.5"
                     >
                       {(
                         [

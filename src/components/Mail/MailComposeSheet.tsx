@@ -93,7 +93,7 @@ export function MailComposeSheet({
                 disabled={sending}
                 onClick={requestCloseCompose}
                 aria-label="關閉撰寫站內信"
-                className="flex h-10 w-10 items-center justify-center rounded-xl text-[var(--text-muted)] transition active:scale-95 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-40"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[var(--text-muted)] transition active:scale-95 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-40"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -168,7 +168,7 @@ export function MailComposeSheet({
             <form
               ref={composeSwipe.scrollRef}
               onSubmit={handleSendMail}
-              className="flex flex-1 flex-col gap-3 overflow-y-auto overscroll-contain p-4"
+              className="flex flex-1 flex-col gap-3 overflow-y-auto overscroll-contain px-4 py-3.5 sm:p-4"
             >
               <div>
                 <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">

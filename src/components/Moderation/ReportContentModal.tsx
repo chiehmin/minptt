@@ -115,7 +115,7 @@ export function ReportContentModal({
 
         <div
           {...sheetSwipe.handleProps}
-          className="flex shrink-0 cursor-grab items-center justify-between border-b border-[var(--border-subtle)] px-5 pt-0.5 pb-3.5 select-none active:cursor-grabbing sm:py-3.5"
+          className="flex shrink-0 cursor-grab items-center justify-between border-b border-[var(--border-subtle)] px-4 pt-0.5 pb-3 select-none active:cursor-grabbing sm:py-3"
         >
           <div className="flex items-center gap-2.5">
             <div
@@ -150,15 +150,15 @@ export function ReportContentModal({
             type="button"
             onClick={onClose}
             aria-label="關閉"
-            className="flex h-10 w-10 items-center justify-center rounded-xl text-[var(--text-muted)] transition active:scale-95 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[var(--text-muted)] transition active:scale-95 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
           >
-            <X className="h-4.5 w-4.5" />
+            <X className="h-4 w-4" />
           </button>
         </div>
 
         <div
           ref={sheetSwipe.scrollRef}
-          className="flex-1 overflow-y-auto overscroll-contain p-5"
+          className="flex-1 overflow-y-auto overscroll-contain px-4 py-3.5 sm:p-4"
         >
           {submitted ? (
             <div data-testid="report-content-submitted" className="space-y-4">

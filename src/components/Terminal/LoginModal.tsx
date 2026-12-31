@@ -234,7 +234,7 @@ export function LoginModal({ open, onClose, initialMode = 'default' }: LoginModa
 
           <div
             {...sheetSwipe.handleProps}
-            className="flex shrink-0 cursor-grab items-center justify-between border-b border-[var(--border-subtle)] px-5 pt-0.5 pb-3.5 select-none active:cursor-grabbing sm:py-3.5"
+            className="flex shrink-0 cursor-grab items-center justify-between border-b border-[var(--border-subtle)] px-4 pt-0.5 pb-3 select-none active:cursor-grabbing sm:py-3"
           >
             <div className="flex items-center gap-2.5">
               <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent-strong)]">
@@ -251,13 +251,13 @@ export function LoginModal({ open, onClose, initialMode = 'default' }: LoginModa
               type="button"
               onClick={onClose}
               aria-label="關閉"
-              className="flex h-10 w-10 items-center justify-center rounded-xl text-[var(--text-muted)] transition active:scale-95 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[var(--text-muted)] transition active:scale-95 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
             >
-              <X className="h-4.5 w-4.5" />
+              <X className="h-4 w-4" />
             </button>
           </div>
 
-          <div ref={sheetSwipe.scrollRef} className="flex-1 space-y-4 overflow-y-auto overscroll-contain p-5">
+          <div ref={sheetSwipe.scrollRef} className="flex-1 space-y-3.5 overflow-y-auto overscroll-contain px-4 py-3.5 sm:p-4">
             <p className="text-sm leading-relaxed text-[var(--text-secondary)]">
               {DEMO_READONLY_NOTICE}。
             </p>
@@ -530,7 +530,7 @@ export function LoginModal({ open, onClose, initialMode = 'default' }: LoginModa
         {/* Header */}
         <div
           {...sheetSwipe.handleProps}
-          className="flex shrink-0 cursor-grab items-center justify-between border-b border-[var(--border-subtle)] px-5 pt-0.5 pb-3.5 select-none active:cursor-grabbing sm:py-3.5"
+          className="flex shrink-0 cursor-grab items-center justify-between border-b border-[var(--border-subtle)] px-4 pt-0.5 pb-3 select-none active:cursor-grabbing sm:py-3"
         >
           <div className="flex items-center gap-2.5">
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent-strong)]">
@@ -560,13 +560,13 @@ export function LoginModal({ open, onClose, initialMode = 'default' }: LoginModa
               if (!isBusy) onClose();
             }}
             aria-label="關閉"
-            className="flex h-10 w-10 items-center justify-center rounded-xl text-[var(--text-muted)] transition active:scale-95 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:pointer-events-none disabled:opacity-40"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[var(--text-muted)] transition active:scale-95 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:pointer-events-none disabled:opacity-40"
           >
-            <X className="h-4.5 w-4.5" />
+            <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div ref={sheetSwipe.scrollRef} className="flex-1 overflow-y-auto overscroll-contain p-5">
+        <div ref={sheetSwipe.scrollRef} className="flex-1 overflow-y-auto overscroll-contain px-4 py-3.5 sm:p-4">
           {showCooldownBanner && (
             <div
               role="status"
@@ -720,8 +720,8 @@ export function LoginModal({ open, onClose, initialMode = 'default' }: LoginModa
               </button>
             </div>
           ) : accountState === 'connected' && !addAccountMode ? (
-            <div className="space-y-4">
-              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-4 text-center">
+            <div className="space-y-3">
+              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3 text-center">
                 <div className="text-xs text-[var(--text-muted)]">已登入 PTT 帳號</div>
                 <div className="mt-1 text-lg font-bold text-[var(--accent-strong)]">
                   {displayUser}
@@ -744,12 +744,13 @@ export function LoginModal({ open, onClose, initialMode = 'default' }: LoginModa
                   data-testid="login-switch-accounts"
                   className="overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]"
                 >
-                  <div className="border-b border-[var(--border-subtle)] px-3.5 py-2 text-[0.6875rem] font-semibold text-[var(--text-muted)]">
+                  <div className="border-b border-[var(--border-subtle)] px-3 py-[6px] text-[0.6875rem] font-semibold text-[var(--text-muted)]">
                     切換其他已儲存帳號
                   </div>
                   <SavedAccountsRows
                     accounts={otherSavedAccounts}
                     mode="switch"
+                    compact
                     busy={isBusy}
                     activeActionUser={quickLoginUser}
                     removingUser={removingUser}
@@ -798,8 +799,8 @@ export function LoginModal({ open, onClose, initialMode = 'default' }: LoginModa
               </div>
             </div>
           ) : accountState === 'offline_ready' && !addAccountMode ? (
-            <div data-testid="login-offline-ready-state" className="space-y-4">
-              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-4 text-center">
+            <div data-testid="login-offline-ready-state" className="space-y-3">
+              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3 text-center">
                 <div className="inline-flex items-center gap-1.5 text-xs text-amber-300">
                   <span aria-hidden="true" className="h-2 w-2 rounded-full bg-amber-400" />
                   <span>{isDdosBlocked ? '已離線 · 冷卻保護中' : '已離線 · 操作時自動重連'}</span>
@@ -820,13 +821,13 @@ export function LoginModal({ open, onClose, initialMode = 'default' }: LoginModa
               )}
               {otherSavedAccounts.length > 0 && (
                 <div className="overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]">
-                  <div className="border-b border-[var(--border-subtle)] px-3.5 py-2 text-[0.6875rem] font-semibold text-[var(--text-muted)]">
+                  <div className="border-b border-[var(--border-subtle)] px-3 py-[6px] text-[0.6875rem] font-semibold text-[var(--text-muted)]">
                     切換其他已儲存帳號
                   </div>
                   <SavedAccountsRows
                     accounts={otherSavedAccounts}
                     mode="switch"
-                    showAvatar={false}
+                    compact
                     busy={isBusy}
                     activeActionUser={quickLoginUser}
                     removingUser={removingUser}
@@ -915,12 +916,13 @@ export function LoginModal({ open, onClose, initialMode = 'default' }: LoginModa
                     data-testid="login-saved-accounts"
                     className="overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]"
                   >
-                    <div className="border-b border-[var(--border-subtle)] px-3.5 py-2 text-[0.6875rem] font-semibold text-[var(--text-muted)]">
+                    <div className="border-b border-[var(--border-subtle)] px-3 py-[6px] text-[0.6875rem] font-semibold text-[var(--text-muted)]">
                       已儲存的帳號（一鍵登入）
                     </div>
                     <SavedAccountsRows
                       accounts={savedAccounts}
                       mode="login-row"
+                      compact
                       busy={isBusy}
                       activeActionUser={quickLoginUser}
                       removingUser={removingUser}

@@ -1074,7 +1074,7 @@ export const SettingsPanel = React.memo(function SettingsPanel({
             <button
               type="submit"
               disabled={!authorInput.trim()}
-              className="inline-flex min-h-[2.25rem] shrink-0 items-center gap-1 whitespace-nowrap rounded-xl bg-[var(--bg-elevated)] px-3 py-1.5 text-xs font-semibold ring-1 ring-[var(--border-subtle)] transition active:scale-95 hover:bg-[var(--bg-hover)] disabled:opacity-45"
+              className="inline-flex min-h-[2.25rem] min-w-[6rem] shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-xl bg-[var(--bg-elevated)] px-3 py-1.5 text-xs font-semibold ring-1 ring-[var(--border-subtle)] transition active:scale-95 hover:bg-[var(--bg-hover)] disabled:opacity-45"
             >
               <Plus className="h-3.5 w-3.5" />
               封鎖 ID
@@ -1120,7 +1120,7 @@ export const SettingsPanel = React.memo(function SettingsPanel({
             <button
               type="submit"
               disabled={!kwInput.trim()}
-              className="inline-flex min-h-[2.25rem] shrink-0 items-center gap-1 whitespace-nowrap rounded-xl bg-[var(--bg-elevated)] px-3 py-1.5 text-xs font-semibold ring-1 ring-[var(--border-subtle)] transition active:scale-95 hover:bg-[var(--bg-hover)] disabled:opacity-45"
+              className="inline-flex min-h-[2.25rem] min-w-[6rem] shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-xl bg-[var(--bg-elevated)] px-3 py-1.5 text-xs font-semibold ring-1 ring-[var(--border-subtle)] transition active:scale-95 hover:bg-[var(--bg-hover)] disabled:opacity-45"
             >
               <Plus className="h-3.5 w-3.5" />
               過濾詞

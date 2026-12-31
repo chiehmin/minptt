@@ -1102,6 +1102,11 @@ describe('Bottom sheets, modals & UI audit regression tests', () => {
     ) as HTMLButtonElement;
     expect(blockIdBtn.disabled).toBe(true);
     expect(blockKwBtn.disabled).toBe(true);
+    // Stacked blacklist submit buttons share the same minimum width & centered alignment
+    expect(blockIdBtn.className).toContain('min-w-[6rem]');
+    expect(blockIdBtn.className).toContain('justify-center');
+    expect(blockKwBtn.className).toContain('min-w-[6rem]');
+    expect(blockKwBtn.className).toContain('justify-center');
 
     // Typing an ID enables submit & adds chip
     const idInput = panel.querySelector('input[placeholder="新增封鎖 PTT ID..."]') as HTMLInputElement;
@@ -1765,6 +1770,9 @@ describe('Bottom sheets, modals & UI audit regression tests', () => {
     };
     rerender(<LoginModal open onClose={() => {}} />);
     expect(container.querySelector('[data-testid="login-offline-ready-state"]')).not.toBeNull();
+    const closeBtn = container.querySelector<HTMLButtonElement>('button[aria-label="關閉"]')!;
+    expect(closeBtn.className).toContain('h-9');
+    expect(closeBtn.className).toContain('w-9');
     expect(container.textContent).toContain('cmturtle');
     expect(container.textContent).toContain('立即重連');
     expect(container.textContent).toContain('登出（保留登入資訊）');

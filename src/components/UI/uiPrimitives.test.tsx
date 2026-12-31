@@ -161,6 +161,27 @@ describe('Shared UI primitives (ToggleSwitch & SavedAccountsRows)', () => {
     expect(compactTrash.className).toContain('h-9');
     expect(compactTrash.className).toContain('-my-0.5');
     expect(compactTrash.closest('.py-\\[6px\\]')).not.toBeNull();
+
+    // login-row mode trims vertical padding when compact is set
+    view.rerender(
+      <SavedAccountsRows
+        accounts={['alice']}
+        mode="login-row"
+        busy={false}
+        activeActionUser={null}
+        removingUser={null}
+        confirmingRemoveUser={null}
+        onSelect={onSelect}
+        onRequestRemove={onRequestRemove}
+        onCancelRemove={onCancelRemove}
+        onConfirmRemove={onConfirmRemove}
+        compact
+      />,
+    );
+    const compactLoginRowBtn = Array.from(view.container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('alice'),
+    )!;
+    expect(compactLoginRowBtn.parentElement?.className).toContain('py-1.5');
     view.unmount();
   });
 

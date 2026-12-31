@@ -97,7 +97,12 @@ export function SavedAccountsRows({
 
         if (mode === 'login-row') {
           return (
-            <div key={acc} className="flex items-center justify-between gap-2 px-3 py-2">
+            <div
+              key={acc}
+              className={`flex items-center justify-between gap-2 ${
+                compact ? 'px-3 py-1.5' : 'px-3 py-2'
+              }`}
+            >
               <button
                 type="button"
                 disabled={busy || isConfirming || isBlocked}

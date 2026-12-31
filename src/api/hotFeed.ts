@@ -296,7 +296,7 @@ export async function fetchHotArticles(
       }
     }
 
-    if (scannedBoards.length === 0 && skippedOver18Boards.length === 0 && (failedBoards.length > 0 || pttHttpCircuit.isOpen())) {
+    if (scannedBoards.length === 0 && (failedBoards.length > 0 || pttHttpCircuit.isOpen())) {
       throw new Error('無法連線至 PTT 彙整熱門文章，請稍後重試');
     }
 

@@ -667,5 +667,58 @@ describe('v0.5.18 API, parser, cache & store hardening', () => {
     ).rejects.toThrow();
     expect(probeCalls).toBe(1);
     expect(pttHttpCircuit.isOpen()).toBe(true);
+
+    // 10. over18=false probe hitting /ask/over18 on Gossiping still closes circuit and scans NBA
+    const over18Html =
+      '<div class="over18-notice"><form action="/ask/over18" method="post"><button name="yes" value="yes">我同意</button></form></div>';
+    const nbaHtml =
+      '<div class="r-list-container"><div class="r-ent"><div class="nrec"><span class="hl f3">15</span></div><div class="title"><a href="/bbs/NBA/M.1700000100.A.001.html">[測試] after over18</a></div><div class="meta"><div class="author">op</div><div class="date">12/31</div></div></div></div>';
+    mockNative.httpGet.mockImplementation(async (opts) =>
+      makeOkRes(opts.url, opts.url.includes('/Gossiping/') ? over18Html : nbaHtml),
+    );
+    const over18Recovered = await fetchHotArticles({
+      hotBoards: [
+        { name: 'Gossiping', nuser: 900, nuserRaw: '900', className: '綜合', title: 'Gossiping' },
+        { name: 'NBA', nuser: 500, nuserRaw: '500', className: '籃球', title: 'NBA' },
+      ],
+      over18: false,
+      refresh: true,
+    });
+    expect(pttHttpCircuit.isOpen()).toBe(false);
+    expect(over18Recovered.skippedOver18Boards).toEqual(['Gossiping']);
+    expect(over18Recovered.scannedBoards).toEqual(['NBA']);
+    expect(over18Recovered.failedBoards).toEqual([]);
+
+    // 11. over18=false probe with mid-probe concurrent re-trip stays open, stops fan-out, and rejects (no empty-feed wipe)
+    pttHttpCircuit.trip(429);
+    let retripCalls = 0;
+    mockNative.httpGet.mockImplementation(async (opts) => {
+      retripCalls += 1;
+      pttHttpCircuit.trip(503);
+      return makeOkRes(opts.url, over18Html);
+    });
+    await expect(
+      fetchHotArticles({
+        hotBoards: [
+          { name: 'Gossiping', nuser: 900, nuserRaw: '900', className: '綜合', title: 'Gossiping' },
+          { name: 'NBA', nuser: 500, nuserRaw: '500', className: '籃球', title: 'NBA' },
+        ],
+        over18: false,
+        refresh: true,
+      }),
+    ).rejects.toThrow();
+    expect(retripCalls).toBe(1);
+    expect(pttHttpCircuit.isOpen()).toBe(true);
+
+    // 12. over18=false probe with exclusively over-18 boards still resolves cleanly when circuit resets
+    mockNative.httpGet.mockImplementation(async (opts) => makeOkRes(opts.url, over18Html));
+    const over18Only = await fetchHotArticles({
+      hotBoards: [{ name: 'Gossiping', nuser: 900, nuserRaw: '900', className: '綜合', title: 'Gossiping' }],
+      over18: false,
+      refresh: true,
+    });
+    expect(pttHttpCircuit.isOpen()).toBe(false);
+    expect(over18Only.skippedOver18Boards).toEqual(['Gossiping']);
+    expect(over18Only.failedBoards).toEqual([]);
   });
 });

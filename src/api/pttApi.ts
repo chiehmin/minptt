@@ -682,6 +682,9 @@ export async function fetchBoardPage(params: {
       }
       const data = parseBoardPageDom(body, board, trimmedQuery, page, over18);
       if (data.requiresOver18) {
+        if (pttHttpCircuit.isOpen() && reqTripSeq === pttHttpCircuit.getTripSeq()) {
+          pttHttpCircuit.reset();
+        }
         if (isFirstIndexPage && !over18) {
           markBoardOver18Skipped(board);
         }

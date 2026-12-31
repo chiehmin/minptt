@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_CLEAN_FAVORITES,
+  findReusableSimulatorDevice,
+  formatManagedSimulatorName,
   isScreenshotSafeContent,
   isScreenshotSafeTitle,
   selectSafeShowcaseBoards,
@@ -102,5 +104,62 @@ describe('App Store screenshot 4+ compliance filters (Guideline 2.3.8 / 2.3.9)',
     expect(result.showcaseBoard).toBe('iOS');
     expect(result.excluded).toHaveLength(1);
     expect(result.excluded[0].board).toBe('NBA');
+  });
+});
+
+describe('findReusableSimulatorDevice (avoids duplicate App Store simulators)', () => {
+  it('reuses an existing managed simulator when the stock device name is absent', () => {
+    const managed = {
+      udid: 'managed-17pm',
+      name: formatManagedSimulatorName('iPhone 17 Pro Max'),
+      isAvailable: true,
+      state: 'Shutdown',
+    };
+    const fallbackStock = {
+      udid: 'stock-16pm',
+      name: 'iPhone 16 Pro Max',
+      isAvailable: true,
+      state: 'Shutdown',
+    };
+    expect(findReusableSimulatorDevice([fallbackStock, managed], null)).toBe(managed);
+    expect(findReusableSimulatorDevice([fallbackStock, managed], 'iPhone 17 Pro Max')).toBe(managed);
+  });
+
+  it('prefers exact stock match over managed for the same candidate and honors preferredName', () => {
+    const stock17 = { udid: 'stock-17pm', name: 'iPhone 17 Pro Max', isAvailable: true, state: 'Shutdown' };
+    const managed17 = {
+      udid: 'managed-17pm',
+      name: formatManagedSimulatorName('iPhone 17 Pro Max'),
+      isAvailable: true,
+      state: 'Shutdown',
+    };
+    const stock18 = { udid: 'stock-18pm', name: 'iPhone 18 Pro Max', isAvailable: true, state: 'Shutdown' };
+    expect(findReusableSimulatorDevice([managed17, stock17], null)).toBe(stock17);
+    expect(findReusableSimulatorDevice([managed17, stock17, stock18], 'iPhone 18 Pro Max')).toBe(stock18);
+    expect(findReusableSimulatorDevice([managed17, stock17], managed17.name)).toBe(managed17);
+  });
+
+  it('skips unavailable devices, prefers a booted duplicate, and returns null when none match', () => {
+    const unavailable = {
+      udid: 'bad-17pm',
+      name: formatManagedSimulatorName('iPhone 17 Pro Max'),
+      isAvailable: false,
+      state: 'Shutdown',
+    };
+    const shutdown = {
+      udid: 'off-17pm',
+      name: formatManagedSimulatorName('iPhone 17 Pro Max'),
+      isAvailable: true,
+      state: 'Shutdown',
+    };
+    const booted = {
+      udid: 'on-17pm',
+      name: formatManagedSimulatorName('iPhone 17 Pro Max'),
+      isAvailable: true,
+      state: 'Booted',
+    };
+    expect(findReusableSimulatorDevice([unavailable], null)).toBeNull();
+    expect(findReusableSimulatorDevice([unavailable, shutdown, booted], null)).toBe(booted);
+    expect(findReusableSimulatorDevice([], null)).toBeNull();
   });
 });

@@ -232,6 +232,35 @@ function getLatestIosRuntime() {
   return runtimes[0];
 }
 
+export function formatManagedSimulatorName(deviceName) {
+  return `MinPtt AppStore (${deviceName})`;
+}
+
+export function findReusableSimulatorDevice(
+  runtimeDevices,
+  preferredName,
+  preferredDevices = PREFERRED_DEVICES,
+) {
+  const candidates = Array.from(
+    new Set(preferredName ? [preferredName, ...preferredDevices] : preferredDevices),
+  );
+  const available = (runtimeDevices || []).filter((d) => d && d.isAvailable);
+  const pickByName = (target) =>
+    available.find((d) => d.name === target && d.state === 'Booted') ??
+    available.find((d) => d.name === target);
+
+  for (const name of candidates) {
+    // Match both stock device names and the managed `MinPtt AppStore (<name>)`
+    // simulator this script creates, so repeated runs reuse it instead of
+    // accumulating duplicate ~1.5–1.8 GB simulator instances.
+    const existing = pickByName(name) ?? pickByName(formatManagedSimulatorName(name));
+    if (existing) {
+      return existing;
+    }
+  }
+  return null;
+}
+
 function ensureSimulatorDevice(preferredName) {
   const runtime = getLatestIosRuntime();
   const devicesJson = JSON.parse(
@@ -241,14 +270,14 @@ function ensureSimulatorDevice(preferredName) {
     }),
   );
   const runtimeDevices = devicesJson.devices?.[runtime.identifier] || [];
-  const candidates = preferredName ? [preferredName, ...PREFERRED_DEVICES] : PREFERRED_DEVICES;
-
-  for (const name of candidates) {
-    const existing = runtimeDevices.find((d) => d.name === name && d.isAvailable);
-    if (existing) {
-      return { udid: existing.udid, name: existing.name, runtime: runtime.name };
-    }
+  const existing = findReusableSimulatorDevice(runtimeDevices, preferredName);
+  if (existing) {
+    return { udid: existing.udid, name: existing.name, runtime: runtime.name };
   }
+
+  const candidates = Array.from(
+    new Set(preferredName ? [preferredName, ...PREFERRED_DEVICES] : PREFERRED_DEVICES),
+  );
 
   // Create a fresh Simulator device on the installed iOS runtime
   const typesJson = JSON.parse(
@@ -261,12 +290,13 @@ function ensureSimulatorDevice(preferredName) {
   for (const name of candidates) {
     const dt = deviceTypes.find((t) => t.name === name);
     if (dt) {
+      const createdName = formatManagedSimulatorName(name);
       const udid = execFileSync(
         'xcrun',
-        ['simctl', 'create', `MinPtt AppStore (${name})`, dt.identifier, runtime.identifier],
+        ['simctl', 'create', createdName, dt.identifier, runtime.identifier],
         { env: XCODE_ENV, encoding: 'utf8' },
       ).trim();
-      return { udid, name, runtime: runtime.name };
+      return { udid, name: createdName, runtime: runtime.name };
     }
   }
 

@@ -230,10 +230,16 @@ function runSmokeOnDevice(sim, appPath, outDir, xcodeEnv, { keepBooted, skipShot
   runCmd('xcrun', ['simctl', 'install', sim.udid, appPath], { env: xcodeEnv });
   console.log(`[verify:ios]   simctl install done in ${Date.now() - tInstall}ms`);
   if (grantPhotos) {
-    runCmd('xcrun', ['simctl', 'privacy', sim.udid, 'grant', 'photos-add', BUNDLE_ID], {
+    const tPriv = Date.now();
+    const privRes = runCmd('xcrun', ['simctl', 'privacy', sim.udid, 'grant', 'photos-add', BUNDLE_ID], {
       env: xcodeEnv,
       allowFail: true,
+      timeoutMs: 15_000,
     });
+    const privErr = (privRes.stderr || '').trim().replace(/\s+/g, ' ');
+    console.log(
+      `[verify:ios]   simctl privacy grant photos-add status=${privRes.status ?? 'timeout'} in ${Date.now() - tPriv}ms${privErr ? ` (${privErr})` : ''}`,
+    );
   }
 
   return new Promise((resolvePromise, rejectPromise) => {

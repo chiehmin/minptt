@@ -1536,25 +1536,26 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     const { summarizeNativeSmokeReport } = await import('./lib/native-smoke-bundle.mjs');
     const sample = {
       passed: 2,
-      failed: 3,
+      failed: 4,
       checks: [
         { name: 'ok-1', ok: true, ms: 1 },
         { name: 'ok-2', ok: true, ms: 1 },
         { name: 'ptt', ok: false, ms: 10, blockedBy: 'ptt_http' },
         { name: 'up', ok: false, ms: 10, blockedBy: 'upload_host' },
+        { name: 'photos', ok: false, ms: 45_000, blockedBy: 'ios_photos_daemon' },
         { name: 'real', ok: false, ms: 10 },
       ],
     };
     expect(summarizeNativeSmokeReport(sample, { warnOnIpBlock: false })).toEqual({
-      total: 5,
+      total: 6,
       passed: 2,
       warned: 0,
-      hardFailed: 3,
+      hardFailed: 4,
     });
     expect(summarizeNativeSmokeReport(sample, { warnOnIpBlock: true })).toEqual({
-      total: 5,
+      total: 6,
       passed: 2,
-      warned: 2,
+      warned: 3,
       hardFailed: 1,
     });
     // Preserves extra log-only failure counts (e.g. liveBbsGuard) and ignores unknown blockedBy values.

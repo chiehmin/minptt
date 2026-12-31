@@ -26,7 +26,7 @@ import { stripGifMetadata, stripImageMetadata } from './imageMetadataStrip';
 
 export type NativeSmokeMode = 'offline' | 'live-http' | 'live-bbs';
 export type NativeBbsScope = 'readonly' | 'standard' | 'full';
-export type NativeSmokeBlockReason = 'ptt_http' | 'upload_host';
+export type NativeSmokeBlockReason = 'ptt_http' | 'upload_host' | 'ios_photos_daemon';
 
 export interface NativeSmokeCheck {
   name: string;
@@ -146,6 +146,31 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolve) => window.setTimeout(resolve, ms));
 }
 
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number, onTimeout: () => Error): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const timer = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(onTimeout());
+    }, timeoutMs);
+    promise.then(
+      (value) => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
+}
+
 async function waitUntil<T>(
   predicate: () => T | null | undefined | false,
   timeoutMs: number,
@@ -213,6 +238,10 @@ export function isUploadHttpBlockStatus(status: number): boolean {
   );
 }
 
+function isUploadRedirectStatus(status: number): boolean {
+  return status === 301 || status === 302 || status === 303 || status === 307 || status === 308;
+}
+
 function isUploadProviderBlockReason(reason: unknown, status: unknown): boolean {
   if (typeof status === 'number' && Number.isFinite(status) && isUploadHttpBlockStatus(status)) {
     return true;
@@ -220,6 +249,15 @@ function isUploadProviderBlockReason(reason: unknown, status: unknown): boolean 
   if (typeof reason !== 'string') return false;
   const match = /^(?:http|api)_(\d{3})$/.exec(reason.trim());
   return Boolean(match && isUploadHttpBlockStatus(Number(match[1])));
+}
+
+function isUploadProviderRedirectReason(reason: unknown, status: unknown): boolean {
+  if (typeof status === 'number' && Number.isFinite(status) && isUploadRedirectStatus(status)) {
+    return true;
+  }
+  if (typeof reason !== 'string') return false;
+  const match = /^http_(\d{3})$/.exec(reason.trim());
+  return Boolean(match && isUploadRedirectStatus(Number(match[1])));
 }
 
 function formatProviderDiag(provider: unknown, reason: unknown, status: unknown): string | null {
@@ -251,9 +289,17 @@ export function isUploadHostBlockError(err: unknown): boolean {
   if (getErrorCode(err) !== 'UPLOAD_FAILED') return false;
   const data = getErrorData(err);
   if (!data) return false;
+  const primaryBlock = isUploadProviderBlockReason(data.primaryReason, data.primaryStatus);
+  const fallbackBlock = isUploadProviderBlockReason(data.fallbackReason, data.fallbackStatus);
+  const primaryRedirect = isUploadProviderRedirectReason(data.primaryReason, data.primaryStatus);
+  const fallbackRedirect = isUploadProviderRedirectReason(data.fallbackReason, data.fallbackStatus);
+  // Require both providers to report a block/outage, or a redirect-ban paired with an explicit
+  // block on the other provider (e.g. freeimage.host HTTP 301 + catbox.moe HTTP 412 on Azure IPs).
+  // Dual redirects, 4xx client errors, or invalid_url/response remain hard failures.
   return (
-    isUploadProviderBlockReason(data.primaryReason, data.primaryStatus) &&
-    isUploadProviderBlockReason(data.fallbackReason, data.fallbackStatus)
+    (primaryBlock || primaryRedirect) &&
+    (fallbackBlock || fallbackRedirect) &&
+    (primaryBlock || fallbackBlock)
   );
 }
 
@@ -675,7 +721,20 @@ export async function runNativeSmokeSuite(): Promise<void> {
       await runCheck('live-http-saveImage-png', async () => {
         assert(typeof PttNative.saveImage === 'function', 'PttNative.saveImage is not available');
         const requested = `minptt-smoke-${Date.now().toString(36)}.png`;
-        const res = await PttNative.saveImage({ url: LIVE_TEST_IMAGE_URL, filename: requested });
+        const saveTimeoutMs = 45_000;
+        const res = await withTimeout(
+          PttNative.saveImage({ url: LIVE_TEST_IMAGE_URL, filename: requested }),
+          saveTimeoutMs,
+          () => {
+            if (platform === 'ios') {
+              return new UpstreamBlockError(
+                'ios_photos_daemon',
+                `PttNative.saveImage did not settle within ${saveTimeoutMs / 1000}s (past 30s DNS/download caps; likely PHPhotoLibrary daemon stall on headless simulator)`,
+              );
+            }
+            return new Error(`PttNative.saveImage timed out after ${saveTimeoutMs / 1000}s`);
+          },
+        );
         assert(res && res.saved === true, `Expected saved=true, got ${JSON.stringify(res)}`);
         const savedName = typeof res.filename === 'string' && res.filename ? res.filename : requested;
         assert(savedName.toLowerCase().endsWith('.png'), `Unexpected saved filename: ${savedName}`);

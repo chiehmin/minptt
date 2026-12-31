@@ -80,7 +80,53 @@ describe('nativeSmoke live-http block & upload diagnostics helpers', () => {
       }),
     ).toBe(true);
 
-    // Client-side / contract / single-provider failures must remain hard failures.
+    // Redirect-ban paired with an explicit block on the other provider (e.g. Azure IP: 301 + 412).
+    expect(
+      isUploadHostBlockError({
+        code: 'UPLOAD_FAILED',
+        data: {
+          primaryReason: 'http_301',
+          primaryStatus: 301,
+          fallbackReason: 'http_412',
+          fallbackStatus: 412,
+        },
+      }),
+    ).toBe(true);
+    expect(
+      isUploadHostBlockError({
+        code: 'UPLOAD_FAILED',
+        data: {
+          primaryReason: 'http_412',
+          primaryStatus: 412,
+          fallbackReason: 'http_302',
+          fallbackStatus: 302,
+        },
+      }),
+    ).toBe(true);
+
+    // Client-side / contract / dual-redirect / single-provider failures must remain hard failures.
+    expect(
+      isUploadHostBlockError({
+        code: 'UPLOAD_FAILED',
+        data: {
+          primaryReason: 'http_301',
+          primaryStatus: 301,
+          fallbackReason: 'http_301',
+          fallbackStatus: 301,
+        },
+      }),
+    ).toBe(false);
+    expect(
+      isUploadHostBlockError({
+        code: 'UPLOAD_FAILED',
+        data: {
+          primaryReason: 'http_301',
+          primaryStatus: 301,
+          fallbackReason: 'http_400',
+          fallbackStatus: 400,
+        },
+      }),
+    ).toBe(false);
     expect(
       isUploadHostBlockError({
         code: 'UPLOAD_FAILED',

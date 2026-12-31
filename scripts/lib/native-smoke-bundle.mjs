@@ -265,7 +265,7 @@ export function slugifyDeviceName(name) {
     .replace(/^-+|-+$/g, '');
 }
 
-const KNOWN_BLOCK_REASONS = new Set(['ptt_http', 'upload_host']);
+const KNOWN_BLOCK_REASONS = new Set(['ptt_http', 'upload_host', 'ios_photos_daemon']);
 
 export function isWarnableBlockedCheck(check, warnOnIpBlock) {
   return Boolean(

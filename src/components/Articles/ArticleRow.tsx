@@ -67,6 +67,8 @@ export const ArticleRow = React.memo(function ArticleRow({
   const fontScale = getArticleFontScale(fontSize);
   const isUltra = listDensity === 'ultra';
   const isCompact = listDensity === 'compact';
+  const isGroupedHot = isHotFeed && !showBoardBadge;
+  const isTightGroupedHot = isGroupedHot && !isUltra;
   const pressHandlers = useRowLongPress(art, onSelect, onOpenActions, onLongPressTouchEnd);
   const [thumbLoaded, setThumbLoaded] = useState(false);
   const thumbContainerRef = useRef<HTMLDivElement | null>(null);
@@ -110,11 +112,13 @@ export const ArticleRow = React.memo(function ArticleRow({
                 ? thumbUrl
                   ? 'auto 52px'
                   : 'auto 42px'
-                : isHotFeed
-                  ? 'auto 78px'
-                  : isCompact
-                    ? 'auto 58px'
-                    : 'auto 74px',
+                : isTightGroupedHot
+                  ? 'auto 72px'
+                  : isHotFeed
+                    ? 'auto 78px'
+                    : isCompact
+                      ? 'auto 58px'
+                      : 'auto 74px',
             }),
         WebkitTouchCallout: 'none',
         WebkitUserSelect: 'none',
@@ -123,7 +127,9 @@ export const ArticleRow = React.memo(function ArticleRow({
       className={`group no-touch-callout relative flex w-full select-none items-center text-left transition-[background-color,opacity] ${
         isUltra
           ? 'gap-1.5 py-1 pl-2 pr-2.5'
-          : `gap-2 pl-2.5 pr-3 ${isHotFeed ? 'min-h-[4.875rem] py-2' : isCompact ? 'py-2' : 'py-3'}`
+          : isTightGroupedHot
+            ? 'min-h-[4rem] gap-[6px] py-2 pl-[5px] pr-[8px]'
+            : `gap-2 pl-2.5 pr-3 ${isHotFeed ? 'min-h-[4.875rem] py-2' : isCompact ? 'py-2' : 'py-3'}`
       } ${
         art.isDeleted
           ? 'cursor-default opacity-45'
@@ -143,7 +149,7 @@ export const ArticleRow = React.memo(function ArticleRow({
           aria-hidden="true"
           data-testid="article-row-last-visited-bar"
           className={`pointer-events-none absolute top-1/2 w-[3px] -translate-y-1/2 bg-[var(--last-visited-bar)] ${
-            isUltra && isHotFeed && !showBoardBadge
+            isUltra && isGroupedHot
               ? 'left-0.5 h-[52%] min-h-[0.75rem] max-h-[1rem] rounded-full'
               : isUltra
                 ? 'left-0 h-[68%] min-h-[0.875rem] max-h-[1.375rem] rounded-r-full'
@@ -157,7 +163,9 @@ export const ArticleRow = React.memo(function ArticleRow({
         className={`flex shrink-0 flex-col items-center justify-center text-center ${
           isUltra
             ? 'w-[calc(2rem*var(--list-font-scale,1))] gap-0.5'
-            : 'w-[calc(2.25rem*var(--list-font-scale,1))] gap-[0.1875rem]'
+            : isTightGroupedHot
+              ? 'w-[calc(2rem*var(--list-font-scale,1))] gap-[0.15rem]'
+              : 'w-[calc(2.25rem*var(--list-font-scale,1))] gap-[0.1875rem]'
         }`}
       >
         {stackedCategory && (
@@ -166,7 +174,9 @@ export const ArticleRow = React.memo(function ArticleRow({
             className={`max-w-full truncate font-medium text-[var(--accent-strong)] ${
               isUltra
                 ? `leading-none ${fontScale.stackedCategoryUltra}`
-                : `leading-tight ${fontScale.stackedCategory}`
+                : isTightGroupedHot
+                  ? `leading-tight tracking-tight ${fontScale.stackedCategory}`
+                  : `leading-tight ${fontScale.stackedCategory}`
             }`}
           >
             {stackedCategory}
@@ -256,7 +266,7 @@ export const ArticleRow = React.memo(function ArticleRow({
           <span className="truncate font-medium text-[var(--text-secondary)]">{art.author}</span>
           {(() => {
             const dateLabel = hotItem?.createdAt ? formatRelativeAge(hotItem.createdAt) : art.date;
-            const showAid = Boolean(art.aid && !thumbUrl && !(isHotFeed && !showBoardBadge));
+            const showAid = Boolean(art.aid && !thumbUrl && !isGroupedHot);
             // Board rows without thumbnails align date flush right (Issue #70); if board
             // thumbnails are added later, gate this on a list-level flag so rows stay aligned.
             if (!isHotFeed) {

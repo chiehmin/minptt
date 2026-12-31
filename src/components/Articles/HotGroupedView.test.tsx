@@ -266,17 +266,18 @@ describe('Hot Articles Grouped-by-Board View', () => {
     expect(toggleButtons[0].getAttribute('aria-pressed')).toBe('true');
     expect(toggleButtons[1].getAttribute('aria-pressed')).toBe('false');
 
-    // Grouped board sections render out of the box with board name + Chinese title + 進入看板 →
+    // Grouped board sections render out of the box with board name + Chinese title + 進入 ›
     const techSection = view.container.querySelector('[data-testid="hot-board-section-Tech_Job"]');
     const softSection = view.container.querySelector('[data-testid="hot-board-section-Soft_Job"]');
     expect(techSection).not.toBeNull();
     expect(softSection).not.toBeNull();
     expect(techSection!.querySelector('h2')?.textContent?.trim()).toBe('Tech_Job');
     expect(techSection!.textContent).toContain('科技業工作板');
-    expect(techSection!.textContent).toContain('進入看板 →');
+    expect(techSection!.textContent).toContain('進入 ›');
+    expect(techSection!.querySelector('button[aria-label="進入 Tech_Job 看板"]')).not.toBeNull();
     expect(softSection!.querySelector('h2')?.textContent?.trim()).toBe('Soft_Job');
     expect(softSection!.textContent).toContain('軟體工程師板');
-    expect(softSection!.textContent).toContain('進入看板 →');
+    expect(softSection!.textContent).toContain('進入 ›');
 
     // Grouped rows do NOT render redundant board badges inside section cards
     expect(techSection!.querySelectorAll('[data-testid="article-row-board-badge"]').length).toBe(0);
@@ -647,11 +648,12 @@ describe('Hot Articles Grouped-by-Board View', () => {
     });
     expect(techSection.textContent).not.toContain('Tech_Job 熱門文章 #5');
 
-    // Clicking 進入看板 → invokes onOpenBoard('Tech_Job')
-    const enterBoardBtn = Array.from(techSection.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('進入看板'),
+    // Clicking 進入 › invokes onOpenBoard('Tech_Job')
+    const enterBoardBtn = techSection.querySelector<HTMLButtonElement>(
+      'button[aria-label="進入 Tech_Job 看板"]',
     );
-    expect(enterBoardBtn).toBeDefined();
+    expect(enterBoardBtn).not.toBeNull();
+    expect(enterBoardBtn!.textContent?.trim()).toBe('進入 ›');
     act(() => {
       enterBoardBtn!.click();
     });
@@ -691,8 +693,8 @@ describe('Hot Articles Grouped-by-Board View', () => {
     const fbSection = fallbackView.container.querySelector(
       '[data-testid="hot-board-section-Tech_Job"]',
     )!;
-    const fbEnterBtn = Array.from(fbSection.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('進入看板'),
+    const fbEnterBtn = fbSection.querySelector<HTMLButtonElement>(
+      'button[aria-label="進入 Tech_Job 看板"]',
     )!;
     act(() => {
       fbEnterBtn.click();
@@ -1161,5 +1163,57 @@ describe('Hot Articles Grouped-by-Board View', () => {
     expect(allView.container.textContent).toContain('已略過 Gossiping、C_Chat 等 4 個 18+ 看板');
     expect(allView.container.textContent).toContain('滿 18 歲並納入');
     allView.unmount();
+  });
+
+  it('tightens grouped hot card whitespace without shrinking thumbnails or altering mixed/ultra rows', () => {
+    mocks.hydrateHotThumbnails.mockImplementation((opts) => {
+      opts.onBatch({
+        'tech_job:M.1735000099.A.1': 'https://i.imgur.com/tight-thumb.jpg',
+      });
+      return () => {};
+    });
+    const articles = [
+      makeHotArticle('Tech_Job', 1, {
+        id: 'M.1735000099.A.1',
+        title: '[新聞] 測試標題寬度與原尺寸縮圖保留',
+        category: '新聞',
+        pushRaw: '爆',
+        pushScore: 100,
+      }),
+    ];
+
+    // 1. Grouped comfortable keeps rounded card, stacked gutter (tightened to 2rem), and untouched w-16 thumb
+    seedPersistedState({
+      favorites: ['Tech_Job'],
+      settings: { hotFeedLayout: 'by-board', autoLoadImages: true, listDensity: 'comfortable' },
+    });
+    const groupedView = renderWithStore(<ArticleList {...makeDefaultListProps({ articles })} />);
+    const section = groupedView.container.querySelector<HTMLElement>(
+      '[data-testid="hot-board-section-Tech_Job"]',
+    )!;
+    expect(section.parentElement?.className).toContain('px-[6px]');
+    expect(section.className).toContain('rounded-[12px]');
+    const groupedRow = section.querySelector<HTMLButtonElement>('[data-article-key]')!;
+    expect(groupedRow.className).toContain('min-h-[4rem]');
+    expect(groupedRow.className).toContain('pl-[5px]');
+    expect(groupedRow.className).toContain('pr-[8px]');
+    expect(groupedRow.className).toContain('gap-[6px]');
+    const groupedGutter = groupedRow.querySelector('[data-testid="article-row-gutter"]')!;
+    expect(groupedGutter.className).toContain('2rem');
+    expect(groupedRow.querySelector('.h-12.w-16')).not.toBeNull();
+    groupedView.unmount();
+
+    // 2. Mixed layout retains its original 2.25rem gutter and min-h-[4.875rem] row height
+    seedPersistedState({
+      favorites: ['Tech_Job'],
+      settings: { hotFeedLayout: 'mixed', autoLoadImages: true, listDensity: 'comfortable' },
+    });
+    const mixedView = renderWithStore(<ArticleList {...makeDefaultListProps({ articles })} />);
+    const mixedRow = mixedView.container.querySelector<HTMLButtonElement>('[data-article-key]')!;
+    expect(mixedRow.className).toContain('min-h-[4.875rem]');
+    expect(mixedRow.querySelector('[data-testid="article-row-gutter"]')?.className).toContain(
+      '2.25rem',
+    );
+    mixedView.unmount();
   });
 });

@@ -2725,7 +2725,9 @@ export const ArticleList = React.memo(function ArticleList({
           isGroupedHotView ? (
             <div
               className={`no-touch-callout select-none ${
-                settings.listDensity === 'ultra' ? 'space-y-2 px-2.5 py-2' : 'space-y-3.5 px-3 py-3'
+                settings.listDensity === 'ultra'
+                  ? 'space-y-2 px-2.5 py-2'
+                  : 'space-y-[10px] px-[6px] py-[9px]'
               }`}
             >
               {hotBoardGroups.map((group) => (

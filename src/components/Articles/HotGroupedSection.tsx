@@ -225,14 +225,18 @@ export const HotGroupedSection = React.memo(function HotGroupedSection({
   return (
     <section
       data-testid={`hot-board-section-${group.board}`}
-      className="no-touch-callout select-none overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/85 shadow-xs"
+      className={`no-touch-callout select-none overflow-hidden border border-[var(--border-subtle)] bg-[var(--bg-surface)]/85 shadow-xs ${
+        isUltra ? 'rounded-2xl' : 'rounded-[12px]'
+      }`}
     >
       <div
-        className={`flex items-center justify-between gap-2 border-b border-[var(--border-subtle)]/60 bg-[var(--bg-elevated)]/35 ${
-          isUltra ? 'px-2.5 py-1' : 'px-3.5 py-2'
+        className={`flex items-center justify-between border-b border-[var(--border-subtle)]/60 bg-[var(--bg-elevated)]/35 ${
+          isUltra ? 'gap-2 px-2.5 py-1' : 'gap-[6px] py-[6px] pl-[10px] pr-[8px]'
         }`}
       >
-        <div className="flex min-w-0 flex-1 items-baseline gap-2">
+        <div
+          className={`flex min-w-0 flex-1 items-baseline ${isUltra ? 'gap-2' : 'gap-[6px]'}`}
+        >
           <h2
             className={`shrink-0 font-bold tracking-tight text-[var(--text-primary)] ${fontScale.groupHeaderTitle}`}
           >
@@ -246,12 +250,13 @@ export const HotGroupedSection = React.memo(function HotGroupedSection({
         </div>
         <button
           type="button"
+          aria-label={`進入 ${group.board} 看板`}
           onClick={() => onOpenBoard(group.board)}
-          className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-lg px-2 font-medium text-[var(--accent-strong)] transition active:scale-95 hover:bg-[var(--accent-soft)] ${
-            isUltra ? 'min-h-[1.75rem] py-0.5' : 'min-h-[2.25rem] py-1'
+          className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-lg font-medium text-[var(--accent-strong)] transition active:scale-95 hover:bg-[var(--accent-soft)] ${
+            isUltra ? 'min-h-[1.75rem] px-2 py-0.5' : '-mr-1.5 min-h-[2.125rem] px-1.5 py-1'
           } ${fontScale.groupHeaderAction}`}
         >
-          進入看板 →
+          進入 ›
         </button>
       </div>
 
@@ -276,7 +281,7 @@ export const HotGroupedSection = React.memo(function HotGroupedSection({
           aria-expanded={isExpanded}
           onClick={() => onToggleExpand(group.key)}
           className={`flex w-full items-center justify-center gap-1 border-t border-[var(--border-subtle)]/60 bg-[var(--bg-elevated)]/25 px-3 font-medium text-[var(--text-secondary)] transition-[background-color,color] active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] ${
-            isUltra ? 'min-h-[2rem] py-1' : 'min-h-[2.5rem] py-2'
+            isUltra ? 'min-h-[2rem] py-1' : 'min-h-[2.125rem] py-[6px]'
           } ${fontScale.groupToggle}`}
         >
           <span>{isExpanded ? '收合' : `展開更多（還有 ${remainingCount} 篇）`}</span>

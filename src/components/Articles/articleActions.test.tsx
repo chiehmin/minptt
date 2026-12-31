@@ -1365,11 +1365,11 @@ describe('Mobile navigation chrome, hot feed stability, and zero-shift media', (
     // Zero-shift hairline indeterminate bar inside header while refreshing existing items
     expect(hotRender.container.querySelector('.minptt-indeterminate')).not.toBeNull();
 
-    // Hot row uses stable min-h-[4.875rem] and line-clamp-2
+    // Grouped hot row keeps zero-shift min-h-[4rem] (matching h-12 thumb + py-2) and line-clamp-2
     const hotRowBtn = Array.from(hotRender.container.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('穩定高度測試'),
     )!;
-    expect(hotRowBtn.className).toContain('min-h-[4.875rem]');
+    expect(hotRowBtn.className).toContain('min-h-[4rem]');
     expect(hotRowBtn.innerHTML).toContain('line-clamp-2');
 
     // Floating update pill invokes apply callback

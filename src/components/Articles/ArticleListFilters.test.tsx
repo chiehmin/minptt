@@ -1720,4 +1720,61 @@ describe('ArticleList filters, search presets, #AID/URL jump, Escape, Over-18 & 
 
     view.unmount();
   });
+
+  it('keeps mobile floating dock hidden during empty/cold loading and reveals it only after articles settle', () => {
+    vi.useFakeTimers();
+    const origRaf = window.requestAnimationFrame;
+    const origCancelRaf = window.cancelAnimationFrame;
+    window.requestAnimationFrame = (cb: FrameRequestCallback) =>
+      window.setTimeout(() => cb(performance.now()), 16);
+    window.cancelAnimationFrame = (id: number) => window.clearTimeout(id);
+    try {
+      // 1. Entering an uncached board with an active query shows skeleton & keeps dock hidden
+      const base = makeDefaultProps({
+        board: 'iOS',
+        articles: [],
+        loading: true,
+        activeQuery: 'recommend:100',
+      });
+      const view = renderWithStore(<ArticleList {...base} />);
+      const dock = view.container.querySelector<HTMLElement>('[data-testid="board-category-dock"]')!;
+      expect(dock).not.toBeNull();
+      expect(dock.getAttribute('data-dock-hidden')).toBe('true');
+      // Header reminder pill must not flash while loading
+      expect(view.container.querySelector('[data-testid="board-active-filter-pill"]')).toBeNull();
+
+      // 2. When articles finish loading, dock starts hidden on the first painted frame so rows render first
+      const loadedArticles = [
+        makeArticle({ id: 'M.1798000010.A.001', board: 'iOS', title: '[情報] iOS 更新', category: '情報', pushScore: 100 }),
+      ];
+      view.rerender(<ArticleList {...base} articles={loadedArticles} loading={false} />);
+      expect(dock.getAttribute('data-dock-hidden')).toBe('true');
+
+      // After 2 rAFs + brief settle delay (60ms), dock glides into view
+      act(() => {
+        vi.advanceTimersByTime(120);
+      });
+      expect(dock.getAttribute('data-dock-hidden')).toBe('false');
+
+      // 3. Stale articles from a previous board during a loading switch keep the mobile dock hidden
+      view.rerender(
+        <ArticleList
+          {...base}
+          board="Stock"
+          activeQuery=""
+          articles={loadedArticles}
+          loading={true}
+        />,
+      );
+      expect(
+        view.container.querySelector('[data-testid="board-category-dock"]')?.getAttribute('data-dock-hidden'),
+      ).toBe('true');
+
+      view.unmount();
+    } finally {
+      window.requestAnimationFrame = origRaf;
+      window.cancelAnimationFrame = origCancelRaf;
+      vi.useRealTimers();
+    }
+  });
 });

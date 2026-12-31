@@ -1135,6 +1135,48 @@
   opacity: 1;
 }
 
+/* Mobile floating board filter capsule (< md): use explicit transform: translate3d so Tailwind v4's
+   standalone `translate` property never bypasses GPU-composited transitions. The gradient scrim
+   fades in place via ::before so hiding never drags a hard gradient edge across the feed. */
+@media (max-width: 767.98px) {
+  .board-filter-dock::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background-image: var(--filter-dock-scrim);
+    opacity: 1;
+    transition: opacity 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .board-filter-dock[data-dock-hidden="true"]::before {
+    opacity: 0;
+    transition: opacity 200ms cubic-bezier(0.32, 0.72, 0, 1);
+  }
+
+  .board-filter-capsule {
+    position: relative;
+    z-index: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 1;
+    transition:
+      transform 300ms cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 210ms ease-out;
+  }
+
+  .board-filter-dock[data-dock-hidden="true"] .board-filter-capsule {
+    transform: translate3d(0, calc(100% + 18px), 0) scale(0.95);
+    opacity: 0;
+    transition:
+      transform 260ms cubic-bezier(0.32, 0.72, 0, 1),
+      opacity 190ms cubic-bezier(0.4, 0, 0.2, 1);
+  }
+
+  .board-filter-dock[data-dock-hidden="true"][data-has-bottom-nav="false"] .board-filter-capsule {
+    transform: translate3d(0, calc(100% + 52px), 0) scale(0.95);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .minptt-sheet-up,
   .minptt-fade-in,
@@ -1162,7 +1204,11 @@
   }
 
   .minptt-segment-indicator,
-  .minptt-collapse-grid {
+  .minptt-collapse-grid,
+  .board-filter-dock::before,
+  .board-filter-dock[data-dock-hidden="true"]::before,
+  .board-filter-capsule,
+  .board-filter-dock[data-dock-hidden="true"] .board-filter-capsule {
     transition: none;
   }
 

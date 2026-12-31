@@ -249,6 +249,11 @@ export const ArticleList = React.memo(function ArticleList({
   const filterDockScrollRef = useRef<FilterDockScrollState>(createFilterDockScrollState(false));
   const categoryStripRef = useRef<HTMLDivElement | null>(null);
   const categoryStripFadeRef = useRef<HorizontalFadeClass>('');
+  const lastBoardCategoriesRef = useRef<{ board: string; categories: string[] }>({
+    board: '',
+    categories: [],
+  });
+  const dockSawLoadingKeyRef = useRef<string | null>(null);
   const { scope: toastScope, show: showScopedToast, dismiss: dismissScopedToast } = useScopedToast();
   const [ptrRefreshing, setPtrRefreshing] = useState(false);
   const [pullUpRefreshing, setPullUpRefreshing] = useState(false);
@@ -1954,12 +1959,49 @@ export const ArticleList = React.memo(function ArticleList({
   }, []);
 
   const fav = !isHotFeed && isFavorite(board);
+  const isFeedEmptyLoading = loading && articles.length === 0;
+  const isStaleBoardDuringLoad =
+    !isHotFeed &&
+    loading &&
+    articles.length > 0 &&
+    Boolean(articles[0]?.board) &&
+    articles[0].board.toLowerCase() !== boardLower;
+  const hasCurrentBoardArticles = articles.length > 0 && !isStaleBoardDuringLoad;
   const showBoardCategoryStrip =
     !isHotFeed &&
     !requiresOver18 &&
     (articles.length > 0 || Boolean(activeQuery) || selectedCategory !== '__all__');
+
+  // Keep the floating mobile capsule hidden while the active board/query is still loading (or on
+  // stale empty skeleton frames), then glide it up only after the article rows finish painting.
+  // Cached boards that already have matching rows on initial mount start ready with zero flicker.
+  const [dockReadyKey, setDockReadyKey] = useState<string>(() =>
+    !isHotFeed && !loading && hasCurrentBoardArticles ? scrollKey : '',
+  );
+  if (isFeedEmptyLoading || isStaleBoardDuringLoad) {
+    dockSawLoadingKeyRef.current = scrollKey;
+  }
+  const isFeedLoadingForDock =
+    isFeedEmptyLoading || isStaleBoardDuringLoad || (loading && dockReadyKey !== scrollKey);
+  const isDockAwaitingEntrance = dockReadyKey !== scrollKey;
   const isFilterDockHidden =
-    filterDockScrollHidden || searchOpen || (isReversedBoardList && isPullUpIndicatorVisible);
+    isFeedLoadingForDock ||
+    isDockAwaitingEntrance ||
+    filterDockScrollHidden ||
+    searchOpen ||
+    (isReversedBoardList && isPullUpIndicatorVisible);
+
+  // Preserve the previous category pills during a same-board reload/filter skeleton so the capsule
+  // does not snap from wide to narrow while sliding out; reset immediately on board switch.
+  if (lastBoardCategoriesRef.current.board !== boardLower) {
+    lastBoardCategoriesRef.current = { board: boardLower, categories: isStaleBoardDuringLoad ? [] : topCategories };
+  } else if (!isFeedEmptyLoading && !isStaleBoardDuringLoad) {
+    lastBoardCategoriesRef.current = { board: boardLower, categories: topCategories };
+  }
+  const displayedCategories =
+    isFeedEmptyLoading && lastBoardCategoriesRef.current.board === boardLower
+      ? lastBoardCategoriesRef.current.categories
+      : topCategories;
 
   const revealFilterDock = useCallback(() => {
     filterDockScrollRef.current = createFilterDockScrollState(false);
@@ -1969,6 +2011,44 @@ export const ArticleList = React.memo(function ArticleList({
   useEffect(() => {
     revealFilterDock();
   }, [scrollKey, selectedCategory, scrollToTopSignal, showBoardCategoryStrip, isReversedBoardList, revealFilterDock]);
+
+  useEffect(() => {
+    if (!showBoardCategoryStrip || isFeedLoadingForDock) return;
+    if (dockReadyKey === scrollKey) return;
+    const cameFromLoading = dockSawLoadingKeyRef.current === scrollKey;
+    if (!cameFromLoading && hasCurrentBoardArticles) {
+      // Cached board switch: rows are already in the DOM, promote on the very next painted frame.
+      let raf1 = 0;
+      let raf2 = 0;
+      raf1 = requestAnimationFrame(() => {
+        raf2 = requestAnimationFrame(() => {
+          setDockReadyKey(scrollKey);
+        });
+      });
+      return () => {
+        cancelAnimationFrame(raf1);
+        cancelAnimationFrame(raf2);
+      };
+    }
+    // Cold load / server filter just finished: let the article rows paint & settle slightly first
+    // so the floating capsule gracefully rises after the list instead of popping ahead of it.
+    let raf1 = 0;
+    let raf2 = 0;
+    let timer = 0;
+    raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => {
+        timer = window.setTimeout(() => {
+          dockSawLoadingKeyRef.current = null;
+          setDockReadyKey(scrollKey);
+        }, 60);
+      });
+    });
+    return () => {
+      cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
+      window.clearTimeout(timer);
+    };
+  }, [showBoardCategoryStrip, isFeedLoadingForDock, dockReadyKey, scrollKey, hasCurrentBoardArticles]);
 
   useEffect(() => {
     if (pushThresholdSheetOpen) {
@@ -2008,7 +2088,7 @@ export const ArticleList = React.memo(function ArticleList({
     const observer = new ResizeObserver(syncCategoryStripFade);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [showBoardCategoryStrip, topCategories, pushThreshold, selectedCategory, syncCategoryStripFade]);
+  }, [showBoardCategoryStrip, displayedCategories, pushThreshold, selectedCategory, syncCategoryStripFade]);
 
   const showActiveQueryBadge =
     !isHotFeed &&
@@ -2021,7 +2101,9 @@ export const ArticleList = React.memo(function ArticleList({
     );
   const collapsedFilterBadge =
     showBoardCategoryStrip &&
-    isFilterDockHidden &&
+    filterDockScrollHidden &&
+    !isFeedLoadingForDock &&
+    !isDockAwaitingEntrance &&
     !searchOpen &&
     !showActiveQueryBadge &&
     selectedCategory !== '__all__'
@@ -2408,14 +2490,15 @@ export const ArticleList = React.memo(function ArticleList({
         <div
           data-testid="board-category-dock"
           data-dock-hidden={isFilterDockHidden ? 'true' : 'false'}
-          className={`pointer-events-none absolute inset-x-0 bottom-0 z-10 px-2.5 pt-5 transition-[transform,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none max-md:bg-[image:var(--filter-dock-scrim)] md:pointer-events-auto md:static md:inset-auto md:z-auto md:shrink-0 md:translate-y-0 md:border-b md:border-[var(--border-subtle)] md:bg-[var(--bg-surface)]/95 md:p-0 md:opacity-100 md:backdrop-blur-md ${
+          data-has-bottom-nav={hasBottomNav ? 'true' : 'false'}
+          className={`board-filter-dock pointer-events-none absolute inset-x-0 bottom-0 z-10 px-2.5 pt-5 md:pointer-events-auto md:static md:inset-auto md:z-auto md:shrink-0 md:border-b md:border-[var(--border-subtle)] md:bg-[var(--bg-surface)]/95 md:p-0 md:backdrop-blur-md ${
             hasBottomNav
               ? 'pb-2'
               : 'pb-[max(0.5rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))]'
-          } ${isFilterDockHidden ? 'translate-y-[140%] opacity-0' : 'translate-y-0 opacity-100'}`}
+          }`}
         >
           <div
-            className={`mx-auto w-fit max-w-full overflow-hidden rounded-full border border-[var(--border-strong)]/80 bg-[var(--bg-surface)]/88 p-1 shadow-[var(--filter-capsule-shadow)] backdrop-blur-xl md:pointer-events-auto md:mx-0 md:w-full md:rounded-none md:border-0 md:bg-transparent md:p-0 md:shadow-none md:backdrop-blur-none ${
+            className={`board-filter-capsule mx-auto w-fit max-w-full overflow-hidden rounded-full border border-[var(--border-strong)]/80 bg-[var(--bg-surface)]/88 p-1 shadow-[var(--filter-capsule-shadow)] backdrop-blur-xl md:pointer-events-auto md:mx-0 md:w-full md:rounded-none md:border-0 md:bg-transparent md:p-0 md:shadow-none md:backdrop-blur-none ${
               isFilterDockHidden ? 'pointer-events-none' : 'pointer-events-auto'
             }`}
           >
@@ -2488,7 +2571,7 @@ export const ArticleList = React.memo(function ArticleList({
                   <ChevronDown className="hidden h-3 w-3 opacity-80 md:block" aria-hidden="true" />
                 </button>
               </div>
-              {topCategories.map((cat) => (
+              {displayedCategories.map((cat) => (
                 <button
                   key={cat}
                   type="button"

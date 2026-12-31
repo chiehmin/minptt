@@ -1,7 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Ban, CheckCircle2, ExternalLink, Flag, Mail, ShieldAlert, X } from 'lucide-react';
 import { useSheetSwipeDismiss } from '../../hooks/useSheetSwipeDismiss';
-import { BottomSheet } from '../UI/BottomSheet';
+import {
+  BottomSheet,
+  SHEET_CLOSE_BTN_CLASS,
+  SHEET_FLUSH_BODY_CLASS,
+  SHEET_FLUSH_HEADER_CLASS,
+} from '../UI/BottomSheet';
 import { useBackHandler } from '../../lib/backButton';
 import { openExternalUrl } from '../../native/pttNative';
 import {
@@ -115,7 +120,7 @@ export function ReportContentModal({
 
         <div
           {...sheetSwipe.handleProps}
-          className="flex shrink-0 cursor-grab items-center justify-between border-b border-[var(--border-subtle)] px-4 pt-0.5 pb-3 select-none active:cursor-grabbing sm:py-3"
+          className={SHEET_FLUSH_HEADER_CLASS}
         >
           <div className="flex items-center gap-2.5">
             <div
@@ -150,7 +155,7 @@ export function ReportContentModal({
             type="button"
             onClick={onClose}
             aria-label="關閉"
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[var(--text-muted)] transition active:scale-95 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            className={SHEET_CLOSE_BTN_CLASS}
           >
             <X className="h-4 w-4" />
           </button>
@@ -158,10 +163,10 @@ export function ReportContentModal({
 
         <div
           ref={sheetSwipe.scrollRef}
-          className="flex-1 overflow-y-auto overscroll-contain px-4 py-3.5 sm:p-4"
+          className={SHEET_FLUSH_BODY_CLASS}
         >
           {submitted ? (
-            <div data-testid="report-content-submitted" className="space-y-4">
+            <div data-testid="report-content-submitted" className="space-y-3">
               <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3.5 py-3 text-xs leading-relaxed text-emerald-300">
                 <p className="font-semibold">
                   {isPush ? '已立即在您的裝置隱藏這則推文。' : '已立即在您的裝置隱藏這篇文章。'}
@@ -207,7 +212,7 @@ export function ReportContentModal({
               </div>
             </div>
           ) : (
-            <form onSubmit={handleSubmit} className="space-y-4">
+            <form onSubmit={handleSubmit} className="space-y-3">
               <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2.5 text-xs">
                 <div className="line-clamp-2 font-semibold text-[var(--text-primary)]">
                   {target.title}
@@ -219,7 +224,7 @@ export function ReportContentModal({
                 )}
               </div>
 
-              <fieldset className="space-y-2">
+              <fieldset className="space-y-1.5">
                 <legend className="mb-1.5 text-xs font-semibold text-[var(--text-secondary)]">
                   請選擇回報原因
                 </legend>
@@ -228,7 +233,7 @@ export function ReportContentModal({
                   return (
                     <label
                       key={opt.id}
-                      className={`flex cursor-pointer items-start gap-2.5 rounded-xl border px-3 py-2.5 transition ${
+                      className={`flex cursor-pointer items-start gap-2.5 rounded-xl border px-3 py-2 transition ${
                         selected
                           ? 'border-rose-500/50 bg-rose-500/10'
                           : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--border-strong)]'
@@ -256,7 +261,7 @@ export function ReportContentModal({
               </fieldset>
 
               {showBlockOption && target.authorId && (
-                <label className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2.5">
+                <label className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2.5">
                   <input
                     type="checkbox"
                     data-testid="report-also-block-author"

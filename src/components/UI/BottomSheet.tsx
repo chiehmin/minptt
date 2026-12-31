@@ -29,6 +29,45 @@ const NO_CALLOUT_INLINE_STYLE: CSSProperties = {
   userSelect: 'none',
 };
 
+/**
+ * Canonical popup / BottomSheet chrome and list-density tokens (single source of truth).
+ * Calibrated for iOS's `1rem = 18.5px` root font size alongside Android/Web `16px`.
+ * Always reuse these instead of hand-coding one-off padding or row heights; see `docs/ui-guidelines.md`.
+ */
+export const SHEET_HEADER_CLASS =
+  'flex shrink-0 cursor-grab select-none items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-2.5 active:cursor-grabbing';
+
+export const SHEET_HEADER_START_CLASS =
+  'flex shrink-0 cursor-grab select-none items-start justify-between gap-2 border-b border-[var(--border-subtle)] pb-2.5 active:cursor-grabbing';
+
+export const SHEET_FLUSH_HEADER_CLASS =
+  'flex shrink-0 cursor-grab select-none items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-4 pt-0.5 pb-2.5 active:cursor-grabbing sm:py-3';
+
+export const SHEET_FLUSH_BODY_CLASS =
+  'flex-1 overflow-y-auto overscroll-contain px-4 py-3.5 sm:p-4';
+
+export const SHEET_CONTENT_BODY_CLASS =
+  'mt-2.5 flex-1 overflow-y-auto overscroll-contain pb-2.5 sm:pb-0';
+
+export const SHEET_TITLE_CLASS = 'text-sm font-bold text-[var(--text-primary)]';
+
+export const SHEET_SUBTITLE_CLASS = 'text-[0.75rem] text-[var(--text-muted)]';
+
+export const SHEET_CLOSE_BTN_CLASS =
+  'flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[var(--text-muted)] transition active:scale-95 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:pointer-events-none disabled:opacity-40';
+
+export const SHEET_ACTION_LIST_CLASS =
+  'mt-1.5 flex-1 space-y-0.5 overflow-y-auto overscroll-contain pb-2 sm:pb-0';
+
+export const SHEET_ACTION_ROW_CLASS =
+  'flex min-h-[2.375rem] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] disabled:opacity-45';
+
+export const SHEET_ACTION_ROW_DANGER_CLASS =
+  'flex min-h-[2.375rem] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-rose-400 transition active:bg-rose-500/15 hover:bg-rose-500/10 disabled:opacity-50';
+
+export const SHEET_ACTION_DIVIDER_CLASS =
+  'mt-1 space-y-0.5 border-t border-[var(--border-subtle)] pt-1';
+
 let openSheetCount = 0;
 
 function isSelectableNode(target: EventTarget | null): boolean {

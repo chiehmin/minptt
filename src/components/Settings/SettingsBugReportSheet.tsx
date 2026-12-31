@@ -7,7 +7,12 @@ import {
 } from '../../lib/bugReport';
 import { openExternalUrl } from '../../native/pttNative';
 import type { useSheetSwipeDismiss } from '../../hooks/useSheetSwipeDismiss';
-import { BottomSheet } from '../UI/BottomSheet';
+import {
+  BottomSheet,
+  SHEET_CLOSE_BTN_CLASS,
+  SHEET_CONTENT_BODY_CLASS,
+  SHEET_HEADER_START_CLASS,
+} from '../UI/BottomSheet';
 
 export interface SettingsBugReportSheetProps {
   bugReportDiagnostics: BugReportDiagnostics;
@@ -33,7 +38,7 @@ export function SettingsBugReportSheet({
         >
           <div
             {...bugReportSwipe.handleProps}
-            className="flex shrink-0 cursor-grab items-start justify-between gap-2 border-b border-[var(--border-subtle)] pb-3 active:cursor-grabbing"
+            className={SHEET_HEADER_START_CLASS}
           >
             <div className="min-w-0 flex-1">
               <h2 className="text-sm font-bold text-[var(--text-primary)]">回報問題與建議</h2>
@@ -45,7 +50,7 @@ export function SettingsBugReportSheet({
               type="button"
               onClick={closeBugReport}
               aria-label="關閉回報問題選單"
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[var(--text-muted)] transition active:scale-95 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              className={SHEET_CLOSE_BTN_CLASS}
             >
               <X className="h-4 w-4" />
             </button>
@@ -53,7 +58,7 @@ export function SettingsBugReportSheet({
 
           <div
             ref={bugReportSwipe.scrollRef}
-            className="mt-3 flex-1 space-y-3 overflow-y-auto overscroll-contain pb-3 sm:pb-0"
+            className={`${SHEET_CONTENT_BODY_CLASS} space-y-2.5`}
           >
             <button
               type="button"

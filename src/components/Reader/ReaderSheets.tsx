@@ -37,7 +37,19 @@ import type { SameIpGroup } from '../../lib/pushSameIp';
 import { extractMaxPushFloor, reconcileMyFloorsWithDetail } from '../../lib/trackedThreads';
 import { trackedThreadsStore } from '../../lib/trackedThreadsStore';
 import { openExternalUrl } from '../../native/pttNative';
-import { BottomSheet } from '../UI/BottomSheet';
+import {
+  BottomSheet,
+  SHEET_ACTION_DIVIDER_CLASS,
+  SHEET_ACTION_LIST_CLASS,
+  SHEET_ACTION_ROW_CLASS,
+  SHEET_ACTION_ROW_DANGER_CLASS,
+  SHEET_CLOSE_BTN_CLASS,
+  SHEET_CONTENT_BODY_CLASS,
+  SHEET_HEADER_CLASS,
+  SHEET_HEADER_START_CLASS,
+  SHEET_SUBTITLE_CLASS,
+  SHEET_TITLE_CLASS,
+} from '../UI/BottomSheet';
 import { formatPushFloorLabel, type PushUserSheetTarget } from './readerUtils';
 
 type SheetSwipeBinding = ReturnType<typeof useSheetSwipeDismiss>;
@@ -165,11 +177,11 @@ export function ArticleMoreSheet({
 
             <div
               {...swipe.handleProps}
-              className="flex shrink-0 cursor-grab items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-2 select-none active:cursor-grabbing"
+              className={SHEET_HEADER_CLASS}
             >
               <div className="min-w-0">
-                <h2 className="truncate text-sm font-bold text-[var(--text-primary)]">更多功能</h2>
-                <p className="truncate text-[0.75rem] text-[var(--text-muted)]">
+                <h2 className={`truncate ${SHEET_TITLE_CLASS}`}>更多功能</h2>
+                <p className={`truncate ${SHEET_SUBTITLE_CLASS}`}>
                   {article.board}
                   {article.aid ? ` · ${article.aid}` : ''}
                 </p>
@@ -179,7 +191,7 @@ export function ArticleMoreSheet({
                 disabled={deletingArticle}
                 onClick={onClose}
                 aria-label="關閉更多功能選單"
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[var(--text-muted)] transition active:scale-95 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-40"
+                className={SHEET_CLOSE_BTN_CLASS}
               >
                 <X className="h-4 w-4" />
               </button>
@@ -191,7 +203,7 @@ export function ArticleMoreSheet({
           ref={swipe.scrollRef}
           className={
             anchor === 'bottom'
-              ? 'mt-1.5 flex-1 space-y-0.5 overflow-y-auto overscroll-contain pb-2'
+              ? SHEET_ACTION_LIST_CLASS
               : 'flex-1 space-y-0.5 overflow-y-auto overscroll-contain'
           }
         >
@@ -536,11 +548,11 @@ export function AuthorActionSheet({
     <BottomSheet ariaLabel="作者快捷選單" onClose={onClose} swipe={swipe}>
       <div
         {...swipe.handleProps}
-        className="flex shrink-0 cursor-grab items-start justify-between gap-2 border-b border-[var(--border-subtle)] pb-3 select-none active:cursor-grabbing"
+        className={SHEET_HEADER_START_CLASS}
       >
         <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <span className="truncate text-base font-bold text-[var(--text-primary)]">
+            <span className={`truncate ${SHEET_TITLE_CLASS}`}>
               {article.authorId}
             </span>
             <span className="rounded bg-[var(--accent-soft)] px-1.5 py-0.5 text-[0.625rem] font-bold text-[var(--accent-strong)]">
@@ -555,7 +567,7 @@ export function AuthorActionSheet({
           type="button"
           onClick={onClose}
           aria-label="關閉作者選單"
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[var(--text-muted)] transition active:scale-95 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          className={SHEET_CLOSE_BTN_CLASS}
         >
           <X className="h-4 w-4" />
         </button>
@@ -563,7 +575,7 @@ export function AuthorActionSheet({
 
       <div
         ref={swipe.scrollRef}
-        className="mt-1.5 flex-1 space-y-0.5 overflow-y-auto overscroll-contain pb-2 sm:pb-0"
+        className={SHEET_ACTION_LIST_CLASS}
       >
         <button
           type="button"
@@ -571,7 +583,7 @@ export function AuthorActionSheet({
             onClose();
             onSearchInBoard(`author:${article.authorId}`, article.board);
           }}
-          className="flex min-h-[2.375rem] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]"
+          className={`${SHEET_ACTION_ROW_CLASS} font-medium text-[var(--text-primary)]`}
         >
           <User className="h-4 w-4 shrink-0 text-[var(--accent-strong)]" />
           搜尋同作者在本板文章
@@ -582,7 +594,7 @@ export function AuthorActionSheet({
             onClose();
             onFilterAuthorPushes(article.authorId);
           }}
-          className="flex min-h-[2.375rem] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]"
+          className={`${SHEET_ACTION_ROW_CLASS} font-medium text-[var(--text-primary)]`}
         >
           <MessageSquare className="h-4 w-4 shrink-0 text-sky-400" />
           只看原 PO 推文
@@ -594,26 +606,28 @@ export function AuthorActionSheet({
               onClose();
               onSendMailToUser(article.authorId, `Re: ${article.title}`);
             }}
-            className="flex min-h-[2.375rem] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]"
+            className={`${SHEET_ACTION_ROW_CLASS} font-medium text-[var(--text-primary)]`}
           >
             <Mail className="h-4 w-4 shrink-0 text-emerald-400" />
             寄站內信給原 PO
           </button>
         )}
         {!(signedInUserLower && article.authorId.toLowerCase() === signedInUserLower) && (
-          <button
-            type="button"
-            onClick={() => {
-              onClose();
-              onToggleBlockAuthor(article.authorId);
-            }}
-            className="flex min-h-[2.375rem] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-rose-400 transition active:bg-rose-500/15 hover:bg-rose-500/10"
-          >
-            <Ban className="h-4 w-4 shrink-0" />
-            {isBlockedAuthor(article.authorId)
-              ? `將 ${article.authorId} 移出黑名單`
-              : `加入黑名單 (${article.authorId})`}
-          </button>
+          <div className={SHEET_ACTION_DIVIDER_CLASS}>
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onToggleBlockAuthor(article.authorId);
+              }}
+              className={SHEET_ACTION_ROW_DANGER_CLASS}
+            >
+              <Ban className="h-4 w-4 shrink-0" />
+              {isBlockedAuthor(article.authorId)
+                ? `將 ${article.authorId} 移出黑名單`
+                : `加入黑名單 (${article.authorId})`}
+            </button>
+          </div>
         )}
       </div>
     </BottomSheet>
@@ -679,11 +693,11 @@ export function PushUserActionSheet({
     <BottomSheet ariaLabel={`${target.userId} 操作選單`} onClose={onClose} swipe={swipe}>
       <div
         {...swipe.handleProps}
-        className="flex shrink-0 cursor-grab items-start justify-between gap-2 border-b border-[var(--border-subtle)] pb-3 select-none active:cursor-grabbing"
+        className={SHEET_HEADER_START_CLASS}
       >
         <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <span className="truncate text-base font-bold text-[var(--text-primary)]">
+            <span className={`truncate ${SHEET_TITLE_CLASS}`}>
               {target.userId}
             </span>
             {target.isOp && (
@@ -717,7 +731,7 @@ export function PushUserActionSheet({
           type="button"
           onClick={onClose}
           aria-label="關閉 ID 選單"
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[var(--text-muted)] transition active:scale-95 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          className={SHEET_CLOSE_BTN_CLASS}
         >
           <X className="h-4 w-4" />
         </button>
@@ -725,7 +739,7 @@ export function PushUserActionSheet({
 
       <div
         ref={swipe.scrollRef}
-        className="mt-1.5 flex-1 space-y-0.5 overflow-y-auto overscroll-contain pb-2 sm:pb-0"
+        className={SHEET_ACTION_LIST_CLASS}
       >
         <button
           type="button"
@@ -733,7 +747,7 @@ export function PushUserActionSheet({
             onToggleHighlightUser(target);
             onClose();
           }}
-          className="flex min-h-[2.375rem] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]"
+          className={`${SHEET_ACTION_ROW_CLASS} font-medium text-[var(--text-primary)]`}
         >
           <Highlighter className="h-4 w-4 shrink-0 text-[var(--accent-strong)]" />
           {highlightUserId === target.userId
@@ -751,7 +765,7 @@ export function PushUserActionSheet({
               onScrollToPushes();
             }
           }}
-          className="flex min-h-[2.375rem] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]"
+          className={`${SHEET_ACTION_ROW_CLASS} font-medium text-[var(--text-primary)]`}
         >
           <MessageSquare className="h-4 w-4 shrink-0 text-sky-400" />
           {filterUserId === target.userId
@@ -781,7 +795,7 @@ export function PushUserActionSheet({
                     onScrollToPushes();
                   }
                 }}
-                className="flex min-h-[2.375rem] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]"
+                className={`${SHEET_ACTION_ROW_CLASS} font-medium text-[var(--text-primary)]`}
               >
                 <Globe className="h-4 w-4 shrink-0 text-amber-400" />
                 {isFilteringThisIp
@@ -838,7 +852,7 @@ export function PushUserActionSheet({
                 onClose();
                 onCopyPushGroup(items);
               }}
-              className="flex min-h-[2.375rem] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]"
+              className={`${SHEET_ACTION_ROW_CLASS} font-medium text-[var(--text-primary)]`}
             >
               <Copy className="h-4 w-4 shrink-0 text-[var(--accent-strong)]" />
               <span className="flex min-w-0 flex-1 items-center justify-between gap-2">
@@ -856,7 +870,7 @@ export function PushUserActionSheet({
                 onClose();
                 onCopyPush(target);
               }}
-              className="flex min-h-[2.375rem] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-[var(--text-secondary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              className={`${SHEET_ACTION_ROW_CLASS} font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]`}
             >
               <Copy className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
               <span>
@@ -875,7 +889,7 @@ export function PushUserActionSheet({
                 onClose();
                 onCopyPush(target);
               }}
-              className="flex min-h-[2.375rem] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]"
+              className={`${SHEET_ACTION_ROW_CLASS} font-medium text-[var(--text-primary)]`}
             >
               <Copy className="h-4 w-4 shrink-0 text-[var(--text-secondary)]" />
               複製這則推文
@@ -891,7 +905,7 @@ export function PushUserActionSheet({
               onClose();
               onQuoteFloor(floor);
             }}
-            className="flex min-h-[2.375rem] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]"
+            className={`${SHEET_ACTION_ROW_CLASS} font-medium text-[var(--text-primary)]`}
           >
             <Reply className="h-4 w-4 shrink-0 text-[var(--accent-strong)]" />
             引用 &gt;&gt;{target.pushFloor} 回覆
@@ -904,7 +918,7 @@ export function PushUserActionSheet({
             onClose();
             onSearchInBoard(`author:${target.userId}`, article.board);
           }}
-          className="flex min-h-[2.375rem] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]"
+          className={`${SHEET_ACTION_ROW_CLASS} font-medium text-[var(--text-primary)]`}
         >
           <Search className="h-4 w-4 shrink-0 text-[var(--accent-strong)]" />
           搜尋此作者在 {article.board} 板的文章
@@ -917,7 +931,7 @@ export function PushUserActionSheet({
               onClose();
               onSendMailToUser(target.userId, `Re: ${article.title}`);
             }}
-            className="flex min-h-[2.375rem] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]"
+            className={`${SHEET_ACTION_ROW_CLASS} font-medium text-[var(--text-primary)]`}
           >
             <Mail className="h-4 w-4 shrink-0 text-emerald-400" />
             寄站內信給 {target.userId}
@@ -925,7 +939,7 @@ export function PushUserActionSheet({
         )}
 
         {!(signedInUserLower && target.userId.toLowerCase() === signedInUserLower) && (
-          <>
+          <div className={SHEET_ACTION_DIVIDER_CLASS}>
             {target.pushFloor !== undefined && target.pushFloor > 0 && (
               <button
                 type="button"
@@ -945,7 +959,7 @@ export function PushUserActionSheet({
                     url: article.url,
                   });
                 }}
-                className="flex min-h-[2.375rem] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-rose-400 transition active:bg-rose-500/15 hover:bg-rose-500/10"
+                className={SHEET_ACTION_ROW_DANGER_CLASS}
               >
                 <Flag className="h-4 w-4 shrink-0" />
                 檢舉／隱藏此推文
@@ -957,14 +971,14 @@ export function PushUserActionSheet({
                 onToggleBlockAuthor(target.userId);
                 onClose();
               }}
-              className="flex min-h-[2.375rem] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-rose-400 transition active:bg-rose-500/15 hover:bg-rose-500/10"
+              className={SHEET_ACTION_ROW_DANGER_CLASS}
             >
               <Ban className="h-4 w-4 shrink-0" />
               {isBlockedAuthor(target.userId)
                 ? `將 ${target.userId} 移出黑名單`
                 : `封鎖 ${target.userId}（隱藏其文章與推文）`}
             </button>
-          </>
+          </div>
         )}
       </div>
     </BottomSheet>
@@ -1004,11 +1018,11 @@ export function ArticleRatingDetailsSheet({
     >
       <div
         {...swipe.handleProps}
-        className="flex shrink-0 cursor-grab items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-3 select-none active:cursor-grabbing"
+        className={SHEET_HEADER_CLASS}
       >
         <div className="min-w-0">
-          <h2 className="truncate text-base font-bold text-[var(--text-primary)]">評分明細</h2>
-          <p className="mt-0.5 truncate text-xs text-[var(--text-muted)]">
+          <h2 className={`truncate ${SHEET_TITLE_CLASS}`}>評分明細</h2>
+          <p className={`mt-0.5 truncate ${SHEET_SUBTITLE_CLASS}`}>
             {board}
             {aid ? ` · ${aid}` : ''}
           </p>
@@ -1017,7 +1031,7 @@ export function ArticleRatingDetailsSheet({
           type="button"
           onClick={onClose}
           aria-label="關閉評分明細"
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[var(--text-muted)] transition active:scale-95 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          className={SHEET_CLOSE_BTN_CLASS}
         >
           <X className="h-4 w-4" />
         </button>
@@ -1025,7 +1039,7 @@ export function ArticleRatingDetailsSheet({
 
       <div
         ref={swipe.scrollRef}
-        className="mt-3 flex-1 overflow-y-auto overscroll-contain pb-3 sm:pb-0"
+        className={SHEET_CONTENT_BODY_CLASS}
       >
         {loading ? (
           <div className="flex items-center justify-center gap-2 py-10 text-xs text-[var(--text-secondary)]">
@@ -1054,7 +1068,7 @@ export function ArticleRatingDetailsSheet({
               <>
                 <div
                   data-testid="rating-details-summary"
-                  className="mb-3 grid grid-cols-3 gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-app)] p-2.5 text-center"
+                  className="mb-2.5 grid grid-cols-3 gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-app)] p-2.5 text-center"
                 >
                   <div>
                     <div className="text-xs text-[var(--text-muted)]">推</div>
@@ -1137,9 +1151,14 @@ export interface ManualCopySheetProps {
 
 export function ManualCopySheet({ text, onClose }: ManualCopySheetProps) {
   return (
-    <BottomSheet ariaLabel="手動複製文字" onClose={onClose} panelClassName="pt-4 pb-4">
-      <h3 className="text-[0.9375rem] font-semibold text-[var(--text-primary)]">手動複製文字</h3>
-      <p className="mt-1 text-[0.75rem] text-[var(--text-muted)]">
+    <BottomSheet
+      ariaLabel="手動複製文字"
+      onClose={onClose}
+      showGrabber={false}
+      panelClassName="pt-3.5 pb-3.5"
+    >
+      <h3 className={SHEET_TITLE_CLASS}>手動複製文字</h3>
+      <p className={`mt-1 ${SHEET_SUBTITLE_CLASS}`}>
         目前環境不支援自動複製，請長按或全選下方文字複製。
       </p>
       <textarea

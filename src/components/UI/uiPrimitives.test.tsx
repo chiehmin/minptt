@@ -2,7 +2,18 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { BottomSheet } from './BottomSheet';
+import {
+  BottomSheet,
+  SHEET_ACTION_DIVIDER_CLASS,
+  SHEET_ACTION_LIST_CLASS,
+  SHEET_ACTION_ROW_CLASS,
+  SHEET_ACTION_ROW_DANGER_CLASS,
+  SHEET_CLOSE_BTN_CLASS,
+  SHEET_FLUSH_BODY_CLASS,
+  SHEET_FLUSH_HEADER_CLASS,
+  SHEET_HEADER_CLASS,
+  SHEET_HEADER_START_CLASS,
+} from './BottomSheet';
 import { SavedAccountsRows } from './SavedAccountsRows';
 import { ToggleSwitch } from './ToggleSwitch';
 
@@ -236,5 +247,30 @@ describe('Shared UI primitives (ToggleSwitch & SavedAccountsRows)', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
     view.unmount();
     expect(document.documentElement.dataset.sheetOpen).toBeUndefined();
+  });
+
+  it('BottomSheet omits the grabber when showGrabber is false and exports canonical SHEET_* density tokens', () => {
+    const view = mount(
+      <BottomSheet ariaLabel="無滑動選單" testId="bs-no-grab" showGrabber={false} onClose={vi.fn()}>
+        <div>內容</div>
+      </BottomSheet>,
+    );
+    const dialog = view.container.querySelector<HTMLDivElement>('[data-testid="bs-no-grab"]')!;
+    expect(dialog.querySelector('[data-sheet-grabber="true"]')).toBeNull();
+    view.unmount();
+
+    expect(SHEET_HEADER_CLASS).toContain('pb-2.5');
+    expect(SHEET_HEADER_START_CLASS).toContain('pb-2.5');
+    expect(SHEET_FLUSH_HEADER_CLASS).toContain('px-4');
+    expect(SHEET_FLUSH_HEADER_CLASS).toContain('pb-2.5');
+    expect(SHEET_FLUSH_BODY_CLASS).toContain('px-4');
+    expect(SHEET_CLOSE_BTN_CLASS).toContain('h-9 w-9');
+    expect(SHEET_ACTION_LIST_CLASS).toContain('space-y-0.5');
+    expect(SHEET_ACTION_ROW_CLASS).toContain('min-h-[2.375rem]');
+    expect(SHEET_ACTION_ROW_CLASS).toContain('gap-2.5');
+    expect(SHEET_ACTION_ROW_CLASS).toContain('py-2');
+    expect(SHEET_ACTION_ROW_DANGER_CLASS).toContain('min-h-[2.375rem]');
+    expect(SHEET_ACTION_ROW_DANGER_CLASS).toContain('text-rose-400');
+    expect(SHEET_ACTION_DIVIDER_CLASS).toContain('border-t');
   });
 });

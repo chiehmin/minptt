@@ -132,6 +132,34 @@ Reuse this unified pattern across `收藏`, `紀錄`, and future multi-select li
    - Default layout: `全選` / `取消全選` (visible items) | `已選 N 篇` | `移除 (N)` (disabled when `0`).
    - Inline confirmation swaps via `.minptt-confirm-in`: `確定移除 N 篇收藏/紀錄？ [取消] [確認移除]`.
    - **Article key casing**: always normalize keys via `makeArticleKey` / `normalizeArticleKey` (`src/store/appStorePersistence.ts`) — lowercase the **board** prefix while preserving exact `articleId` casing (e.g., `nba:M.1798265140.A.C62`). Never call `.toLowerCase()` on the whole `board:id` string.
+5. **Unified popup, modal & `BottomSheet` density and proportion contract (mandatory for all new popups)**:
+   - **Goal — balanced, cohesive, never blindly cramped**: iOS uses `1rem = 18.5px` (+15.6% vs Android/Web `16px`), so ad-hoc `p-5` / `min-h-[2.75rem]` / `space-y-1` inflates every sheet on iPhone, while blindly shrinking buttons ruins legibility and triggers mis-taps. **Always import and reuse the canonical `SHEET_*` tokens from `src/components/UI/BottomSheet.tsx`** instead of hand-coding one-off header padding, close-button sizes, or row heights.
+   - **Standard shell & header**:
+     - Mobile drag grabber: `pt-2.5 pb-1.5` around `h-1 w-10` (built into `BottomSheet`). Pass `showGrabber={false}` whenever a sheet has **no** `swipe` handler (e.g., `ManualCopySheet`) so we never display a non-functional grabber or stack extra `pt-*` above it.
+     - Standard (non-flush) `BottomSheet` uses `px-4` (`sm:pt-3.5 sm:pb-4`); header uses `SHEET_HEADER_CLASS` (1-line) or `SHEET_HEADER_START_CLASS` (wrapping 2-line titles/subtitles) with uniform `pb-2.5`.
+     - Flush form/detail modals (`LoginModal`, `MailComposeSheet`, `ReportContentModal`) use `SHEET_FLUSH_HEADER_CLASS` (`px-4 pt-0.5 pb-2.5 sm:py-3`) and `SHEET_FLUSH_BODY_CLASS` (`px-4 py-3.5 sm:p-4`) — never `p-5` / `px-5` on mobile.
+     - Sheet title: `SHEET_TITLE_CLASS` (`text-sm font-bold text-[var(--text-primary)]`); subtitle: `SHEET_SUBTITLE_CLASS` (`text-[0.75rem] text-[var(--text-muted)]`). Do not mix `text-base` or `fontScale.boardName` inside popup headers.
+     - Close button: `SHEET_CLOSE_BTN_CLASS` (`h-9 w-9`, `~41.6px` on iOS / `36px` on Android) with `<X className="h-4 w-4" />` — never `h-10 w-10` or `h-4.5 w-4.5` on sheets (only full-screen overlays like `ImageLightbox` may use `h-10 w-10`). Full-screen composer modals (`PostComposerModal`) place `X` on the left opposite the primary submit button to prevent accidental taps.
+   - **Canonical list & control density inside popups**:
+
+     | Popup element | Canonical class / token | iOS (`18.5px`) | Android (`16px`) | Where to use |
+     | :--- | :--- | :---: | :---: | :--- |
+     | Action list container | `SHEET_ACTION_LIST_CLASS` (`mt-1.5 space-y-0.5 pb-2 sm:pb-0`) | 2.3px gap | 2px gap | `ArticleMoreSheet`, `Author`/`PushUser`, `ArticleAction`, `BoardAction`, `SavedArticle`, `TrackedThread` |
+     | Single-line & 2-line action row | `SHEET_ACTION_ROW_CLASS` (`min-h-[2.375rem] gap-2.5 px-3 py-2 text-sm`) | **44px** | 38px | Every menu row; keep `py-2` on 2-line rows (e.g., `標記看到這裡`) so they breathe naturally |
+     | Destructive / moderation row | `SHEET_ACTION_ROW_DANGER_CLASS` inside `SHEET_ACTION_DIVIDER_CLASS` | **44px** | 38px | Always separate `移除` / `刪除` / `封鎖` / `檢舉` / `取消追蹤` with a top hairline (`mt-1 pt-1 border-t`) |
+     | Inline control row | `min-h-[2.375rem] px-3 py-1.5`, inner label `gap-2.5` | **44px** | 38px | Rows embedding a compact segmented control (e.g., `新增分隔線` `在上方 \| 在下方`) |
+     | Content / card body | `SHEET_CONTENT_BODY_CLASS` (`mt-2.5 pb-2.5 sm:pb-0`) | 11.6px inset | 10px inset | `RatingDetailsSheet`, `SettingsBugReportSheet`, `SettingsTipJarSection` |
+     | Multi-line radio / option card | `space-y-1.5` list, `rounded-xl border px-3 py-2` | comfortable | comfortable | `ReportContentModal` reason list; keep section gap `space-y-3` (not `space-y-4`) |
+     | Rich transactional tier card | `space-y-2` list, `min-h-[3.25rem] rounded-xl border px-3 py-2.5` | 60px | 52px | `SettingsTipJarSection` coffee tiers (title + badge + description + price pill) |
+     | Read-only dense record list | `divide-y rounded-xl border`, row `px-3 py-2 text-xs` | ~38px | ~33px | `RatingDetailsSheet` voter log (`SavedAccountsRows` uses `compact` `px-3 py-[6px]` / `py-1.5`) |
+     | Secondary / preset grid button | `min-h-[2.5rem]` (`px-3 py-2`) | 46px | 40px | `PushThresholdSheet` presets, `BugReportSheet` secondary pair, `ReportContentModal` secondary links |
+     | Primary CTA / confirm CTA | `min-h-[2.75rem]` (`px-4 py-2.5`) | 51px | 44px | `填寫問題回報表單`, `隱藏並提交回報`, `透過 Email 回報給開發者` |
+
+   - **Do NOT blindly shrink**:
+     - Never drop tappable popup action rows below `min-h-[2.375rem]` (`~44px` on iOS).
+     - Never shrink primary CTAs below `min-h-[2.75rem]` or standalone modal action buttons (`立即重連` / `＋ 新增其他帳號` / `登出`) so they stay easy to hit and distinct from nearby controls.
+     - Never flatten `space-y-0.5` action rows into tight `divide-y` with `py-1`, collapse multi-line subtitle rows to `py-1`, or drop the `SHEET_ACTION_DIVIDER_CLASS` separator above destructive actions.
+     - Keep desktop mouse popovers (`ArticleMoreSheet` when `anchor !== 'bottom'`) aligned with `min-h-[2.375rem] gap-2.5 py-2 text-xs` inside `p-1.5` and `space-y-0.5`.
 
 ---
 

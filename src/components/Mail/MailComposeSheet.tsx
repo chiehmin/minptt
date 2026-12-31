@@ -1,7 +1,12 @@
 import React from 'react';
 import { Loader2, Send, X } from 'lucide-react';
 import type { useSheetSwipeDismiss } from '../../hooks/useSheetSwipeDismiss';
-import { BottomSheet } from '../UI/BottomSheet';
+import {
+  BottomSheet,
+  SHEET_CLOSE_BTN_CLASS,
+  SHEET_FLUSH_BODY_CLASS,
+  SHEET_FLUSH_HEADER_CLASS,
+} from '../UI/BottomSheet';
 import type { MailComposePrefill } from './MailPanel';
 
 export interface MailComposeSheetProps {
@@ -72,7 +77,7 @@ export function MailComposeSheet({
 
             <div
               {...composeSwipe.handleProps}
-              className="flex shrink-0 cursor-grab items-center justify-between border-b border-[var(--border-subtle)] px-4 pt-0.5 pb-3 select-none active:cursor-grabbing sm:py-3"
+              className={SHEET_FLUSH_HEADER_CLASS}
             >
               <div className="min-w-0">
                 <h2 className="text-sm font-bold text-[var(--text-primary)]">撰寫站內信</h2>
@@ -93,7 +98,7 @@ export function MailComposeSheet({
                 disabled={sending}
                 onClick={requestCloseCompose}
                 aria-label="關閉撰寫站內信"
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[var(--text-muted)] transition active:scale-95 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-40"
+                className={SHEET_CLOSE_BTN_CLASS}
               >
                 <X className="h-4 w-4" />
               </button>
@@ -168,7 +173,7 @@ export function MailComposeSheet({
             <form
               ref={composeSwipe.scrollRef}
               onSubmit={handleSendMail}
-              className="flex flex-1 flex-col gap-3 overflow-y-auto overscroll-contain px-4 py-3.5 sm:p-4"
+              className={`${SHEET_FLUSH_BODY_CLASS} flex flex-col gap-3`}
             >
               <div>
                 <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">

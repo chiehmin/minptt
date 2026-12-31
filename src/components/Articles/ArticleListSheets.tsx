@@ -26,7 +26,15 @@ import {
   useAppStoreActions,
 } from '../../store/useAppStore';
 import { useBbsSessionSelector } from '../../hooks/useBbsSession';
-import { BottomSheet } from '../UI/BottomSheet';
+import {
+  BottomSheet,
+  SHEET_ACTION_DIVIDER_CLASS,
+  SHEET_ACTION_LIST_CLASS,
+  SHEET_ACTION_ROW_CLASS,
+  SHEET_ACTION_ROW_DANGER_CLASS,
+  SHEET_CLOSE_BTN_CLASS,
+  SHEET_HEADER_START_CLASS,
+} from '../UI/BottomSheet';
 import { resolveBbsAccountState } from '../../lib/bbsAccountState';
 import { pttBbsSession } from '../../backend';
 import { resolveTrackedOwnerKey } from '../../lib/trackedThreads';
@@ -190,7 +198,7 @@ export function ArticleActionSheet({
 
         <div
           {...articleActionSwipe.handleProps}
-          className="no-touch-callout flex shrink-0 cursor-grab select-none items-start justify-between gap-2 border-b border-[var(--border-subtle)] pb-3 active:cursor-grabbing"
+          className={`no-touch-callout ${SHEET_HEADER_START_CLASS}`}
         >
           <div className="no-touch-callout min-w-0 flex-1 select-none">
             <h2 className="no-touch-callout line-clamp-2 select-none text-sm font-bold leading-snug text-[var(--text-primary)]">
@@ -216,7 +224,7 @@ export function ArticleActionSheet({
             disabled={deletingArticle}
             onClick={safeClose}
             aria-label="關閉文章選單"
-            className="no-touch-callout flex h-9 w-9 shrink-0 select-none items-center justify-center rounded-xl text-[var(--text-muted)] transition active:scale-95 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-40"
+            className={`no-touch-callout select-none ${SHEET_CLOSE_BTN_CLASS}`}
           >
             <X className="h-4 w-4" />
           </button>
@@ -224,7 +232,7 @@ export function ArticleActionSheet({
 
         <div
           ref={articleActionSwipe.scrollRef}
-          className="no-touch-callout mt-1.5 flex-1 select-none space-y-0.5 overflow-y-auto overscroll-contain pb-2 sm:pb-0"
+          className={`no-touch-callout select-none ${SHEET_ACTION_LIST_CLASS}`}
         >
           {!art.id.startsWith('optimistic-') && (
             <button
@@ -241,7 +249,7 @@ export function ArticleActionSheet({
                 safeClose();
                 onNotify('ok', bookmarked ? '已取消收藏' : '已收藏文章');
               }}
-              className="no-touch-callout flex min-h-[2.375rem] w-full select-none items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] disabled:opacity-45"
+              className={`no-touch-callout select-none ${SHEET_ACTION_ROW_CLASS} font-medium text-[var(--text-primary)]`}
             >
               <Bookmark
                 className={`h-4 w-4 shrink-0 ${
@@ -273,7 +281,7 @@ export function ArticleActionSheet({
                   onNotify('ok', res.tracked ? '已加入推文追蹤' : '已取消追蹤');
                 }
               }}
-              className="no-touch-callout flex min-h-[2.375rem] w-full select-none items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] disabled:opacity-45"
+              className={`no-touch-callout select-none ${SHEET_ACTION_ROW_CLASS} font-medium text-[var(--text-primary)]`}
             >
               {isArticleTracked ? (
                 <>
@@ -297,7 +305,7 @@ export function ArticleActionSheet({
                 safeClose();
                 onSearch(`thread:${art.cleanTitle}`, isHotFeed ? art.board : undefined);
               }}
-              className="no-touch-callout flex min-h-[2.375rem] w-full select-none items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] disabled:opacity-45"
+              className={`no-touch-callout select-none ${SHEET_ACTION_ROW_CLASS} font-medium text-[var(--text-primary)]`}
             >
               <Layers className="h-4 w-4 shrink-0 text-[var(--accent-strong)]" />
               {isHotFeed ? `在 ${art.board} 搜尋同標題討論串` : '搜尋同標題討論串'}
@@ -312,7 +320,7 @@ export function ArticleActionSheet({
                 safeClose();
                 onSearch(`author:${authorClean}`, isHotFeed ? art.board : undefined);
               }}
-              className="no-touch-callout flex min-h-[2.375rem] w-full select-none items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] disabled:opacity-45"
+              className={`no-touch-callout select-none ${SHEET_ACTION_ROW_CLASS} font-medium text-[var(--text-primary)]`}
             >
               <User className="h-4 w-4 shrink-0 text-sky-400" />
               {isHotFeed
@@ -336,7 +344,7 @@ export function ArticleActionSheet({
                   onNotify('ok', '已複製文章連結');
                 }
               }}
-              className="no-touch-callout flex min-h-[2.375rem] w-full select-none items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] disabled:opacity-45"
+              className={`no-touch-callout select-none ${SHEET_ACTION_ROW_CLASS} font-medium text-[var(--text-primary)]`}
             >
               <Share2 className="h-4 w-4 shrink-0 text-emerald-400" />
               分享／複製文章網址
@@ -352,7 +360,7 @@ export function ArticleActionSheet({
                 onMarkReadUpTo(art);
                 safeClose();
               }}
-              className="no-touch-callout flex min-h-[2.375rem] w-full select-none items-center gap-2.5 rounded-xl px-3 py-1.5 text-left transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] disabled:opacity-45"
+              className={`no-touch-callout select-none ${SHEET_ACTION_ROW_CLASS}`}
             >
               <CheckCheck className="h-4 w-4 shrink-0 text-amber-400" />
               <span className="min-w-0 flex-1">
@@ -366,47 +374,51 @@ export function ArticleActionSheet({
             </button>
           )}
 
-          {canBlockAuthor && (
-            <button
-              type="button"
-              disabled={deletingArticle}
-              onClick={() => {
-                if (authorBlocked) {
-                  onRemoveBlockedAuthor(authorClean);
-                  onNotify('ok', `已將 ${authorClean} 移出黑名單`);
-                } else {
-                  onAddBlockedAuthor(authorClean);
-                  onNotify('ok', `已封鎖作者 ${authorClean}`);
-                }
-                safeClose();
-              }}
-              className="no-touch-callout flex min-h-[2.375rem] w-full select-none items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-rose-400 transition active:bg-rose-500/15 hover:bg-rose-500/10 disabled:opacity-45"
-            >
-              <Ban className="h-4 w-4 shrink-0" />
-              {authorBlocked
-                ? `將 ${authorClean} 移出黑名單`
-                : `封鎖作者 (${authorClean})`}
-            </button>
-          )}
+          {(canBlockAuthor || (!isSelfAuthor && !art.isDeleted)) && (
+            <div className={SHEET_ACTION_DIVIDER_CLASS}>
+              {canBlockAuthor && (
+                <button
+                  type="button"
+                  disabled={deletingArticle}
+                  onClick={() => {
+                    if (authorBlocked) {
+                      onRemoveBlockedAuthor(authorClean);
+                      onNotify('ok', `已將 ${authorClean} 移出黑名單`);
+                    } else {
+                      onAddBlockedAuthor(authorClean);
+                      onNotify('ok', `已封鎖作者 ${authorClean}`);
+                    }
+                    safeClose();
+                  }}
+                  className={`no-touch-callout select-none ${SHEET_ACTION_ROW_DANGER_CLASS}`}
+                >
+                  <Ban className="h-4 w-4 shrink-0" />
+                  {authorBlocked
+                    ? `將 ${authorClean} 移出黑名單`
+                    : `封鎖作者 (${authorClean})`}
+                </button>
+              )}
 
-          {!isSelfAuthor && !art.isDeleted && (
-            <button
-              type="button"
-              data-testid="article-action-report"
-              disabled={deletingArticle}
-              onClick={() => {
-                safeClose();
-                onReportArticle(art);
-              }}
-              className="no-touch-callout flex min-h-[2.375rem] w-full select-none items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-rose-400 transition active:bg-rose-500/15 hover:bg-rose-500/10 disabled:opacity-45"
-            >
-              <Flag className="h-4 w-4 shrink-0" />
-              檢舉／隱藏此文章
-            </button>
+              {!isSelfAuthor && !art.isDeleted && (
+                <button
+                  type="button"
+                  data-testid="article-action-report"
+                  disabled={deletingArticle}
+                  onClick={() => {
+                    safeClose();
+                    onReportArticle(art);
+                  }}
+                  className={`no-touch-callout select-none ${SHEET_ACTION_ROW_DANGER_CLASS}`}
+                >
+                  <Flag className="h-4 w-4 shrink-0" />
+                  檢舉／隱藏此文章
+                </button>
+              )}
+            </div>
           )}
 
           {canManageOwnArticle && (
-            <div className="mt-1 space-y-0.5 border-t border-[var(--border-subtle)] pt-1">
+            <div className={SHEET_ACTION_DIVIDER_CLASS}>
               {!confirmDelete && (
                 <button
                   type="button"
@@ -415,7 +427,7 @@ export function ArticleActionSheet({
                     safeClose();
                     onEditArticle?.(art);
                   }}
-                  className="no-touch-callout flex min-h-[2.375rem] w-full select-none items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] disabled:opacity-45"
+                  className={`no-touch-callout select-none ${SHEET_ACTION_ROW_CLASS} font-medium text-[var(--text-primary)]`}
                 >
                   <Pencil className="h-4 w-4 shrink-0 text-[var(--accent-strong)]" />
                   編輯文章
@@ -428,7 +440,7 @@ export function ArticleActionSheet({
                     setConfirmDelete(true);
                     setDeleteError(null);
                   }}
-                  className="no-touch-callout flex min-h-[2.375rem] w-full select-none items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-semibold text-rose-400 transition active:bg-rose-500/15 hover:bg-rose-500/10"
+                  className={`no-touch-callout select-none ${SHEET_ACTION_ROW_DANGER_CLASS} font-semibold`}
                 >
                   <Trash2 className="h-4 w-4 shrink-0" />
                   刪除文章
@@ -546,7 +558,7 @@ export function PushThresholdSheet({
 
         <div
           {...sheetSwipe.handleProps}
-          className="flex items-center justify-between gap-2 pb-3"
+          className="flex items-center justify-between gap-2 pb-2.5"
         >
           <div className="flex min-w-0 items-center gap-2">
             <h2 className="truncate text-sm font-bold text-[var(--text-primary)]">
@@ -560,7 +572,7 @@ export function PushThresholdSheet({
             type="button"
             onClick={onClose}
             aria-label="關閉推數門檻設定"
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] active:scale-95"
+            className={SHEET_CLOSE_BTN_CLASS}
           >
             <X className="h-4 w-4" />
           </button>
@@ -576,7 +588,7 @@ export function PushThresholdSheet({
                 data-testid={`push-threshold-preset-${preset}`}
                 aria-pressed={active}
                 onClick={() => onApply(preset)}
-                className={`font-mono-num flex min-h-[2.625rem] items-center justify-center rounded-xl text-xs font-semibold transition active:scale-95 ${
+                className={`font-mono-num flex min-h-[2.5rem] items-center justify-center rounded-xl text-xs font-semibold transition active:scale-95 ${
                   active
                     ? 'bg-amber-500 text-[var(--accent-fg)] shadow-xs'
                     : 'bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
@@ -588,7 +600,7 @@ export function PushThresholdSheet({
           })}
         </div>
 
-        <form onSubmit={handleSubmit} className="mt-3 flex items-center gap-2">
+        <form onSubmit={handleSubmit} className="mt-2.5 flex items-center gap-2">
           <div className="relative flex-1">
             <input
               type="number"

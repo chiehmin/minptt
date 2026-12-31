@@ -18,7 +18,11 @@ import {
   type TipJarItem,
   type TipPurchaseOutcome,
 } from '../../lib/tipJar';
-import { BottomSheet } from '../UI/BottomSheet';
+import {
+  BottomSheet,
+  SHEET_CLOSE_BTN_CLASS,
+  SHEET_CONTENT_BODY_CLASS,
+} from '../UI/BottomSheet';
 
 /**
  * Voluntary consumable tip jar rendered in Settings strictly on native App Store / Play Store
@@ -151,7 +155,7 @@ export function SettingsTipJarSection() {
         >
           <div
             {...sheetSwipe.handleProps}
-            className={`flex shrink-0 items-start justify-between gap-2 border-b border-[var(--border-subtle)] pb-3 ${
+            className={`flex shrink-0 items-start justify-between gap-2 border-b border-[var(--border-subtle)] pb-2.5 ${
               isBusy ? '' : 'cursor-grab active:cursor-grabbing'
             }`}
           >
@@ -169,7 +173,7 @@ export function SettingsTipJarSection() {
               onClick={closeSheet}
               disabled={isBusy}
               aria-label="關閉贊助選單"
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[var(--text-muted)] transition-[background-color,color,opacity] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-40"
+              className={SHEET_CLOSE_BTN_CLASS}
             >
               <X className="h-4 w-4" />
             </button>
@@ -177,7 +181,7 @@ export function SettingsTipJarSection() {
 
           <div
             ref={sheetSwipe.scrollRef}
-            className="mt-3 flex-1 space-y-2.5 overflow-y-auto overscroll-contain pb-3 sm:pb-0"
+            className={`${SHEET_CONTENT_BODY_CLASS} space-y-2.5`}
           >
             {outcome?.status === 'purchased' && (
               <div
@@ -234,7 +238,7 @@ export function SettingsTipJarSection() {
                     disabled={isBusy}
                     data-testid={`tip-jar-tier-${item.suffix}`}
                     onClick={() => void handleSelectTier(item)}
-                    className={`flex min-h-[3.75rem] w-full items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-left transition-[background-color,border-color,transform,opacity] active:scale-[0.99] disabled:opacity-60 ${
+                    className={`flex min-h-[3.25rem] w-full items-center justify-between gap-3 rounded-xl border px-3 py-2.5 text-left transition-[background-color,border-color,transform,opacity] active:scale-[0.99] disabled:opacity-60 ${
                       isFeatured
                         ? 'border-[var(--accent)]/60 bg-[var(--accent-soft)]/40 hover:bg-[var(--accent-soft)]/60'
                         : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)]'

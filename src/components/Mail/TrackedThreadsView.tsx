@@ -41,7 +41,17 @@ import {
 } from '../../hooks/useLongPress';
 import { clearWindowSelection, useGhostClickGuard } from '../../hooks/useGhostClickGuard';
 import { PullToRefreshIndicator } from '../Layout/PullToRefreshIndicator';
-import { BottomSheet } from '../UI/BottomSheet';
+import {
+  BottomSheet,
+  SHEET_ACTION_DIVIDER_CLASS,
+  SHEET_ACTION_LIST_CLASS,
+  SHEET_ACTION_ROW_CLASS,
+  SHEET_ACTION_ROW_DANGER_CLASS,
+  SHEET_CLOSE_BTN_CLASS,
+  SHEET_HEADER_START_CLASS,
+  SHEET_SUBTITLE_CLASS,
+  SHEET_TITLE_CLASS,
+} from '../UI/BottomSheet';
 
 export type TrackedFilter = 'all' | 'unread' | 'auto_push' | 'auto_post';
 
@@ -695,13 +705,13 @@ export function TrackedThreadsView({
         >
           <div
             {...sheetSwipe.handleProps}
-            className="flex shrink-0 cursor-grab items-start justify-between gap-2 border-b border-[var(--border-subtle)] pb-3 active:cursor-grabbing"
+            className={SHEET_HEADER_START_CLASS}
           >
             <div className="min-w-0 flex-1">
-              <h2 className="line-clamp-2 text-sm font-bold leading-snug text-[var(--text-primary)]">
+              <h2 className={`line-clamp-2 leading-snug ${SHEET_TITLE_CLASS}`}>
                 {actionThread.title}
               </h2>
-              <p className="mt-1 text-[0.75rem] text-[var(--text-muted)]">
+              <p className={`mt-1 ${SHEET_SUBTITLE_CLASS}`}>
                 {actionThread.board} · {actionThread.author || '-'}
                 {actionThread.latestKnownFloor > 0 ? ` · 共 ${actionThread.latestKnownFloor}F` : ''}
               </p>
@@ -710,7 +720,7 @@ export function TrackedThreadsView({
               type="button"
               onClick={closeActions}
               aria-label="關閉追蹤選單"
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[var(--text-muted)] transition active:scale-95 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              className={SHEET_CLOSE_BTN_CLASS}
             >
               <X className="h-4 w-4" />
             </button>
@@ -718,7 +728,7 @@ export function TrackedThreadsView({
 
           <div
             ref={sheetSwipe.scrollRef}
-            className="mt-1.5 flex-1 space-y-0.5 overflow-y-auto overscroll-contain pb-2 sm:pb-0"
+            className={SHEET_ACTION_LIST_CLASS}
           >
             {!actionThread.deleted && actionThread.unreadCount > 0 && (
               <button
@@ -728,7 +738,7 @@ export function TrackedThreadsView({
                   closeActions();
                   handleOpenThread(target);
                 }}
-                className="flex min-h-[2.375rem] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-semibold text-[var(--accent-strong)] hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)]"
+                className={`${SHEET_ACTION_ROW_CLASS} font-semibold text-[var(--accent-strong)]`}
               >
                 <MessageSquare className="h-4 w-4 shrink-0" />
                 跳至最新未讀（{actionThread.lastSeenFloor + 1}F）
@@ -743,7 +753,7 @@ export function TrackedThreadsView({
                   closeActions();
                   handleJumpFloor(target, floor);
                 }}
-                className="flex min-h-[2.375rem] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)]"
+                className={`${SHEET_ACTION_ROW_CLASS} font-medium text-[var(--text-primary)]`}
               >
                 <CornerDownRight className="h-4 w-4 shrink-0 text-rose-400" />
                 跳至回覆樓層（{actionThread.firstReplyFloor}F）
@@ -758,7 +768,7 @@ export function TrackedThreadsView({
                   closeActions();
                   handleJumpFloor(target, floor);
                 }}
-                className="flex min-h-[2.375rem] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)]"
+                className={`${SHEET_ACTION_ROW_CLASS} font-medium text-[var(--text-primary)]`}
               >
                 <MessageSquare className="h-4 w-4 shrink-0 text-sky-400" />
                 跳至我的最後留言（{getLastMyFloor(actionThread)}F）
@@ -771,7 +781,7 @@ export function TrackedThreadsView({
                   trackedThreadsStore.markRead(ownerKey, actionThread.board, actionThread.articleId);
                   closeActions();
                 }}
-                className="flex min-h-[2.375rem] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)]"
+                className={`${SHEET_ACTION_ROW_CLASS} font-medium text-[var(--text-primary)]`}
               >
                 <CheckCheck className="h-4 w-4 shrink-0 text-[var(--accent-strong)]" />
                 標為已讀
@@ -783,7 +793,7 @@ export function TrackedThreadsView({
                 trackedThreadsStore.togglePinned(ownerKey, actionThread.board, actionThread.articleId);
                 closeActions();
               }}
-              className="flex min-h-[2.375rem] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)]"
+              className={`${SHEET_ACTION_ROW_CLASS} font-medium text-[var(--text-primary)]`}
             >
               {actionThread.pinned ? (
                 <>
@@ -805,7 +815,7 @@ export function TrackedThreadsView({
                 closeActions();
                 onNotify?.('ok', wasMuted ? '已恢復紅點提示' : '已靜音（不計入未讀紅點）');
               }}
-              className="flex min-h-[2.375rem] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)]"
+              className={`${SHEET_ACTION_ROW_CLASS} font-medium text-[var(--text-primary)]`}
             >
               {actionThread.muted ? (
                 <>
@@ -819,19 +829,21 @@ export function TrackedThreadsView({
                 </>
               )}
             </button>
-            <button
-              type="button"
-              data-testid="tracked-action-remove"
-              onClick={() => {
-                trackedThreadsStore.remove(ownerKey, actionThread.board, actionThread.articleId);
-                closeActions();
-                onNotify?.('ok', '已取消追蹤');
-              }}
-              className="flex min-h-[2.375rem] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-rose-400 hover:bg-rose-500/10 active:bg-rose-500/15"
-            >
-              <Trash2 className="h-4 w-4 shrink-0" />
-              取消追蹤
-            </button>
+            <div className={SHEET_ACTION_DIVIDER_CLASS}>
+              <button
+                type="button"
+                data-testid="tracked-action-remove"
+                onClick={() => {
+                  trackedThreadsStore.remove(ownerKey, actionThread.board, actionThread.articleId);
+                  closeActions();
+                  onNotify?.('ok', '已取消追蹤');
+                }}
+                className={SHEET_ACTION_ROW_DANGER_CLASS}
+              >
+                <Trash2 className="h-4 w-4 shrink-0" />
+                取消追蹤
+              </button>
+            </div>
           </div>
         </BottomSheet>
       )}

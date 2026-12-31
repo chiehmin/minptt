@@ -13,8 +13,18 @@ import { getDirectoryBoard } from '../../data/pttBoardDirectory';
 import type { BoardLatestArticleRef } from '../../store/useAppStore';
 import type { BoardLatestMetaEntry } from '../../lib/boardPageCache';
 import type { useSheetSwipeDismiss } from '../../hooks/useSheetSwipeDismiss';
-import { BottomSheet } from '../UI/BottomSheet';
-import type { BoardFontScaleConfig } from './boardsPanelUtils';
+import {
+  BottomSheet,
+  SHEET_ACTION_DIVIDER_CLASS,
+  SHEET_ACTION_LIST_CLASS,
+  SHEET_ACTION_ROW_CLASS,
+  SHEET_ACTION_ROW_DANGER_CLASS,
+  SHEET_CLOSE_BTN_CLASS,
+  SHEET_HEADER_CLASS,
+  SHEET_HEADER_START_CLASS,
+  SHEET_SUBTITLE_CLASS,
+  SHEET_TITLE_CLASS,
+} from '../UI/BottomSheet';
 
 export interface BoardActionSheetProps {
   actionSheetBoard: string;
@@ -27,7 +37,6 @@ export interface BoardActionSheetProps {
   hasFavoriteSeparators: boolean;
   canManageSeparators: boolean;
   separatorBusy: boolean;
-  fontScale: BoardFontScaleConfig;
   boardActionSwipe: ReturnType<typeof useSheetSwipeDismiss>;
   hasBoardUnread: (board: string, latest: BoardLatestArticleRef) => boolean;
   markBoardReadUpTo: (board: string, articleId: string) => void;
@@ -49,7 +58,6 @@ export function BoardActionSheet({
   hasFavoriteSeparators,
   canManageSeparators,
   separatorBusy,
-  fontScale,
   boardActionSwipe,
   hasBoardUnread,
   markBoardReadUpTo,
@@ -90,26 +98,20 @@ export function BoardActionSheet({
               {/* Header */}
               <div
                 {...boardActionSwipe.handleProps}
-                className="no-touch-callout flex shrink-0 cursor-grab select-none items-start justify-between gap-2 border-b border-[var(--border-subtle)] pb-3 active:cursor-grabbing"
+                className={`no-touch-callout ${SHEET_HEADER_START_CLASS}`}
               >
                 <div className="no-touch-callout min-w-0 flex-1 select-none">
                   <div className="flex min-w-0 items-center gap-2">
-                    <h2
-                      className={`no-touch-callout min-w-0 truncate select-none font-bold text-[var(--text-primary)] ${fontScale.boardName}`}
-                    >
+                    <h2 className={`no-touch-callout min-w-0 truncate select-none ${SHEET_TITLE_CLASS}`}>
                       {displayName}
                     </h2>
                     {info?.className && (
-                      <span
-                        className={`shrink-0 whitespace-nowrap rounded bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[var(--text-muted)] ${fontScale.badge}`}
-                      >
+                      <span className="shrink-0 whitespace-nowrap rounded bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[0.6875rem] text-[var(--text-muted)]">
                         {info.className}
                       </span>
                     )}
                   </div>
-                  <p
-                    className={`no-touch-callout mt-0.5 truncate select-none text-[var(--text-secondary)] ${fontScale.subtitle}`}
-                  >
+                  <p className={`no-touch-callout mt-0.5 truncate select-none ${SHEET_SUBTITLE_CLASS}`}>
                     {subtitle}
                   </p>
                 </div>
@@ -117,7 +119,7 @@ export function BoardActionSheet({
                   type="button"
                   onClick={closeActionSheet}
                   aria-label="關閉看板選單"
-                  className="no-touch-callout flex h-9 w-9 shrink-0 select-none items-center justify-center rounded-xl text-[var(--text-muted)] transition active:scale-95 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                  className={`no-touch-callout select-none ${SHEET_CLOSE_BTN_CLASS}`}
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -126,7 +128,7 @@ export function BoardActionSheet({
               {/* Actions */}
               <div
                 ref={boardActionSwipe.scrollRef}
-                className="no-touch-callout mt-1.5 flex-1 select-none space-y-0.5 overflow-y-auto overscroll-contain pb-2 sm:pb-0"
+                className={`no-touch-callout select-none ${SHEET_ACTION_LIST_CLASS}`}
               >
                 {showMarkAllRead && actionBoardLatest && (
                   <button
@@ -136,7 +138,7 @@ export function BoardActionSheet({
                       markBoardReadUpTo(boardName, actionBoardLatest.id);
                       closeActionSheet();
                     }}
-                    className="no-touch-callout flex min-h-[2.375rem] w-full select-none items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]"
+                    className={`no-touch-callout select-none ${SHEET_ACTION_ROW_CLASS} font-medium text-[var(--text-primary)]`}
                   >
                     <CheckCheck className="h-4 w-4 shrink-0 text-[var(--accent-strong)]" />
                     標記此板全部已讀
@@ -150,7 +152,7 @@ export function BoardActionSheet({
                       moveFavoriteToTop(boardName);
                       closeActionSheet();
                     }}
-                    className="no-touch-callout flex min-h-[2.375rem] w-full select-none items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]"
+                    className={`no-touch-callout select-none ${SHEET_ACTION_ROW_CLASS} font-medium text-[var(--text-primary)]`}
                   >
                     <ArrowUpToLine className="h-4 w-4 shrink-0 text-[var(--accent-strong)]" />
                     移至最愛頂端
@@ -164,7 +166,7 @@ export function BoardActionSheet({
                       closeActionSheet();
                       setBatchReorderMode(true);
                     }}
-                    className="no-touch-callout flex min-h-[2.375rem] w-full select-none items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]"
+                    className={`no-touch-callout select-none ${SHEET_ACTION_ROW_CLASS} font-medium text-[var(--text-primary)]`}
                   >
                     <GripVertical className="h-4 w-4 shrink-0 text-[var(--text-secondary)]" />
                     批次拖曳排序
@@ -173,7 +175,7 @@ export function BoardActionSheet({
 
                 {canManageSeparators && (
                   <div className="no-touch-callout flex min-h-[2.375rem] select-none items-center justify-between gap-2 rounded-xl px-3 py-1.5 text-sm font-medium text-[var(--text-primary)]">
-                    <span className="flex min-w-0 items-center gap-3">
+                    <span className="flex min-w-0 items-center gap-2.5">
                       <SeparatorHorizontal className="h-4 w-4 shrink-0 text-[var(--text-secondary)]" />
                       <span className="truncate">新增分隔線</span>
                     </span>
@@ -210,7 +212,7 @@ export function BoardActionSheet({
                 <div
                   className={
                     showMarkAllRead || showMoveToTop || showBatchReorder || canManageSeparators
-                      ? 'mt-1.5 border-t border-[var(--border-subtle)] pt-1.5'
+                      ? SHEET_ACTION_DIVIDER_CLASS
                       : ''
                   }
                 >
@@ -220,7 +222,7 @@ export function BoardActionSheet({
                       toggleFavorite(boardName);
                       closeActionSheet();
                     }}
-                    className="no-touch-callout flex min-h-[2.375rem] w-full select-none items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-semibold text-rose-400 transition active:bg-rose-500/15 hover:bg-rose-500/10"
+                    className={`no-touch-callout select-none ${SHEET_ACTION_ROW_DANGER_CLASS}`}
                   >
                     <Trash2 className="h-4 w-4 shrink-0" />
                     移出我的最愛
@@ -234,7 +236,6 @@ export function BoardActionSheet({
 export interface FavoriteSeparatorActionSheetProps {
   actionSheetSeparator: number;
   separatorBusy: boolean;
-  fontScale: BoardFontScaleConfig;
   separatorActionSwipe: ReturnType<typeof useSheetSwipeDismiss>;
   removeFavoriteSeparator: (ordinal: number) => void | Promise<unknown>;
   closeSeparatorSheet: () => void;
@@ -243,7 +244,6 @@ export interface FavoriteSeparatorActionSheetProps {
 export function FavoriteSeparatorActionSheet({
   actionSheetSeparator,
   separatorBusy,
-  fontScale,
   separatorActionSwipe,
   removeFavoriteSeparator,
   closeSeparatorSheet,
@@ -257,17 +257,17 @@ export function FavoriteSeparatorActionSheet({
         >
             <div
               {...separatorActionSwipe.handleProps}
-              className="no-touch-callout flex shrink-0 cursor-grab items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-3 active:cursor-grabbing"
+              className={`no-touch-callout ${SHEET_HEADER_CLASS}`}
             >
               <div className="flex min-w-0 items-center gap-2.5">
                 <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--bg-elevated)] text-[var(--text-secondary)]">
                   <SeparatorHorizontal className="h-4 w-4" />
                 </span>
                 <div className="min-w-0">
-                  <h2 className={`truncate font-bold text-[var(--text-primary)] ${fontScale.boardName}`}>
+                  <h2 className={`truncate ${SHEET_TITLE_CLASS}`}>
                     分隔線
                   </h2>
-                  <p className={`truncate text-[var(--text-muted)] ${fontScale.subtitle}`}>
+                  <p className={`truncate ${SHEET_SUBTITLE_CLASS}`}>
                     會同步至 PTT 我的最愛
                   </p>
                 </div>
@@ -276,12 +276,12 @@ export function FavoriteSeparatorActionSheet({
                 type="button"
                 onClick={closeSeparatorSheet}
                 aria-label="關閉分隔線選單"
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[var(--text-muted)] transition active:scale-95 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                className={SHEET_CLOSE_BTN_CLASS}
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <div ref={separatorActionSwipe.scrollRef} className="mt-2.5 pb-3 sm:pb-0">
+            <div ref={separatorActionSwipe.scrollRef} className="mt-1.5 pb-2 sm:pb-0">
               <button
                 type="button"
                 disabled={separatorBusy}
@@ -291,7 +291,7 @@ export function FavoriteSeparatorActionSheet({
                   closeSeparatorSheet();
                   void removeFavoriteSeparator(ordinal);
                 }}
-                className="no-touch-callout flex min-h-[2.375rem] w-full select-none items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-semibold text-rose-400 transition active:bg-rose-500/15 hover:bg-rose-500/10 disabled:opacity-50"
+                className={`no-touch-callout select-none ${SHEET_ACTION_ROW_DANGER_CLASS}`}
               >
                 <Trash2 className="h-4 w-4 shrink-0" />
                 移除分隔線
@@ -307,7 +307,6 @@ export interface SavedArticleActionSheetProps {
   title: string;
   author: string;
   metaRight: string;
-  fontScale: Pick<BoardFontScaleConfig, 'boardName' | 'subtitle'>;
   swipe: ReturnType<typeof useSheetSwipeDismiss>;
   onOpenBoard: () => void;
   onEnterMultiSelect: () => void;
@@ -321,7 +320,6 @@ export function SavedArticleActionSheet({
   title,
   author,
   metaRight,
-  fontScale,
   swipe,
   onOpenBoard,
   onEnterMultiSelect,
@@ -339,17 +337,13 @@ export function SavedArticleActionSheet({
     >
       <div
         {...swipe.handleProps}
-        className="no-touch-callout flex shrink-0 cursor-grab select-none items-start justify-between gap-2 border-b border-[var(--border-subtle)] pb-3 active:cursor-grabbing"
+        className={`no-touch-callout ${SHEET_HEADER_START_CLASS}`}
       >
         <div className="no-touch-callout min-w-0 flex-1 select-none">
-          <h2
-            className={`no-touch-callout line-clamp-2 select-none font-bold leading-snug text-[var(--text-primary)] ${fontScale.boardName}`}
-          >
+          <h2 className={`no-touch-callout line-clamp-2 select-none leading-snug ${SHEET_TITLE_CLASS}`}>
             {title}
           </h2>
-          <p
-            className={`no-touch-callout mt-1 truncate select-none text-[var(--text-muted)] ${fontScale.subtitle}`}
-          >
+          <p className={`no-touch-callout mt-1 truncate select-none ${SHEET_SUBTITLE_CLASS}`}>
             <span className="font-semibold text-[var(--accent-strong)]">{board}</span>
             {' · '}
             {author || '-'}
@@ -360,7 +354,7 @@ export function SavedArticleActionSheet({
           type="button"
           onClick={onClose}
           aria-label="關閉文章選單"
-          className="no-touch-callout flex h-9 w-9 shrink-0 select-none items-center justify-center rounded-xl text-[var(--text-muted)] transition active:scale-95 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          className={`no-touch-callout select-none ${SHEET_CLOSE_BTN_CLASS}`}
         >
           <X className="h-4 w-4" />
         </button>
@@ -368,7 +362,7 @@ export function SavedArticleActionSheet({
 
       <div
         ref={swipe.scrollRef}
-        className="no-touch-callout mt-1.5 flex-1 select-none space-y-0.5 overflow-y-auto overscroll-contain pb-2 sm:pb-0"
+        className={`no-touch-callout select-none ${SHEET_ACTION_LIST_CLASS}`}
       >
         <button
           type="button"
@@ -377,7 +371,7 @@ export function SavedArticleActionSheet({
             onClose();
             onOpenBoard();
           }}
-          className="no-touch-callout flex min-h-[2.375rem] w-full select-none items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]"
+          className={`no-touch-callout select-none ${SHEET_ACTION_ROW_CLASS} font-medium text-[var(--text-primary)]`}
         >
           <ArrowUpRight className="h-4 w-4 shrink-0 text-[var(--accent-strong)]" />
           前往 {board} 看板
@@ -390,13 +384,13 @@ export function SavedArticleActionSheet({
             onClose();
             onEnterMultiSelect();
           }}
-          className="no-touch-callout flex min-h-[2.375rem] w-full select-none items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]"
+          className={`no-touch-callout select-none ${SHEET_ACTION_ROW_CLASS} font-medium text-[var(--text-primary)]`}
         >
           <CheckSquare className="h-4 w-4 shrink-0 text-[var(--text-secondary)]" />
           多選刪除
         </button>
 
-        <div className="mt-1.5 border-t border-[var(--border-subtle)] pt-1.5">
+        <div className={SHEET_ACTION_DIVIDER_CLASS}>
           <button
             type="button"
             data-testid="saved-article-action-remove"
@@ -404,7 +398,7 @@ export function SavedArticleActionSheet({
               onRemove();
               onClose();
             }}
-            className="no-touch-callout flex min-h-[2.375rem] w-full select-none items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-semibold text-rose-400 transition active:bg-rose-500/15 hover:bg-rose-500/10"
+            className={`no-touch-callout select-none ${SHEET_ACTION_ROW_DANGER_CLASS}`}
           >
             <Trash2 className="h-4 w-4 shrink-0" />
             {isBookmark ? '移除收藏' : '移除此筆紀錄'}

@@ -3245,7 +3245,6 @@ export const BoardsPanel = React.memo(function BoardsPanel({
           hasFavoriteSeparators={hasFavoriteSeparators}
           canManageSeparators={canManageSeparators}
           separatorBusy={separatorBusy}
-          fontScale={fontScale}
           boardActionSwipe={boardActionSwipe}
           hasBoardUnread={hasBoardUnread}
           markBoardReadUpTo={markBoardReadUpTo}
@@ -3265,7 +3264,6 @@ export const BoardsPanel = React.memo(function BoardsPanel({
           title={resolvedSavedArticleAction.title}
           author={resolvedSavedArticleAction.author}
           metaRight={resolvedSavedArticleAction.metaRight}
-          fontScale={fontScale}
           swipe={savedArticleActionSwipe}
           onOpenBoard={() => onSelectBoard(resolvedSavedArticleAction.board)}
           onEnterMultiSelect={() =>
@@ -3287,7 +3285,6 @@ export const BoardsPanel = React.memo(function BoardsPanel({
         <FavoriteSeparatorActionSheet
           actionSheetSeparator={actionSheetSeparator}
           separatorBusy={separatorBusy}
-          fontScale={fontScale}
           separatorActionSwipe={separatorActionSwipe}
           removeFavoriteSeparator={removeFavoriteSeparator}
           closeSeparatorSheet={closeSeparatorSheet}

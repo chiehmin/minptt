@@ -19,7 +19,12 @@ import { pttBbsSession } from '../../backend';
 import { useBbsSession } from '../../hooks/useBbsSession';
 import { ToggleSwitch } from '../UI/ToggleSwitch';
 import { SavedAccountsRows } from '../UI/SavedAccountsRows';
-import { BottomSheet } from '../UI/BottomSheet';
+import {
+  BottomSheet,
+  SHEET_CLOSE_BTN_CLASS,
+  SHEET_FLUSH_BODY_CLASS,
+  SHEET_FLUSH_HEADER_CLASS,
+} from '../UI/BottomSheet';
 import { resolveBbsAccountState } from '../../lib/bbsAccountState';
 import { useSheetSwipeDismiss } from '../../hooks/useSheetSwipeDismiss';
 import { useBackHandler } from '../../lib/backButton';
@@ -234,7 +239,7 @@ export function LoginModal({ open, onClose, initialMode = 'default' }: LoginModa
 
           <div
             {...sheetSwipe.handleProps}
-            className="flex shrink-0 cursor-grab items-center justify-between border-b border-[var(--border-subtle)] px-4 pt-0.5 pb-3 select-none active:cursor-grabbing sm:py-3"
+            className={SHEET_FLUSH_HEADER_CLASS}
           >
             <div className="flex items-center gap-2.5">
               <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent-strong)]">
@@ -251,13 +256,13 @@ export function LoginModal({ open, onClose, initialMode = 'default' }: LoginModa
               type="button"
               onClick={onClose}
               aria-label="關閉"
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[var(--text-muted)] transition active:scale-95 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              className={SHEET_CLOSE_BTN_CLASS}
             >
               <X className="h-4 w-4" />
             </button>
           </div>
 
-          <div ref={sheetSwipe.scrollRef} className="flex-1 space-y-3.5 overflow-y-auto overscroll-contain px-4 py-3.5 sm:p-4">
+          <div ref={sheetSwipe.scrollRef} className={`${SHEET_FLUSH_BODY_CLASS} space-y-3`}>
             <p className="text-sm leading-relaxed text-[var(--text-secondary)]">
               {DEMO_READONLY_NOTICE}。
             </p>
@@ -530,7 +535,7 @@ export function LoginModal({ open, onClose, initialMode = 'default' }: LoginModa
         {/* Header */}
         <div
           {...sheetSwipe.handleProps}
-          className="flex shrink-0 cursor-grab items-center justify-between border-b border-[var(--border-subtle)] px-4 pt-0.5 pb-3 select-none active:cursor-grabbing sm:py-3"
+          className={SHEET_FLUSH_HEADER_CLASS}
         >
           <div className="flex items-center gap-2.5">
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent-strong)]">
@@ -560,13 +565,13 @@ export function LoginModal({ open, onClose, initialMode = 'default' }: LoginModa
               if (!isBusy) onClose();
             }}
             aria-label="關閉"
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[var(--text-muted)] transition active:scale-95 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:pointer-events-none disabled:opacity-40"
+            className={SHEET_CLOSE_BTN_CLASS}
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div ref={sheetSwipe.scrollRef} className="flex-1 overflow-y-auto overscroll-contain px-4 py-3.5 sm:p-4">
+        <div ref={sheetSwipe.scrollRef} className={SHEET_FLUSH_BODY_CLASS}>
           {showCooldownBanner && (
             <div
               role="status"

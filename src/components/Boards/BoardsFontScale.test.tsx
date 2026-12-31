@@ -469,15 +469,15 @@ describe('BoardsPanel font scaling (BOARD_FONT_SCALE_CLASSES)', () => {
     });
     expect(document.documentElement.style.getPropertyValue('--article-font-scale')).toBe('1.2');
 
-    // Open long-press / context-menu action sheet and verify CSS-variable scale in header + batch reorder mode
+    // Open long-press / context-menu action sheet and verify unified canonical popup header typography
     const favRow = view.container.querySelector('[data-favorite-board="Gossiping"]') as HTMLElement;
     act(() => {
       favRow.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
     });
     const dialog = view.container.querySelector('[role="dialog"][aria-label="看板快捷選單"]')!;
     expect(dialog).not.toBeNull();
-    expectHasClasses(dialog.querySelector('h2'), EXPECTED_SCALED.boardName, 'action sheet title');
-    expectHasClasses(dialog.querySelector('p'), EXPECTED_SCALED.subtitle, 'action sheet subtitle');
+    expectHasClasses(dialog.querySelector('h2'), ['text-sm', 'font-bold'], 'action sheet title');
+    expectHasClasses(dialog.querySelector('p'), ['text-[0.75rem]'], 'action sheet subtitle');
 
     const batchBtn = Array.from(dialog.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('批次拖曳排序'),

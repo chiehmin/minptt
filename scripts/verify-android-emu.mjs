@@ -34,6 +34,49 @@ import { prepareGuardedLiveBbsSession } from './lib/native-live-guard.mjs';
 const APP_ID = 'dev.cmwang.minptt';
 const RESULT_MARKER = 'MINPTT_NATIVE_SMOKE_RESULT:';
 const SHOT_MARKER = 'MINPTT_NATIVE_SMOKE_SHOT:';
+const ACTION_MARKER = 'MINPTT_NATIVE_SMOKE_ACTION:';
+
+function isAppInForeground(adb, serial, env) {
+  const win = runCmd(adb, ['-s', serial, 'shell', 'dumpsys', 'window', 'windows'], {
+    env,
+    allowFail: true,
+  }).stdout || '';
+  const focusLine = win
+    .split('\n')
+    .filter((l) => l.includes('mCurrentFocus') || l.includes('mFocusedApp'))
+    .join('\n');
+  if (focusLine.includes(`${APP_ID}/`) && focusLine.includes('MainActivity')) return true;
+  if (focusLine.trim().length > 0 && !focusLine.includes(APP_ID)) return false;
+  const act = runCmd(adb, ['-s', serial, 'shell', 'dumpsys', 'activity', 'activities'], {
+    env,
+    allowFail: true,
+  }).stdout || '';
+  return act
+    .split('\n')
+    .some(
+      (l) =>
+        (l.includes('topResumedActivity') || l.includes('mResumedActivity')) &&
+        l.includes(`${APP_ID}/`) &&
+        l.includes('MainActivity'),
+    );
+}
+
+async function ensureAppForeground(adb, serial, env) {
+  if (isAppInForeground(adb, serial, env)) return true;
+  runCmd(adb, ['-s', serial, 'shell', 'input', 'keyevent', 'KEYCODE_BACK'], { env, allowFail: true });
+  await new Promise((r) => setTimeout(r, 400));
+  if (isAppInForeground(adb, serial, env)) return true;
+  runCmd(adb, ['-s', serial, 'shell', 'am', 'start', '-n', `${APP_ID}/.MainActivity`], {
+    env,
+    allowFail: true,
+  });
+  const deadline = Date.now() + 4_000;
+  while (Date.now() < deadline) {
+    if (isAppInForeground(adb, serial, env)) return true;
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  return isAppInForeground(adb, serial, env);
+}
 
 function parseArgs(argv) {
   const opts = {
@@ -282,6 +325,30 @@ async function main() {
     runCmd(tc.adb, ['-s', serial, 'install', '-r', apkPath], { env });
     // Reset persisted app state on emulators (matches iOS uninstall+install); never wipe real USB devices.
     if (serial.startsWith('emulator-')) {
+      runCmd(tc.adb, ['-s', serial, 'shell', 'settings', 'put', 'global', 'hide_error_dialogs', '1'], {
+        env,
+        allowFail: true,
+      });
+      runCmd(tc.adb, ['-s', serial, 'shell', 'settings', 'put', 'secure', 'anr_show_background', '0'], {
+        env,
+        allowFail: true,
+      });
+      runCmd(
+        tc.adb,
+        ['-s', serial, 'shell', 'am', 'broadcast', '-a', 'android.intent.action.CLOSE_SYSTEM_DIALOGS'],
+        { env, allowFail: true },
+      );
+      const winDump =
+        runCmd(tc.adb, ['-s', serial, 'shell', 'dumpsys', 'window', 'windows'], {
+          env,
+          allowFail: true,
+        }).stdout || '';
+      if (winDump.includes('Application Not Responding')) {
+        runCmd(tc.adb, ['-s', serial, 'shell', 'am', 'force-stop', 'com.google.android.apps.nexuslauncher'], {
+          env,
+          allowFail: true,
+        });
+      }
       runCmd(tc.adb, ['-s', serial, 'shell', 'pm', 'clear', APP_ID], { env, allowFail: true });
     }
     runCmd(tc.adb, ['-s', serial, 'logcat', '-c'], { env, allowFail: true });
@@ -290,6 +357,7 @@ async function main() {
     const timeoutMs = mode === 'live-bbs' ? 240_000 : mode === 'live-http' ? 150_000 : 120_000;
     const { report, logsText } = await new Promise((resolvePromise, rejectPromise) => {
       const takenShots = new Set();
+      const handledActions = new Set();
       const logLines = [];
       let buf = '';
       let settled = false;
@@ -331,6 +399,17 @@ async function main() {
           captureScreenshot(tc.adb, serial, join(outDir, `${shotName}.png`), env);
           console.log(`[verify:android]   shot: ${shotName}.png`);
         }
+        const actionName = extractSmokeMarker(clean, ACTION_MARKER);
+        if (actionName && /^[a-z0-9_-]+$/i.test(actionName) && !handledActions.has(actionName)) {
+          handledActions.add(actionName);
+          if (actionName.startsWith('back')) {
+            runCmd(tc.adb, ['-s', serial, 'shell', 'input', 'keyevent', 'KEYCODE_BACK'], {
+              env,
+              allowFail: true,
+            });
+            console.log(`[verify:android]   action: ${actionName} (KEYCODE_BACK)`);
+          }
+        }
         const resultJson = extractSmokeMarker(clean, RESULT_MARKER);
         if (resultJson) {
           try {
@@ -356,21 +435,58 @@ async function main() {
       }, timeoutMs);
     });
 
-    // Verify Android single-back does NOT exit immediately (double-back-to-exit contract).
+    // Dismiss any presented share chooser / Custom Tab back to MainActivity before testing back-to-exit.
+    if (report.presentedNativeSheet) {
+      await new Promise((r) => setTimeout(r, 400));
+      await ensureAppForeground(tc.adb, serial, env);
+      await new Promise((r) => setTimeout(r, 300));
+    }
+
+    // 1. Single back at root MUST stay alive (shows 2s confirmation toast).
     runCmd(tc.adb, ['-s', serial, 'shell', 'input', 'keyevent', 'KEYCODE_BACK'], { env, allowFail: true });
-    await new Promise((r) => setTimeout(r, 400));
-    const pidAfterSingleBack = runCmd(tc.adb, ['-s', serial, 'shell', 'pidof', APP_ID], {
-      env,
-      allowFail: true,
-    }).stdout.trim();
-    const stayedAliveOnSingleBack = pidAfterSingleBack.length > 0;
+    await new Promise((r) => setTimeout(r, 450));
+    const fgAfterSingleBack = isAppInForeground(tc.adb, serial, env);
     report.checks.push({
       name: 'android-single-back-stays-alive',
-      ok: stayedAliveOnSingleBack,
-      ms: 400,
-      detail: stayedAliveOnSingleBack ? `pid=${pidAfterSingleBack}` : 'app exited on single back',
+      ok: fgAfterSingleBack,
+      ms: 450,
+      detail: fgAfterSingleBack ? 'stayed in foreground' : 'app left foreground on single back',
     });
-    if (stayedAliveOnSingleBack) report.passed += 1;
+    if (fgAfterSingleBack) report.passed += 1;
+    else report.failed += 1;
+
+    // 2. Waiting past EXIT_BACK_CONFIRM_WINDOW_MS (2000ms) resets the window -> another single back stays alive.
+    await new Promise((r) => setTimeout(r, 2_300));
+    runCmd(tc.adb, ['-s', serial, 'shell', 'input', 'keyevent', 'KEYCODE_BACK'], { env, allowFail: true });
+    await new Promise((r) => setTimeout(r, 450));
+    const fgAfterSlowBack = isAppInForeground(tc.adb, serial, env);
+    report.checks.push({
+      name: 'android-back-window-resets',
+      ok: fgAfterSlowBack,
+      ms: 2_750,
+      detail: fgAfterSlowBack ? 'window reset cleanly (>2s)' : 'exited on slow second back (>2s)',
+    });
+    if (fgAfterSlowBack) report.passed += 1;
+    else report.failed += 1;
+
+    // 3. Immediate second back within 2s calls CapApp.exitApp() and leaves foreground.
+    const doubleStart = Date.now();
+    runCmd(tc.adb, ['-s', serial, 'shell', 'input', 'keyevent', 'KEYCODE_BACK'], { env, allowFail: true });
+    let exitedOnDouble = false;
+    while (Date.now() - doubleStart < 2_500) {
+      if (!isAppInForeground(tc.adb, serial, env)) {
+        exitedOnDouble = true;
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    report.checks.push({
+      name: 'android-double-back-exits',
+      ok: exitedOnDouble,
+      ms: Date.now() - doubleStart,
+      detail: exitedOnDouble ? 'exited foreground cleanly' : 'stayed in foreground after double back',
+    });
+    if (exitedOnDouble) report.passed += 1;
     else report.failed += 1;
 
     // In live modes, confirm MediaStore actually wrote the PNG to Pictures/MinPtt/ and clean it up.

@@ -654,6 +654,21 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     const demoModeSrc = readFileSync(join(root, 'src/lib/demoMode.ts'), 'utf8');
     expect(demoModeSrc).toContain("import.meta.env.VITE_NATIVE_SMOKE === '1'");
 
+    // Release workflows and shared store actions must NEVER enable VITE_NATIVE_SMOKE, and the
+    // dedicated native-verify workflow must never upload binary APK/IPA/AAB/APP artifacts.
+    for (const relPath of [
+      '.github/workflows/mobile.yml',
+      '.github/workflows/testflight-nightly.yml',
+      '.github/workflows/playstore-nightly.yml',
+      '.github/workflows/pages.yml',
+      '.github/actions/export-appstore-ipa/action.yml',
+    ]) {
+      expect(readFileSync(join(root, relPath), 'utf8'), `${relPath} must not reference VITE_NATIVE_SMOKE`).not.toContain('VITE_NATIVE_SMOKE');
+    }
+    const nativeVerifyWf = readFileSync(join(root, '.github/workflows/native-verify.yml'), 'utf8');
+    expect(nativeVerifyWf).toContain('contents: read');
+    expect(nativeVerifyWf).not.toMatch(/\.(?:apk|ipa|aab|app)\b/i);
+
     expect(androidPlugin).toContain('public void setSystemBarBackground(PluginCall call)');
     expect(androidPlugin).toContain('getDecorView().setBackgroundColor(color)');
     const androidStyles = readFileSync(

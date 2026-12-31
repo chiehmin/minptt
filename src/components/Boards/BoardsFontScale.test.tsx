@@ -185,9 +185,11 @@ function renderPanel(options: {
   fontSize: FontSizeScale;
   activeTab?: BoardTab;
   extraSettings?: Record<string, unknown>;
+  onSelectBoard?: ReturnType<typeof vi.fn<(board: string) => void>>;
   children?: React.ReactNode;
 }) {
   seedState(options.fontSize, options.extraSettings);
+  const onSelectBoard = options.onSelectBoard ?? vi.fn<(board: string) => void>();
   const container = document.createElement('div');
   document.body.appendChild(container);
   const root: Root = createRoot(container);
@@ -201,7 +203,7 @@ function renderPanel(options: {
           hotError={null}
           selectedBoard="Gossiping"
           activeTab={options.activeTab}
-          onSelectBoard={vi.fn()}
+          onSelectBoard={onSelectBoard}
           onSelectBookmark={vi.fn()}
           onRefreshHot={vi.fn()}
         />
@@ -212,6 +214,7 @@ function renderPanel(options: {
 
   return {
     container,
+    onSelectBoard,
     unmount() {
       act(() => {
         root.unmount();
@@ -255,7 +258,6 @@ describe('BoardsPanel font scaling (BOARD_FONT_SCALE_CLASSES)', () => {
       for (const token of EXPECTED_SCALED.badge) {
         expect(cfg.badge).toContain(token);
       }
-      expect(cfg.rank).toContain('var(--list-font-scale,1)');
 
       const allValues = Object.values(cfg).join(' ');
       expect(allValues).not.toMatch(/text-\[\d+px\]/);
@@ -300,7 +302,7 @@ describe('BoardsPanel font scaling (BOARD_FONT_SCALE_CLASSES)', () => {
       view.unmount();
     });
 
-    it('applies CSS-variable rem scale classes to Hot Boards rows (rank, board name, class pill, subtitle, online badge)', () => {
+    it('applies CSS-variable rem scale classes to Hot Boards rows without a rank column or subtitle indent', () => {
       const view = renderPanel({ fontSize, activeTab: 'hot' });
 
       const stockRow = view.container.querySelector('[data-hot-board="Stock"]') as HTMLElement;
@@ -309,7 +311,8 @@ describe('BoardsPanel font scaling (BOARD_FONT_SCALE_CLASSES)', () => {
 
       const rankEl = Array.from(stockRow.querySelectorAll('span')).find(
         (s) => s.textContent?.trim() === '3',
-      )!;
+      );
+      expect(rankEl).toBeUndefined();
       const nameEl = Array.from(stockRow.querySelectorAll('span')).find(
         (s) => s.textContent?.trim() === 'Stock',
       )!;
@@ -321,9 +324,9 @@ describe('BoardsPanel font scaling (BOARD_FONT_SCALE_CLASSES)', () => {
       )!;
       const subtitleEl = stockRow.querySelector('p');
 
-      expectHasClasses(rankEl, [...scaleCfg.rank.split(' '), 'shrink-0'], 'hot rank');
       expectHasClasses(nameEl, EXPECTED_SCALED.boardName, 'hot board name');
-      expectHasClasses(subtitleEl, [...EXPECTED_SCALED.subtitle, scaleCfg.hotSubtitleIndent], 'hot board subtitle');
+      expectHasClasses(subtitleEl, EXPECTED_SCALED.subtitle, 'hot board subtitle');
+      expect(subtitleEl?.className).not.toContain('pl-6');
       expectHasClasses(classPill, [...EXPECTED_SCALED.badge, 'shrink-0'], 'hot class pill');
       expectHasClasses(nuserBadge, [...EXPECTED_SCALED.badge, 'shrink-0'], 'hot nuser badge');
 
@@ -513,5 +516,32 @@ describe('BoardsPanel font scaling (BOARD_FONT_SCALE_CLASSES)', () => {
     expectHasClasses(stockRow, ['py-1.5'], 'ultra hot row');
     expect(stockRow.className).not.toContain('min-h-[3.5rem]');
     ultraHot.unmount();
+  });
+
+  it('opens a HotBoardRow once from header button or full-width subtitle without triggering navigation when toggling the star', () => {
+    const view = renderPanel({ fontSize: 'md', activeTab: 'hot' });
+    const stockRow = view.container.querySelector('[data-hot-board="Stock"]') as HTMLElement;
+    const headerBtn = stockRow.querySelector('button') as HTMLButtonElement;
+    const starBtn = stockRow.querySelector('button[aria-label*="最愛 Stock"]') as HTMLButtonElement;
+    const subtitleEl = stockRow.querySelector('p') as HTMLParagraphElement;
+
+    act(() => {
+      headerBtn.click();
+    });
+    expect(view.onSelectBoard).toHaveBeenCalledTimes(1);
+    expect(view.onSelectBoard).toHaveBeenLastCalledWith('Stock');
+
+    act(() => {
+      subtitleEl.click();
+    });
+    expect(view.onSelectBoard).toHaveBeenCalledTimes(2);
+    expect(view.onSelectBoard).toHaveBeenLastCalledWith('Stock');
+
+    act(() => {
+      starBtn.click();
+    });
+    expect(view.onSelectBoard).toHaveBeenCalledTimes(2);
+    expect(stockRow.querySelector('button[aria-label="取消最愛 Stock"]')).not.toBeNull();
+    view.unmount();
   });
 });

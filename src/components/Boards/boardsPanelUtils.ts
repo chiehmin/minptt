@@ -15,24 +15,18 @@ export interface BoardFontScaleConfig {
   subtitle: string;
   /** Online count badge (`nuserRaw`) and board category pill (`className`) */
   badge: string;
-  /** Hot-board rank number column (`1`, `2`, ...) */
-  rank: string;
   /** Board row vertical padding & min-height scaled to avoid clipping at larger sizes */
   rowPadding: string;
   /** Bookmark / history row vertical padding & min-height */
   itemPadding: string;
-  /** Left indent aligning Hot tab subtitle under the board name */
-  hotSubtitleIndent: string;
 }
 
 export const SCALED_BOARD_FONT_CLASSES: BoardFontScaleConfig = {
   boardName: 'text-[length:calc(0.9375rem*var(--list-font-scale,1))] leading-snug',
   subtitle: 'text-[length:calc(0.8125rem*var(--list-font-scale,1))] leading-snug',
   badge: 'text-[length:calc(0.75rem*var(--list-font-scale,1))] leading-tight',
-  rank: 'w-5 text-[length:calc(0.75rem*var(--list-font-scale,1))] leading-tight',
   rowPadding: 'py-2 min-h-[3.5rem]',
   itemPadding: 'py-2.5 min-h-[3.75rem]',
-  hotSubtitleIndent: 'pl-6',
 };
 
 export const BOARD_FONT_SCALE_CLASSES: Record<FontSizeScale, BoardFontScaleConfig> = {

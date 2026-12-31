@@ -99,7 +99,12 @@ import {
   type LiveBoardProbe,
   type PendingHoldSession,
 } from './boardsPanelUtils';
-import { BookmarkItemRow, HistoryItemRow, HotBoardRow } from './BoardsListRows';
+import {
+  BoardDirectoryRow,
+  BookmarkItemRow,
+  HistoryItemRow,
+  HotBoardRow,
+} from './BoardsListRows';
 import { BoardActionSheet, FavoriteSeparatorActionSheet } from './BoardsActionSheets';
 
 export { BOARD_FONT_SCALE_CLASSES, FAV_LONG_PRESS_DELAY_MS, getBoardFontScaleClasses };
@@ -1797,7 +1802,7 @@ export const BoardsPanel = React.memo(function BoardsPanel({
             scrollTopByTabRef.current[tabRef.current] = nextTop;
           }
         }}
-        className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain px-2 pb-4"
+        className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain px-1.5 pb-4"
       >
         <PullToRefreshIndicator
           pullDistance={ptr.pullDistance}
@@ -1811,11 +1816,11 @@ export const BoardsPanel = React.memo(function BoardsPanel({
           <div className="space-y-3 pt-0.5">
             {/* Direct Jump & Live PTT Verification for Unlisted Board Names */}
             {canDirectJump && (
-              <div className="px-0.5">
+              <div className="px-1.5">
                 {activeLiveProbe?.status === 'found' ? (
                   <div
                     data-search-probe="found"
-                    className={`no-touch-callout flex select-none items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-[var(--accent-soft)] px-2.5 transition ${fontScale.rowPadding}`}
+                    className={`no-touch-callout flex select-none items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-[var(--accent-soft)] px-2 transition ${fontScale.rowPadding}`}
                   >
                     <button
                       type="button"
@@ -1856,7 +1861,7 @@ export const BoardsPanel = React.memo(function BoardsPanel({
                       }}
                       title={isFavorite(activeLiveProbe.board) ? '取消最愛' : '加入最愛'}
                       aria-label={isFavorite(activeLiveProbe.board) ? '取消最愛' : '加入最愛'}
-                      className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg transition active:scale-95 md:h-8 md:w-8 ${
+                      className={`-mr-2 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg transition active:scale-95 md:-mr-1.5 md:h-8 md:w-8 ${
                         isFavorite(activeLiveProbe.board)
                           ? 'text-amber-400 hover:bg-amber-500/10'
                           : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
@@ -1907,84 +1912,31 @@ export const BoardsPanel = React.memo(function BoardsPanel({
             {siteSearch.matchedFavorites.length > 0 && (
               <div>
                 <div
-                  className={`flex items-center justify-between px-2.5 pb-1 font-semibold text-[var(--text-muted)] ${fontScale.badge}`}
+                  className={`flex items-center justify-between px-2 pb-1 font-semibold text-[var(--text-muted)] ${fontScale.badge}`}
                 >
                   <span>最愛看板</span>
                   <span className="font-mono-num">{siteSearch.matchedFavorites.length}</span>
                 </div>
                 <div className="space-y-0.5">
-                  {siteSearch.matchedFavorites.map((board) => {
-                    const active = isBoardRowActive(board.name);
-                    const fav = isFavorite(board.name);
-                    return (
-                      <div
-                        key={`fav-${board.name}`}
-                        data-search-board={board.name}
-                        className={`group no-touch-callout flex select-none items-center justify-between gap-2 rounded-xl px-2.5 transition ${boardRowPadding} ${
-                          active
-                            ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
-                            : 'active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]'
-                        }`}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => onSelectBoard(board.name)}
-                          className="no-touch-callout min-w-0 flex-1 select-none text-left"
-                        >
-                          <div className="flex min-w-0 items-center gap-1.5">
-                            <span
-                              className={`min-w-0 flex-1 truncate font-semibold ${fontScale.boardName} ${
-                                active ? 'text-[var(--accent-strong)]' : 'text-[var(--text-primary)]'
-                              }`}
-                            >
-                              {board.name}
-                            </span>
-                          </div>
-                          <p
-                            className={`mt-0.5 flex min-w-0 items-center gap-1.5 truncate text-[var(--text-secondary)] ${fontScale.subtitle}`}
-                          >
-                            {board.className && (
-                              <span
-                                className={`shrink-0 whitespace-nowrap rounded bg-[var(--bg-elevated)] px-1.5 py-[0.0625rem] text-[var(--text-muted)] ${fontScale.badge}`}
-                              >
-                                {board.className}
-                              </span>
-                            )}
-                            <span className="min-w-0 truncate">{board.title || '自訂最愛看板'}</span>
-                          </p>
-                        </button>
-
-                        <div className="ml-1.5 flex shrink-0 items-center gap-1.5">
-                          {board.nuserRaw && (
-                            <span
-                              className={`font-mono-num shrink-0 whitespace-nowrap rounded-md px-1.5 py-0.5 font-semibold ${fontScale.badge} ${getHotnessColor(
-                                board.nuser,
-                                board.nuserRaw,
-                              )}`}
-                            >
-                              {board.nuserRaw}
-                            </span>
-                          )}
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              if (!fav) triggerIconPop(e.currentTarget);
-                              toggleFavorite(board.name);
-                            }}
-                            title={fav ? '取消最愛' : '加入最愛'}
-                            aria-label={fav ? `取消最愛 ${board.name}` : `加入最愛 ${board.name}`}
-                            className={`flex h-10 w-10 items-center justify-center rounded-lg transition active:scale-95 md:h-8 md:w-8 ${
-                              fav
-                                ? 'text-amber-400 hover:bg-amber-500/10'
-                                : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
-                            }`}
-                          >
-                            <Star className={`h-4 w-4 ${fav ? 'fill-current' : ''}`} />
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
+                  {siteSearch.matchedFavorites.map((board) => (
+                    <BoardDirectoryRow
+                      key={`fav-${board.name}`}
+                      boardName={board.name}
+                      className={board.className}
+                      title={board.title || '自訂最愛看板'}
+                      nuser={board.nuser}
+                      nuserRaw={board.nuserRaw}
+                      showNuserBadge={Boolean(board.nuserRaw)}
+                      dataAttr="search"
+                      active={isBoardRowActive(board.name)}
+                      fav={isFavorite(board.name)}
+                      isUltraDensity={isUltraDensity}
+                      boardRowPadding={boardRowPadding}
+                      fontScale={fontScale}
+                      onSelectBoard={onSelectBoard}
+                      onToggleFavorite={toggleFavorite}
+                    />
+                  ))}
                 </div>
               </div>
             )}
@@ -1993,84 +1945,31 @@ export const BoardsPanel = React.memo(function BoardsPanel({
             {siteSearch.matchedSiteBoards.length > 0 && (
               <div>
                 <div
-                  className={`flex items-center justify-between px-2.5 pb-1 font-semibold text-[var(--text-muted)] ${fontScale.badge}`}
+                  className={`flex items-center justify-between px-2 pb-1 font-semibold text-[var(--text-muted)] ${fontScale.badge}`}
                 >
                   <span>全站看板</span>
                   <span className="font-mono-num">{siteSearch.matchedSiteBoards.length}</span>
                 </div>
                 <div className="space-y-0.5">
-                  {siteSearch.matchedSiteBoards.map((board) => {
-                    const active = isBoardRowActive(board.name);
-                    const fav = isFavorite(board.name);
-                    return (
-                      <div
-                        key={`site-${board.name}`}
-                        data-search-board={board.name}
-                        className={`group no-touch-callout flex select-none items-center justify-between gap-2 rounded-xl px-2.5 transition ${boardRowPadding} ${
-                          active
-                            ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
-                            : 'active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]'
-                        }`}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => onSelectBoard(board.name)}
-                          className="no-touch-callout min-w-0 flex-1 select-none text-left"
-                        >
-                          <div className="flex min-w-0 items-center gap-1.5">
-                            <span
-                              className={`min-w-0 flex-1 truncate font-semibold ${fontScale.boardName} ${
-                                active ? 'text-[var(--accent-strong)]' : 'text-[var(--text-primary)]'
-                              }`}
-                            >
-                              {board.name}
-                            </span>
-                          </div>
-                          <p
-                            className={`mt-0.5 flex min-w-0 items-center gap-1.5 truncate text-[var(--text-secondary)] ${fontScale.subtitle}`}
-                          >
-                            {board.className && (
-                              <span
-                                className={`shrink-0 whitespace-nowrap rounded bg-[var(--bg-elevated)] px-1.5 py-[0.0625rem] text-[var(--text-muted)] ${fontScale.badge}`}
-                              >
-                                {board.className}
-                              </span>
-                            )}
-                            <span className="min-w-0 truncate">{board.title}</span>
-                          </p>
-                        </button>
-
-                        <div className="ml-1.5 flex shrink-0 items-center gap-1.5">
-                          {board.nuserRaw && (
-                            <span
-                              className={`font-mono-num shrink-0 whitespace-nowrap rounded-md px-1.5 py-0.5 font-semibold ${fontScale.badge} ${getHotnessColor(
-                                board.nuser,
-                                board.nuserRaw,
-                              )}`}
-                            >
-                              {board.nuserRaw}
-                            </span>
-                          )}
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              if (!fav) triggerIconPop(e.currentTarget);
-                              toggleFavorite(board.name);
-                            }}
-                            title={fav ? '取消最愛' : '加入最愛'}
-                            aria-label={fav ? `取消最愛 ${board.name}` : `加入最愛 ${board.name}`}
-                            className={`flex h-10 w-10 items-center justify-center rounded-lg transition active:scale-95 md:h-8 md:w-8 ${
-                              fav
-                                ? 'text-amber-400 hover:bg-amber-500/10'
-                                : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
-                            }`}
-                          >
-                            <Star className={`h-4 w-4 ${fav ? 'fill-current' : ''}`} />
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
+                  {siteSearch.matchedSiteBoards.map((board) => (
+                    <BoardDirectoryRow
+                      key={`site-${board.name}`}
+                      boardName={board.name}
+                      className={board.className}
+                      title={board.title}
+                      nuser={board.nuser}
+                      nuserRaw={board.nuserRaw}
+                      showNuserBadge={Boolean(board.nuserRaw)}
+                      dataAttr="search"
+                      active={isBoardRowActive(board.name)}
+                      fav={isFavorite(board.name)}
+                      isUltraDensity={isUltraDensity}
+                      boardRowPadding={boardRowPadding}
+                      fontScale={fontScale}
+                      onSelectBoard={onSelectBoard}
+                      onToggleFavorite={toggleFavorite}
+                    />
+                  ))}
                 </div>
               </div>
             )}
@@ -2287,7 +2186,7 @@ export const BoardsPanel = React.memo(function BoardsPanel({
                 data-dragging={isDraggedRow ? 'true' : undefined}
                 style={rowTransformStyle}
                 {...rowPressHandlers}
-                className={`group no-touch-callout flex select-none items-center justify-between gap-2 rounded-xl px-2.5 motion-reduce:transition-none ${boardRowPadding} ${
+                className={`group no-touch-callout flex select-none items-center justify-between gap-2 rounded-xl px-2 motion-reduce:transition-none ${boardRowPadding} ${
                   isDraggedRow
                     ? 'border border-[var(--accent)] bg-[var(--bg-segment-active)] shadow-lg shadow-black/25 ring-2 ring-[var(--accent)]/25'
                     : active && !batchReorderMode
@@ -2315,14 +2214,10 @@ export const BoardsPanel = React.memo(function BoardsPanel({
                   <div className="no-touch-callout min-w-0 flex-1 select-none text-left">
                     <div className="flex min-w-0 items-center gap-1.5">
                       <span
-                        className={`min-w-0 flex-1 truncate font-semibold text-[var(--text-primary)] ${fontScale.boardName}`}
+                        className={`min-w-0 truncate font-semibold text-[var(--text-primary)] ${fontScale.boardName}`}
                       >
                         {displayName}
                       </span>
-                    </div>
-                    <p
-                      className={`${isUltraDensity ? 'mt-0' : 'mt-0.5'} flex min-w-0 items-center gap-1.5 truncate text-[var(--text-secondary)] ${fontScale.subtitle}`}
-                    >
                       {info?.className && (
                         <span
                           className={`shrink-0 whitespace-nowrap rounded bg-[var(--bg-elevated)] px-1.5 py-[0.0625rem] text-[var(--text-muted)] ${fontScale.badge}`}
@@ -2330,7 +2225,11 @@ export const BoardsPanel = React.memo(function BoardsPanel({
                           {info.className}
                         </span>
                       )}
-                      <span className="min-w-0 truncate">{info?.title || '自訂最愛看板'}</span>
+                    </div>
+                    <p
+                      className={`${isUltraDensity ? 'mt-0' : 'mt-0.5'} min-w-0 truncate text-[var(--text-secondary)] ${fontScale.subtitle}`}
+                    >
+                      {info?.title || '自訂最愛看板'}
                     </p>
                   </div>
                 ) : (
@@ -2363,10 +2262,6 @@ export const BoardsPanel = React.memo(function BoardsPanel({
                           testId={`board-unread-${name}`}
                         />
                       )}
-                    </div>
-                    <p
-                      className={`${isUltraDensity ? 'mt-0' : 'mt-0.5'} flex min-w-0 items-center gap-1.5 truncate text-[var(--text-secondary)] ${fontScale.subtitle}`}
-                    >
                       {info?.className && (
                         <span
                           className={`shrink-0 whitespace-nowrap rounded bg-[var(--bg-elevated)] px-1.5 py-[0.0625rem] text-[var(--text-muted)] ${fontScale.badge}`}
@@ -2374,35 +2269,36 @@ export const BoardsPanel = React.memo(function BoardsPanel({
                           {info.className}
                         </span>
                       )}
-                      <span className="min-w-0 truncate">{info?.title || '自訂最愛看板'}</span>
+                      {info?.nuserRaw && (
+                        <span
+                          className={`font-mono-num ml-auto shrink-0 whitespace-nowrap rounded-md px-1.5 py-0.5 font-semibold ${fontScale.badge} ${getHotnessColor(
+                            info.nuser,
+                            info.nuserRaw,
+                          )}`}
+                        >
+                          {info.nuserRaw}
+                        </span>
+                      )}
+                    </div>
+                    <p
+                      className={`${isUltraDensity ? 'mt-0' : 'mt-0.5'} min-w-0 truncate text-[var(--text-secondary)] ${fontScale.subtitle}`}
+                    >
+                      {info?.title || '自訂最愛看板'}
                     </p>
                   </button>
                 )}
 
-                <div className="ml-1 flex shrink-0 items-center">
-                  {batchReorderMode ? (
-                    <button
-                      type="button"
-                      onClick={() => toggleFavorite(name)}
-                      title="移出我的最愛"
-                      aria-label={`移出我的最愛 ${displayName}`}
-                      className="flex h-10 w-10 items-center justify-center rounded-lg text-[var(--text-muted)] transition active:scale-95 hover:bg-rose-500/15 hover:text-rose-400 md:h-8 md:w-8"
-                    >
-                      <X className="h-4 w-4" />
-                    </button>
-                  ) : (
-                    info?.nuserRaw && (
-                      <span
-                        className={`font-mono-num shrink-0 whitespace-nowrap rounded-md px-1.5 py-0.5 font-semibold ${fontScale.badge} ${getHotnessColor(
-                          info.nuser,
-                          info.nuserRaw,
-                        )}`}
-                      >
-                        {info.nuserRaw}
-                      </span>
-                    )
-                  )}
-                </div>
+                {batchReorderMode && (
+                  <button
+                    type="button"
+                    onClick={() => toggleFavorite(name)}
+                    title="移出我的最愛"
+                    aria-label={`移出我的最愛 ${displayName}`}
+                    className="-mr-2 flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[var(--text-muted)] transition active:scale-95 hover:bg-rose-500/15 hover:text-rose-400 md:-mr-1.5 md:h-8 md:w-8"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                )}
               </div>
             );
           };
@@ -2588,7 +2484,7 @@ export const BoardsPanel = React.memo(function BoardsPanel({
                 data-favorite-board={node.board}
                 data-favorite-nested="true"
                 data-board-unread={unread ? 'true' : undefined}
-                className={`group no-touch-callout flex select-none items-center justify-between gap-2 rounded-xl px-2.5 transition-colors ${boardRowPadding} ${
+                className={`group no-touch-callout flex select-none items-center rounded-xl px-2 transition-colors ${boardRowPadding} ${
                   active
                     ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
                     : 'active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]'
@@ -2613,10 +2509,6 @@ export const BoardsPanel = React.memo(function BoardsPanel({
                         testId={`board-unread-${node.board}`}
                       />
                     )}
-                  </div>
-                  <p
-                    className={`${isUltraDensity ? 'mt-0' : 'mt-0.5'} flex min-w-0 items-center gap-1.5 truncate text-[var(--text-secondary)] ${fontScale.subtitle}`}
-                  >
                     {info?.className && (
                       <span
                         className={`shrink-0 whitespace-nowrap rounded bg-[var(--bg-elevated)] px-1.5 py-[0.0625rem] text-[var(--text-muted)] ${fontScale.badge}`}
@@ -2624,21 +2516,23 @@ export const BoardsPanel = React.memo(function BoardsPanel({
                         {info.className}
                       </span>
                     )}
-                    <span className="min-w-0 truncate">{info?.title || '自訂最愛看板'}</span>
+                    {info?.nuserRaw && (
+                      <span
+                        className={`font-mono-num ml-auto shrink-0 whitespace-nowrap rounded-md px-1.5 py-0.5 font-semibold ${fontScale.badge} ${getHotnessColor(
+                          info.nuser,
+                          info.nuserRaw,
+                        )}`}
+                      >
+                        {info.nuserRaw}
+                      </span>
+                    )}
+                  </div>
+                  <p
+                    className={`${isUltraDensity ? 'mt-0' : 'mt-0.5'} min-w-0 truncate text-[var(--text-secondary)] ${fontScale.subtitle}`}
+                  >
+                    {info?.title || '自訂最愛看板'}
                   </p>
                 </button>
-                {info?.nuserRaw && (
-                  <div className="ml-1 flex shrink-0 items-center">
-                    <span
-                      className={`font-mono-num shrink-0 whitespace-nowrap rounded-md px-1.5 py-0.5 font-semibold ${fontScale.badge} ${getHotnessColor(
-                        info.nuser,
-                        info.nuserRaw,
-                      )}`}
-                    >
-                      {info.nuserRaw}
-                    </span>
-                  </div>
-                )}
               </div>
             );
           };
@@ -2696,7 +2590,7 @@ export const BoardsPanel = React.memo(function BoardsPanel({
                   data-folder-key={stableFolderKey}
                   aria-expanded={isExpanded}
                   onClick={() => toggleFolderExpanded(stableFolderKey)}
-                  className={`no-touch-callout group flex w-full select-none items-center justify-between gap-2 rounded-xl px-2.5 text-left transition-colors ${
+                  className={`no-touch-callout group flex w-full select-none items-center justify-between gap-2 rounded-xl px-2 text-left transition-colors ${
                     isUltraDensity ? 'py-1.5' : 'min-h-[2.75rem] py-2'
                   } ${
                     isExpanded
@@ -2885,11 +2779,10 @@ export const BoardsPanel = React.memo(function BoardsPanel({
                 ))}
               </div>
             ) : (
-              hotBoards.map((board, idx) => (
+              hotBoards.map((board) => (
                 <HotBoardRow
                   key={board.name}
                   board={board}
-                  rank={idx + 1}
                   active={isBoardRowActive(board.name)}
                   fav={isFavorite(board.name)}
                   isUltraDensity={isUltraDensity}

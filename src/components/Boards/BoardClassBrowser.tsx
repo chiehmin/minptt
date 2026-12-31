@@ -6,11 +6,10 @@ import {
   Folder,
   FolderTree,
   RefreshCw,
-  Star,
 } from 'lucide-react';
 import type { BoardClassEntry } from '../../../shared/types';
 import { formatBoardClassTitle } from '../../../shared/pttParserCore';
-import { triggerIconPop } from '../../lib/motion';
+import { BoardDirectoryRow } from './BoardsListRows';
 
 export interface BoardClassBreadcrumb {
   classId: number;
@@ -86,7 +85,7 @@ export const BoardClassBrowser = React.memo(function BoardClassBrowser({
       {/* Breadcrumb & Level Navigation Bar */}
       <div
         data-testid="board-class-breadcrumbs"
-        className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)]/80 bg-[var(--bg-elevated)]/70 px-2 py-1.5"
+        className="mx-1.5 flex items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)]/80 bg-[var(--bg-elevated)]/70 px-2 py-1.5"
       >
         <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto no-scrollbar">
           {isNested && (
@@ -210,9 +209,9 @@ export const BoardClassBrowser = React.memo(function BoardClassBrowser({
                   data-cls-id={entry.classId}
                   data-testid={`board-class-item-${entry.classId}`}
                   onClick={() => onEnterClass(entry.classId, primaryLabel)}
-                  className={`group no-touch-callout flex w-full select-none items-center justify-between gap-2 rounded-xl px-2.5 text-left transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] ${boardRowPadding}`}
+                  className={`group no-touch-callout flex w-full select-none items-center justify-between gap-1.5 rounded-xl px-2 text-left transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] ${boardRowPadding}`}
                 >
-                  <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                  <div className="flex min-w-0 flex-1 items-center gap-2">
                     <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent-strong)]">
                       <Folder className="h-4 w-4 shrink-0" />
                     </span>
@@ -223,19 +222,19 @@ export const BoardClassBrowser = React.memo(function BoardClassBrowser({
                         >
                           {primaryLabel}
                         </span>
+                        {showClassPill && (
+                          <span
+                            className={`shrink-0 whitespace-nowrap rounded bg-[var(--bg-elevated)] px-1.5 py-[0.0625rem] text-[var(--text-muted)] ${fontScale.badge}`}
+                          >
+                            {entry.className}
+                          </span>
+                        )}
                       </div>
-                      {(showClassPill || subtitleText) && (
+                      {subtitleText && (
                         <p
-                          className={`${isUltraDensity ? 'mt-0' : 'mt-0.5'} flex min-w-0 items-center gap-1.5 truncate text-[var(--text-secondary)] ${fontScale.subtitle}`}
+                          className={`${isUltraDensity ? 'mt-0' : 'mt-0.5'} min-w-0 truncate text-[var(--text-secondary)] ${fontScale.subtitle}`}
                         >
-                          {showClassPill && (
-                            <span
-                              className={`shrink-0 whitespace-nowrap rounded bg-[var(--bg-elevated)] px-1.5 py-[0.0625rem] text-[var(--text-muted)] ${fontScale.badge}`}
-                            >
-                              {entry.className}
-                            </span>
-                          )}
-                          {subtitleText && <span className="min-w-0 truncate">{subtitleText}</span>}
+                          {subtitleText}
                         </p>
                       )}
                     </div>
@@ -248,72 +247,24 @@ export const BoardClassBrowser = React.memo(function BoardClassBrowser({
             const active = isBoardRowActive(entry.name);
             const fav = isFavorite(entry.name);
             return (
-              <div
+              <BoardDirectoryRow
                 key={`cls-board-${entry.name}`}
-                data-cls-board={entry.name}
-                className={`group no-touch-callout flex select-none items-center justify-between gap-2 rounded-xl px-2.5 transition ${boardRowPadding} ${
-                  active
-                    ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
-                    : 'active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]'
-                }`}
-              >
-                <button
-                  type="button"
-                  onClick={() => onSelectBoard(entry.name)}
-                  className="no-touch-callout min-w-0 flex-1 select-none text-left"
-                >
-                  <div className="flex min-w-0 items-center gap-1.5">
-                    <span
-                      className={`min-w-0 flex-1 truncate font-semibold ${fontScale.boardName} ${
-                        active ? 'text-[var(--accent-strong)]' : 'text-[var(--text-primary)]'
-                      }`}
-                    >
-                      {entry.name}
-                    </span>
-                  </div>
-                  <p
-                    className={`${isUltraDensity ? 'mt-0' : 'mt-0.5'} flex min-w-0 items-center gap-1.5 truncate text-[var(--text-secondary)] ${fontScale.subtitle}`}
-                  >
-                    {entry.className && (
-                      <span
-                        className={`shrink-0 whitespace-nowrap rounded bg-[var(--bg-elevated)] px-1.5 py-[0.0625rem] text-[var(--text-muted)] ${fontScale.badge}`}
-                      >
-                        {entry.className}
-                      </span>
-                    )}
-                    <span className="min-w-0 truncate">{entry.title}</span>
-                  </p>
-                </button>
-
-                <div className="ml-1.5 flex shrink-0 items-center gap-1.5">
-                  {entry.nuserRaw && (
-                    <span
-                      className={`font-mono-num shrink-0 whitespace-nowrap rounded-md px-1.5 py-0.5 font-semibold ${fontScale.badge} ${getHotnessColor(
-                        entry.nuser,
-                        entry.nuserRaw,
-                      )}`}
-                    >
-                      {entry.nuserRaw}
-                    </span>
-                  )}
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      if (!fav) triggerIconPop(e.currentTarget);
-                      onToggleFavorite(entry.name);
-                    }}
-                    title={fav ? '取消最愛' : '加入最愛'}
-                    aria-label={fav ? `取消最愛 ${entry.name}` : `加入最愛 ${entry.name}`}
-                    className={`flex h-10 w-10 items-center justify-center rounded-lg transition active:scale-95 md:h-8 md:w-8 ${
-                      fav
-                        ? 'text-amber-400 hover:bg-amber-500/10'
-                        : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
-                    }`}
-                  >
-                    <Star className={`h-4 w-4 ${fav ? 'fill-current' : ''}`} />
-                  </button>
-                </div>
-              </div>
+                boardName={entry.name}
+                className={entry.className}
+                title={entry.title}
+                nuser={entry.nuser}
+                nuserRaw={entry.nuserRaw}
+                showNuserBadge={Boolean(entry.nuserRaw)}
+                dataAttr="cls"
+                active={active}
+                fav={fav}
+                isUltraDensity={isUltraDensity}
+                boardRowPadding={boardRowPadding}
+                fontScale={fontScale}
+                getHotnessColorFn={getHotnessColor}
+                onSelectBoard={onSelectBoard}
+                onToggleFavorite={onToggleFavorite}
+              />
             );
           })}
         </div>

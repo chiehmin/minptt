@@ -970,10 +970,39 @@ async function main() {
       await clickButtonByText(cdp, '[data-testid="mobile-bottom-nav"]', '看板');
       await delay(200);
       await assertNoHorizontalOverflow(cdp, 'mobile-boards-dark');
+      await saveShot(cdp, opts.outDir, 'mobile-boards-fav-dark.png');
 
       // BoardsPanel scroll persistence, filter isolation & tab-switch zero-flash
       await clickButtonByText(cdp, '[data-testid="boards-pane"]', '熱門');
       await delay(180);
+      await assertNoHorizontalOverflow(cdp, 'mobile-boards-hot-dark');
+      const hotRowMetrics = await evalJs(
+        cdp,
+        `(() => {
+          const row = document.querySelector('[data-hot-board]');
+          if (!row) return null;
+          const p = row.querySelector('p');
+          const rowRect = row.getBoundingClientRect();
+          const pRect = p ? p.getBoundingClientRect() : null;
+          const firstSpan = row.querySelector('span')?.textContent?.trim() ?? '';
+          return {
+            rowWidth: rowRect.width,
+            subtitleWidth: pRect?.width ?? 0,
+            firstSpan,
+          };
+        })()`,
+      );
+      if (hotRowMetrics && hotRowMetrics.rowWidth > 0) {
+        assert(
+          !/^\d+$/.test(hotRowMetrics.firstSpan),
+          `Hot board row should not render a leading numeric rank, got "${hotRowMetrics.firstSpan}"`,
+        );
+        assert(
+          hotRowMetrics.subtitleWidth / hotRowMetrics.rowWidth >= 0.85,
+          `Hot board subtitle should span full row width, got ${hotRowMetrics.subtitleWidth.toFixed(1)}/${hotRowMetrics.rowWidth.toFixed(1)}`,
+        );
+      }
+      await saveShot(cdp, opts.outDir, 'mobile-boards-hot-dark.png');
       const scrollOk = await evalJs(
         cdp,
         `(() => {

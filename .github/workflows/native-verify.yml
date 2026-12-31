@@ -7,6 +7,10 @@ on:
         description: "Also run stateless --live-http checks (www.ptt.cc HTTPS, saveImage, shortenUrl, PNG/GIF upload, fetchLinkPreview; 0 BBS logins)"
         type: boolean
         default: false
+      include_ipad:
+        description: "Also run offline iPad Simulator layout smoke check"
+        type: boolean
+        default: false
   push:
     branches:
       - main
@@ -53,8 +57,74 @@ permissions:
 # simulator/emulator smoke checks and NEVER uploads compiled binaries or shares
 # build artifacts with release workflows (mobile.yml / testflight-nightly / playstore-nightly).
 jobs:
+  changes:
+    name: Detect Affected Native Platforms
+    runs-on: ubuntu-latest
+    outputs:
+      ios: ${{ steps.filter.outputs.ios }}
+      android: ${{ steps.filter.outputs.android }}
+      live_http: ${{ steps.filter.outputs.live_http }}
+    steps:
+      - uses: actions/checkout@v7
+        if: github.event_name == 'pull_request' || (github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/v'))
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          sparse-checkout: |
+            .github/workflows/native-verify.yml
+
+      - name: Classify changed native paths
+        id: filter
+        run: |
+          set -euo pipefail
+          LIVE_HTTP="false"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.live_http }}" = "true" ]; then
+            LIVE_HTTP="true"
+          elif [ "${{ github.event_name }}" = "push" ] && [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            LIVE_HTTP="true"
+          fi
+          echo "live_http=${LIVE_HTTP}" >> "$GITHUB_OUTPUT"
+
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            echo "ios=true" >> "$GITHUB_OUTPUT"
+            echo "android=true" >> "$GITHUB_OUTPUT"
+            echo "Full native run (event=${{ github.event_name }}, ref=${{ github.ref }}, live_http=${LIVE_HTTP})."
+            exit 0
+          fi
+
+          CHANGED=""
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            BASE_REF="${{ github.base_ref }}"
+            git fetch --no-tags --filter=blob:none origin "${BASE_REF}" >/dev/null 2>&1 || true
+            CHANGED="$(git diff --name-only "origin/${BASE_REF}...HEAD" 2>/dev/null || true)"
+          elif [ "${{ github.event.before }}" != "0000000000000000000000000000000000000000" ]; then
+            CHANGED="$(git diff --name-only "${{ github.event.before }}..HEAD" 2>/dev/null || true)"
+          fi
+
+          if [ -z "$CHANGED" ]; then
+            echo "ios=true" >> "$GITHUB_OUTPUT"
+            echo "android=true" >> "$GITHUB_OUTPUT"
+            echo "No diff range resolved; failing open to run both iOS and Android."
+            exit 0
+          fi
+
+          SHARED_RE='^(src/native/|src/lib/(nativeSmoke|imageMetadataStrip|backButton|keyboardInset)\.ts$|src/api/mediaTools\.ts$|capacitor\.config\.ts$|scripts/lib/native-smoke-bundle\.mjs$|\.github/workflows/native-verify\.yml$)'
+          IOS="false"
+          ANDROID="false"
+          if printf '%s\n' "$CHANGED" | grep -qE "^(ios/|scripts/verify-ios-sim\.mjs$)|${SHARED_RE}"; then
+            IOS="true"
+          fi
+          if printf '%s\n' "$CHANGED" | grep -qE "^(android/|scripts/verify-android-emu\.mjs$)|${SHARED_RE}"; then
+            ANDROID="true"
+          fi
+          echo "ios=${IOS}" >> "$GITHUB_OUTPUT"
+          echo "android=${ANDROID}" >> "$GITHUB_OUTPUT"
+          echo "Changed native targets: ios=${IOS}, android=${ANDROID}, live_http=${LIVE_HTTP}"
+
   ios-sim:
     name: iOS Simulator Smoke (Offline)
+    needs: [changes]
+    if: needs.changes.outputs.ios == 'true'
     runs-on: xcode-27
     timeout-minutes: 25
     steps:
@@ -63,88 +133,29 @@ jobs:
       - uses: ./.github/actions/setup-ios-spm
 
       - name: Run offline iOS Simulator smoke suite
-        run: npm run verify:ios
+        # Typecheck is enforced by mobile.yml `verify`. Keep the simulator booted on this
+        # ephemeral VM to skip shutdown delay and reuse it directly for tag --live-http runs.
+        run: node scripts/verify-ios-sim.mjs --skip-typecheck --keep-booted
+
+      - name: Run stateless live HTTPS smoke on booted iOS Simulator (0 BBS logins)
+        if: needs.changes.outputs.live_http == 'true'
+        run: |
+          npm run test:live:http
+          node scripts/verify-ios-sim.mjs --live-http --skip-typecheck --keep-booted
 
       - name: Upload iOS Simulator logs & screenshots on failure
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: verify-ios-offline
+          name: verify-ios-smoke
           path: artifacts/verify-ios
           retention-days: 7
 
-  android-emu:
-    name: Android Emulator Smoke (Offline)
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: "24"
-          cache: "npm"
-
-      - uses: actions/setup-java@v6
-        with:
-          distribution: "temurin"
-          java-version: "21"
-
-      - name: Setup Gradle cache
-        uses: gradle/actions/setup-gradle@v6
-        with:
-          gradle-home-cache-cleanup: true
-
-      - name: Ensure Android SDK 36 & build-tools 36.0.0
-        run: |
-          if [ -d "${ANDROID_HOME}/platforms/android-36" ] && [ -d "${ANDROID_HOME}/build-tools/36.0.0" ]; then
-            echo "Android SDK 36 already present."
-          else
-            SDKMANAGER="$(find "${ANDROID_HOME}/cmdline-tools" -maxdepth 3 -name sdkmanager 2>/dev/null | sort -V | tail -n 1 || command -v sdkmanager)"
-            yes | "$SDKMANAGER" --licenses >/dev/null || true
-            "$SDKMANAGER" "platform-tools" "platforms;android-36" "build-tools;36.0.0"
-          fi
-
-      - name: Enable KVM permissions
-        run: |
-          if [ -e /dev/kvm ]; then
-            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
-            sudo udevadm control --reload-rules || true
-            sudo udevadm trigger --name-match=kvm || true
-          fi
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Run offline Android Emulator smoke suite
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 35
-          target: google_apis
-          arch: x86_64
-          profile: pixel_8
-          force-avd-creation: false
-          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -memory 4096
-          disable-animations: true
-          script: |
-            adb shell settings put global hide_error_dialogs 1 || true
-            adb shell settings put secure anr_show_background 0 || true
-            npm run verify:android
-
-      - name: Upload Android Emulator logs & screenshots on failure
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: verify-android-offline
-          path: artifacts/verify-android
-          retention-days: 7
-
-  live-http-ios:
-    name: iOS Simulator Live HTTPS (0 BBS logins)
-    needs: [ios-sim]
+  ios-sim-ipad:
+    name: iOS iPad Simulator Smoke (Offline)
     if: >-
-      (github.event_name == 'workflow_dispatch' && inputs.live_http == true) ||
-      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+      (github.event_name == 'workflow_dispatch' && inputs.include_ipad == true)
     runs-on: xcode-27
     timeout-minutes: 25
     steps:
@@ -152,25 +163,21 @@ jobs:
 
       - uses: ./.github/actions/setup-ios-spm
 
-      - name: Run stateless live HTTPS smoke (0 BBS logins)
-        run: |
-          npm run test:live:http
-          npm run verify:ios:live
+      - name: Run offline iPad Simulator smoke suite
+        run: node scripts/verify-ios-sim.mjs --device iPad --skip-typecheck --keep-booted
 
-      - name: Upload iOS Live HTTPS logs & screenshots on failure
+      - name: Upload iPad Simulator logs & screenshots on failure
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: verify-ios-live-http
+          name: verify-ios-ipad
           path: artifacts/verify-ios
           retention-days: 7
 
-  live-http-android:
-    name: Android Emulator Live HTTPS (0 BBS logins)
-    needs: [android-emu]
-    if: >-
-      (github.event_name == 'workflow_dispatch' && inputs.live_http == true) ||
-      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
+  android-emu:
+    name: Android Emulator Smoke (Offline)
+    needs: [changes]
+    if: needs.changes.outputs.android == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -201,6 +208,12 @@ jobs:
             "$SDKMANAGER" "platform-tools" "platforms;android-36" "build-tools;36.0.0"
           fi
 
+      - name: Cache Android API 35 emulator system image
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.ANDROID_HOME }}/system-images/android-35/google_apis/x86_64
+          key: ${{ runner.os }}-android-sysimg-35-google-apis-x86_64-v1
+
       - name: Enable KVM permissions
         run: |
           if [ -e /dev/kvm ]; then
@@ -212,8 +225,14 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Run stateless Android Live HTTPS smoke (0 BBS logins)
+      - name: Build offline Android debug binary before emulator boot
+        # Compiling before launching the emulator avoids CPU contention and Launcher ANRs.
+        run: node scripts/verify-android-emu.mjs --build-only --skip-typecheck
+
+      - name: Run Android Emulator smoke suite
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          RUN_LIVE_HTTP: ${{ needs.changes.outputs.live_http }}
         with:
           api-level: 35
           target: google_apis
@@ -225,12 +244,13 @@ jobs:
           script: |
             adb shell settings put global hide_error_dialogs 1 || true
             adb shell settings put secure anr_show_background 0 || true
-            npm run verify:android:live
+            node scripts/verify-android-emu.mjs --skip-build --keep-booted
+            test "${RUN_LIVE_HTTP}" != "true" || node scripts/verify-android-emu.mjs --live-http --skip-typecheck --keep-booted
 
-      - name: Upload Android Live HTTPS logs & screenshots on failure
+      - name: Upload Android Emulator logs & screenshots on failure
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: verify-android-live-http
+          name: verify-android-smoke
           path: artifacts/verify-android
           retention-days: 7

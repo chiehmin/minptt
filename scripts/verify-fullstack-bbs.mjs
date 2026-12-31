@@ -52,6 +52,8 @@ const REPO_ROOT = resolve(SCRIPT_DIR, '..');
 const DIST_DIR = join(REPO_ROOT, 'dist');
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
+const PROFILE = (process.env.PTT_DOCKER_BBS_PROFILE || 'classic').trim().toLowerCase();
+const IS_NEST = PROFILE === 'nest';
 const TCP_HOST = (process.env.PTT_DOCKER_BBS_HOST || '127.0.0.1').trim();
 const TCP_PORT = Number(process.env.PTT_DOCKER_BBS_PORT || '3023');
 const USER1 = (process.env.PTT_TEST_USER1 || 'tester12char').trim();
@@ -76,6 +78,22 @@ const PINNED_NOTICE = {
 
 function assert(cond, message) {
   if (!cond) throw new Error(message);
+}
+
+function deriveAid(articleId) {
+  const m = /^([MG])\.(\d+)\.A\.([0-9A-Fa-f]{3})$/.exec(articleId);
+  assert(m, `Cannot derive #AID from ${articleId}`);
+  const alphabet = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_';
+  const typeBits = m[1] === 'M' ? 0n : 1n;
+  const tsBits = BigInt(Number.parseInt(m[2], 10)) & 0xffffffffn;
+  const randBits = BigInt(Number.parseInt(m[3], 16)) & 0xfffn;
+  let val = (typeBits << 44n) | (tsBits << 12n) | randBits;
+  let chars = '';
+  for (let i = 0; i < 8; i++) {
+    chars = alphabet[Number(val & 0x3fn)] + chars;
+    val >>= 6n;
+  }
+  return `#${chars}`;
 }
 
 function assertLoopbackHost(host) {
@@ -186,6 +204,9 @@ async function startFullStackServer(state) {
       sendJson(res, 200, {
         boards: [
           { name: 'TestClassic', nuser: 1, nuserRaw: '1', className: 'TEST', title: 'Classic E2E' },
+          ...(IS_NEST
+            ? [{ name: 'TestNest', nuser: 1, nuserRaw: '1', className: 'TEST', title: 'Nest E2E' }]
+            : []),
         ],
       });
       return;
@@ -244,6 +265,28 @@ async function startFullStackServer(state) {
           },
           hasAnsiArt: false,
           commentMode: 'legacy',
+        });
+        return;
+      }
+      if (board.toLowerCase() === 'testnest' && articleId === state.nestId) {
+        sendJson(res, 200, {
+          id: articleId,
+          board: 'TestNest',
+          aid: state.nestAid,
+          author: `${USER1} (Tester12)`,
+          authorId: USER1,
+          title: state.nestTitle,
+          category: null,
+          cleanTitle: state.nestTitle,
+          date: 'Thu Dec 31 18:31:00 2026',
+          url: `https://www.ptt.cc/bbs/TestNest/${articleId}.html`,
+          lines: [{ segments: [{ type: 'text', text: state.nestBody }] }],
+          pushes: [],
+          media: [],
+          stats: { total: 0, push: 0, boo: 0, arrow: 0, score: 0 },
+          hasAnsiArt: false,
+          commentMode: 'nest',
+          rating: { enabled: true, upvotes: 0, downvotes: 0, score: 0, myVote: 0, commentCount: 0 },
         });
         return;
       }
@@ -438,6 +481,12 @@ async function main() {
     articleMode: '404',
     boardFetches: 0,
     articleFetches: 0,
+    nestId: null,
+    nestAid: null,
+    nestTitle: '全端巢狀留言測試',
+    nestBody: '驗證 CONFIG_NEST 多行留言與獨立評分。',
+    nestCommentLine1: '全端巢狀第一行',
+    nestCommentLine2: '全端巢狀第二行',
   };
 
   const server = await startFullStackServer(state);
@@ -603,20 +652,7 @@ async function main() {
       if (aidMatch) {
         state.publishedAid = aidMatch[0];
       } else {
-        // Fallback: compute deterministic 48-bit pttbbs #AID from M.<ts>.A.<rand>.
-        const m = /^([MG])\.(\d+)\.A\.([0-9A-Fa-f]{3})$/.exec(state.publishedId);
-        assert(m, `Cannot derive #AID from ${state.publishedId}`);
-        const alphabet = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_';
-        const typeBits = m[1] === 'M' ? 0n : 1n;
-        const tsBits = BigInt(Number.parseInt(m[2], 10)) & 0xffffffffn;
-        const randBits = BigInt(Number.parseInt(m[3], 16)) & 0xfffn;
-        let val = (typeBits << 44n) | (tsBits << 12n) | randBits;
-        let chars = '';
-        for (let i = 0; i < 8; i++) {
-          chars = alphabet[Number(val & 0x3fn)] + chars;
-          val >>= 6n;
-        }
-        state.publishedAid = `#${chars}`;
+        state.publishedAid = deriveAid(state.publishedId);
       }
       await saveShot(cdp, opts.outDir, '01-optimistic-404.png');
     });
@@ -784,9 +820,146 @@ async function main() {
       await checkTombstone('after-server-catchup');
     });
 
+    if (IS_NEST) {
+      await step('8. CONFIG_NEST UI: publish on TestNest, send multiline comment, upvote, and delete', async () => {
+        // Re-authenticate after Page.reload (web PWA does not persist password).
+        // Never match `USER1` in document.body because the tombstone & saved ID also contain it.
+        await clickButtonByText(cdp, '[data-testid="mobile-bottom-nav"]', '設定');
+        await waitUntil(
+          cdp,
+          `(document.body.textContent || '').includes('尚未登入 PTT') || (document.body.textContent || '').includes('已連線')`,
+          10_000,
+          'SettingsPanel auth status before Nest step',
+        );
+        const needsLogin = await evalJs(cdp, `(document.body.textContent || '').includes('尚未登入 PTT')`);
+        if (needsLogin) {
+          await clickButtonByText(cdp, null, '登入', { exact: true });
+          await waitUntil(
+            cdp,
+            `Boolean(document.querySelector('input[placeholder="輸入你的 PTT 帳號"]'))`,
+            10_000,
+            'LoginModal username input (Nest)',
+          );
+          await setInputValue(cdp, 'input[placeholder="輸入你的 PTT 帳號"]', USER1);
+          await setInputValue(cdp, 'input[placeholder="輸入密碼"]', PASS1);
+          await clickButtonByText(cdp, null, '登入 PTT');
+          await waitUntil(
+            cdp,
+            `!document.querySelector('input[placeholder="輸入你的 PTT 帳號"]') && (document.body.textContent || '').includes('已連線')`,
+            15_000,
+            'authenticated UI state (Nest)',
+          );
+        }
+
+        await evalJs(cdp, `window.location.hash = '#/TestNest'; true`);
+        await waitUntil(
+          cdp,
+          `Boolean(document.querySelector('button[aria-label="發表文章"]'))`,
+          10_000,
+          'TestNest compose button',
+        );
+        await clickSelector(cdp, 'button[aria-label="發表文章"]');
+        await waitUntil(
+          cdp,
+          `Boolean(document.querySelector('input[placeholder="輸入文章標題..."]'))`,
+          10_000,
+          'PostComposerModal title input (Nest)',
+        );
+        await setInputValue(cdp, 'input[placeholder="輸入文章標題..."]', state.nestTitle);
+        await setInputValue(cdp, 'textarea[placeholder^="輸入文章內文"]', state.nestBody);
+        await clickButtonByText(cdp, '[role="dialog"]', '發表');
+        await waitUntil(
+          cdp,
+          `(() => {
+            if (document.querySelector('input[placeholder="輸入文章標題..."]')) return false;
+            return Array.from(document.querySelectorAll('[data-article-key^="TestNest:"]')).some((r) =>
+              (r.textContent || '').includes(${JSON.stringify(state.nestTitle)}),
+            );
+          })()`,
+          20_000,
+          'optimistic post row in TestNest',
+        );
+        const captured = await evalJs(
+          cdp,
+          `(() => {
+            const row = Array.from(document.querySelectorAll('[data-article-key^="TestNest:"]')).find((r) =>
+              (r.textContent || '').includes(${JSON.stringify(state.nestTitle)}),
+            );
+            return row ? (row.getAttribute('data-article-key') || '').replace(/^TestNest:/, '') : null;
+          })()`,
+        );
+        assert(captured && /^M\.\d+\.A\.[0-9A-F]{3}$/.test(captured), `Unexpected TestNest article id: ${captured}`);
+        state.nestId = captured;
+        state.nestAid = deriveAid(captured);
+
+        await clickSelector(cdp, `[data-article-key="TestNest:${state.nestId}"]`);
+        await waitUntil(
+          cdp,
+          `Boolean(document.querySelector('[data-testid="nest-comment-input"]')) && Boolean(document.querySelector('[data-testid="rating-upvote-btn"]'))`,
+          15_000,
+          'Nest multiline composer and rating bar',
+        );
+
+        await setInputValue(
+          cdp,
+          '[data-testid="nest-comment-input"]',
+          `${state.nestCommentLine1}\n${state.nestCommentLine2}`,
+        );
+        await delay(100);
+        await clickSelector(cdp, '[data-testid="nest-comment-submit"]');
+        await waitUntil(
+          cdp,
+          `(() => {
+            const input = document.querySelector('[data-testid="nest-comment-input"]');
+            const container = document.querySelector('[data-testid="push-list-container"]');
+            const txt = container?.textContent || '';
+            return Boolean(
+              input &&
+                input.value === '' &&
+                txt.includes(${JSON.stringify(state.nestCommentLine1)}) &&
+                txt.includes(${JSON.stringify(state.nestCommentLine2)}),
+            );
+          })()`,
+          20_000,
+          'Nest multiline comment rendered & input cleared',
+        );
+
+        await clickSelector(cdp, '[data-testid="rating-upvote-btn"]');
+        await waitUntil(
+          cdp,
+          `document.querySelector('[data-testid="rating-upvote-btn"]')?.getAttribute('aria-pressed') === 'true'`,
+          15_000,
+          'Nest independent upvote aria-pressed=true',
+        );
+        await saveShot(cdp, opts.outDir, '03-nest-multiline-and-rating.png');
+
+        await clickSelector(cdp, '[data-testid="reader-bottom-more"]');
+        await waitUntil(
+          cdp,
+          `Array.from(document.querySelectorAll('button')).some((b) => (b.textContent || '').trim() === '刪除文章')`,
+          6_000,
+          'Reader More 刪除文章 button (Nest)',
+        );
+        await clickButtonByText(cdp, null, '刪除文章', { exact: true });
+        await waitUntil(
+          cdp,
+          `Array.from(document.querySelectorAll('button')).some((b) => (b.textContent || '').trim() === '確認刪除')`,
+          6_000,
+          '確認刪除 button (Nest)',
+        );
+        await clickButtonByText(cdp, null, '確認刪除', { exact: true });
+        await waitUntil(
+          cdp,
+          `Boolean(document.querySelector('[data-testid="article-list-scroll"]')) && !document.querySelector('article')`,
+          20_000,
+          'return to TestNest list after delete',
+        );
+      });
+    }
+
     assert(consoleErrors.length === 0, `Unexpected console.error: ${consoleErrors.join(' | ')}`);
     assert(pageErrors.length === 0, `Uncaught page errors: ${pageErrors.join(' | ')}`);
-    console.log('\n[verify:fullstack] ALL 7 STEPS PASSED.');
+    console.log(`\n[verify:fullstack] ALL ${IS_NEST ? 8 : 7} STEPS PASSED.`);
   } catch (err) {
     if (cdp) await saveShot(cdp, opts.outDir, 'failure.png');
     throw err;

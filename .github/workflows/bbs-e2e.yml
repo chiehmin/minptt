@@ -27,6 +27,13 @@ on:
       - 'v*'
     paths:
       - 'src/bbs/**'
+      - '!src/bbs/session*.test.ts'
+      - '!src/bbs/sessionTestHelpers.ts'
+      - '!src/bbs/prompts.test.ts'
+      - '!src/bbs/protocol.test.ts'
+      - '!src/bbs/screen.test.ts'
+      - '!src/bbs/mailParser.test.ts'
+      - '!src/bbs/liveGuard.test.ts'
       - 'src/app/appOptimistic.ts'
       - 'shared/aid.ts'
       - 'shared/nestComments.ts'
@@ -36,6 +43,13 @@ on:
   pull_request:
     paths:
       - 'src/bbs/**'
+      - '!src/bbs/session*.test.ts'
+      - '!src/bbs/sessionTestHelpers.ts'
+      - '!src/bbs/prompts.test.ts'
+      - '!src/bbs/protocol.test.ts'
+      - '!src/bbs/screen.test.ts'
+      - '!src/bbs/mailParser.test.ts'
+      - '!src/bbs/liveGuard.test.ts'
       - 'src/app/appOptimistic.ts'
       - 'shared/aid.ts'
       - 'shared/nestComments.ts'
@@ -55,8 +69,10 @@ env:
   GHCR_IMAGE: ghcr.io/chiehmin/minptt-pttbbs
 
 jobs:
-  docker-bbs-e2e:
-    name: Real pttbbs E2E (${{ matrix.profile }})
+  # Ensure the pinned amd64 GHCR image exists once per profile before fanning out
+  # parallel E2E suite runners (prevents 4x redundant Docker builds on cache miss).
+  prepare-image:
+    name: Prepare pttbbs image (${{ matrix.profile }})
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
@@ -69,15 +85,11 @@ jobs:
     env:
       PTTBBS_REF: ${{ github.event_name == 'schedule' && 'main' || (inputs.pttbbs_ref || 'aba147c577b7908815444c25bfad4751163aabcd') }}
       PTTBBS_PROFILE: ${{ matrix.profile }}
-      PTT_DOCKER_BBS_CONTAINER: minptt-pttbbs
-      PTT_DOCKER_BBS_PORT: '3023'
     steps:
       - uses: actions/checkout@v7
-
-      - uses: actions/setup-node@v7
         with:
-          node-version: 22
-          cache: npm
+          sparse-checkout: |
+            docker/pttbbs
 
       - name: Compute deterministic image key
         id: meta
@@ -110,8 +122,6 @@ jobs:
           if [ "$PTTBBS_REF" = "$DEFAULT_PTTBBS_REF" ]; then
             IS_DEFAULT_REF="true"
           fi
-          # Only publish pinned default-ref images on same-repo runs so weekly upstream
-          # main drift checks and custom workflow_dispatch refs do not accumulate GHCR tags.
           CAN_LOGIN="false"
           if [ "${{ github.event_name }}" != "pull_request" ] || [ "${{ github.event.pull_request.head.repo.full_name }}" = "${{ github.repository }}" ]; then
             CAN_LOGIN="true"
@@ -121,14 +131,11 @@ jobs:
             CAN_PUSH="true"
           fi
           {
-            echo "image_key=$IMAGE_KEY"
-            echo "image_ref=$IMAGE_REF"
             echo "image_amd64=$IMAGE_AMD64"
             echo "latest_ref=$LATEST_REF"
             echo "pttbbs_ref=$RESOLVED_REF"
             echo "can_login=$CAN_LOGIN"
             echo "can_push=$CAN_PUSH"
-            echo "is_default_ref=$IS_DEFAULT_REF"
           } >> "$GITHUB_OUTPUT"
           echo "Resolved image key: $IMAGE_KEY (ref=$RESOLVED_REF, amd64=$IMAGE_AMD64, can_push=$CAN_PUSH)"
 
@@ -140,24 +147,24 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Pull prebuilt pttbbs image from GHCR if present
-        id: pull
+      - name: Check whether prebuilt amd64 image exists in GHCR
+        id: check
         run: |
           set -euo pipefail
-          if docker pull "${{ steps.meta.outputs.image_amd64 }}"; then
+          if docker manifest inspect "${{ steps.meta.outputs.image_amd64 }}" >/dev/null 2>&1; then
             echo "hit=true" >> "$GITHUB_OUTPUT"
-            echo "Prebuilt GHCR image hit: ${{ steps.meta.outputs.image_amd64 }}"
+            echo "GHCR manifest hit: ${{ steps.meta.outputs.image_amd64 }}"
           else
             echo "hit=false" >> "$GITHUB_OUTPUT"
-            echo "Prebuilt GHCR image miss; will build locally${{ steps.meta.outputs.can_push == 'true' && ' and publish to GHCR' || '' }}."
+            echo "GHCR manifest miss."
           fi
 
       - name: Set up Docker Buildx
-        if: steps.pull.outputs.hit != 'true'
+        if: steps.check.outputs.hit != 'true' && steps.meta.outputs.can_push == 'true'
         uses: docker/setup-buildx-action@v3
 
       - name: Build and publish prebuilt pttbbs image (same-repo pinned)
-        if: steps.pull.outputs.hit != 'true' && steps.meta.outputs.can_push == 'true'
+        if: steps.check.outputs.hit != 'true' && steps.meta.outputs.can_push == 'true'
         uses: docker/build-push-action@v6
         with:
           context: docker/pttbbs
@@ -174,14 +181,120 @@ jobs:
           cache-from: |
             type=gha,scope=pttbbs-${{ env.PTTBBS_PROFILE }}
             type=registry,ref=${{ steps.meta.outputs.latest_ref }}
-          cache-to: type=inline
+          cache-to: |
+            type=inline
+            type=gha,mode=max,scope=pttbbs-${{ env.PTTBBS_PROFILE }}
 
-      - name: Pull freshly published amd64 image
-        if: steps.pull.outputs.hit != 'true' && steps.meta.outputs.can_push == 'true'
-        run: docker pull "${{ steps.meta.outputs.image_amd64 }}"
+  docker-bbs-e2e:
+    name: Real pttbbs E2E (${{ matrix.profile }} / ${{ matrix.suite }})
+    needs: [prepare-image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: ${{ fromJson((github.event_name == 'workflow_dispatch' && inputs.profile != 'all') && format('["{0}"]', inputs.profile) || '["classic","nest"]') }}
+        suite: ${{ fromJson((github.event_name != 'schedule' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_dispatch' || inputs.pttbbs_ref == '' || inputs.pttbbs_ref == 'aba147c577b7908815444c25bfad4751163aabcd')) && '["auth-posts","guards-anon","interactions","fullstack"]' || '["all"]') }}
+    permissions:
+      contents: read
+      packages: read
+    env:
+      PTTBBS_REF: ${{ github.event_name == 'schedule' && 'main' || (inputs.pttbbs_ref || 'aba147c577b7908815444c25bfad4751163aabcd') }}
+      PTTBBS_PROFILE: ${{ matrix.profile }}
+      PTTBBS_SUITE: ${{ matrix.suite }}
+      PTT_DOCKER_BBS_CONTAINER: minptt-pttbbs
+      PTT_DOCKER_BBS_PORT: '3023'
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+
+      - name: Compute deterministic image key
+        id: meta
+        run: |
+          set -euo pipefail
+          RESOLVED_REF="$PTTBBS_REF"
+          if ! printf '%s' "$PTTBBS_REF" | grep -qE '^[0-9a-fA-F]{40}$'; then
+            REMOTE_SHA="$(git ls-remote https://github.com/ptt/pttbbs.git "$PTTBBS_REF" | awk 'NR==1 { print $1 }')"
+            if [ -n "$REMOTE_SHA" ]; then
+              RESOLVED_REF="$REMOTE_SHA"
+            fi
+          fi
+          IMAGE_KEY="$(
+            {
+              printf '%s\n%s\n' "$RESOLVED_REF" "$PTTBBS_PROFILE"
+              cat \
+                docker/pttbbs/Dockerfile \
+                docker/pttbbs/pttbbs.conf.append \
+                docker/pttbbs/minptt_seed.c \
+                docker/pttbbs/entrypoint.sh
+              if [ -d docker/pttbbs/patches ]; then
+                find docker/pttbbs/patches -maxdepth 1 -type f -name '*.patch' | LC_ALL=C sort | xargs -r cat
+              fi
+            } | sha256sum | cut -c1-12
+          )"
+          IMAGE_AMD64="${GHCR_IMAGE}:${PTTBBS_PROFILE}-${IMAGE_KEY}-amd64"
+          LATEST_REF="${GHCR_IMAGE}:${PTTBBS_PROFILE}-latest"
+          CAN_LOGIN="false"
+          if [ "${{ github.event_name }}" != "pull_request" ] || [ "${{ github.event.pull_request.head.repo.full_name }}" = "${{ github.repository }}" ]; then
+            CAN_LOGIN="true"
+          fi
+          {
+            echo "image_amd64=$IMAGE_AMD64"
+            echo "latest_ref=$LATEST_REF"
+            echo "pttbbs_ref=$RESOLVED_REF"
+            echo "can_login=$CAN_LOGIN"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Log in to GitHub Container Registry
+        if: steps.meta.outputs.can_login == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Pull image and start container in parallel with npm ci
+        id: pull
+        run: |
+          set -euo pipefail
+          LOG_DIR="${RUNNER_TEMP}/bbs-setup"
+          mkdir -p "$LOG_DIR"
+          (
+            npm ci
+            if [ "$PTTBBS_SUITE" = "fullstack" ] || [ "$PTTBBS_SUITE" = "all" ]; then
+              VITE_DISABLE_ANALYTICS=true npx vite build
+            fi
+          ) >"$LOG_DIR/node.log" 2>&1 &
+          pid_node=$!
+
+          HIT="false"
+          if docker pull "${{ steps.meta.outputs.image_amd64 }}"; then
+            HIT="true"
+            docker rm -f "$PTT_DOCKER_BBS_CONTAINER" 2>/dev/null || true
+            docker run -d \
+              --name "$PTT_DOCKER_BBS_CONTAINER" \
+              --shm-size=256m \
+              -p "127.0.0.1:${PTT_DOCKER_BBS_PORT}:3000" \
+              "${{ steps.meta.outputs.image_amd64 }}"
+          fi
+          echo "hit=$HIT" >> "$GITHUB_OUTPUT"
+
+          if ! wait "$pid_node"; then
+            echo "::error::npm ci / vite build failed"
+            cat "$LOG_DIR/node.log"
+            exit 1
+          fi
+
+      - name: Set up Docker Buildx (fallback local build)
+        if: steps.pull.outputs.hit != 'true'
+        uses: docker/setup-buildx-action@v3
 
       - name: Build pttbbs image locally (fork PR / custom ref / scheduled drift check)
-        if: steps.pull.outputs.hit != 'true' && steps.meta.outputs.can_push != 'true'
+        if: steps.pull.outputs.hit != 'true'
         uses: docker/build-push-action@v6
         with:
           context: docker/pttbbs
@@ -196,16 +309,17 @@ jobs:
             type=gha,scope=pttbbs-${{ env.PTTBBS_PROFILE }}
             type=registry,ref=${{ steps.meta.outputs.latest_ref }}
 
-      - name: Start isolated pttbbs container
+      - name: Wait for isolated pttbbs container to become healthy
         run: |
           set -euo pipefail
-          docker rm -f "$PTT_DOCKER_BBS_CONTAINER" 2>/dev/null || true
-          docker run -d \
-            --name "$PTT_DOCKER_BBS_CONTAINER" \
-            --shm-size=256m \
-            -p "127.0.0.1:${PTT_DOCKER_BBS_PORT}:3000" \
-            "${{ steps.meta.outputs.image_amd64 }}"
-
+          if [ "${{ steps.pull.outputs.hit }}" != "true" ]; then
+            docker rm -f "$PTT_DOCKER_BBS_CONTAINER" 2>/dev/null || true
+            docker run -d \
+              --name "$PTT_DOCKER_BBS_CONTAINER" \
+              --shm-size=256m \
+              -p "127.0.0.1:${PTT_DOCKER_BBS_PORT}:3000" \
+              "${{ steps.meta.outputs.image_amd64 }}"
+          fi
           for i in $(seq 1 45); do
             status="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$PTT_DOCKER_BBS_CONTAINER" 2>/dev/null || echo missing)"
             echo "[wait $i/45] container status=$status"
@@ -219,30 +333,26 @@ jobs:
             fi
             sleep 2
           done
-
           echo "Timed out waiting for pttbbs container to become healthy" >&2
           docker logs "$PTT_DOCKER_BBS_CONTAINER" || true
           exit 1
 
-      - name: Install Node dependencies
-        run: npm ci
-
-      - name: Run Docker pttbbs E2E integration tests
+      - name: Run Docker pttbbs E2E integration tests (${{ matrix.suite }})
+        if: matrix.suite != 'fullstack'
         env:
           PTT_DOCKER_BBS_TEST: '1'
           PTT_DOCKER_BBS_HOST: '127.0.0.1'
           PTT_DOCKER_BBS_PROFILE: ${{ env.PTTBBS_PROFILE }}
+          PTT_DOCKER_BBS_GROUP: ${{ matrix.suite }}
         run: npx vitest run src/bbs/docker.integration.test.ts
 
       - name: Run full-stack Chrome CDP + Docker pttbbs optimistic/tombstone E2E
+        if: matrix.suite == 'fullstack' || matrix.suite == 'all'
         env:
-          VITE_DISABLE_ANALYTICS: 'true'
           PTT_DOCKER_BBS_TEST: '1'
           PTT_DOCKER_BBS_HOST: '127.0.0.1'
           PTT_DOCKER_BBS_PROFILE: ${{ env.PTTBBS_PROFILE }}
-        run: |
-          npm run build:web
-          node scripts/verify-fullstack-bbs.mjs --skip-build
+        run: node scripts/verify-fullstack-bbs.mjs --skip-build
 
       - name: Collect container diagnostics on failure
         if: failure()
@@ -257,7 +367,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: bbs-e2e-logs-${{ env.PTTBBS_PROFILE }}
+          name: bbs-e2e-logs-${{ env.PTTBBS_PROFILE }}-${{ matrix.suite }}
           path: |
             artifacts/bbs-e2e
             artifacts/fullstack-bbs
@@ -269,7 +379,7 @@ jobs:
 
   publish-multiarch:
     name: Publish multi-arch GHCR image (${{ matrix.profile }})
-    needs: docker-bbs-e2e
+    needs: [prepare-image, docker-bbs-e2e]
     if: >-
       (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
       (github.event_name == 'workflow_dispatch' && (inputs.pttbbs_ref == '' || inputs.pttbbs_ref == 'aba147c577b7908815444c25bfad4751163aabcd'))
@@ -287,6 +397,9 @@ jobs:
       PTTBBS_PROFILE: ${{ matrix.profile }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            docker/pttbbs
 
       - name: Compute deterministic image key
         id: meta
@@ -319,7 +432,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Check if arm64 image already exists
+      - name: Check if arm64 image and latest manifest already match
         id: check
         run: |
           set -euo pipefail
@@ -327,6 +440,14 @@ jobs:
             echo "hit=true" >> "$GITHUB_OUTPUT"
           else
             echo "hit=false" >> "$GITHUB_OUTPUT"
+          fi
+          REF_SHA="$(docker buildx imagetools inspect --raw "${{ steps.meta.outputs.image_ref }}" 2>/dev/null | sha256sum | awk '{print $1}' || true)"
+          LAT_SHA="$(docker buildx imagetools inspect --raw "${{ steps.meta.outputs.latest_ref }}" 2>/dev/null | sha256sum | awk '{print $1}' || true)"
+          if [ -n "$REF_SHA" ] && [ "$REF_SHA" != "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" ] && [ "$REF_SHA" = "$LAT_SHA" ]; then
+            echo "manifest_synced=true" >> "$GITHUB_OUTPUT"
+            echo "Multi-arch manifest already up to date (${REF_SHA:0:12})."
+          else
+            echo "manifest_synced=false" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Set up Docker Buildx
@@ -348,9 +469,15 @@ jobs:
           build-args: |
             PTTBBS_REF=${{ env.PTTBBS_REF }}
             PTTBBS_PROFILE=${{ env.PTTBBS_PROFILE }}
-          cache-to: type=inline
+          cache-from: |
+            type=gha,scope=pttbbs-arm64-${{ env.PTTBBS_PROFILE }}
+            type=registry,ref=${{ steps.meta.outputs.latest_ref }}
+          cache-to: |
+            type=inline
+            type=gha,mode=max,scope=pttbbs-arm64-${{ env.PTTBBS_PROFILE }}
 
       - name: Publish multi-arch manifest list
+        if: steps.check.outputs.hit != 'true' || steps.check.outputs.manifest_synced != 'true'
         run: |
           set -euo pipefail
           docker buildx imagetools create \

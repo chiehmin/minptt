@@ -619,25 +619,74 @@ export async function runNativeSmokeSuite(): Promise<void> {
     });
 
     await runCheck('ptt-native-credential-vault-roundtrip', async () => {
+      const smokeAccount2 = '__minptt_smoke_2__';
+      const smokePassword2 = 'smoke-test-password-2';
       try {
         await PttNative.clearCredentials({ username: SMOKE_ACCOUNT }).catch(() => {});
+        await PttNative.clearCredentials({ username: smokeAccount2 }).catch(() => {});
+
         await PttNative.saveCredentials({ username: SMOKE_ACCOUNT, password: SMOKE_PASSWORD });
         const loaded = await PttNative.loadCredentials({ username: SMOKE_ACCOUNT });
         assert(
           loaded.username === SMOKE_ACCOUNT && loaded.password === SMOKE_PASSWORD,
           `Vault mismatch: ${JSON.stringify({ u: loaded.username, hasPw: Boolean(loaded.password) })}`,
         );
-        const list = await PttNative.listSavedAccounts();
+
+        await PttNative.saveCredentials({ username: smokeAccount2, password: smokePassword2 });
+        const listBoth = await PttNative.listSavedAccounts();
         assert(
-          list.accounts.includes(SMOKE_ACCOUNT),
-          `Saved account list missing smoke user: ${JSON.stringify(list.accounts)}`,
+          listBoth.accounts.includes(SMOKE_ACCOUNT) && listBoth.accounts.includes(smokeAccount2),
+          `Saved account list missing smoke users: ${JSON.stringify(listBoth.accounts)}`,
         );
+        assert(
+          listBoth.activeUsername === smokeAccount2,
+          `Expected activeUsername=${smokeAccount2}, got ${String(listBoth.activeUsername)}`,
+        );
+
+        // Switch active account back via saveCredentials on first account.
+        await PttNative.saveCredentials({ username: SMOKE_ACCOUNT, password: SMOKE_PASSWORD });
+        const afterSwitch = await PttNative.listSavedAccounts();
+        assert(
+          afterSwitch.activeUsername === SMOKE_ACCOUNT,
+          `Expected switched activeUsername=${SMOKE_ACCOUNT}, got ${String(afterSwitch.activeUsername)}`,
+        );
+
+        // deactivateOnly must clear active selection while retaining both saved entries.
+        await PttNative.clearCredentials({ username: SMOKE_ACCOUNT, deactivateOnly: true });
+        const afterDeactivate = await PttNative.listSavedAccounts();
+        assert(
+          afterDeactivate.activeUsername === null,
+          `Expected activeUsername=null after deactivateOnly, got ${String(afterDeactivate.activeUsername)}`,
+        );
+        assert(
+          afterDeactivate.accounts.includes(SMOKE_ACCOUNT) &&
+            afterDeactivate.accounts.includes(smokeAccount2),
+          `deactivateOnly dropped retained accounts: ${JSON.stringify(afterDeactivate.accounts)}`,
+        );
+        const retained = await PttNative.loadCredentials({ username: SMOKE_ACCOUNT });
+        assert(
+          retained.password === SMOKE_PASSWORD,
+          'Credential password lost after deactivateOnly',
+        );
+
+        // Targeted removal of first account preserves second account.
         await PttNative.clearCredentials({ username: SMOKE_ACCOUNT });
-        const afterClear = await PttNative.loadCredentials({ username: SMOKE_ACCOUNT });
-        assert(afterClear.password === null, 'Credential remained after clearCredentials');
-        return 'save/load/list/clear OK';
+        const afterClear1 = await PttNative.loadCredentials({ username: SMOKE_ACCOUNT });
+        assert(afterClear1.password === null, 'Credential remained after clearCredentials');
+        const listAfterClear1 = await PttNative.listSavedAccounts();
+        assert(
+          !listAfterClear1.accounts.includes(SMOKE_ACCOUNT) &&
+            listAfterClear1.accounts.includes(smokeAccount2),
+          `Targeted clear mismatch: ${JSON.stringify(listAfterClear1.accounts)}`,
+        );
+
+        await PttNative.clearCredentials({ username: smokeAccount2 });
+        const afterClear2 = await PttNative.loadCredentials({ username: smokeAccount2 });
+        assert(afterClear2.password === null, 'Second credential remained after clearCredentials');
+        return '2-account save/switch/deactivateOnly/list/clear OK';
       } finally {
         await PttNative.clearCredentials({ username: SMOKE_ACCOUNT }).catch(() => {});
+        await PttNative.clearCredentials({ username: smokeAccount2 }).catch(() => {});
       }
     });
 

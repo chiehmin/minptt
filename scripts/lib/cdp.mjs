@@ -297,6 +297,36 @@ export async function screenshotPng(cdp) {
   return Buffer.from(data, 'base64');
 }
 
+export async function dispatchTouchSwipe(
+  cdp,
+  { startX, startY, endX, endY, steps = 10, stepDelayMs = 16 },
+) {
+  const totalSteps = Math.max(1, steps);
+  await cdp.send('Input.dispatchTouchEvent', {
+    type: 'touchStart',
+    touchPoints: [{ x: Math.round(startX), y: Math.round(startY), id: 1 }],
+  });
+  for (let i = 1; i <= totalSteps; i++) {
+    const t = i / totalSteps;
+    await delay(stepDelayMs);
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchMove',
+      touchPoints: [
+        {
+          x: Math.round(startX + (endX - startX) * t),
+          y: Math.round(startY + (endY - startY) * t),
+          id: 1,
+        },
+      ],
+    });
+  }
+  await delay(stepDelayMs);
+  await cdp.send('Input.dispatchTouchEvent', {
+    type: 'touchEnd',
+    touchPoints: [],
+  });
+}
+
 export function startStaticServer(rootDir, { basePath = '/', customHandler } = {}) {
   const normalizedBase = basePath.endsWith('/') ? basePath : `${basePath}/`;
   const absRoot = resolve(rootDir);

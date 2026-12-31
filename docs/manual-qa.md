@@ -201,9 +201,9 @@
 | `CONFIG_NEST` 多行 `vtextarea` 留言、編刪本人留言、空清單、作者修文保留留言、獨立 `%` 評分與明細 | ✅ `Docker pttbbs E2E (nest)` |
 | FIFO 佇列／併發去重、我的最愛新增／排序／分隔線／移除持久化 | ✅ `Docker pttbbs E2E` + `T1-4`（空資料夾／跨資料夾拖曳） |
 | 信箱空箱快返、自寄、自存底稿、多頁閱讀、未讀轉已讀、指紋不符阻擋與精準刪中段信 | ✅ `Docker pttbbs E2E`（`classic` 含 `fs-mail-utf8-export.patch` + `nest` `mailbox.svc`） |
-| `(無標題)` 文章開啟／返回、Lightbox 關閉無殘留遮罩、500 樓單調捲動（#54） | ✅ `Chrome CDP verify:ui`（`mobile.yml`）+ `T0-5`、`T1-1` |
-| 深色／OLED／淺色主題、連續字體縮放（`80%`–`150%` + 獨立文章字級）、隱藏熱門縮圖開關、推文配色 | ✅ `Chrome CDP verify:ui`（`mobile.yml`） |
-| `i.verb.tw` Referer 與 CORS blob 回復（#75）、全站看板分類（#74）、平板緊湊雙欄（#71）、同標題上色與最後閱讀標記 | ✅ `Chrome CDP verify:ui`（`mobile.yml`） |
+| `(無標題)` 文章開啟／返回、Lightbox 關閉無殘留遮罩、500 樓單調捲動（#54） | ✅ `Chrome CDP verify:ui`（本機）+ `T0-5`、`T1-1` |
+| 深色／OLED／淺色主題、連續字體縮放（`80%`–`150%` + 獨立文章字級）、隱藏熱門縮圖開關、推文配色 | ✅ `Chrome CDP verify:ui`（本機） |
+| `i.verb.tw` Referer 與 CORS blob 回復（#75）、全站看板分類（#74）、平板緊湊雙欄（#71）、同標題上色與最後閱讀標記 | ✅ `Chrome CDP verify:ui`（本機） |
 | iOS 相機權限、鍵盤視窗鎖定、搖晃不跳還原、動態字體 | `T0-5`、`T2-2`（實機） |
 | Android 首頁雙返回退出、系統返回逐層關閉、Chrome Custom Tabs、圖片儲存 | `T2-3`（實機） |
 

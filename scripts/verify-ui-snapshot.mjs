@@ -21,6 +21,7 @@ import { fileURLToPath } from 'node:url';
 import {
   CdpClient,
   delay,
+  dispatchTouchSwipe,
   evalJs,
   findChrome,
   launchChrome,
@@ -2292,6 +2293,181 @@ async function main() {
         await clickButtonByText(cdp, '[data-testid="board-category-strip"]', '全部');
         await delay(120);
       }
+      await navigateHash(cdp, '#/_hot');
+      await delay(150);
+    });
+
+    await runCheck('Mobile Dark: tab-slide replay leaves no lingering animate-tab-slide-* class', async () => {
+      // Switch BoardsPanel tabs once and confirm animation class clears.
+      await clickButtonByText(cdp, '[data-testid="mobile-bottom-nav"]', '看板');
+      await waitUntil(cdp, `Boolean(document.querySelector('[data-testid="boards-tab-cls"]'))`, 8_000, 'boards-tab-cls');
+      await clickSelector(cdp, '[data-testid="boards-tab-bookmarks"]');
+      await delay(420);
+      await clickSelector(cdp, '[data-testid="boards-tab-history"]');
+      await delay(420);
+      const boardsLingering = await evalJs(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="boards-list-scroll"]')?.querySelector('.animate-tab-slide-left, .animate-tab-slide-right')) || Boolean(document.querySelector('[data-testid="boards-list-scroll"].animate-tab-slide-left, [data-testid="boards-list-scroll"].animate-tab-slide-right'))`,
+      );
+      assert(!boardsLingering, 'BoardsPanel retained lingering animate-tab-slide-* class after tab switch');
+
+      // Switch back to Hot and toggle 全站/最愛 tab (or window) to verify ArticleList clears animation class.
+      await clickButtonByText(cdp, '[data-testid="mobile-bottom-nav"]', '熱門');
+      await waitUntil(cdp, `Boolean(document.querySelector('[data-testid="article-list-scroll"]'))`, 8_000, 'article-list-scroll');
+      await evalJs(
+        cdp,
+        `(() => {
+          const btns = Array.from(document.querySelectorAll('button')).filter((b) => {
+            const t = (b.textContent || '').trim();
+            return t === '24h' || t === '7d' || t === '我的最愛' || t === '最愛';
+          });
+          if (btns[0]) btns[0].click();
+        })()`,
+      );
+      await delay(420);
+      const listLingering = await evalJs(
+        cdp,
+        `Boolean(document.querySelector('.animate-tab-slide-left, .animate-tab-slide-right'))`,
+      );
+      assert(!listLingering, 'ArticleList retained lingering animate-tab-slide-* class after tab switch');
+    });
+
+    await runCheck('Mobile Dark: reverseArticleList pins board at bottom, leaves Hot normal, and resets scrollTop on toggle off', async () => {
+      await clickButtonByText(cdp, '[data-testid="mobile-bottom-nav"]', '設定');
+      await waitUntil(cdp, `Boolean(document.querySelector('[data-testid="settings-reverse-article-list"]'))`, 8_000, 'reverseArticleList toggle');
+      await clickSelector(cdp, '[data-testid="settings-reverse-article-list"]');
+      await waitUntil(
+        cdp,
+        `document.querySelector('[data-testid="settings-reverse-article-list"]')?.getAttribute('aria-checked') === 'true'`,
+        3_000,
+        'reverseArticleList enabled',
+      );
+
+      // Hot Feed stays normal (scrollTop === 0).
+      await navigateHash(cdp, '#/_hot');
+      await waitUntil(cdp, `Boolean(document.querySelector('[data-article-key]'))`, 8_000, 'hot articles');
+      await delay(200);
+      const hotTop = await evalJs(cdp, `document.querySelector('[data-testid="article-list-scroll"]')?.scrollTop ?? -1`);
+      assert(hotTop <= 2, `Expected Hot Feed scrollTop near 0 when reverseArticleList=true, got ${hotTop}`);
+
+      // Regular board C_Chat pins near bottom when overflowing.
+      await navigateHash(cdp, '#/C_Chat');
+      await waitUntil(cdp, `Boolean(document.querySelector('[data-article-key^="C_Chat:"]'))`, 8_000, 'C_Chat rows');
+      await delay(300);
+      const revMetrics = await evalJs(
+        cdp,
+        `(() => {
+          const s = document.querySelector('[data-testid="article-list-scroll"]');
+          if (!s) return null;
+          return { top: s.scrollTop, max: Math.max(0, s.scrollHeight - s.clientHeight) };
+        })()`,
+      );
+      assert(revMetrics !== null, 'Missing article-list-scroll in reversed C_Chat');
+      if (revMetrics.max >= 80) {
+        assert(
+          revMetrics.max - revMetrics.top <= 48,
+          `Expected reversed C_Chat pinned near bottom, got ${JSON.stringify(revMetrics)}`,
+        );
+      }
+
+      // Toggle reverseArticleList back off and confirm scrollTop resets to 0.
+      await clickButtonByText(cdp, '[data-testid="mobile-bottom-nav"]', '設定');
+      await waitUntil(cdp, `Boolean(document.querySelector('[data-testid="settings-reverse-article-list"]'))`, 8_000, 'reverseArticleList toggle off');
+      await clickSelector(cdp, '[data-testid="settings-reverse-article-list"]');
+      await waitUntil(
+        cdp,
+        `document.querySelector('[data-testid="settings-reverse-article-list"]')?.getAttribute('aria-checked') === 'false'`,
+        3_000,
+        'reverseArticleList disabled',
+      );
+      await navigateHash(cdp, '#/C_Chat');
+      await waitUntil(cdp, `Boolean(document.querySelector('[data-article-key^="C_Chat:"]'))`, 8_000, 'C_Chat normal rows');
+      await delay(250);
+      const normalTop = await evalJs(cdp, `document.querySelector('[data-testid="article-list-scroll"]')?.scrollTop ?? -1`);
+      assert(normalTop <= 2, `Expected C_Chat scrollTop reset to 0 after disabling reverseArticleList, got ${normalTop}`);
+    });
+
+    await runCheck('Mobile Dark: real touch swipe-back & data-no-swipe capsule guard + Lightbox swipe-down dismiss', async () => {
+      // 1. Swipe right starting on .board-filter-capsule (data-no-swipe="true") must NOT pop C_Chat.
+      await navigateHash(cdp, '#/C_Chat');
+      await waitUntil(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="board-category-dock"] .board-filter-capsule'))`,
+        8_000,
+        'board-filter-capsule',
+      );
+      const capRect = await evalJs(
+        cdp,
+        `(() => {
+          const r = document.querySelector('[data-testid="board-category-dock"] .board-filter-capsule')?.getBoundingClientRect();
+          return r && r.width > 40 ? { x: r.left + 20, y: r.top + r.height / 2, right: r.right } : null;
+        })()`,
+      );
+      if (capRect) {
+        await dispatchTouchSwipe(cdp, {
+          startX: capRect.x,
+          startY: capRect.y,
+          endX: Math.min(370, capRect.x + 220),
+          endY: capRect.y,
+          steps: 8,
+          stepDelayMs: 14,
+        });
+        await delay(320);
+        const stillInBoard = await evalJs(cdp, `window.location.hash.includes('C_Chat')`);
+        assert(stillInBoard, 'Swipe starting on data-no-swipe capsule unexpectedly popped C_Chat');
+      }
+
+      // 2. Open 500-push fixture with deterministic image, swipe-down dismiss Lightbox with no stale overlay.
+      await navigateHash(cdp, '#/Test/M.1798000500.A.001');
+      await waitForArticleTitle(cdp, '500 樓長推文');
+      await waitUntil(
+        cdp,
+        `(() => { const img = document.querySelector('article img'); return Boolean(img && img.complete && img.naturalWidth > 0); })()`,
+        8_000,
+        'fixture image for swipe-down lightbox',
+      );
+      await clickSelector(cdp, 'article img');
+      await waitUntil(cdp, `Boolean(document.querySelector('[data-testid="lightbox-stage"]'))`, 5_000, 'lightbox-stage swipe-down');
+      await delay(200);
+      await dispatchTouchSwipe(cdp, {
+        startX: 195,
+        startY: 320,
+        endX: 195,
+        endY: 640,
+        steps: 10,
+        stepDelayMs: 14,
+      });
+      await waitUntil(cdp, `!document.querySelector('[data-testid="lightbox-stage"]')`, 4_000, 'lightbox dismissed via swipe-down');
+      await delay(250);
+
+      // 3. Swipe right inside Reader -> returns to ArticleList with cleared inline transform.
+      await dispatchTouchSwipe(cdp, {
+        startX: 28,
+        startY: 420,
+        endX: 290,
+        endY: 424,
+        steps: 10,
+        stepDelayMs: 14,
+      });
+      await waitUntil(
+        cdp,
+        `!document.querySelector('article') && Boolean(document.querySelector('[data-testid="article-list-scroll"]'))`,
+        5_000,
+        'swipe-back returned to ArticleList',
+      );
+      await delay(320);
+      const stuckTransform = await evalJs(
+        cdp,
+        `(() => {
+          const list = document.querySelector('[data-testid="article-list-scroll"]')?.closest('[style*="transform"]');
+          return list ? list.getAttribute('style') : null;
+        })()`,
+      );
+      assert(
+        !stuckTransform || !/translate3d\([^0]/.test(stuckTransform),
+        `Expected cleared transform after swipe-back, found: ${stuckTransform}`,
+      );
+
       await navigateHash(cdp, '#/_hot');
       await delay(150);
     });

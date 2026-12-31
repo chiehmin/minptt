@@ -44,7 +44,7 @@ Run through this checklist whenever changing any of the following:
 3. **Permanent offline regression test**:
    - Every protocol/state-machine bug fix or change in `src/bbs/` **must** include a multi-packet offline regression test in `src/bbs/` reproducing the exact 24×80 screen sequence. Never weaken or flip existing user-contract assertions without user confirmation.
 4. **Self-hosted Docker `pttbbs` E2E suite (0 formal-site hits, CI & release automated)**:
-   - Full read/write flows against real `mbbsd` (login, duplicate-login keep/kick, post/reply/edit/delete, 12-char ID `33`-col IP-logging push, cooldown auto-wait, favorites CRUD, mailbox CRUD) run via `.github/workflows/bbs-e2e.yml` on `src/bbs/**` changes, `v*` release tags, and manual `workflow_dispatch` (or locally with Docker via `npm run bbs:docker:up && npm run test:bbs:docker`). See `docker/pttbbs/README.md`.
+   - Full read/write flows against real `mbbsd` (login, duplicate-login keep/kick, post/reply/edit/delete, 12-char ID `33`-col IP-logging push, cooldown auto-wait, favorites CRUD, mailbox CRUD) run via `.github/workflows/bbs-e2e.yml` on `main` pushes / PRs touching BBS or full-stack E2E paths, weekly schedule, and manual `workflow_dispatch` (or locally with Docker via `npm run bbs:docker:up && npm run test:bbs:docker`). Confirm the matching `main` run passed before cutting a `v*` tag. See `docker/pttbbs/README.md`.
 
 ---
 

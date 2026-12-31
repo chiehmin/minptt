@@ -41,6 +41,7 @@ npm run version:check && npm run typecheck && npm run test && npm run build:mobi
 Because Chrome CDP (`ui-verify`) and native Simulator/Emulator (`native-verify.yml`) checks run locally rather than automatically on GitHub Actions, also run the matching local offline suite before tagging whenever those layers changed since the previous tag:
 - UI / CSS / parser / layout changed: `npm run verify:ui`
 - `ios/`, `android/`, `src/native/`, or native hooks/CSS changed: `npm run verify:ios && npm run verify:android` (add `verify:ios:live` / `verify:android:live` — 0 BBS logins — when HTTPS/`saveImage`/`uploadImage` changed).
+- BBS / composer / mail / full-stack paths changed: confirm `.github/workflows/bbs-e2e.yml` passed on the target `main` `HEAD` before pushing a `v*` tag (it does not auto-run on tag pushes; trigger `gh workflow run bbs-e2e.yml --ref main` if skipped).
 
 All 9 tracked version files must match and every check must exit `0` before committing (if legitimate multi-release bundle growth pushes `bundle.*` over the 5% gate against a stale `scripts/perf/baseline.json`, refresh it first with `npm run perf:update` and remember Ubuntu CI `gzip` can sit ~1 KiB higher than macOS).
 

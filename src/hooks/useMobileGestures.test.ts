@@ -459,4 +459,76 @@ describe('usePullToRefresh & useSwipeBack hardening', () => {
       vi.useRealTimers();
     }
   });
+
+  it('clears the originally-mutated underlay and scrim DOM nodes when host getters switch mid-swipe', () => {
+    vi.useFakeTimers();
+    try {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+      const surface = document.createElement('div');
+      const underlayA = document.createElement('div');
+      const underlayB = document.createElement('div');
+      const scrimA = document.createElement('div');
+      const scrimB = document.createElement('div');
+      vi.spyOn(surface, 'getBoundingClientRect').mockReturnValue({
+        width: 390,
+        height: 844,
+        top: 0,
+        left: 0,
+        right: 390,
+        bottom: 844,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      });
+      document.body.append(underlayA, underlayB, scrimA, scrimB, surface);
+
+      let activeUnderlay = underlayA;
+      let activeScrim = scrimA;
+      const host: SwipeBackHost = {
+        getSurface: () => surface,
+        getUnderlay: () => activeUnderlay,
+        getScrim: () => activeScrim,
+      };
+
+      function Harness() {
+        useSwipeBack({ target: surface, onBack: vi.fn(), host });
+        return null;
+      }
+
+      const mountNode = document.createElement('div');
+      document.body.appendChild(mountNode);
+      const root: Root = createRoot(mountNode);
+      act(() => root.render(React.createElement(Harness)));
+
+      act(() => {
+        surface.dispatchEvent(makeTouchEvent('touchstart', 40, 200));
+        vi.advanceTimersByTime(16);
+        surface.dispatchEvent(makeTouchEvent('touchmove', 56, 200));
+      });
+      expect(underlayA.style.transform).not.toBe('');
+      expect(scrimA.style.opacity).not.toBe('');
+
+      // Host switches underlay/scrim mid-drag before release.
+      activeUnderlay = underlayB;
+      activeScrim = scrimB;
+      act(() => {
+        vi.advanceTimersByTime(16);
+        surface.dispatchEvent(makeTouchEvent('touchmove', 90, 200));
+        vi.advanceTimersByTime(200);
+        surface.dispatchEvent(makeTouchEvent('touchend', 90, 200));
+        vi.advanceTimersByTime(300);
+      });
+
+      expect(underlayA.style.transform).toBe('');
+      expect(underlayA.style.willChange).toBe('');
+      expect(underlayB.style.transform).toBe('');
+      expect(scrimA.style.opacity).toBe('');
+      expect(scrimB.style.opacity).toBe('');
+      expect(surface.style.transform).toBe('');
+
+      act(() => root.unmount());
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

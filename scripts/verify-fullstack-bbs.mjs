@@ -310,6 +310,49 @@ async function startFullStackServer(state) {
         });
         return;
       }
+      if (board.toLowerCase() === 'testover18') {
+        const confirmed = url.searchParams.get('over18') === '1';
+        if (!confirmed) {
+          sendJson(res, 200, {
+            board: 'TestOver18',
+            page: 1,
+            prevPage: null,
+            nextPage: null,
+            query: null,
+            articles: [],
+            pinnedArticles: [],
+            requiresOver18: true,
+          });
+          return;
+        }
+        sendJson(res, 200, {
+          board: 'TestOver18',
+          page: 1,
+          prevPage: null,
+          nextPage: null,
+          query: null,
+          articles: [
+            {
+              id: 'M.1798300099.A.18A',
+              board: 'TestOver18',
+              title: '[測試] Over18 已通過測試',
+              category: '測試',
+              cleanTitle: 'Over18 已通過測試',
+              isReply: false,
+              author: USER1,
+              date: '12/31',
+              pushRaw: '1',
+              pushScore: 1,
+              url: 'https://www.ptt.cc/bbs/TestOver18/M.1798300099.A.18A.html',
+              aid: deriveAid('M.1798300099.A.18A'),
+              isPinned: false,
+              isDeleted: false,
+            },
+          ],
+          pinnedArticles: [],
+        });
+        return;
+      }
       sendJson(res, 200, {
         board,
         page: 1,
@@ -473,8 +516,11 @@ async function main() {
     publishedId: null,
     publishedAid: null,
     publishedTitle: '全端樂觀同步測試',
+    editedTitle: '全端編輯後標題',
     bodyLine1: '全端第一行內文',
     bodyLine2: '全端第二行內文',
+    editedBodyLine1: '全端編輯後第一行',
+    editedBodyLine2: '全端編輯後第二行',
     pushText: '全端即時推文一',
     boardArticles: [],
     syncedPushes: [],
@@ -540,9 +586,11 @@ async function main() {
       source: `try { localStorage.setItem('minptt_analytics_opt_out', '1'); } catch {}`,
     });
 
+    let passedSteps = 0;
     const step = async (name, fn) => {
       const t0 = Date.now();
       await fn();
+      passedSteps += 1;
       console.log(`  PASS  ${name} (${Date.now() - t0}ms)`);
     };
 
@@ -571,11 +619,27 @@ async function main() {
         'LoginModal username input',
       );
       await setInputValue(cdp, 'input[placeholder="輸入你的 PTT 帳號"]', USER1);
-      await setInputValue(cdp, 'input[placeholder="輸入密碼"]', PASS1);
       await evalJs(
         cdp,
         `(() => { const cb = document.querySelector('[data-testid="login-accept-terms-checkbox"]'); if (cb && !cb.checked) cb.click(); })()`,
       );
+
+      // Verify wrong-password submission surfaces an error quickly without closing LoginModal.
+      await setInputValue(cdp, 'input[placeholder="輸入密碼"]', 'badpw99');
+      await clickButtonByText(cdp, null, '登入 PTT');
+      await waitUntil(
+        cdp,
+        `(() => {
+          const dlg = document.querySelector('[role="dialog"]');
+          if (!dlg || !dlg.querySelector('input[placeholder="輸入密碼"]')) return false;
+          const txt = dlg.textContent || '';
+          return /密碼不對|密碼錯誤|無此帳號|登入失敗/.test(txt);
+        })()`,
+        15_000,
+        'wrong-password error inside LoginModal',
+      );
+
+      await setInputValue(cdp, 'input[placeholder="輸入密碼"]', PASS1);
       await clickButtonByText(cdp, null, '登入 PTT');
       await waitUntil(
         cdp,
@@ -665,6 +729,61 @@ async function main() {
       const inputSel = '[data-testid="quick-push-input"], [data-testid="nest-comment-input"]';
       const submitSel = '[data-testid="quick-push-submit"], [data-testid="nest-comment-submit"]';
       await waitUntil(cdp, `Boolean(document.querySelector(${JSON.stringify(inputSel)}))`, 8_000, 'quick push input');
+
+      // Verify expanded classic QuickPushBar toolbar stays on a single row at 390px under iOS 18.5px root.
+      const hasLegacyInput = await evalJs(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="quick-push-input"]'))`,
+      );
+      if (hasLegacyInput) {
+        const prevPlatform = await evalJs(
+          cdp,
+          `(() => { const p = document.documentElement.getAttribute('data-platform'); document.documentElement.setAttribute('data-platform', 'ios'); return p; })()`,
+        );
+        try {
+          for (const [label, sample] of [
+            ['empty', ''],
+            ['1-char', '推'],
+            ['2-line', '一二三四五六七八九十一二三四五六七八九十'],
+          ]) {
+            await setInputValue(cdp, '[data-testid="quick-push-input"]', sample);
+            await delay(120);
+            const metrics = await evalJs(
+              cdp,
+              `(() => {
+                const rootPx = parseFloat(getComputedStyle(document.documentElement).fontSize) || 0;
+                const sel = document.querySelector('[data-testid="legacy-push-type-selector"]')?.getBoundingClientRect();
+                const sub = document.querySelector('[data-testid="quick-push-submit"]')?.getBoundingClientRect();
+                return {
+                  rootPx,
+                  selTop: sel ? Math.round(sel.top + sel.height / 2) : null,
+                  selLeft: sel ? sel.left : null,
+                  subTop: sub ? Math.round(sub.top + sub.height / 2) : null,
+                  subRight: sub ? sub.right : null,
+                };
+              })()`,
+            );
+            assert(
+              metrics.selTop !== null &&
+                metrics.subTop !== null &&
+                Math.abs(metrics.selTop - metrics.subTop) <= 4 &&
+                metrics.selLeft >= -0.5 &&
+                metrics.subRight <= 390.5,
+              `QuickPushBar toolbar wrapped/overflowed on iOS 18.5px (${label}): ${JSON.stringify(metrics)}`,
+            );
+          }
+          await saveShot(cdp, opts.outDir, '01b-quickpush-ios-18.5px.png');
+        } finally {
+          await evalJs(
+            cdp,
+            prevPlatform === null
+              ? `document.documentElement.removeAttribute('data-platform'); true`
+              : `document.documentElement.setAttribute('data-platform', ${JSON.stringify(prevPlatform)}); true`,
+          );
+          await delay(80);
+        }
+      }
+
       await setInputValue(cdp, inputSel, state.pushText);
       await delay(100);
       await clickSelector(cdp, submitSel);
@@ -730,6 +849,62 @@ async function main() {
       assert(counts.pushMatches === 1, `Expected push exactly once after refresh, got ${counts.pushMatches}`);
     });
 
+    await step('5b. Edit title & body via Reader More in real Docker pttbbs & verify stale HTTP 200 preserves edit + push', async () => {
+      await clickSelector(cdp, '[data-testid="reader-bottom-more"]');
+      await waitUntil(
+        cdp,
+        `Array.from(document.querySelectorAll('button')).some((b) => (b.textContent || '').trim() === '編輯文章')`,
+        6_000,
+        'Reader More 編輯文章 button',
+      );
+      await clickButtonByText(cdp, null, '編輯文章', { exact: true });
+      await waitUntil(
+        cdp,
+        `Boolean(document.querySelector('[role="dialog"] input[placeholder="文章標題"]')) && Boolean(document.querySelector('[role="dialog"] textarea[placeholder="輸入修改後的文章內文..."]:not(:disabled)'))`,
+        15_000,
+        'PostComposerModal edit mode ready',
+      );
+      await setInputValue(cdp, '[role="dialog"] input[placeholder="文章標題"]', state.editedTitle);
+      await setInputValue(
+        cdp,
+        '[role="dialog"] textarea[placeholder="輸入修改後的文章內文..."]',
+        `${state.editedBodyLine1}\n${state.editedBodyLine2}`,
+      );
+      await clickButtonByText(cdp, '[role="dialog"]', '儲存修改');
+      await waitUntil(
+        cdp,
+        `(() => {
+          if (document.querySelector('[role="dialog"] input[placeholder="文章標題"]')) return false;
+          const art = document.querySelector('article')?.textContent || '';
+          return art.includes(${JSON.stringify(state.editedTitle)}) && art.includes(${JSON.stringify(state.editedBodyLine1)});
+        })()`,
+        25_000,
+        'edited title & body rendered after save',
+      );
+
+      // Refresh while mock HTTP still serves stale pre-edit title & body -> optimistic edit overlay & push remain intact.
+      const prevFetches = state.articleFetches;
+      await clickSelector(cdp, '[data-testid="reader-bottom-refresh"]');
+      await waitForPoll(() => state.articleFetches > prevFetches, 8_000, 'stale HTTP 200 refresh after edit');
+      await delay(400);
+      const afterStale = await evalJs(
+        cdp,
+        `(() => {
+          const art = document.querySelector('article')?.textContent || '';
+          const pushes = document.querySelector('[data-testid="push-list-container"]')?.textContent || '';
+          return {
+            hasEditedTitle: art.includes(${JSON.stringify(state.editedTitle)}),
+            hasEditedBody: art.includes(${JSON.stringify(state.editedBodyLine1)}),
+            pushMatches: pushes.split(${JSON.stringify(state.pushText)}).length - 1,
+          };
+        })()`,
+      );
+      assert(
+        afterStale.hasEditedTitle && afterStale.hasEditedBody && afterStale.pushMatches === 1,
+        `Stale HTTP 200 refresh clobbered edit or push: ${JSON.stringify(afterStale)}`,
+      );
+    });
+
     await step('6. Delete post via Reader More 2-step confirmation in real Docker pttbbs', async () => {
       await clickSelector(cdp, '[data-testid="reader-bottom-more"]');
       await waitUntil(
@@ -763,7 +938,9 @@ async function main() {
             return {
               tombstones: text.split('(本文已被刪除)').length - 1,
               hasAuthor: text.includes(${JSON.stringify(USER1)}),
-              hasOriginal: text.includes(${JSON.stringify(state.publishedTitle)}),
+              hasOriginal:
+                text.includes(${JSON.stringify(state.publishedTitle)}) ||
+                text.includes(${JSON.stringify(state.editedTitle)}),
             };
           })()`,
         );
@@ -822,6 +999,30 @@ async function main() {
       await waitForPoll(() => state.boardFetches > bf3, 8_000, 'synced deleted board refresh');
       await delay(400);
       await checkTombstone('after-server-catchup');
+    });
+
+    await step('7b. Over-18 gate prompts once, refetches with over18=1, and persists across Page.reload', async () => {
+      await evalJs(cdp, `window.location.hash = '#/TestOver18'; true`);
+      await waitUntil(
+        cdp,
+        `Array.from(document.querySelectorAll('button')).some((b) => (b.textContent || '').includes('我已年滿 18 歲'))`,
+        10_000,
+        'TestOver18 gate button',
+      );
+      await clickButtonByText(cdp, null, '我已年滿 18 歲');
+      await waitUntil(
+        cdp,
+        `(document.querySelector('[data-testid="article-list-scroll"]')?.textContent || '').includes('Over18 已通過測試')`,
+        10_000,
+        'TestOver18 unlocked article row',
+      );
+      await cdp.send('Page.reload', { ignoreCache: true });
+      await waitUntil(
+        cdp,
+        `(document.querySelector('[data-testid="article-list-scroll"]')?.textContent || '').includes('Over18 已通過測試')`,
+        15_000,
+        'TestOver18 persisted after reload',
+      );
     });
 
     if (IS_NEST) {
@@ -967,7 +1168,7 @@ async function main() {
 
     assert(consoleErrors.length === 0, `Unexpected console.error: ${consoleErrors.join(' | ')}`);
     assert(pageErrors.length === 0, `Uncaught page errors: ${pageErrors.join(' | ')}`);
-    console.log(`\n[verify:fullstack] ALL ${IS_NEST ? 8 : 7} STEPS PASSED.`);
+    console.log(`\n[verify:fullstack] ALL ${passedSteps} STEPS PASSED.`);
   } catch (err) {
     if (cdp) await saveShot(cdp, opts.outDir, 'failure.png');
     throw err;

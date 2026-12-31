@@ -19,7 +19,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import NodeWebSocket, { WebSocketServer } from 'ws';
 import { CLASSIC_PUSH_MAX_BYTES, getBig5ByteLength, splitPushText } from '../../shared/aid';
 import { wrapCommentForNest } from '../../shared/nestComments';
-import { isAnonymousRequiredError, PttBbsSession } from './session';
+import { isAnonymousRequiredError, PttBbsSession, PushPartialError } from './session';
 import type { PushArticleResult } from './session';
 
 const RUN_DOCKER_BBS = process.env.PTT_DOCKER_BBS_TEST === '1';
@@ -306,8 +306,14 @@ function readArticleFileFromContainer(board: string, articleId: string): string 
     });
     const encoding = process.env.PTT_DOCKER_BBS_ENCODING === 'utf8' ? 'utf-8' : 'big5';
     return new TextDecoder(encoding, { fatal: false }).decode(raw);
-  } catch {
-    return null;
+  } catch (err) {
+    const stderr =
+      err && typeof err === 'object' && 'stderr' in err && Buffer.isBuffer(err.stderr)
+        ? err.stderr.toString('utf8').trim()
+        : err instanceof Error
+          ? err.message
+          : String(err);
+    throw new Error(`docker exec cat ${path} failed in container ${CONTAINER_NAME}: ${stderr}`);
   }
 }
 
@@ -326,8 +332,14 @@ function listBoardArticleFilesFromContainer(board: string): string[] | null {
       .split(/\r?\n/)
       .map((s) => s.trim())
       .filter((name) => /^[MG]\.\d+\.A\.[0-9A-F]{3}$/.test(name));
-  } catch {
-    return null;
+  } catch (err) {
+    const stderr =
+      err && typeof err === 'object' && 'stderr' in err && Buffer.isBuffer(err.stderr)
+        ? err.stderr.toString('utf8').trim()
+        : err instanceof Error
+          ? err.message
+          : String(err);
+    throw new Error(`docker exec ls -1 ${dir} failed in container ${CONTAINER_NAME}: ${stderr}`);
   }
 }
 
@@ -489,11 +501,10 @@ describe.skipIf(!RUN_DOCKER_BBS)('Real Docker pttbbs E2E integration', () => {
       await withScreenDump(s4, 's4 login expecting duplicate prompt (kick)', () =>
         s4.login(USER1, PASS1, { remember: false, autoKeepDuplicate: false }),
       );
-      if (s4.getSnapshot().status === 'needs_kick_confirm') {
-        await withScreenDump(s4, 's4 respondKickDuplicate(true)', () =>
-          s4.respondKickDuplicate(true),
-        );
-      }
+      expect(s4.getSnapshot().status).toBe('needs_kick_confirm');
+      await withScreenDump(s4, 's4 respondKickDuplicate(true)', () =>
+        s4.respondKickDuplicate(true),
+      );
       expect(s4.getSnapshot().isAuthenticated).toBe(true);
       const s1Dropped = await waitUntil(() => !s1.getSnapshot().isAuthenticated, 5_000);
       expect(s1Dropped).toBe(true);
@@ -554,6 +565,12 @@ describe.skipIf(!RUN_DOCKER_BBS)('Real Docker pttbbs E2E integration', () => {
       );
       expect(pushCount).toBe(1);
 
+      const pressAnyKeyPush = '按任意鍵繼續測試';
+      const pressAnyKeyCount = await withScreenDump(s, 'pushArticle containing 任意鍵', () =>
+        s.pushArticle('TestClassic', aid, 'arrow', pressAnyKeyPush),
+      );
+      expect(pressAnyKeyCount).toBe(1);
+
       await withScreenDump(s, 'editArticleBody (push-safe)', () =>
         s.editArticleBody({
           board: 'TestClassic',
@@ -580,6 +597,7 @@ describe.skipIf(!RUN_DOCKER_BBS)('Real Docker pttbbs E2E integration', () => {
         expect(raw).toContain('合併編輯正文第二行');
         expect(raw).toContain('※ 發信站:');
         expect(raw).toContain(keptPush);
+        expect(raw).toContain(pressAnyKeyPush);
       }
 
       // Keep replies >= 25 runes so nest.svc's default min_reply_runes = 20 keeps them as full replies.
@@ -922,6 +940,36 @@ describe.skipIf(!RUN_DOCKER_BBS)('Real Docker pttbbs E2E integration', () => {
         expect(fastRaw).toContain('冷卻第一行');
         expect(fastRaw).toContain('冷卻第二行');
       }
+
+      // Immediate back-to-back single-line push (idx=0) must reject during the 2s cooldown.
+      await expect(
+        s2.pushArticle('TestFast', fastPost.aid!, 'arrow', '立刻再推應被拒絕'),
+      ).rejects.toThrow();
+
+      // After cooldown expires, aborting a 2-line push inside onProgress must throw PushPartialError.
+      await new Promise((r) => setTimeout(r, 2_500));
+      const abortCtrl = new AbortController();
+      let partialErr: unknown = null;
+      try {
+        await s2.pushArticle(
+          'TestFast',
+          fastPost.aid!,
+          'arrow',
+          '取消第一行\n取消第二行',
+          (sent) => {
+            if (sent >= 1) abortCtrl.abort();
+          },
+          { signal: abortCtrl.signal },
+        );
+      } catch (err) {
+        partialErr = err;
+      }
+      expect(partialErr).toBeInstanceOf(PushPartialError);
+      expect(partialErr).toMatchObject({
+        sentCount: 1,
+        cancelled: true,
+        remainingText: '取消第二行',
+      });
 
       const noBooCount = await withScreenDump(s2, 'push boo on TestNoBoo', () =>
         s2.pushArticle('TestNoBoo', noBooPost.aid!, 'boo', '禁止噓文板降級測試'),
@@ -1389,6 +1437,32 @@ describe.skipIf(!RUN_DOCKER_BBS)('Real Docker pttbbs E2E integration', () => {
         s2.fetchFavoriteTree({ force: true }),
       );
       expect(treeAfterRemove.tree.filter((n) => n.kind === 'separator').length).toBe(sepCountBefore);
+
+      // Bottom-append separator after the very last board (exercises insert + 'M' move to N+1).
+      const lastBoard = persisted[persisted.length - 1];
+      await withScreenDump(s2, `addFavoriteSeparator bottom-append after ${lastBoard}`, () =>
+        s2.addFavoriteSeparator(lastBoard, 'after'),
+      );
+      const treeAfterBottom = await withScreenDump(s2, 'fetchFavoriteTree after bottom sep', () =>
+        s2.fetchFavoriteTree({ force: true }),
+      );
+      const bottomSepCount = treeAfterBottom.tree.filter((n) => n.kind === 'separator').length;
+      expect(bottomSepCount).toBe(sepCountBefore + 1);
+      expect(treeAfterBottom.tree[treeAfterBottom.tree.length - 1]?.kind).toBe('separator');
+      await withScreenDump(s2, 'removeFavoriteSeparator bottom-append', () =>
+        s2.removeFavoriteSeparator(bottomSepCount - 1, {
+          prevBoard: lastBoard,
+          nextBoard: null,
+        }),
+      );
+      const treeAfterBottomRemove = await withScreenDump(
+        s2,
+        'fetchFavoriteTree after bottom sep remove',
+        () => s2.fetchFavoriteTree({ force: true }),
+      );
+      expect(treeAfterBottomRemove.tree.filter((n) => n.kind === 'separator').length).toBe(
+        sepCountBefore,
+      );
 
       await withScreenDump(s2, 'removeFavoriteBoard TestFavA', () =>
         s2.removeFavoriteBoard('TestFavA'),

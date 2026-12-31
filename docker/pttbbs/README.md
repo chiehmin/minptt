@@ -68,7 +68,7 @@ npm run bbs:docker:down && npm run bbs:docker:up
 PTTBBS_REF=main PTTBBS_PROFILE=classic docker compose -f docker/pttbbs/docker-compose.yml up -d --build --force-recreate
 ```
 
-In GitHub Actions, `.github/workflows/bbs-e2e.yml` runs a `classic` + `nest` matrix on `v*` release tags and `src/bbs/**` / `docker/pttbbs/**` PRs/pushes, plus a weekly Sunday 04:17 Asia/Taipei drift check against upstream `ptt/pttbbs` `main` (without pushing ephemeral tags to GHCR). You can also trigger it manually via **Run workflow** with a custom `pttbbs_ref` or `profile` (`all` / `classic` / `nest`).
+In GitHub Actions, `.github/workflows/bbs-e2e.yml` runs a `classic` + `nest` matrix on `push` to `main` and `pull_request` when BBS, composer/mail/terminal UI, `shared/aid.ts`, `shared/bbsTailPushes.ts`, `shared/nestComments.ts`, `server/wsRelay.ts`, or `docker/pttbbs/**` paths change (not on `v*` tag pushes — confirm the latest `main` run passed before tagging), plus a weekly Sunday 04:17 Asia/Taipei drift check against upstream `ptt/pttbbs` `main` (without pushing ephemeral tags to GHCR). You can also trigger it manually via **Run workflow** with a custom `pttbbs_ref` or `profile` (`all` / `classic` / `nest`).
 
 ## Upstream Patches & Platform Notes
 

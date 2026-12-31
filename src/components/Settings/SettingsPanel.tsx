@@ -430,8 +430,8 @@ export const SettingsPanel = React.memo(function SettingsPanel({
       data-testid="settings-panel-root"
       className="flex min-h-0 flex-1 h-full flex-col bg-[var(--bg-surface)] text-[var(--text-primary)]"
     >
-      <div className="pt-safe shrink-0 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 px-4 backdrop-blur-md sm:px-5">
-        <div className="mx-auto flex w-full max-w-2xl items-center justify-between py-3">
+      <div className="pt-safe shrink-0 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 px-3 backdrop-blur-md sm:px-5">
+        <div className="mx-auto flex w-full max-w-2xl items-center justify-between py-2.5">
           <div>
             <h2 className="text-base font-bold">個人化設定</h2>
             <p className="text-[0.6875rem] text-[var(--text-muted)]">所有設定皆儲存於你的裝置本機</p>
@@ -441,9 +441,9 @@ export const SettingsPanel = React.memo(function SettingsPanel({
 
       <div
         data-testid="settings-panel-scroll"
-        className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-5 sm:px-5"
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-3 sm:px-5"
       >
-        <div className="mx-auto w-full max-w-2xl space-y-6">
+        <div className="mx-auto w-full max-w-2xl space-y-4">
         {/* PTT Account Card (integrated cleanly inside Settings) */}
         <SettingsAccountSection
           bbs={bbs}
@@ -467,44 +467,90 @@ export const SettingsPanel = React.memo(function SettingsPanel({
         />
 
         {/* Toggles (Mobile-friendly pill switches) */}
-        <section className="space-y-2.5">
-          <h3 className="mb-2 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+        <section className="space-y-1.5">
+          <h3 className="mb-1.5 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">
             <Eye className="h-3.5 w-3.5" />
             閱讀與流量偏好
           </h3>
 
-          {canUseTwoPane !== false && (
+          <div
+            className={`${
+              canUseTwoPane === true ? 'block' : 'hidden md:block'
+            } divide-y divide-[var(--border-subtle)] overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]`}
+          >
+            {canUseTwoPane !== false && (
+              <div
+                data-testid="settings-layout-mode-row"
+                className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="text-[0.8125rem] font-semibold leading-snug">大螢幕版面</div>
+                  <div className="mt-0.5 text-[0.6875rem] leading-snug text-[var(--text-muted)]">
+                    平板與寬螢幕預設雙欄顯示；不習慣分割畫面可改為與手機相同的單欄
+                  </div>
+                </div>
+                <div
+                  role="group"
+                  aria-label="大螢幕版面"
+                  className="inline-flex shrink-0 items-center rounded-lg bg-[var(--bg-segment-track)] p-0.5 text-xs font-medium ring-1 ring-[var(--border-subtle)]/70"
+                >
+                  {(
+                    [
+                      { id: 'auto', label: '雙欄（自動）' },
+                      { id: 'single', label: '單欄' },
+                    ] as readonly { id: LayoutMode; label: string }[]
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      data-testid={`settings-layout-mode-${opt.id}`}
+                      aria-pressed={settings.layoutMode === opt.id}
+                      onClick={() => updateSettings({ layoutMode: opt.id })}
+                      className={`min-h-[1.875rem] whitespace-nowrap rounded-md px-2.5 py-1 transition ${
+                        settings.layoutMode === opt.id
+                          ? 'segment-active bg-[var(--bg-segment-active)] font-semibold text-[var(--accent-strong)] shadow-xs'
+                          : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div
-              data-testid="settings-layout-mode-row"
-              className={`${
-                canUseTwoPane === true ? 'flex' : 'hidden md:flex'
-              } flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-3`}
+              data-testid="settings-reader-width-row"
+              className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5"
             >
               <div className="min-w-0 flex-1">
-                <div className="text-[0.8125rem] font-semibold leading-snug">大螢幕版面</div>
-                <div className="mt-0.5 text-[0.6875rem] leading-relaxed text-[var(--text-muted)]">
-                  平板與寬螢幕預設雙欄顯示；不習慣分割畫面可改為與手機相同的單欄
+                <div className="text-[0.8125rem] font-semibold leading-snug">閱讀寬度</div>
+                <div className="mt-0.5 text-[0.6875rem] leading-snug text-[var(--text-muted)]">
+                  {isTwoPane === false
+                    ? '平板與桌面單欄閱讀適用，避免文字行寬過長'
+                    : '平板與桌面寬螢幕適用；閱讀時也可點左上角收合清單欄'}
                 </div>
               </div>
               <div
                 role="group"
-                aria-label="大螢幕版面"
+                aria-label="閱讀寬度"
                 className="inline-flex shrink-0 items-center rounded-lg bg-[var(--bg-segment-track)] p-0.5 text-xs font-medium ring-1 ring-[var(--border-subtle)]/70"
               >
                 {(
                   [
-                    { id: 'auto', label: '雙欄（自動）' },
-                    { id: 'single', label: '單欄' },
-                  ] as readonly { id: LayoutMode; label: string }[]
+                    { id: 'standard', label: '標準' },
+                    { id: 'wide', label: '寬版' },
+                    { id: 'full', label: '滿版' },
+                  ] as readonly { id: ReaderWidth; label: string }[]
                 ).map((opt) => (
                   <button
                     key={opt.id}
                     type="button"
-                    data-testid={`settings-layout-mode-${opt.id}`}
-                    aria-pressed={settings.layoutMode === opt.id}
-                    onClick={() => updateSettings({ layoutMode: opt.id })}
+                    data-testid={`settings-reader-width-${opt.id}`}
+                    aria-pressed={settings.readerWidth === opt.id}
+                    onClick={() => updateSettings({ readerWidth: opt.id })}
                     className={`min-h-[1.875rem] whitespace-nowrap rounded-md px-2.5 py-1 transition ${
-                      settings.layoutMode === opt.id
+                      settings.readerWidth === opt.id
                         ? 'segment-active bg-[var(--bg-segment-active)] font-semibold text-[var(--accent-strong)] shadow-xs'
                         : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                     }`}
@@ -514,163 +560,121 @@ export const SettingsPanel = React.memo(function SettingsPanel({
                 ))}
               </div>
             </div>
-          )}
+          </div>
 
-          <div
-            data-testid="settings-reader-width-row"
-            className={`${
-              canUseTwoPane === true ? 'flex' : 'hidden md:flex'
-            } flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-3`}
-          >
-            <div className="min-w-0 flex-1">
-              <div className="text-[0.8125rem] font-semibold leading-snug">閱讀寬度</div>
-              <div className="mt-0.5 text-[0.6875rem] leading-relaxed text-[var(--text-muted)]">
-                {isTwoPane === false
-                  ? '平板與桌面單欄閱讀適用，避免文字行寬過長'
-                  : '平板與桌面寬螢幕適用；閱讀時也可點左上角收合清單欄'}
-              </div>
-            </div>
+          <div className="divide-y divide-[var(--border-subtle)] overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]">
             <div
-              role="group"
-              aria-label="閱讀寬度"
-              className="inline-flex shrink-0 items-center rounded-lg bg-[var(--bg-segment-track)] p-0.5 text-xs font-medium ring-1 ring-[var(--border-subtle)]/70"
+              onClick={() =>
+                updateSettings({ showBoardUnreadIndicator: !settings.showBoardUnreadIndicator })
+              }
+              className="flex cursor-pointer items-center justify-between gap-3 px-3 py-2.5 transition-[background-color] active:bg-[var(--bg-hover)]"
             >
-              {(
-                [
-                  { id: 'standard', label: '標準' },
-                  { id: 'wide', label: '寬版' },
-                  { id: 'full', label: '滿版' },
-                ] as readonly { id: ReaderWidth; label: string }[]
-              ).map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  data-testid={`settings-reader-width-${opt.id}`}
-                  aria-pressed={settings.readerWidth === opt.id}
-                  onClick={() => updateSettings({ readerWidth: opt.id })}
-                  className={`min-h-[1.875rem] whitespace-nowrap rounded-md px-2.5 py-1 transition ${
-                    settings.readerWidth === opt.id
-                      ? 'segment-active bg-[var(--bg-segment-active)] font-semibold text-[var(--accent-strong)] shadow-xs'
-                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
+              <div className="min-w-0 flex-1">
+                <div className="text-[0.8125rem] font-semibold leading-snug">
+                  最愛看板新文章未讀提示
+                </div>
+                <div className="mt-0.5 text-[0.6875rem] leading-snug text-[var(--text-muted)]">
+                  瀏覽最愛分頁時於背景溫和預載可視看板，顯示未讀標記並加速切板；關閉後不發送背景預載請求
+                </div>
+              </div>
+              <ToggleSwitch
+                checked={settings.showBoardUnreadIndicator}
+                ariaLabel="最愛看板新文章未讀提示"
+                testId="settings-board-unread-indicator"
+                onChange={(next) => updateSettings({ showBoardUnreadIndicator: next })}
+              />
             </div>
-          </div>
 
-          <div
-            onClick={() =>
-              updateSettings({ showBoardUnreadIndicator: !settings.showBoardUnreadIndicator })
-            }
-            className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-3 transition active:bg-[var(--bg-hover)]"
-          >
-            <div className="min-w-0 flex-1">
-              <div className="text-[0.8125rem] font-semibold leading-snug">
-                最愛看板新文章未讀提示
+            <div
+              onClick={() => updateSettings({ autoLoadImages: !settings.autoLoadImages })}
+              className="flex cursor-pointer items-center justify-between gap-3 px-3 py-2.5 transition-[background-color] active:bg-[var(--bg-hover)]"
+            >
+              <div className="min-w-0 flex-1">
+                <div className="text-[0.8125rem] font-semibold leading-snug">
+                  自動展開文章與推文圖片
+                </div>
+                <div className="mt-0.5 text-[0.6875rem] leading-snug text-[var(--text-muted)]">
+                  關閉後改為點擊才載入（仍會顯示圖片網址），可節省行動網路流量
+                </div>
               </div>
-              <div className="mt-0.5 text-[0.6875rem] leading-relaxed text-[var(--text-muted)]">
-                瀏覽最愛分頁時於背景溫和預載可視看板，顯示未讀標記並加速切板；關閉後不發送背景預載請求
-              </div>
+              <ToggleSwitch
+                checked={settings.autoLoadImages}
+                ariaLabel="自動展開文章與推文圖片"
+                testId="settings-auto-load-images"
+                onChange={(next) => updateSettings({ autoLoadImages: next })}
+              />
             </div>
-            <ToggleSwitch
-              checked={settings.showBoardUnreadIndicator}
-              ariaLabel="最愛看板新文章未讀提示"
-              testId="settings-board-unread-indicator"
-              onChange={(next) => updateSettings({ showBoardUnreadIndicator: next })}
-            />
-          </div>
 
-          <div
-            onClick={() => updateSettings({ autoLoadImages: !settings.autoLoadImages })}
-            className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-3 transition-[background-color] active:bg-[var(--bg-hover)]"
-          >
-            <div className="min-w-0 flex-1">
-              <div className="text-[0.8125rem] font-semibold leading-snug">
-                自動展開文章與推文圖片
+            <div
+              onClick={() => updateSettings({ showLinkPreviews: !settings.showLinkPreviews })}
+              className="flex cursor-pointer items-center justify-between gap-3 px-3 py-2.5 transition-[background-color] active:bg-[var(--bg-hover)]"
+            >
+              <div className="min-w-0 flex-1">
+                <div className="text-[0.8125rem] font-semibold leading-snug">
+                  顯示網址預覽卡片
+                </div>
+                <div className="mt-0.5 text-[0.6875rem] leading-snug text-[var(--text-muted)]">
+                  自動載入文章與推文網址的標題與縮圖預覽；關閉後不對外發送預覽請求
+                </div>
               </div>
-              <div className="mt-0.5 text-[0.6875rem] leading-relaxed text-[var(--text-muted)]">
-                關閉後改為點擊才載入（仍會顯示圖片網址），可節省行動網路流量
-              </div>
+              <ToggleSwitch
+                checked={settings.showLinkPreviews}
+                ariaLabel="顯示網址預覽卡片"
+                testId="settings-show-link-previews"
+                onChange={(next) => updateSettings({ showLinkPreviews: next })}
+              />
             </div>
-            <ToggleSwitch
-              checked={settings.autoLoadImages}
-              ariaLabel="自動展開文章與推文圖片"
-              testId="settings-auto-load-images"
-              onChange={(next) => updateSettings({ autoLoadImages: next })}
-            />
-          </div>
 
-          <div
-            onClick={() => updateSettings({ showLinkPreviews: !settings.showLinkPreviews })}
-            className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-3 transition-[background-color] active:bg-[var(--bg-hover)]"
-          >
-            <div className="min-w-0 flex-1">
-              <div className="text-[0.8125rem] font-semibold leading-snug">
-                顯示網址預覽卡片
+            <div
+              onClick={() =>
+                updateSettings({ mergeConsecutivePushes: !settings.mergeConsecutivePushes })
+              }
+              className="flex cursor-pointer items-center justify-between gap-3 px-3 py-2.5 transition-[background-color] active:bg-[var(--bg-hover)]"
+            >
+              <div className="min-w-0 flex-1">
+                <div className="text-[0.8125rem] font-semibold leading-snug">
+                  合併同作者連續推文
+                </div>
+                <div className="mt-0.5 text-[0.6875rem] leading-snug text-[var(--text-muted)]">
+                  同作者緊鄰的連續推文僅在第一則顯示 ID，並隱藏分隔線與重複時間
+                </div>
               </div>
-              <div className="mt-0.5 text-[0.6875rem] leading-relaxed text-[var(--text-muted)]">
-                自動載入文章與推文網址的標題與縮圖預覽；關閉後不對外發送預覽請求
-              </div>
+              <ToggleSwitch
+                checked={settings.mergeConsecutivePushes}
+                ariaLabel="合併同作者連續推文"
+                testId="settings-merge-consecutive-pushes"
+                onChange={(next) => updateSettings({ mergeConsecutivePushes: next })}
+              />
             </div>
-            <ToggleSwitch
-              checked={settings.showLinkPreviews}
-              ariaLabel="顯示網址預覽卡片"
-              testId="settings-show-link-previews"
-              onChange={(next) => updateSettings({ showLinkPreviews: next })}
-            />
-          </div>
 
-          <div
-            onClick={() =>
-              updateSettings({ mergeConsecutivePushes: !settings.mergeConsecutivePushes })
-            }
-            className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-3 transition active:bg-[var(--bg-hover)]"
-          >
-            <div className="min-w-0 flex-1">
-              <div className="text-[0.8125rem] font-semibold leading-snug">
-                合併同作者連續推文
+            <div
+              onClick={() =>
+                updateSettings({ highlightSameIpPushes: !settings.highlightSameIpPushes })
+              }
+              className="flex cursor-pointer items-center justify-between gap-3 px-3 py-2.5 transition-[background-color] active:bg-[var(--bg-hover)]"
+            >
+              <div className="min-w-0 flex-1">
+                <div className="text-[0.8125rem] font-semibold leading-snug">
+                  標示同 IP 推文
+                </div>
+                <div className="mt-0.5 text-[0.6875rem] leading-snug text-[var(--text-muted)]">
+                  在有顯示 IP 的看板中，以編號標籤區分 2 個以上不同 ID 共用的 IP（共用網路亦可能相同）
+                </div>
               </div>
-              <div className="mt-0.5 text-[0.6875rem] leading-relaxed text-[var(--text-muted)]">
-                同作者緊鄰的連續推文僅在第一則顯示 ID，並隱藏分隔線與重複時間
-              </div>
+              <ToggleSwitch
+                checked={settings.highlightSameIpPushes}
+                ariaLabel="標示同 IP 推文"
+                testId="settings-highlight-same-ip-pushes"
+                onChange={(next) => updateSettings({ highlightSameIpPushes: next })}
+              />
             </div>
-            <ToggleSwitch
-              checked={settings.mergeConsecutivePushes}
-              ariaLabel="合併同作者連續推文"
-              testId="settings-merge-consecutive-pushes"
-              onChange={(next) => updateSettings({ mergeConsecutivePushes: next })}
-            />
-          </div>
-
-          <div
-            onClick={() =>
-              updateSettings({ highlightSameIpPushes: !settings.highlightSameIpPushes })
-            }
-            className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-3 transition active:bg-[var(--bg-hover)]"
-          >
-            <div className="min-w-0 flex-1">
-              <div className="text-[0.8125rem] font-semibold leading-snug">
-                標示同 IP 推文
-              </div>
-              <div className="mt-0.5 text-[0.6875rem] leading-relaxed text-[var(--text-muted)]">
-                在有顯示 IP 的看板中，以編號標籤區分 2 個以上不同 ID 共用的 IP（共用網路亦可能相同）
-              </div>
-            </div>
-            <ToggleSwitch
-              checked={settings.highlightSameIpPushes}
-              ariaLabel="標示同 IP 推文"
-              testId="settings-highlight-same-ip-pushes"
-              onChange={(next) => updateSettings({ highlightSameIpPushes: next })}
-            />
           </div>
 
           <div className="overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]">
-            <div className="px-3.5 py-3">
+            <div className="px-3 py-2.5">
               <div className="min-w-0">
                 <div className="text-[0.8125rem] font-semibold leading-snug">列表密度</div>
-                <div className="mt-0.5 text-[0.6875rem] leading-relaxed text-[var(--text-muted)]">
+                <div className="mt-0.5 text-[0.6875rem] leading-snug text-[var(--text-muted)]">
                   調整列表列距，極致緊湊可在單一畫面瀏覽更多標題
                 </div>
               </div>
@@ -678,7 +682,7 @@ export const SettingsPanel = React.memo(function SettingsPanel({
                 role="group"
                 aria-label="列表密度"
                 data-testid="settings-list-density"
-                className="mt-2.5 grid grid-cols-3 gap-0.5 rounded-xl bg-[var(--bg-segment-track)] p-1 text-xs font-medium"
+                className="mt-1.5 grid grid-cols-3 gap-0.5 rounded-xl bg-[var(--bg-segment-track)] p-1 text-xs font-medium"
               >
                 {(
                   [
@@ -695,7 +699,7 @@ export const SettingsPanel = React.memo(function SettingsPanel({
                       data-testid={`settings-list-density-${opt.id}`}
                       aria-pressed={active}
                       onClick={() => updateSettings({ listDensity: opt.id })}
-                      className={`min-h-[2rem] whitespace-nowrap rounded-lg px-2 py-1.5 transition active:scale-[0.98] ${
+                      className={`min-h-[1.875rem] whitespace-nowrap rounded-lg px-2 py-1 transition active:scale-[0.98] ${
                         active
                           ? 'segment-active bg-[var(--bg-segment-active)] font-semibold text-[var(--accent-strong)] shadow-xs'
                           : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
@@ -714,13 +718,13 @@ export const SettingsPanel = React.memo(function SettingsPanel({
                     hideHotThumbnailsInUltra: !settings.hideHotThumbnailsInUltra,
                   })
                 }
-                className="flex cursor-pointer items-center justify-between gap-3 border-t border-[var(--border-subtle)] bg-[var(--bg-app)]/40 px-3.5 py-2.5 transition active:bg-[var(--bg-hover)]"
+                className="flex cursor-pointer items-center justify-between gap-3 border-t border-[var(--border-subtle)] bg-[var(--bg-app)]/40 px-3 py-2 transition-[background-color] active:bg-[var(--bg-hover)]"
               >
                 <div className="min-w-0 flex-1">
                   <div className="text-[0.8125rem] font-semibold leading-snug">
                     極致緊湊模式隱藏熱門縮圖
                   </div>
-                  <div className="mt-0.5 text-[0.6875rem] leading-relaxed text-[var(--text-muted)]">
+                  <div className="mt-0.5 text-[0.6875rem] leading-snug text-[var(--text-muted)]">
                     隱藏熱門文章右側縮圖，維持單行緊湊高度
                   </div>
                 </div>
@@ -734,136 +738,140 @@ export const SettingsPanel = React.memo(function SettingsPanel({
             )}
           </div>
 
-          {[
-            {
-              title: '文章列表反轉（新文章在下方）',
-              desc: '經典 PTT 方向：最新文章顯示於列表底部，置底公告排在最下方',
-              testId: 'settings-reverse-article-list',
-              checked: settings.reverseArticleList,
-              onChange: (v: boolean) => updateSettings({ reverseArticleList: v }),
-            },
-            {
-              title: '已年滿 18 歲（自動通過分級看板）',
-              desc: '進入八卦板、西洽板等看板及熱門文章時自動納入',
-              checked: settings.over18Confirmed,
-              onChange: (v: boolean) => updateSettings({ over18Confirmed: v }),
-            },
-          ].map((item) => (
-            <div
-              key={item.title}
-              onClick={() => item.onChange(!item.checked)}
-              className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-3 transition active:bg-[var(--bg-hover)]"
-            >
-              <div className="min-w-0 flex-1">
-                <div className="text-[0.8125rem] font-semibold leading-snug">{item.title}</div>
-                <div className="mt-0.5 text-[0.6875rem] leading-relaxed text-[var(--text-muted)]">
-                  {item.desc}
+          <div className="divide-y divide-[var(--border-subtle)] overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]">
+            {[
+              {
+                title: '文章列表反轉（新文章在下方）',
+                desc: '經典 PTT 方向：最新文章顯示於列表底部，置底公告排在最下方',
+                testId: 'settings-reverse-article-list',
+                checked: settings.reverseArticleList,
+                onChange: (v: boolean) => updateSettings({ reverseArticleList: v }),
+              },
+              {
+                title: '已年滿 18 歲（自動通過分級看板）',
+                desc: '進入八卦板、西洽板等看板及熱門文章時自動納入',
+                checked: settings.over18Confirmed,
+                onChange: (v: boolean) => updateSettings({ over18Confirmed: v }),
+              },
+            ].map((item) => (
+              <div
+                key={item.title}
+                onClick={() => item.onChange(!item.checked)}
+                className="flex cursor-pointer items-center justify-between gap-3 px-3 py-2.5 transition-[background-color] active:bg-[var(--bg-hover)]"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="text-[0.8125rem] font-semibold leading-snug">{item.title}</div>
+                  <div className="mt-0.5 text-[0.6875rem] leading-snug text-[var(--text-muted)]">
+                    {item.desc}
+                  </div>
                 </div>
+                <ToggleSwitch
+                  checked={item.checked}
+                  ariaLabel={item.title}
+                  testId={item.testId}
+                  onChange={item.onChange}
+                />
               </div>
-              <ToggleSwitch
-                checked={item.checked}
-                ariaLabel={item.title}
-                testId={item.testId}
-                onChange={item.onChange}
-              />
-            </div>
-          ))}
-
-          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-3">
-            <div className="min-w-0">
-              <div className="text-[0.8125rem] font-semibold leading-snug">啟動首頁</div>
-              <div className="mt-0.5 text-[0.6875rem] leading-relaxed text-[var(--text-muted)]">
-                開啟 App 時預設顯示的頁面（深層連結仍以網址優先）
-                {settings.startupPage === 'last_board'
-                  ? (() => {
-                      const lastBoard = readLastVisitedBoard();
-                      return lastBoard
-                        ? `；目前紀錄：${lastBoard}`
-                        : '；尚無紀錄時將開啟我的最愛';
-                    })()
-                  : ''}
-              </div>
-            </div>
-            <div
-              role="group"
-              aria-label="啟動首頁"
-              data-testid="settings-startup-page"
-              className="mt-2.5 grid grid-cols-2 gap-0.5 rounded-xl bg-[var(--bg-segment-track)] p-1 text-xs font-medium sm:grid-cols-4"
-            >
-              {(
-                [
-                  { id: 'hot', label: '熱門文章' },
-                  { id: 'favorites', label: '我的最愛' },
-                  { id: 'hot_boards', label: '熱門看板' },
-                  { id: 'last_board', label: '上次看板' },
-                ] as Array<{ id: StartupPage; label: string }>
-              ).map((opt) => {
-                const active = settings.startupPage === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    data-testid={`settings-startup-page-${opt.id}`}
-                    aria-pressed={active}
-                    onClick={() => updateSettings({ startupPage: opt.id })}
-                    className={`min-h-[2rem] whitespace-nowrap rounded-lg px-2 py-1.5 transition active:scale-[0.98] ${
-                      active
-                        ? 'segment-active bg-[var(--bg-segment-active)] font-semibold text-[var(--accent-strong)] shadow-xs'
-                        : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                );
-              })}
-            </div>
+            ))}
           </div>
 
-          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-3">
-            <div className="min-w-0">
-              <div className="text-[0.8125rem] font-semibold leading-snug">熱門分區看板排序</div>
-              <div className="mt-0.5 text-[0.6875rem] leading-relaxed text-[var(--text-muted)]">
-                分區檢視下各看板區塊的排列順序
+          <div className="divide-y divide-[var(--border-subtle)] overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]">
+            <div className="px-3 py-2.5">
+              <div className="min-w-0">
+                <div className="text-[0.8125rem] font-semibold leading-snug">啟動首頁</div>
+                <div className="mt-0.5 text-[0.6875rem] leading-snug text-[var(--text-muted)]">
+                  開啟 App 時預設顯示的頁面（深層連結仍以網址優先）
+                  {settings.startupPage === 'last_board'
+                    ? (() => {
+                        const lastBoard = readLastVisitedBoard();
+                        return lastBoard
+                          ? `；目前紀錄：${lastBoard}`
+                          : '；尚無紀錄時將開啟我的最愛';
+                      })()
+                    : ''}
+                </div>
+              </div>
+              <div
+                role="group"
+                aria-label="啟動首頁"
+                data-testid="settings-startup-page"
+                className="mt-1.5 grid grid-cols-2 gap-0.5 rounded-xl bg-[var(--bg-segment-track)] p-1 text-xs font-medium sm:grid-cols-4"
+              >
+                {(
+                  [
+                    { id: 'hot', label: '熱門文章' },
+                    { id: 'favorites', label: '我的最愛' },
+                    { id: 'hot_boards', label: '熱門看板' },
+                    { id: 'last_board', label: '上次看板' },
+                  ] as Array<{ id: StartupPage; label: string }>
+                ).map((opt) => {
+                  const active = settings.startupPage === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      data-testid={`settings-startup-page-${opt.id}`}
+                      aria-pressed={active}
+                      onClick={() => updateSettings({ startupPage: opt.id })}
+                      className={`min-h-[1.875rem] whitespace-nowrap rounded-lg px-2 py-1 transition active:scale-[0.98] ${
+                        active
+                          ? 'segment-active bg-[var(--bg-segment-active)] font-semibold text-[var(--accent-strong)] shadow-xs'
+                          : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
               </div>
             </div>
-            <div
-              role="group"
-              aria-label="熱門分區看板排序"
-              data-testid="settings-hot-group-sort"
-              className="mt-2.5 grid grid-cols-3 gap-0.5 rounded-xl bg-[var(--bg-segment-track)] p-1 text-xs font-medium"
-            >
-              {(
-                [
-                  { id: 'hot', label: '文章熱度' },
-                  { id: 'favorites', label: '最愛順序' },
-                  { id: 'popularity', label: '看板人氣' },
-                ] as Array<{ id: HotGroupSort; label: string }>
-              ).map((opt) => {
-                const active = settings.hotGroupSort === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    data-testid={`settings-hot-group-sort-${opt.id}`}
-                    aria-pressed={active}
-                    onClick={() => updateSettings({ hotGroupSort: opt.id })}
-                    className={`min-h-[2rem] whitespace-nowrap rounded-lg px-2 py-1.5 transition active:scale-[0.98] ${
-                      active
-                        ? 'segment-active bg-[var(--bg-segment-active)] font-semibold text-[var(--accent-strong)] shadow-xs'
-                        : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                );
-              })}
+
+            <div className="px-3 py-2.5">
+              <div className="min-w-0">
+                <div className="text-[0.8125rem] font-semibold leading-snug">熱門分區看板排序</div>
+                <div className="mt-0.5 text-[0.6875rem] leading-snug text-[var(--text-muted)]">
+                  分區檢視下各看板區塊的排列順序
+                </div>
+              </div>
+              <div
+                role="group"
+                aria-label="熱門分區看板排序"
+                data-testid="settings-hot-group-sort"
+                className="mt-1.5 grid grid-cols-3 gap-0.5 rounded-xl bg-[var(--bg-segment-track)] p-1 text-xs font-medium"
+              >
+                {(
+                  [
+                    { id: 'hot', label: '文章熱度' },
+                    { id: 'favorites', label: '最愛順序' },
+                    { id: 'popularity', label: '看板人氣' },
+                  ] as Array<{ id: HotGroupSort; label: string }>
+                ).map((opt) => {
+                  const active = settings.hotGroupSort === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      data-testid={`settings-hot-group-sort-${opt.id}`}
+                      aria-pressed={active}
+                      onClick={() => updateSettings({ hotGroupSort: opt.id })}
+                      className={`min-h-[1.875rem] whitespace-nowrap rounded-lg px-2 py-1 transition active:scale-[0.98] ${
+                        active
+                          ? 'segment-active bg-[var(--bg-segment-active)] font-semibold text-[var(--accent-strong)] shadow-xs'
+                          : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
 
           {showAndroidAppLinksRow && (
             <div
               data-testid="settings-android-app-links"
-              className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-3"
+              className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2.5"
             >
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0 flex-1">
@@ -884,7 +892,7 @@ export const SettingsPanel = React.memo(function SettingsPanel({
                       </span>
                     )}
                   </div>
-                  <div className="mt-0.5 text-[0.6875rem] leading-relaxed text-[var(--text-muted)]">
+                  <div className="mt-0.5 text-[0.6875rem] leading-snug text-[var(--text-muted)]">
                     {appLinkStatus?.supported
                       ? appLinkStatus.enabled
                         ? '從外部 App 點擊 www.ptt.cc 連結時會直接以 MinPtt 開啟。'
@@ -925,81 +933,83 @@ export const SettingsPanel = React.memo(function SettingsPanel({
         </section>
 
         {/* Thread Push Tracking Settings (Issue #61) */}
-        <section className="space-y-2.5">
-          <h3 className="mb-2 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+        <section className="space-y-1.5">
+          <h3 className="mb-1 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">
             <Bell className="h-3.5 w-3.5" />
             推文追蹤
           </h3>
-          <p className="-mt-1 text-[0.6875rem] leading-relaxed text-[var(--text-muted)]">
+          <p className="-mt-0.5 text-[0.6875rem] leading-snug text-[var(--text-muted)]">
             追蹤清單僅存於裝置本機，於開啟追蹤頁或返回 App 時透過公開網頁檢查新推文，不經由伺服器也不會自動登入 BBS。
           </p>
 
-          <div
-            onClick={() => updateSettings({ autoTrackPosts: !settings.autoTrackPosts })}
-            className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-3 transition active:bg-[var(--bg-hover)]"
-          >
-            <div className="min-w-0 flex-1">
-              <div className="text-[0.8125rem] font-semibold leading-snug">
-                自動追蹤發表的文章
+          <div className="divide-y divide-[var(--border-subtle)] overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]">
+            <div
+              onClick={() => updateSettings({ autoTrackPosts: !settings.autoTrackPosts })}
+              className="flex cursor-pointer items-center justify-between gap-3 px-3 py-2.5 transition-[background-color] active:bg-[var(--bg-hover)]"
+            >
+              <div className="min-w-0 flex-1">
+                <div className="text-[0.8125rem] font-semibold leading-snug">
+                  自動追蹤發表的文章
+                </div>
+                <div className="mt-0.5 text-[0.6875rem] leading-snug text-[var(--text-muted)]">
+                  在本機成功發文或回文後，自動加入「信箱 → 追蹤」清單
+                </div>
               </div>
-              <div className="mt-0.5 text-[0.6875rem] leading-relaxed text-[var(--text-muted)]">
-                在本機成功發文或回文後，自動加入「信箱 → 追蹤」清單
-              </div>
+              <ToggleSwitch
+                checked={settings.autoTrackPosts}
+                ariaLabel="自動追蹤發表的文章"
+                testId="settings-auto-track-posts"
+                onChange={(next) => updateSettings({ autoTrackPosts: next })}
+              />
             </div>
-            <ToggleSwitch
-              checked={settings.autoTrackPosts}
-              ariaLabel="自動追蹤發表的文章"
-              testId="settings-auto-track-posts"
-              onChange={(next) => updateSettings({ autoTrackPosts: next })}
-            />
-          </div>
 
-          <div
-            onClick={() => updateSettings({ autoTrackPushes: !settings.autoTrackPushes })}
-            className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-3 transition active:bg-[var(--bg-hover)]"
-          >
-            <div className="min-w-0 flex-1">
-              <div className="text-[0.8125rem] font-semibold leading-snug">
-                自動追蹤推文的文章
+            <div
+              onClick={() => updateSettings({ autoTrackPushes: !settings.autoTrackPushes })}
+              className="flex cursor-pointer items-center justify-between gap-3 px-3 py-2.5 transition-[background-color] active:bg-[var(--bg-hover)]"
+            >
+              <div className="min-w-0 flex-1">
+                <div className="text-[0.8125rem] font-semibold leading-snug">
+                  自動追蹤推文的文章
+                </div>
+                <div className="mt-0.5 text-[0.6875rem] leading-snug text-[var(--text-muted)]">
+                  推文或留言後自動加入追蹤，並記錄自己的樓層以便偵測回覆與快速跳轉
+                </div>
               </div>
-              <div className="mt-0.5 text-[0.6875rem] leading-relaxed text-[var(--text-muted)]">
-                推文或留言後自動加入追蹤，並記錄自己的樓層以便偵測回覆與快速跳轉
-              </div>
+              <ToggleSwitch
+                checked={settings.autoTrackPushes}
+                ariaLabel="自動追蹤推文的文章"
+                testId="settings-auto-track-pushes"
+                onChange={(next) => updateSettings({ autoTrackPushes: next })}
+              />
             </div>
-            <ToggleSwitch
-              checked={settings.autoTrackPushes}
-              ariaLabel="自動追蹤推文的文章"
-              testId="settings-auto-track-pushes"
-              onChange={(next) => updateSettings({ autoTrackPushes: next })}
-            />
-          </div>
 
-          <div
-            onClick={() =>
-              updateSettings({ notifyTrackedUpdates: !settings.notifyTrackedUpdates })
-            }
-            className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-3 transition active:bg-[var(--bg-hover)]"
-          >
-            <div className="min-w-0 flex-1">
-              <div className="text-[0.8125rem] font-semibold leading-snug">
-                新推文提示紅點
+            <div
+              onClick={() =>
+                updateSettings({ notifyTrackedUpdates: !settings.notifyTrackedUpdates })
+              }
+              className="flex cursor-pointer items-center justify-between gap-3 px-3 py-2.5 transition-[background-color] active:bg-[var(--bg-hover)]"
+            >
+              <div className="min-w-0 flex-1">
+                <div className="text-[0.8125rem] font-semibold leading-snug">
+                  新推文提示紅點
+                </div>
+                <div className="mt-0.5 text-[0.6875rem] leading-snug text-[var(--text-muted)]">
+                  追蹤中的文章有新推文或回覆你時，在「信箱」頁籤顯示提示圓點（仍可針對單篇靜音；關閉時亦會暫停返回 App 時自動檢查新推文）
+                </div>
               </div>
-              <div className="mt-0.5 text-[0.6875rem] leading-relaxed text-[var(--text-muted)]">
-                追蹤中的文章有新推文或回覆你時，在「信箱」頁籤顯示提示圓點（仍可針對單篇靜音；關閉時亦會暫停返回 App 時自動檢查新推文）
-              </div>
+              <ToggleSwitch
+                checked={settings.notifyTrackedUpdates}
+                ariaLabel="新推文提示紅點"
+                testId="settings-notify-tracked-updates"
+                onChange={(next) => updateSettings({ notifyTrackedUpdates: next })}
+              />
             </div>
-            <ToggleSwitch
-              checked={settings.notifyTrackedUpdates}
-              ariaLabel="新推文提示紅點"
-              testId="settings-notify-tracked-updates"
-              onChange={(next) => updateSettings({ notifyTrackedUpdates: next })}
-            />
           </div>
         </section>
 
         {/* Post Signature Setting */}
-        <section className="space-y-2.5">
-          <h3 className="mb-2 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+        <section className="space-y-1.5">
+          <h3 className="mb-1.5 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">
             <PenSquare className="h-3.5 w-3.5" />
             發文設定
           </h3>
@@ -1007,13 +1017,13 @@ export const SettingsPanel = React.memo(function SettingsPanel({
           <div className="overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]">
             <div
               onClick={() => updateSettings({ appendPostSignature: !settings.appendPostSignature })}
-              className="flex cursor-pointer items-center justify-between gap-3 px-3.5 py-3 transition active:bg-[var(--bg-hover)]"
+              className="flex cursor-pointer items-center justify-between gap-3 px-3 py-2.5 transition-[background-color] active:bg-[var(--bg-hover)]"
             >
               <div className="min-w-0 flex-1">
                 <div className="text-[0.8125rem] font-semibold leading-snug">
                   發文附上裝置簽名檔
                 </div>
-                <div className="mt-0.5 text-[0.6875rem] leading-relaxed text-[var(--text-muted)]">
+                <div className="mt-0.5 text-[0.6875rem] leading-snug text-[var(--text-muted)]">
                   發表文章或回文時，於文末自動附上以下簽名
                 </div>
               </div>
@@ -1024,10 +1034,10 @@ export const SettingsPanel = React.memo(function SettingsPanel({
               />
             </div>
 
-            <div className="border-t border-[var(--border-subtle)] bg-[var(--bg-app)]/55 px-3.5 py-2.5">
+            <div className="border-t border-[var(--border-subtle)] bg-[var(--bg-app)]/55 px-3 py-2">
               <div
                 data-testid="settings-signature-preview"
-                className={`font-mono-num whitespace-pre-wrap break-words text-[0.75rem] leading-relaxed ${
+                className={`font-mono-num whitespace-pre-wrap break-words text-[0.75rem] leading-snug ${
                   settings.appendPostSignature
                     ? 'text-[var(--text-secondary)]'
                     : 'text-[var(--text-muted)] opacity-60'
@@ -1040,7 +1050,7 @@ export const SettingsPanel = React.memo(function SettingsPanel({
         </section>
 
         {/* Blacklist Management */}
-        <section className="space-y-3">
+        <section className="space-y-2">
           <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">
             <Ban className="h-3.5 w-3.5" />
             黑名單與關鍵字過濾
@@ -1059,12 +1069,12 @@ export const SettingsPanel = React.memo(function SettingsPanel({
               value={authorInput}
               onChange={(e) => setAuthorInput(e.target.value)}
               placeholder="新增封鎖 PTT ID..."
-              className="min-w-0 flex-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-app)] px-3 py-2 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none sm:text-xs"
+              className="min-w-0 flex-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-app)] px-3 py-1.5 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none sm:text-xs"
             />
             <button
               type="submit"
               disabled={!authorInput.trim()}
-              className="inline-flex min-h-[2.5rem] shrink-0 items-center gap-1 whitespace-nowrap rounded-xl bg-[var(--bg-elevated)] px-3.5 py-2 text-xs font-semibold ring-1 ring-[var(--border-subtle)] transition active:scale-95 hover:bg-[var(--bg-hover)] disabled:opacity-45"
+              className="inline-flex min-h-[2.25rem] shrink-0 items-center gap-1 whitespace-nowrap rounded-xl bg-[var(--bg-elevated)] px-3 py-1.5 text-xs font-semibold ring-1 ring-[var(--border-subtle)] transition active:scale-95 hover:bg-[var(--bg-hover)] disabled:opacity-45"
             >
               <Plus className="h-3.5 w-3.5" />
               封鎖 ID
@@ -1083,7 +1093,7 @@ export const SettingsPanel = React.memo(function SettingsPanel({
                     type="button"
                     aria-label={`解除封鎖 ${a}`}
                     onClick={() => removeBlockedAuthor(a)}
-                    className="flex h-10 w-10 items-center justify-center rounded-full transition active:scale-95 hover:bg-rose-500/20 md:h-8 md:w-8"
+                    className="flex h-[1.875rem] w-[1.875rem] items-center justify-center rounded-full transition active:scale-95 hover:bg-rose-500/20 md:h-7 md:w-7"
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>
@@ -1105,12 +1115,12 @@ export const SettingsPanel = React.memo(function SettingsPanel({
               value={kwInput}
               onChange={(e) => setKwInput(e.target.value)}
               placeholder="新增隱藏標題關鍵字..."
-              className="min-w-0 flex-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-app)] px-3 py-2 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none sm:text-xs"
+              className="min-w-0 flex-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-app)] px-3 py-1.5 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none sm:text-xs"
             />
             <button
               type="submit"
               disabled={!kwInput.trim()}
-              className="inline-flex min-h-[2.5rem] shrink-0 items-center gap-1 whitespace-nowrap rounded-xl bg-[var(--bg-elevated)] px-3.5 py-2 text-xs font-semibold ring-1 ring-[var(--border-subtle)] transition active:scale-95 hover:bg-[var(--bg-hover)] disabled:opacity-45"
+              className="inline-flex min-h-[2.25rem] shrink-0 items-center gap-1 whitespace-nowrap rounded-xl bg-[var(--bg-elevated)] px-3 py-1.5 text-xs font-semibold ring-1 ring-[var(--border-subtle)] transition active:scale-95 hover:bg-[var(--bg-hover)] disabled:opacity-45"
             >
               <Plus className="h-3.5 w-3.5" />
               過濾詞
@@ -1129,7 +1139,7 @@ export const SettingsPanel = React.memo(function SettingsPanel({
                     type="button"
                     aria-label={`移除過濾詞 ${kw}`}
                     onClick={() => removeBlockedKeyword(kw)}
-                    className="flex h-10 w-10 items-center justify-center rounded-full transition active:scale-95 hover:bg-amber-500/20 md:h-8 md:w-8"
+                    className="flex h-[1.875rem] w-[1.875rem] items-center justify-center rounded-full transition active:scale-95 hover:bg-amber-500/20 md:h-7 md:w-7"
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>
@@ -1140,12 +1150,12 @@ export const SettingsPanel = React.memo(function SettingsPanel({
         </section>
 
         {/* Data Management */}
-        <section className="space-y-2.5">
+        <section className="space-y-1.5">
           <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">
             <Database className="h-3.5 w-3.5" />
             資料管理
           </h3>
-          <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-3">
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2.5">
             <div className="min-w-0 flex-1">
               <div className="text-[0.8125rem] font-semibold">清除已讀與瀏覽紀錄</div>
               <div className="mt-0.5 text-[0.6875rem] text-[var(--text-muted)]">
@@ -1201,7 +1211,7 @@ export const SettingsPanel = React.memo(function SettingsPanel({
           {(hiddenContentCount > 0 || restoredHidden) && (
             <div
               data-testid="settings-restore-hidden-row"
-              className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-3"
+              className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2.5"
             >
               <div className="min-w-0 flex-1">
                 <div className="text-[0.8125rem] font-semibold">已檢舉隱藏的文章與推文</div>
@@ -1235,7 +1245,7 @@ export const SettingsPanel = React.memo(function SettingsPanel({
         </section>
 
         {/* Privacy & Anonymous Usage Statistics */}
-        <section className="space-y-2.5">
+        <section className="space-y-1.5">
           <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">
             <ShieldCheck className="h-3.5 w-3.5" />
             隱私與使用統計
@@ -1244,7 +1254,7 @@ export const SettingsPanel = React.memo(function SettingsPanel({
           <div className="overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]">
             <div
               onClick={() => handleToggleAnalytics(!analyticsEnabled)}
-              className={`flex items-center justify-between gap-3 px-3.5 py-3 transition ${
+              className={`flex items-center justify-between gap-3 px-3 py-2.5 transition-[background-color] ${
                 analyticsDisabledByBuild
                   ? 'cursor-not-allowed opacity-70'
                   : 'cursor-pointer active:bg-[var(--bg-hover)]'
@@ -1252,7 +1262,7 @@ export const SettingsPanel = React.memo(function SettingsPanel({
             >
               <div className="min-w-0 flex-1">
                 <div className="text-[0.8125rem] font-semibold leading-snug">匿名使用統計</div>
-                <div className="mt-0.5 text-[0.6875rem] leading-relaxed text-[var(--text-muted)]">
+                <div className="mt-0.5 text-[0.6875rem] leading-snug text-[var(--text-muted)]">
                   {analyticsDisabledByBuild
                     ? '此建置版本已於編譯時停用統計傳送'
                     : '無 Cookie 匿名統計每日活躍人數與平台（每天最多 1 次），可隨時關閉'}
@@ -1271,7 +1281,7 @@ export const SettingsPanel = React.memo(function SettingsPanel({
                 type="button"
                 onClick={() => setAnalyticsDetailsOpen((v) => !v)}
                 aria-expanded={analyticsDetailsOpen}
-                className="flex w-full items-center justify-between px-3.5 py-2.5 text-left text-[0.6875rem] font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                className="flex w-full items-center justify-between px-3 py-2 text-left text-[0.6875rem] font-medium text-[var(--text-secondary)] transition-[background-color,color] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
               >
                 <span>查看收集項目與隱私說明</span>
                 <ChevronDown
@@ -1287,7 +1297,7 @@ export const SettingsPanel = React.memo(function SettingsPanel({
                 className="minptt-collapse-grid"
               >
                 <div className="min-h-0 overflow-hidden">
-                  <div className="space-y-2 border-t border-[var(--border-subtle)] bg-[var(--bg-app)]/50 px-3.5 py-3 text-[0.6875rem] leading-relaxed text-[var(--text-muted)]">
+                  <div className="space-y-1.5 border-t border-[var(--border-subtle)] bg-[var(--bg-app)]/50 px-3 py-2.5 text-[0.6875rem] leading-snug text-[var(--text-muted)]">
                     <p>
                       <span className="font-semibold text-[var(--text-secondary)]">僅收集：</span>
                       每天（UTC）最多傳送 1 次的匿名活躍計數、作業系統平台（iOS／Android／Web）、系統語系、粗略螢幕解析度與隨機本機安裝識別碼；不追蹤個別操作事件（登入、推文、發文、信箱等）。
@@ -1314,7 +1324,7 @@ export const SettingsPanel = React.memo(function SettingsPanel({
               type="button"
               data-testid="settings-bug-report-btn"
               onClick={() => setBugReportOpen(true)}
-              className="flex min-h-[2.75rem] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left text-[0.8125rem] font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-hover)] hover:bg-[var(--bg-hover)]"
+              className="flex min-h-[2.375rem] w-full items-center justify-between gap-3 px-3 py-2 text-left text-[0.8125rem] font-medium text-[var(--text-primary)] transition-[background-color] active:bg-[var(--bg-hover)] hover:bg-[var(--bg-hover)]"
             >
               <span className="flex items-center gap-2.5">
                 <Bug className="h-4 w-4 shrink-0 text-[var(--accent-strong)]" />
@@ -1349,7 +1359,7 @@ export const SettingsPanel = React.memo(function SettingsPanel({
                 type="button"
                 data-testid={item.testId}
                 onClick={() => void openExternalUrl(item.url)}
-                className="flex min-h-[2.75rem] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left text-[0.8125rem] font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-hover)] hover:bg-[var(--bg-hover)]"
+                className="flex min-h-[2.375rem] w-full items-center justify-between gap-3 px-3 py-2 text-left text-[0.8125rem] font-medium text-[var(--text-primary)] transition-[background-color] active:bg-[var(--bg-hover)] hover:bg-[var(--bg-hover)]"
               >
                 <span className="flex items-center gap-2.5">
                   <item.icon className="h-4 w-4 shrink-0 text-[var(--text-secondary)]" />
@@ -1364,7 +1374,7 @@ export const SettingsPanel = React.memo(function SettingsPanel({
         {/* Self-Hosted Relay Configuration (Web/PWA only, hidden in static Demo mode) */}
         {!isNativeApp() && !isDemoMode() && (
           <section>
-            <h3 className="mb-2 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+            <h3 className="mb-1.5 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">
               <Server className="h-3.5 w-3.5" />
               自訂 BBS WebSocket 中繼（選填）
             </h3>
@@ -1378,11 +1388,11 @@ export const SettingsPanel = React.memo(function SettingsPanel({
                   if (savedWs) setSavedWs(false);
                 }}
                 placeholder="預設自動使用同源 /api/ws/bbs"
-                className="font-mono-num min-w-0 flex-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-app)] px-3 py-2 text-sm focus:border-[var(--accent)] focus:outline-none sm:text-xs"
+                className="font-mono-num min-w-0 flex-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-app)] px-3 py-1.5 text-sm focus:border-[var(--accent)] focus:outline-none sm:text-xs"
               />
               <button
                 type="submit"
-                className="shrink-0 whitespace-nowrap rounded-xl bg-[var(--accent)] px-3.5 py-2 text-xs font-bold text-[var(--accent-fg)] transition active:scale-95"
+                className="shrink-0 whitespace-nowrap rounded-xl bg-[var(--accent)] px-3.5 py-1.5 text-xs font-bold text-[var(--accent-fg)] transition active:scale-95"
               >
                 {savedWs ? '已儲存' : '套用'}
               </button>
@@ -1408,7 +1418,7 @@ export const SettingsPanel = React.memo(function SettingsPanel({
           const isError = updateEnabled && appUpdate?.status === 'error';
 
           return (
-            <section className="space-y-2.5" aria-label="關於 MinPtt">
+            <section className="space-y-1.5" aria-label="關於 MinPtt">
               <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">
                 {updateEnabled ? (
                   <Download className="h-3.5 w-3.5" />
@@ -1419,7 +1429,7 @@ export const SettingsPanel = React.memo(function SettingsPanel({
               </h3>
               <div className="divide-y divide-[var(--border-subtle)] overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]">
                 {/* Row 1: Current version (always shown, including Play Store / App Store builds) */}
-                <div className="flex items-center justify-between gap-3 px-3.5 py-3">
+                <div className="flex items-center justify-between gap-3 px-3 py-2.5">
                   <span className="shrink-0 whitespace-nowrap text-[0.8125rem] font-semibold text-[var(--text-primary)]">
                     目前版本
                   </span>
@@ -1435,7 +1445,7 @@ export const SettingsPanel = React.memo(function SettingsPanel({
                 {/* Row 2: Update status + action button (hidden on Play Store / App Store builds) */}
                 {updateEnabled && appUpdate && (
                   <>
-                    <div className="flex items-center justify-between gap-3 px-3.5 py-3">
+                    <div className="flex items-center justify-between gap-3 px-3 py-2.5">
                       <div
                         className={`flex min-w-0 flex-1 items-center gap-1.5 text-xs leading-snug ${
                           isError
@@ -1486,7 +1496,7 @@ export const SettingsPanel = React.memo(function SettingsPanel({
                     </div>
 
                     {hasUpdate && appUpdate.update && (
-                      <div className="flex flex-wrap items-center justify-between gap-2 bg-emerald-500/10 px-3.5 py-2.5 text-[0.6875rem] text-emerald-300">
+                      <div className="flex flex-wrap items-center justify-between gap-2 bg-emerald-500/10 px-3 py-2 text-[0.6875rem] text-emerald-300">
                         <span className="min-w-0 flex-1 leading-snug">
                           {appUpdate.update.downloadHint || `發現新版本 v${appUpdate.update.latestVersion}`}
                           {appUpdate.update.assetSizeLabel ? ` (${appUpdate.update.assetSizeLabel})` : ''}
@@ -1520,7 +1530,7 @@ export const SettingsPanel = React.memo(function SettingsPanel({
                       type="button"
                       data-testid="settings-github-star-link"
                       onClick={() => void openExternalUrl(GITHUB_REPO_URL)}
-                      className="flex min-h-[2.75rem] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition active:bg-[var(--bg-hover)] hover:bg-[var(--bg-hover)]"
+                      className="flex min-h-[2.5rem] w-full items-center justify-between gap-3 px-3 py-2 text-left transition-[background-color] active:bg-[var(--bg-hover)] hover:bg-[var(--bg-hover)]"
                     >
                       <span className="flex min-w-0 items-center gap-2.5">
                         <Star className="h-4 w-4 shrink-0 fill-current text-amber-400" />
@@ -1543,7 +1553,7 @@ export const SettingsPanel = React.memo(function SettingsPanel({
         })()}
 
         {/* Minimal Footer (miband-pulse style) */}
-        <footer className="border-t border-[var(--border-subtle)] pt-4 pb-6 text-center text-[0.6875rem] leading-relaxed text-[var(--text-muted)]">
+        <footer className="border-t border-[var(--border-subtle)] pt-3 pb-4 text-center text-[0.6875rem] leading-snug text-[var(--text-muted)]">
           <div>
             © 2026{' '}
             <a

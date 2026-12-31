@@ -58,7 +58,7 @@ export function SettingsAccountSection({
 
   return (
         <section>
-          <h3 className="mb-2.5 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+          <h3 className="mb-1.5 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">
             <User className="h-3.5 w-3.5" />
             PTT 帳號
           </h3>
@@ -80,11 +80,11 @@ export function SettingsAccountSection({
               !demoMode && ddosBlockedUntil !== null && ddosBlockedUntil > nowMs;
 
             return (
-              <div className="space-y-2.5">
+              <div className="space-y-2">
                 <div
                   data-testid="settings-ptt-account-card"
                   data-account-state={demoMode ? 'demo' : accountState}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-3"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2.5"
                 >
                   <div className="flex min-w-0 flex-1 items-center gap-2.5">
                     <div
@@ -271,7 +271,7 @@ export function SettingsAccountSection({
                     data-testid="settings-saved-accounts"
                     className="overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]"
                   >
-                    <div className="border-b border-[var(--border-subtle)] px-3.5 py-2 text-[0.6875rem] font-semibold text-[var(--text-muted)]">
+                    <div className="border-b border-[var(--border-subtle)] px-3 py-[6px] text-[0.6875rem] font-semibold text-[var(--text-muted)]">
                       已儲存的帳號
                     </div>
                     <SavedAccountsRows
@@ -286,14 +286,15 @@ export function SettingsAccountSection({
                       onCancelRemove={() => setConfirmingRemoveAccount(null)}
                       onConfirmRemove={(acc) => void handleRemoveSavedAccount(acc)}
                       touchRemoveTarget
+                      compact
                       isAccountBlocked={isSavedAccountBlocked}
                     />
-                    <div className="border-t border-[var(--border-subtle)] p-2">
+                    <div className="border-t border-[var(--border-subtle)] p-1">
                       <button
                         type="button"
                         disabled={accountOpBusy}
                         onClick={handleOpenAddAccount}
-                        className="flex min-h-[2.25rem] w-full items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-[var(--text-secondary)] transition active:scale-[0.98] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-50"
+                        className="flex min-h-[2rem] w-full items-center justify-center gap-1.5 rounded-lg px-3 py-1 text-xs font-semibold text-[var(--text-secondary)] transition active:scale-[0.98] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-50"
                       >
                         <Plus className="h-3.5 w-3.5" />
                         使用其他帳號登入
@@ -309,7 +310,7 @@ export function SettingsAccountSection({
                   >
                     {otherSavedAccounts.length > 0 && (
                       <>
-                        <div className="border-b border-[var(--border-subtle)] px-3.5 py-2 text-[0.6875rem] font-semibold text-[var(--text-muted)]">
+                        <div className="border-b border-[var(--border-subtle)] px-3 py-[6px] text-[0.6875rem] font-semibold text-[var(--text-muted)]">
                           切換帳號
                         </div>
                         <SavedAccountsRows
@@ -324,6 +325,7 @@ export function SettingsAccountSection({
                           onCancelRemove={() => setConfirmingRemoveAccount(null)}
                           onConfirmRemove={(acc) => void handleRemoveSavedAccount(acc)}
                           touchRemoveTarget
+                          compact
                           isAccountBlocked={isSavedAccountBlocked}
                         />
                       </>
@@ -331,15 +333,15 @@ export function SettingsAccountSection({
                     <div
                       className={
                         otherSavedAccounts.length > 0
-                          ? 'border-t border-[var(--border-subtle)] p-2'
-                          : 'p-1.5'
+                          ? 'border-t border-[var(--border-subtle)] p-1'
+                          : 'p-1'
                       }
                     >
                       <button
                         type="button"
                         disabled={accountOpBusy}
                         onClick={handleOpenAddAccount}
-                        className="flex min-h-[2.25rem] w-full items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-[var(--text-secondary)] transition active:scale-[0.98] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-50"
+                        className="flex min-h-[2rem] w-full items-center justify-center gap-1.5 rounded-lg px-3 py-1 text-xs font-semibold text-[var(--text-secondary)] transition active:scale-[0.98] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-50"
                       >
                         ＋ 新增其他帳號
                       </button>

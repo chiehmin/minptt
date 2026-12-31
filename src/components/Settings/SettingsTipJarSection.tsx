@@ -105,7 +105,7 @@ export function SettingsTipJarSection() {
   return (
     <>
       <section
-        className="space-y-2.5"
+        className="space-y-1.5"
         aria-label="支持 MinPtt"
         data-testid="settings-tip-jar-section"
       >
@@ -122,7 +122,7 @@ export function SettingsTipJarSection() {
               setOutcome(null);
               setSheetOpen(true);
             }}
-            className="flex min-h-[3.25rem] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-[background-color,opacity] active:bg-[var(--bg-hover)] hover:bg-[var(--bg-hover)]"
+            className="flex min-h-[2.75rem] w-full items-center justify-between gap-3 px-3 py-2 text-left transition-[background-color,opacity] active:bg-[var(--bg-hover)] hover:bg-[var(--bg-hover)]"
           >
             <span className="flex min-w-0 items-center gap-3">
               <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-500/15 text-amber-400">

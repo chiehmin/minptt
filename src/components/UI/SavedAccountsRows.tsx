@@ -12,8 +12,10 @@ export interface SavedAccountsRowsProps {
   onCancelRemove: () => void;
   onConfirmRemove: (account: string) => void;
   showAvatar?: boolean;
-  /** Enlarges the trash button to 40x40 on mobile touchscreens (Settings). */
+  /** Enlarges the trash button on mobile touchscreens (Settings). */
   touchRemoveTarget?: boolean;
+  /** Reduces row vertical padding and uses negative margins on the trash button without shrinking its tap area. */
+  compact?: boolean;
   /** Returns true when the saved account is currently in a server-side PTT DDoS/BOT cooldown. */
   isAccountBlocked?: (account: string) => boolean;
 }
@@ -36,9 +38,16 @@ export function SavedAccountsRows({
   onConfirmRemove,
   showAvatar = true,
   touchRemoveTarget = false,
+  compact = false,
   isAccountBlocked,
 }: SavedAccountsRowsProps) {
-  const removeBtnSize = touchRemoveTarget ? 'h-10 w-10 md:h-8 md:w-8' : 'h-8 w-8';
+  const removeBtnSize = compact
+    ? touchRemoveTarget
+      ? 'h-9 w-9 -my-0.5 -mr-1.5 md:my-0 md:-mr-1 md:h-8 md:w-8'
+      : 'h-8 w-8 -mr-1'
+    : touchRemoveTarget
+      ? 'h-10 w-10 md:h-8 md:w-8'
+      : 'h-8 w-8';
 
   return (
     <div className="divide-y divide-[var(--border-subtle)]">
@@ -139,7 +148,12 @@ export function SavedAccountsRows({
 
         const isLoginBtn = mode === 'login';
         return (
-          <div key={acc} className="flex items-center justify-between gap-2 px-3.5 py-2.5">
+          <div
+            key={acc}
+            className={`flex items-center justify-between gap-2 ${
+              compact ? 'px-3 py-[6px]' : 'px-3.5 py-2.5'
+            }`}
+          >
             {showAvatar ? (
               <div className="flex min-w-0 flex-1 items-center gap-2">
                 <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--bg-app)] text-[var(--text-secondary)]">
@@ -169,8 +183,12 @@ export function SavedAccountsRows({
                   }}
                   className={
                     isLoginBtn
-                      ? 'inline-flex min-h-[2rem] shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-bold text-[var(--accent-fg)] transition active:scale-95 hover:brightness-110 disabled:opacity-50'
-                      : 'inline-flex min-h-[2rem] shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-[var(--accent-soft)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-strong)] transition active:scale-95 hover:brightness-110 disabled:opacity-50'
+                      ? `inline-flex min-h-[2rem] shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-[var(--accent)] text-xs font-bold text-[var(--accent-fg)] transition active:scale-95 hover:brightness-110 disabled:opacity-50 ${
+                          compact ? 'px-2.5 py-1' : 'px-3 py-1.5'
+                        }`
+                      : `inline-flex min-h-[2rem] shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-[var(--accent-soft)] text-xs font-semibold text-[var(--accent-strong)] transition active:scale-95 hover:brightness-110 disabled:opacity-50 ${
+                          compact ? 'px-2.5 py-1' : 'px-3 py-1.5'
+                        }`
                   }
                 >
                   {isBlocked ? (

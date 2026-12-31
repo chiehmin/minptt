@@ -137,6 +137,30 @@ describe('Shared UI primitives (ToggleSwitch & SavedAccountsRows)', () => {
       b.textContent?.includes('alice'),
     )!;
     expect(rowBtn.disabled).toBe(true);
+
+    // compact + touchRemoveTarget trims row vertical padding while keeping LoginModal default untouched
+    view.rerender(
+      <SavedAccountsRows
+        accounts={['alice']}
+        mode="switch"
+        busy={false}
+        activeActionUser={null}
+        removingUser={null}
+        confirmingRemoveUser={null}
+        onSelect={onSelect}
+        onRequestRemove={onRequestRemove}
+        onCancelRemove={onCancelRemove}
+        onConfirmRemove={onConfirmRemove}
+        touchRemoveTarget
+        compact
+      />,
+    );
+    const compactTrash = view.container.querySelector<HTMLButtonElement>(
+      'button[aria-label="移除帳號 alice"]',
+    )!;
+    expect(compactTrash.className).toContain('h-9');
+    expect(compactTrash.className).toContain('-my-0.5');
+    expect(compactTrash.closest('.py-\\[6px\\]')).not.toBeNull();
     view.unmount();
   });
 

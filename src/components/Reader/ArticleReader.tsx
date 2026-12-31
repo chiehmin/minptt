@@ -1416,7 +1416,13 @@ export const ArticleReader = React.memo(function ArticleReader({
     onClose: closeRatingDetails,
   });
 
-  const isCurrentArticleHidden = Boolean(article && isHiddenArticle(article.board, article.id));
+  const isCurrentAuthorBlocked = Boolean(
+    article && article.authorId && article.authorId !== '-' && isBlockedAuthor(article.authorId),
+  );
+  const isCurrentArticleExplicitlyHidden = Boolean(
+    article && isHiddenArticle(article.board, article.id),
+  );
+  const isCurrentArticleHidden = isCurrentArticleExplicitlyHidden || isCurrentAuthorBlocked;
 
   const ptr = usePullToRefresh({
     target: scrollEl,
@@ -3153,6 +3159,9 @@ export const ArticleReader = React.memo(function ArticleReader({
       if (showMoreMenu) {
         closeMoreMenu();
       } else {
+        if (document.activeElement instanceof HTMLElement) {
+          document.activeElement.blur();
+        }
         setConfirmDeleteArticle(false);
         setDeleteArticleError(null);
         setMoreMenuAnchor(anchor);
@@ -3944,10 +3953,14 @@ export const ArticleReader = React.memo(function ArticleReader({
                   <EyeOff className="h-6 w-6" />
                 </div>
                 <h2 className="text-base font-bold text-[var(--text-primary)]">
-                  已隱藏此篇文章
+                  {isCurrentAuthorBlocked && !isCurrentArticleExplicitlyHidden
+                    ? '已封鎖此文章作者'
+                    : '已隱藏此篇文章'}
                 </h2>
                 <p className="mt-2 text-xs leading-relaxed text-[var(--text-secondary)]">
-                  您已將此文章標記為隱藏內容。隨時可點擊下方恢復顯示，或前往「設定 → 資料管理」管理已隱藏項目。
+                  {isCurrentAuthorBlocked && !isCurrentArticleExplicitlyHidden
+                    ? `您已封鎖 ${article.authorId}，其文章與推文已立即隱藏。隨時可解除封鎖，或前往「設定 → 黑名單與關鍵字過濾」管理。`
+                    : '您已將此文章標記為隱藏內容。隨時可點擊下方恢復顯示，或前往「設定 → 資料管理」管理已隱藏項目。'}
                 </p>
                 <div className="mt-5 flex flex-col gap-2">
                   {showBackButton && onBack && (
@@ -3961,10 +3974,19 @@ export const ArticleReader = React.memo(function ArticleReader({
                   )}
                   <button
                     type="button"
-                    onClick={() => unhideArticle(article.board, article.id)}
+                    onClick={() => {
+                      if (isCurrentArticleExplicitlyHidden) {
+                        unhideArticle(article.board, article.id);
+                      }
+                      if (isCurrentAuthorBlocked && article.authorId) {
+                        removeBlockedAuthor(article.authorId);
+                      }
+                    }}
                     className="w-full rounded-xl bg-[var(--bg-elevated)] py-2.5 text-xs font-semibold text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
                   >
-                    暫時恢復顯示此文章
+                    {isCurrentAuthorBlocked && !isCurrentArticleExplicitlyHidden
+                      ? `解除封鎖 ${article.authorId}`
+                      : '暫時恢復顯示此文章'}
                   </button>
                 </div>
               </div>

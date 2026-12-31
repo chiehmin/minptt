@@ -1137,7 +1137,7 @@ export function PostComposerModal({
               <X className="h-4 w-4" />
             </button>
             <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
+              <div className="flex min-w-0 items-center gap-1.5 overflow-hidden">
                 {isEdit ? (
                   <Pencil className="h-4 w-4 shrink-0 text-[var(--accent-strong)]" />
                 ) : isReply ? (
@@ -1145,7 +1145,9 @@ export function PostComposerModal({
                 ) : (
                   <PenSquare className="h-4 w-4 shrink-0 text-[var(--accent-strong)]" />
                 )}
-                <h2 className="truncate text-sm font-bold text-[var(--text-primary)]">
+                <h2
+                  className={`${isEdit ? 'shrink-0' : 'min-w-0'} truncate text-sm font-bold text-[var(--text-primary)]`}
+                >
                   {isEdit
                     ? '編輯文章'
                     : isReply
@@ -1153,7 +1155,7 @@ export function PostComposerModal({
                       : `發表文章 · ${target.board}`}
                 </h2>
                 {target.kind === 'edit' && (
-                  <span className="font-mono-num shrink-0 rounded-md bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[0.6875rem] font-medium text-[var(--text-secondary)]">
+                  <span className="font-mono-num min-w-0 truncate rounded-md bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[0.6875rem] font-medium text-[var(--text-secondary)]">
                     {target.board} · {target.aid}
                   </span>
                 )}
@@ -1583,8 +1585,8 @@ export function PostComposerModal({
               <span className="min-w-0 flex-1 truncate">{mediaFeedback.message}</span>
             </div>
           )}
-          <div className="flex items-center justify-between gap-2 px-3 py-1.5 sm:px-4">
-            <div className="flex min-w-0 items-center gap-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 px-3 py-1.5 sm:px-4">
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
               <button
                 type="button"
                 data-testid="composer-upload-image-btn"

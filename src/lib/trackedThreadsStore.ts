@@ -217,11 +217,18 @@ function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
+const TRACKED_MAX_CONSECUTIVE_ERRORS = 3;
+
 function isRateLimitPollResult(
   res: PollArticlePushesResult | ProbeArticleLongPollResult | null | undefined,
 ): boolean {
-  return Boolean(
-    res && res.status === 'error' && (res.httpStatus === 429 || res.httpStatus === 503),
+  if (!res || res.status !== 'error') return false;
+  const code = res.httpStatus;
+  return (
+    code === 403 ||
+    code === 429 ||
+    code === 503 ||
+    (typeof code === 'number' && code >= 520 && code <= 526)
   );
 }
 
@@ -246,7 +253,8 @@ class TrackedThreadsStore {
   private checkingOwners = new Set<string>();
   private pendingSortOwners = new Set<string>();
   private lastGlobalCheckByOwner = new Map<string, number>();
-  private rateLimitUntilByOwner = new Map<string, number>();
+  // Shared across accounts because www.ptt.cc 403/429/503 blocks are IP-level.
+  private rateLimitUntil = 0;
   private inFlightByOwner = new Map<string, InFlightCheckEntry>();
   private snapshotCache = new Map<string, TrackedThreadsSnapshot>();
   private badgeCache = new Map<string, TrackedThreadsBadgeSummary>();
@@ -696,7 +704,7 @@ class TrackedThreadsStore {
     }
 
     const now = opts.now ?? Date.now();
-    const rateLimitUntil = this.rateLimitUntilByOwner.get(ownerKey) ?? 0;
+    const rateLimitUntil = this.rateLimitUntil;
     if (rateLimitUntil > 0 && now < rateLimitUntil) {
       return { checkedCount: 0, updatedCount: 0, skippedByCooldown: true, rateLimited: true };
     }
@@ -853,13 +861,19 @@ class TrackedThreadsStore {
         }
       };
 
+      let consecutiveErrors = 0;
+      const recordTransientError = (): void => {
+        consecutiveErrors++;
+        if (consecutiveErrors >= TRACKED_MAX_CONSECUTIVE_ERRORS) {
+          clearEmitTimer();
+          controller.abort();
+        }
+      };
+
       const tripRateLimit = (): void => {
         if (rateLimited) return;
         rateLimited = true;
-        this.rateLimitUntilByOwner.set(
-          ownerKey,
-          (opts.now ?? Date.now()) + TRACKED_RATE_LIMIT_COOLDOWN_MS,
-        );
+        this.rateLimitUntil = (opts.now ?? Date.now()) + TRACKED_RATE_LIMIT_COOLDOWN_MS;
         clearEmitTimer();
         controller.abort();
       };
@@ -980,11 +994,13 @@ class TrackedThreadsStore {
               });
               if (signal.aborted || this.epoch !== runEpoch) return;
               if (checkRes.status === 'over18') {
+                consecutiveErrors = 0;
                 checkedCount++;
                 updateOne(key, (cur) => ({ ...cur, requiresOver18: true, lastCheckedAt: stamp }));
                 continue;
               }
               if (checkRes.status === 'unchanged') {
+                consecutiveErrors = 0;
                 checkedCount++;
                 updateOne(key, (cur) => ({
                   ...cur,
@@ -1008,6 +1024,7 @@ class TrackedThreadsStore {
                 });
                 continue;
               }
+              consecutiveErrors = 0;
               checkedCount++;
               const itemUpdated = applyDetailResult(
                 key,
@@ -1057,12 +1074,15 @@ class TrackedThreadsStore {
                 return;
               }
               if (pollRes && pollRes.status === 'refetch') {
+                consecutiveErrors = 0;
                 needsRefetch = true;
               } else if (pollRes && (pollRes.status === 'idle' || pollRes.status === 'timeout')) {
+                consecutiveErrors = 0;
                 checkedCount++;
                 handledByPoll = true;
                 updateOne(key, (cur) => ({ ...cur, lastCheckedAt: stamp }));
               } else if (pollRes && pollRes.status === 'updated') {
+                consecutiveErrors = 0;
                 checkedCount++;
                 handledByPoll = true;
                 const deltaPushes = pollRes.pushes ?? [];
@@ -1091,6 +1111,7 @@ class TrackedThreadsStore {
               signal,
             });
             if (signal.aborted || this.epoch !== runEpoch) return;
+            consecutiveErrors = 0;
             checkedCount++;
             const itemUpdated = applyDetailResult(key, detail, stamp);
 
@@ -1116,11 +1137,11 @@ class TrackedThreadsStore {
               return;
             }
             if (isArticleNotFoundError(err)) {
+              consecutiveErrors = 0;
               checkedCount++;
               updateOne(key, (cur) => ({ ...cur, deleted: true, lastCheckedAt: stamp }));
-            }
-            if (isAbortError(err)) {
-              // Per-request timeout abort while batch signal is still active: move on to next item.
+            } else if (!isAbortError(err)) {
+              recordTransientError();
             }
             // Leave `checkedCount` and `lastCheckedAt` untouched on transient network errors so a
             // brief offline resume does not stamp a bogus "just updated" / 10m global cooldown.
@@ -1344,7 +1365,7 @@ class TrackedThreadsStore {
     this.checkingOwners.clear();
     this.pendingSortOwners.clear();
     this.lastGlobalCheckByOwner.clear();
-    this.rateLimitUntilByOwner.clear();
+    this.rateLimitUntil = 0;
     this.inFlightByOwner.clear();
     this.snapshotCache.clear();
     this.badgeCache.clear();

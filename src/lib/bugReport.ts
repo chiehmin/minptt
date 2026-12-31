@@ -391,10 +391,21 @@ export function collectBugReportDiagnostics(
   };
 }
 
+function formatDisplayPlatformLabel(diagnostics: BugReportDiagnostics): string {
+  const isNightly = /nightly/i.test(diagnostics.appVersion);
+  if (diagnostics.platformOption === PLATFORM_OPTIONS.androidPlay && !isNightly) {
+    return 'Android (Google Play)';
+  }
+  if (diagnostics.platformOption === PLATFORM_OPTIONS.iosStore && !isNightly) {
+    return 'iOS (App Store)';
+  }
+  return diagnostics.platformOption;
+}
+
 export function formatDiagnosticsText(diagnostics: BugReportDiagnostics): string {
   const lines = [
     `版本：${diagnostics.appVersion} (${diagnostics.channel})`,
-    `平台：${diagnostics.platformOption}`,
+    `平台：${formatDisplayPlatformLabel(diagnostics)}`,
     `系統／視窗：${diagnostics.osDevice}`,
     diagnostics.theme ? `主題：${diagnostics.theme}` : null,
     diagnostics.layoutSummary ? `排版：${diagnostics.layoutSummary}` : null,

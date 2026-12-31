@@ -250,4 +250,27 @@ describe('src/lib/bugReport (Issue #73)', () => {
     const tight = buildFeedbackFormUrl(diag, { maxLength: 600 });
     expect(tight.length).toBeLessThanOrEqual(600);
   });
+
+  it('omits beta/TestFlight suffixes from stable store preview labels while keeping form dropdown values intact', () => {
+    setDemoModeOverrideForTests({ demoMode: false });
+    setUpdateConfigOverrideForTests({
+      platform: 'android',
+      channel: 'playstore',
+      currentVersion: '0.5.15',
+    });
+    const playDiag = collectBugReportDiagnostics({});
+    expect(playDiag.platformOption).toBe(PLATFORM_OPTIONS.androidPlay);
+    expect(formatDiagnosticsText(playDiag)).toContain('平台：Android (Google Play)\n');
+    expect(formatDiagnosticsText(playDiag)).not.toContain('測試版');
+
+    setUpdateConfigOverrideForTests({
+      platform: 'ios',
+      channel: 'appstore',
+      currentVersion: '0.5.15',
+    });
+    const iosDiag = collectBugReportDiagnostics({});
+    expect(iosDiag.platformOption).toBe(PLATFORM_OPTIONS.iosStore);
+    expect(formatDiagnosticsText(iosDiag)).toContain('平台：iOS (App Store)\n');
+    expect(formatDiagnosticsText(iosDiag)).not.toContain('TestFlight');
+  });
 });

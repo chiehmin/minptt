@@ -8,11 +8,11 @@
 
 - **iPhone Only 目標**：`ios/App/App.xcodeproj/project.pbxproj` 已設為 `TARGETED_DEVICE_FAMILY = 1`（無須額外準備 iPad 截圖；未來若要開放 iPad 版再改回 `"1,2"`）。
 - **App Store 建置通道（停用自更新）**：`npm run build:mobile:appstore` 帶入 `VITE_DISTRIBUTION_CHANNEL=appstore`，完全切換為 `noopUpdateProvider`（零 GitHub API 請求），並隱藏更新橫幅與設定頁「檢查更新」區塊（符合 Guideline 2.5.2）。
-- **Privacy Manifest**：`ios/App/App/PrivacyInfo.xcprivacy` 已註冊於 Xcode target Resources，宣告 `NSPrivacyTracking = false` 與非關聯身分之裝置識別碼（`Device ID`，本機隨機安裝識別碼）、產品互動與診斷資料。
+- **Privacy Manifest**：`ios/App/App/PrivacyInfo.xcprivacy` 已註冊於 Xcode target Resources，宣告 `NSPrivacyTracking = false` 與非關聯身分之裝置識別碼（`Device ID`，本機隨機安裝識別碼）、產品互動（`Product Interaction`）與粗略位置（`Coarse Location`，Umami Cloud 依連線 IP 推算之國家／地區）。
 - **Info.plist 權限與語系**：
   - `ITSAppUsesNonExemptEncryption = false`
   - `NSCameraUsageDescription` + `NSPhotoLibraryUsageDescription` + `NSPhotoLibraryAddUsageDescription`
-  - `CFBundleLocalizations = ["zh-Hant", "en"]`
+  - `CFBundleDevelopmentRegion = zh-Hant`、`CFBundleLocalizations = ["zh-Hant"]`（與純繁體中文介面一致）
 - **UGC 安全機制（Guideline 1.2）**：
   - 預設關閉 18+ 看板（`over18Confirmed = false`）
   - 文章 `⋯` 更多選單、文章列表長按選單、推文操作選單均提供 **「檢舉／隱藏」**（即時隱藏並附預填 Email 回報）與 **「封鎖作者」**
@@ -98,7 +98,7 @@ open ios/App/App.xcodeproj
 | Do you or your third-party partners collect data from this app? | **Yes** | 預設啟用的無 Cookie 匿名統計（Umami，每日最多 1 次，可於設定一鍵關閉） |
 | **Identifiers → Device ID** | 勾選 | Purpose: **Analytics**；Linked to User: **No**；Used for Tracking: **No**（對應本機隨機安裝 UUID，用於每日去重） |
 | **Usage Data → Product Interaction** | 勾選 | Purpose: **Analytics**；Linked to User: **No**；Used for Tracking: **No** |
-| **Diagnostics → Other Diagnostic Data** | 勾選 | Purpose: **App Functionality**, **Analytics**；Linked to User: **No**；Used for Tracking: **No** |
+| **Location → Coarse Location** | 勾選 | Purpose: **Analytics**；Linked to User: **No**；Used for Tracking: **No**（Umami Cloud 依標準 HTTPS 連線 IP 推算之國家／地區／城市；不請求 GPS／CoreLocation 權限） |
 | 其他所有資料類別（聯絡資訊、定位、帳號憑證、使用者內容等） | **不勾選** | PTT 帳密僅存本機 Apple Keychain 並直連 PTT 官方伺服器，絕不經由開發者伺服器 |
 
 ### 4.2 Export Compliance（出口合規）
@@ -182,11 +182,14 @@ MinPtt does NOT create, register, or manage its own user accounts, and does NOT 
 
 4. User-Generated Content Safeguards (Guideline 1.2):
 - Mature (18+) boards are disabled by default behind an age confirmation gate.
-- Report / Hide Content: Tap the More menu ("⋯") in any article (or long-press an article in any list, or tap any comment author ID) -> select "檢舉／隱藏此文章" (Report / Hide Article) or "檢舉／隱藏此推文" (Report / Hide Comment). Submitted items are hidden immediately on-device, with an option to simultaneously block the author and send a pre-filled report email to the developer (reviewed within 24 hours).
-- Block Users & Keyword Filters: Available directly inside the article "⋯" menu, article list long-press menu, comment author menu, and Settings -> 黑名單與關鍵字過濾.
-- Terms of Use (EULA) & Privacy Policy: Accessible in Settings -> 隱私與使用統計 and on the Login screen, as well as https://cmwang.dev/minptt/terms.html and https://cmwang.dev/minptt/privacy.html.
+- Report / Hide Content: Tap the More menu ("⋯") in any article (or long-press an article in any list, tap any comment author ID, or open any private mail in 信箱) -> select "檢舉／隱藏此文章" / "檢舉／隱藏此推文" / "檢舉／隱藏此信件" (includes explicit CSAE/CSAM reason). Confirming hides the item immediately on-device (with optional simultaneous author blocking) and opens a follow-up step with a pre-filled Email button, a one-tap copy-report & contact email fallback (chiehmin18@gmail.com, for devices without a mail client), and a web support/form link (reviewed within 24 hours).
+- Block Users & Keyword Filters: Available inside the article "⋯" menu, article list long-press menu, comment author menu, private mail reader (immediately hiding the open article/mail as well), and Settings -> 黑名單與關鍵字過濾.
+- Terms of Use (EULA) & Privacy Policy: Accessible in Settings -> 隱私與使用統計 and with an explicit agreement checkbox on the Login screen, as well as https://cmwang.dev/minptt/terms.html and https://cmwang.dev/minptt/privacy.html.
 
-5. Optional Consumable Tip Jar (Guideline 3.1.1):
+5. Camera & Photo Library Permissions:
+- NSCameraUsageDescription / NSPhotoLibraryUsageDescription are triggered when a signed-in user opens the post composer or quick-push bar, taps the image upload icon, and chooses Take Photo or Photo Library to attach an image (EXIF stripped on-device before upload). NSPhotoLibraryAddUsageDescription is triggered only when tapping Download inside the image lightbox.
+
+6. Optional Consumable Tip Jar (Guideline 3.1.1):
 Settings -> 支持 MinPtt -> 請作者喝杯咖啡 offers 4 voluntary, one-time consumable in-app purchases processed solely via StoreKit 2 (dev.cmwang.minptt.tip.espresso, .latte, .double, .beans). Tips unlock no features or content, so no "Restore Purchases" button is shown. No external payment links exist in the app.
 ```
 

@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { ArrowLeft, Loader2, Reply, Trash2, User } from 'lucide-react';
+import { ArrowLeft, Ban, EyeOff, Flag, Loader2, Reply, Trash2, User } from 'lucide-react';
 import { buildMailRichLines } from '../../../shared/mailLines';
 import type { MailDetail, MailSummary } from '../../../shared/types';
 import { formatPttArticleDate, parsePttAuthorDisplay } from '../../lib/formatArticleMeta';
@@ -16,6 +16,12 @@ export interface MailReaderViewProps {
   deleting: boolean;
   confirmDelete: boolean;
   isAuthenticated: boolean;
+  senderId?: string | null;
+  isSenderBlocked?: boolean;
+  isMailHidden?: boolean;
+  onToggleBlockSender?: (senderId: string) => void;
+  onUnhideMail?: () => void;
+  onRequestReportMail?: () => void;
   setReaderEl: (el: HTMLDivElement | null) => void;
   setConfirmDelete: (next: boolean) => void;
   handleCloseReader: () => void;
@@ -34,6 +40,12 @@ export function MailReaderView({
   deleting,
   confirmDelete,
   isAuthenticated,
+  senderId,
+  isSenderBlocked = false,
+  isMailHidden = false,
+  onToggleBlockSender,
+  onUnhideMail,
+  onRequestReportMail,
   setReaderEl,
   setConfirmDelete,
   handleCloseReader,
@@ -45,6 +57,7 @@ export function MailReaderView({
     if (!mailDetail) return [];
     return mailDetail.richLines ?? buildMailRichLines(mailDetail.lines);
   }, [mailDetail]);
+  const isModeratedHidden = isSenderBlocked || isMailHidden;
 
   return (
         <div
@@ -73,6 +86,36 @@ export function MailReaderView({
               </div>
 
               <div className="flex shrink-0 items-center gap-1">
+                {onRequestReportMail && !confirmDelete && !isModeratedHidden && (
+                  <button
+                    type="button"
+                    disabled={deleting}
+                    onClick={onRequestReportMail}
+                    aria-label="檢舉／隱藏此信件"
+                    title="檢舉／隱藏此信件"
+                    data-testid="mail-report-btn"
+                    className="inline-flex h-9 items-center justify-center rounded-xl px-2 text-xs font-semibold text-[var(--text-secondary)] transition active:scale-95 hover:bg-rose-500/12 hover:text-rose-400 disabled:opacity-45"
+                  >
+                    <Flag className="h-3.5 w-3.5" />
+                  </button>
+                )}
+                {senderId && senderId !== '-' && onToggleBlockSender && !confirmDelete && (
+                  <button
+                    type="button"
+                    disabled={deleting}
+                    onClick={() => onToggleBlockSender(senderId)}
+                    aria-label={isSenderBlocked ? `解除封鎖 ${senderId}` : `封鎖寄件人 ${senderId}`}
+                    title={isSenderBlocked ? '解除封鎖寄件人' : '封鎖寄件人'}
+                    data-testid="mail-block-sender-btn"
+                    className={`inline-flex h-9 items-center justify-center rounded-xl px-2 text-xs font-semibold transition active:scale-95 disabled:opacity-45 ${
+                      isSenderBlocked
+                        ? 'bg-rose-500/15 text-rose-400'
+                        : 'text-[var(--text-secondary)] hover:bg-rose-500/12 hover:text-rose-400'
+                    }`}
+                  >
+                    <Ban className="h-3.5 w-3.5" />
+                  </button>
+                )}
                 <button
                   type="button"
                   disabled={deleting}
@@ -121,7 +164,49 @@ export function MailReaderView({
 
             {/* Mail Reader Body */}
             <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain px-3 py-3.5 sm:px-6 sm:py-5">
-              {loadingDetail ? (
+              {isModeratedHidden ? (
+                <div
+                  data-testid="mail-hidden-notice"
+                  className="mx-auto flex h-full max-w-sm items-center justify-center"
+                >
+                  <div className="w-full rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 text-center shadow-xl">
+                    <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--bg-elevated)] text-[var(--text-muted)]">
+                      <EyeOff className="h-6 w-6" />
+                    </div>
+                    <h2 className="text-base font-bold text-[var(--text-primary)]">
+                      {isSenderBlocked ? '已封鎖此寄件人' : '已隱藏此封信件'}
+                    </h2>
+                    <p className="mt-2 text-xs leading-relaxed text-[var(--text-secondary)]">
+                      {isSenderBlocked && senderId
+                        ? `您已封鎖 ${senderId}，其站內信已立即從您的畫面隱藏。隨時可解除封鎖，或前往「設定 → 黑名單與關鍵字過濾」管理。`
+                        : '您已將此信件標記為隱藏內容。隨時可於下方恢復顯示，或前往「設定 → 資料管理」管理。'}
+                    </p>
+                    <div className="mt-5 flex flex-col gap-2">
+                      <button
+                        type="button"
+                        onClick={handleCloseReader}
+                        className="w-full rounded-xl bg-[var(--accent)] py-2.5 text-sm font-bold text-[var(--accent-fg)] transition active:scale-[0.98] hover:brightness-110"
+                      >
+                        返回收件匣
+                      </button>
+                      {(isSenderBlocked || isMailHidden) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (isMailHidden) onUnhideMail?.();
+                            if (isSenderBlocked && senderId) onToggleBlockSender?.(senderId);
+                          }}
+                          className="w-full rounded-xl bg-[var(--bg-elevated)] py-2.5 text-xs font-semibold text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                        >
+                          {isSenderBlocked && senderId
+                            ? `解除封鎖 ${senderId}`
+                            : '暫時恢復顯示此信件'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ) : loadingDetail ? (
                 <div className="mx-auto max-w-2xl space-y-3">
                   <div
                     role="status"

@@ -1116,7 +1116,12 @@ export async function probeArticleLongPollOnce(params: {
       retryOnTransient5xx: false,
       signal,
     });
-    if (res.status === 429 || res.status === 503) {
+    if (
+      res.status === 403 ||
+      res.status === 429 ||
+      res.status === 503 ||
+      (res.status >= 520 && res.status <= 526)
+    ) {
       return { status: 'error', httpStatus: res.status };
     }
     if (res.status >= 500) {
@@ -1215,7 +1220,12 @@ export async function pollArticlePushesOnce(params: {
   } catch (err) {
     if (isAbortError(err) || signal?.aborted) throw err;
     const errStatus = (err as { status?: unknown })?.status;
-    if (errStatus === 429 || errStatus === 503) {
+    if (
+      errStatus === 403 ||
+      errStatus === 429 ||
+      errStatus === 503 ||
+      (typeof errStatus === 'number' && errStatus >= 520 && errStatus <= 526)
+    ) {
       return { status: 'error', httpStatus: errStatus };
     }
     return isLikelyTimeoutError(err) ? { status: 'timeout' } : { status: 'error' };

@@ -18,6 +18,7 @@ export interface SettingsBugReportSheetProps {
   bugReportDiagnostics: BugReportDiagnostics;
   bugReportSwipe: ReturnType<typeof useSheetSwipeDismiss>;
   copiedDiagnostics: boolean;
+  hideExternalRepoLink?: boolean;
   closeBugReport: () => void;
   handleCopyDiagnostics: () => void | Promise<void>;
 }
@@ -26,6 +27,7 @@ export function SettingsBugReportSheet({
   bugReportDiagnostics,
   bugReportSwipe,
   copiedDiagnostics,
+  hideExternalRepoLink = false,
   closeBugReport,
   handleCopyDiagnostics,
 }: SettingsBugReportSheetProps) {
@@ -70,16 +72,18 @@ export function SettingsBugReportSheet({
               填寫問題回報表單（免登入）
             </button>
 
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                data-testid="bug-report-github-btn"
-                onClick={() => void openExternalUrl(buildGitHubBugReportUrl(bugReportDiagnostics))}
-                className="flex min-h-[2.5rem] items-center justify-center gap-1.5 rounded-xl bg-[var(--bg-elevated)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)] ring-1 ring-[var(--border-subtle)] transition active:scale-[0.98] hover:bg-[var(--bg-hover)]"
-              >
-                <ExternalLink className="h-3.5 w-3.5 shrink-0 text-[var(--text-secondary)]" />
-                GitHub Issues
-              </button>
+            <div className={hideExternalRepoLink ? 'grid grid-cols-1 gap-2' : 'grid grid-cols-2 gap-2'}>
+              {!hideExternalRepoLink && (
+                <button
+                  type="button"
+                  data-testid="bug-report-github-btn"
+                  onClick={() => void openExternalUrl(buildGitHubBugReportUrl(bugReportDiagnostics))}
+                  className="flex min-h-[2.5rem] items-center justify-center gap-1.5 rounded-xl bg-[var(--bg-elevated)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)] ring-1 ring-[var(--border-subtle)] transition active:scale-[0.98] hover:bg-[var(--bg-hover)]"
+                >
+                  <ExternalLink className="h-3.5 w-3.5 shrink-0 text-[var(--text-secondary)]" />
+                  GitHub Issues
+                </button>
+              )}
               <button
                 type="button"
                 data-testid="bug-report-copy-btn"

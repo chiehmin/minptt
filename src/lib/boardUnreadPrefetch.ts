@@ -32,9 +32,16 @@ interface NavigatorWithConnection {
 export function isRateLimitOrOverloadError(err: unknown): boolean {
   if (!err) return false;
   const status = (err as { status?: unknown }).status;
-  if (status === 429 || status === 503) return true;
+  if (
+    status === 403 ||
+    status === 429 ||
+    status === 503 ||
+    (typeof status === 'number' && status >= 520 && status <= 526)
+  ) {
+    return true;
+  }
   const msg = err instanceof Error ? err.message : String(err);
-  return /\b(?:429|503)\b|too many requests|service unavailable/i.test(msg);
+  return /\b(?:403|429|503|52[0-6])\b|forbidden|too many requests|service unavailable/i.test(msg);
 }
 
 export function isBoardPrefetchCircuitOpen(now = Date.now()): boolean {

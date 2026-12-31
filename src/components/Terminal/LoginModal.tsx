@@ -30,6 +30,7 @@ import { useSheetSwipeDismiss } from '../../hooks/useSheetSwipeDismiss';
 import { useBackHandler } from '../../lib/backButton';
 import { getNativePlatform, isNativeApp, openExternalUrl } from '../../native/pttNative';
 import { PRIVACY_POLICY_URL, TERMS_OF_USE_URL } from '../../lib/legalLinks';
+import { safeStorageGet, safeStorageSet } from '../../lib/safeStorage';
 import {
   DEMO_APP_DOWNLOAD_URL,
   DEMO_READONLY_NOTICE,
@@ -42,6 +43,7 @@ import { formatCooldownRemaining, useCooldownNow } from '../../lib/bbsCooldown';
 export { formatCooldownRemaining };
 
 const PTT_SIGNUP_URL = 'https://term.ptt.cc/';
+const EULA_ACCEPTED_STORAGE_KEY = 'minptt_eula_accepted_v1';
 
 interface LoginModalProps {
   open: boolean;
@@ -58,6 +60,9 @@ export function LoginModal({ open, onClose, initialMode = 'default' }: LoginModa
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [remember, setRemember] = useState(true);
+  const [acceptedTerms, setAcceptedTerms] = useState(
+    () => safeStorageGet(EULA_ACCEPTED_STORAGE_KEY) === '1',
+  );
   const [twoFaCode, setTwoFaCode] = useState('');
   const [localError, setLocalError] = useState<string | null>(null);
   const [loginSubmitting, setLoginSubmitting] = useState(false);
@@ -295,6 +300,11 @@ export function LoginModal({ open, onClose, initialMode = 'default' }: LoginModa
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     if (loginSubmittingRef.current || isBusy) return;
+    if (!acceptedTerms) {
+      setLocalError('請先勾選同意使用條款與社群規範及隱私權政策');
+      return;
+    }
+    safeStorageSet(EULA_ACCEPTED_STORAGE_KEY, '1');
     const attemptSeq = ++loginAttemptSeqRef.current;
     const submittedUser = username.trim().replace(/,$/, '').toLowerCase();
     loginSubmittingRef.current = true;
@@ -1052,9 +1062,57 @@ export function LoginModal({ open, onClose, initialMode = 'default' }: LoginModa
                   </div>
                 )}
 
+                <label
+                  data-testid="login-terms-notice"
+                  className="flex cursor-pointer items-start gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-app)]/60 px-3 py-2 text-[0.6875rem] leading-relaxed text-[var(--text-muted)]"
+                >
+                  <input
+                    type="checkbox"
+                    data-testid="login-accept-terms-checkbox"
+                    checked={acceptedTerms}
+                    disabled={isBusy}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setAcceptedTerms(next);
+                      if (next) {
+                        safeStorageSet(EULA_ACCEPTED_STORAGE_KEY, '1');
+                        setLocalError((prev) =>
+                          prev === '請先勾選同意使用條款與社群規範及隱私權政策' ? null : prev,
+                        );
+                      }
+                    }}
+                    className="mt-0.5 h-4 w-4 shrink-0 rounded accent-[var(--accent)]"
+                  />
+                  <span className="min-w-0 flex-1">
+                    我已閱讀並同意{' '}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        void openExternalUrl(TERMS_OF_USE_URL);
+                      }}
+                      className="font-medium text-[var(--text-secondary)] underline underline-offset-2 transition hover:text-[var(--accent-strong)]"
+                    >
+                      使用條款與社群規範
+                    </button>{' '}
+                    與{' '}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        void openExternalUrl(PRIVACY_POLICY_URL);
+                      }}
+                      className="font-medium text-[var(--text-secondary)] underline underline-offset-2 transition hover:text-[var(--accent-strong)]"
+                    >
+                      隱私權政策
+                    </button>
+                    ，並同意對不當內容與惡意行為採零容忍原則。
+                  </span>
+                </label>
+
                 <button
                   type="submit"
-                  disabled={isBusy || !username.trim() || !password}
+                  disabled={isBusy || !username.trim() || !password || !acceptedTerms}
                   className="w-full rounded-xl bg-[var(--accent)] py-2.5 text-sm font-bold text-[var(--accent-fg)] transition active:scale-[0.98] hover:brightness-110 disabled:opacity-45"
                 >
                   {isBusy ? '連線登入中...' : '登入 PTT'}
@@ -1070,29 +1128,6 @@ export function LoginModal({ open, onClose, initialMode = 'default' }: LoginModa
                     取消登入
                   </button>
                 )}
-
-                <p
-                  data-testid="login-terms-notice"
-                  className="text-center text-[0.6875rem] leading-relaxed text-[var(--text-muted)]"
-                >
-                  登入並參與推文或發文即表示同意{' '}
-                  <button
-                    type="button"
-                    onClick={() => void openExternalUrl(TERMS_OF_USE_URL)}
-                    className="font-medium text-[var(--text-secondary)] underline underline-offset-2 transition hover:text-[var(--accent-strong)]"
-                  >
-                    使用條款與社群規範
-                  </button>{' '}
-                  與{' '}
-                  <button
-                    type="button"
-                    onClick={() => void openExternalUrl(PRIVACY_POLICY_URL)}
-                    className="font-medium text-[var(--text-secondary)] underline underline-offset-2 transition hover:text-[var(--accent-strong)]"
-                  >
-                    隱私權政策
-                  </button>
-                  ，嚴禁發表違法、騷擾或違反 PTT 站規之不當內容。
-                </p>
               </form>
 
               <div

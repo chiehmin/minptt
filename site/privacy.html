@@ -80,13 +80,13 @@
               MinPtt <strong>不含任何廣告 SDK、跨 App 追蹤或追蹤 Cookie</strong>，亦不會存取 IDFA 或硬體識別碼。
             </li>
             <li>
-              為了瞭解各平台的使用人數，App 預設每天（UTC）最多傳送 <strong>1 次</strong>極簡、無 Cookie 的匿名活躍統計（Umami；若主端點無法連線，會自動切換至備援轉發端點 <code>mp-edge.chiehmin18.workers.dev</code>，該端點同樣不追蹤或儲存個人身分），僅包含：作業系統平台（iOS／Android／Web）、系統／瀏覽器語系、粗略螢幕解析度與儲存在本機的隨機安裝識別碼（無法關聯至個人身分）。不追蹤登入、推文、發文或信箱等個別操作事件。
+              為了瞭解各平台的使用人數，App 預設於啟動時起每天（UTC）最多傳送 <strong>1 次</strong>極簡、無 Cookie 的匿名活躍統計至主端點 <code>https://gateway.umami.is/api/send</code>（Umami Cloud；若主端點無法連線，會自動切換至備援轉發端點 <code>mp-edge.chiehmin18.workers.dev</code>，該端點同樣不追蹤或儲存個人身分）。酬載僅包含：作業系統平台（iOS／Android／Web）、系統／瀏覽器語系、粗略螢幕解析度與儲存在本機的隨機安裝識別碼（無法關聯至個人身分）。此外，標準 HTTPS 連線傳輸會包含您的連線 <strong>IP 位址</strong>與 <strong>User-Agent</strong>，Umami Cloud 會據此推算粗略地區（國家／地區／城市）與作業系統類型，不關聯任何個人身分，亦不追蹤登入、推文、發文或信箱等個別操作事件。
             </li>
             <li>
               統計訊號<strong>絕不收集</strong>您的 PTT 帳號、密碼、看板名稱、文章標題或編號、推文內容、站內信或任何可識別個人身分的資訊（零 PII）。
             </li>
             <li>
-              您可隨時在 App 內的<strong>「設定 → 匿名使用統計」</strong>一鍵關閉，關閉後即刻停止傳送任何統計訊號。
+              您可隨時在 App 內的<strong>「設定 → 匿名使用統計」</strong>一鍵關閉；關閉後會立即中止進行中的統計請求，並停止傳送所有後續統計訊號（首次安裝未關閉前可能已於啟動時送出當日第 1 次匿名統計）。
             </li>
           </ul>
 
@@ -199,12 +199,16 @@
             </li>
             <li>
               To estimate overall user count and platform split, MinPtt sends at most
-              <strong>once per UTC day</strong> a minimal, cookieless anonymous daily-active ping
-              (Umami, falling back to the <code>mp-edge.chiehmin18.workers.dev</code> relay endpoint
-              only if the primary endpoint is unreachable) containing only the OS platform
-              (iOS/Android/Web), browser/system language, coarse screen dimensions, and a random
-              per-install UUID stored locally (not linked to user identity). Individual BBS actions
-              (login, push, post, mail) are not tracked.
+              <strong>once per UTC day</strong> (starting on launch while enabled) a minimal,
+              cookieless anonymous daily-active ping to <code>https://gateway.umami.is/api/send</code>
+              (Umami Cloud, falling back to the <code>mp-edge.chiehmin18.workers.dev</code> relay
+              endpoint only if the primary endpoint is unreachable). The payload contains only the OS
+              platform (iOS/Android/Web), browser/system language, coarse screen dimensions, and a
+              random per-install UUID stored locally (not linked to user identity). As part of
+              standard HTTPS transmission, your request <strong>IP address</strong> and
+              <strong>User-Agent</strong> are also sent; Umami Cloud uses them to derive coarse
+              location (country/region/city) and OS family in aggregate without linking to user
+              identity. Individual BBS actions (login, push, post, mail) are not tracked.
             </li>
             <li>
               Analytics <strong>never collect</strong> your PTT username, password, boards visited,
@@ -212,7 +216,9 @@
               PII).
             </li>
             <li>
-              You can opt out anytime with one tap under <strong>Settings → Anonymous Usage Analytics</strong>.
+              You can opt out anytime with one tap under <strong>Settings → Anonymous Usage Analytics</strong>,
+              which immediately aborts any in-flight request and stops all subsequent pings (the
+              initial launch ping may be sent before you disable the toggle on a fresh install).
             </li>
           </ul>
 

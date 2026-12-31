@@ -2128,13 +2128,13 @@ export function ImageLightbox({
             ? 'none'
             : `opacity ${isDismissing ? dismissDurationMs : 160}ms ease-out`,
         }}
-        className={`${playEnter ? 'minptt-fade-in ' : ''}relative z-10 flex shrink-0 items-center justify-between border-b border-white/10 pl-[calc(env(safe-area-inset-left,0px)+1rem)] pr-[calc(env(safe-area-inset-right,0px)+1rem)] pt-[calc(env(safe-area-inset-top,0px)+0.625rem)] pb-2.5`}
+        className={`${playEnter ? 'minptt-fade-in ' : ''}relative z-10 flex shrink-0 items-center justify-between gap-1.5 border-b border-white/10 pl-[calc(env(safe-area-inset-left,0px)+0.75rem)] pr-[calc(env(safe-area-inset-right,0px)+0.75rem)] pt-[calc(env(safe-area-inset-top,0px)+0.625rem)] pb-2.5 sm:pl-[calc(env(safe-area-inset-left,0px)+1rem)] sm:pr-[calc(env(safe-area-inset-right,0px)+1rem)]`}
       >
-        <div className="flex min-w-0 items-center pr-2 text-xs">
+        <div className="flex min-w-0 flex-1 items-center overflow-hidden pr-1 text-xs">
           <span className="font-mono-num shrink-0 font-bold text-emerald-400">
             {safeIndex + 1} / {media.length}
           </span>
-          <span className="ml-2 truncate text-slate-300">
+          <span className="ml-1.5 min-w-0 truncate text-slate-300 sm:ml-2">
             {current.source === 'body'
               ? `內文圖片${current.author ? ` · ${current.author}` : ''}`
               : `${current.floor}F 推文圖片 · ${current.author || ''}`}
@@ -2152,7 +2152,7 @@ export function ImageLightbox({
                   closeImmediately();
                   onJumpToFloor(targetFloor);
                 }}
-                className="ml-2 inline-flex min-h-[1.75rem] shrink-0 items-center rounded-lg bg-emerald-500/20 px-2.5 py-1 text-[0.6875rem] font-semibold text-emerald-300 ring-1 ring-emerald-400/30 transition active:scale-95 hover:bg-emerald-500/30 disabled:opacity-40"
+                className="ml-1.5 inline-flex min-h-[1.75rem] shrink-0 items-center rounded-lg bg-emerald-500/20 px-2 py-1 text-[0.6875rem] font-semibold text-emerald-300 ring-1 ring-emerald-400/30 transition active:scale-95 hover:bg-emerald-500/30 disabled:opacity-40 sm:ml-2 sm:px-2.5"
                 title={`前往 ${current.floor}F 推文`}
               >
                 跳至 {current.floor}F
@@ -2160,13 +2160,13 @@ export function ImageLightbox({
             )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
           <button
             type="button"
             disabled={effectiveImgFailed || isDismissing}
             onClick={() => toggleZoom(false)}
             aria-label={zoomed ? '縮小圖片' : '放大圖片'}
-            className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/10 transition active:scale-95 hover:bg-white/20 disabled:opacity-40"
+            className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/10 transition active:scale-95 hover:bg-white/20 disabled:opacity-40 sm:h-10 sm:w-10"
             title={zoomed ? '縮小' : '放大'}
           >
             {zoomed ? <ZoomOut className="h-4 w-4" /> : <ZoomIn className="h-4 w-4" />}
@@ -2180,7 +2180,7 @@ export function ImageLightbox({
                 void handleDownloadImage();
               }}
               aria-label={isSavingImage ? '下載中' : isSavedImage ? '已儲存圖片' : '下載圖片'}
-              className={`flex h-10 w-10 items-center justify-center rounded-xl transition active:scale-95 disabled:opacity-40 ${
+              className={`flex h-9 w-9 items-center justify-center rounded-xl transition active:scale-95 disabled:opacity-40 sm:h-10 sm:w-10 ${
                 isSavedImage
                   ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-400/35'
                   : 'bg-white/10 hover:bg-white/20'
@@ -2207,7 +2207,7 @@ export function ImageLightbox({
                 void openExternalUrl(safeCurrentOriginalUrl);
               }}
               aria-label="開啟原圖"
-              className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/10 transition active:scale-95 hover:bg-white/20"
+              className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/10 transition active:scale-95 hover:bg-white/20 sm:h-10 sm:w-10"
               title="開啟原圖"
             >
               <ExternalLink className="h-4 w-4" />
@@ -2217,7 +2217,7 @@ export function ImageLightbox({
             type="button"
             onClick={closeAnimated}
             aria-label="關閉圖片檢視器"
-            className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/10 transition active:scale-95 hover:bg-white/20"
+            className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/10 transition active:scale-95 hover:bg-white/20 sm:h-10 sm:w-10"
             title="關閉 (Esc)"
           >
             <X className="h-4 w-4" />

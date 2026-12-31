@@ -4247,6 +4247,10 @@ describe('Bottom sheets, modals & UI audit regression tests', () => {
     act(() => {
       setNativeInputValue(idInput2, 'alice');
       setNativeInputValue(pwdInput2, 'secret');
+      const termsCb = view2.container.querySelector(
+        '[data-testid="login-accept-terms-checkbox"]',
+      ) as HTMLInputElement | null;
+      if (termsCb && !termsCb.checked) termsCb.click();
     });
     await act(async () => {
       view2.container

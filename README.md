@@ -11,8 +11,6 @@
 [![GitHub Stars](https://img.shields.io/github/stars/chiehmin/minptt?style=flat-square&logo=github&color=fbbf24&label=Stars)](https://github.com/chiehmin/minptt/stargazers)
 [![Latest Release](https://img.shields.io/github/v/release/chiehmin/minptt?style=flat-square&label=Release&color=10b981)](https://github.com/chiehmin/minptt/releases/latest)
 [![Mobile CI](https://img.shields.io/github/actions/workflow/status/chiehmin/minptt/mobile.yml?style=flat-square&label=Build)](https://github.com/chiehmin/minptt/actions/workflows/mobile.yml)
-[![Google Play](https://img.shields.io/badge/Google%20Play-Coming%20Soon-f59e0b?style=flat-square&logo=googleplay&logoColor=white)](#android)
-[![App Store](https://img.shields.io/badge/App%20Store-Coming%20Soon-f59e0b?style=flat-square&logo=apple&logoColor=white)](#ios)
 [![License: MIT](https://img.shields.io/badge/License-MIT-6b7280?style=flat-square)](LICENSE)
 
 <br />
@@ -163,7 +161,7 @@ Android / iOS 原生 App（零開發者伺服器）
 ```
 
 - **直連與憑證加密：** 原生 App 透過自建 `PttNative` 插件（Android `OkHttp` + `AndroidKeyStore` AES-256-GCM；iOS `URLSession` + `Apple Keychain`）直接連線 PTT，帳密絕不離開你的裝置。
-- **無個人資料收集：** 零廣告、不收集 PTT 帳號、密碼、逛過的看板、文章或推文內容；僅含可於 App 內「設定 → 匿名使用統計」一鍵關閉的無 Cookie 基礎統計（版本與平台）。詳見 **[隱私與安全 Wiki](https://github.com/chiehmin/minptt/wiki/Privacy-and-Security)** 與 **[隱私權政策](https://cmwang.dev/minptt/privacy.html)**。
+- **無個人資料收集：** 零廣告、不收集 PTT 帳號、密碼、逛過的看板、文章或推文內容；僅含可於 App 內「設定 → 匿名使用統計」一鍵關閉的無 Cookie 匿名活躍統計（平台、語系、粗略螢幕解析度、本機隨機安裝識別碼，以及標準 HTTPS 傳輸由 Umami Cloud 推算之粗略地區，不含版本號與個人身分）。詳見 **[隱私與安全 Wiki](https://github.com/chiehmin/minptt/wiki/Privacy-and-Security)** 與 **[隱私權政策](https://cmwang.dev/minptt/privacy.html)**。
 - **技術棧：** React 19 · TypeScript · Tailwind CSS v4 · Capacitor 8 · Swift / Java · Hono · Vitest。
 
 ## 支持 MinPtt

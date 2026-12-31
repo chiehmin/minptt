@@ -270,14 +270,8 @@ function readArticleFileFromContainer(board: string, articleId: string): string 
       maxBuffer: 2 * 1024 * 1024,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
-    const utf8 = new TextDecoder('utf-8', { fatal: false }).decode(raw);
-    let big5 = '';
-    try {
-      big5 = new TextDecoder('big5', { fatal: false }).decode(raw);
-    } catch {
-      // ignore if runtime lacks big5 ICU table
-    }
-    return `${big5}\n${utf8}`;
+    const encoding = process.env.PTT_DOCKER_BBS_ENCODING === 'utf8' ? 'utf-8' : 'big5';
+    return new TextDecoder(encoding, { fatal: false }).decode(raw);
   } catch {
     return null;
   }

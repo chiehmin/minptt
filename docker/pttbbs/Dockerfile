@@ -48,11 +48,20 @@ RUN mkdir -p /home/bbs/pttbbs /home/bbs/.cache \
     && git checkout --detach FETCH_HEAD
 
 COPY --chown=bbs:bbs pttbbs.conf.append /tmp/pttbbs.conf.append
+COPY --chown=bbs:bbs patches /tmp/patches
 
 RUN --mount=type=cache,target=/home/bbs/.cache/go-mod,uid=9999,gid=99 \
     --mount=type=cache,target=/home/bbs/.cache/go-build,uid=9999,gid=99 \
     set -eux; \
     cd /home/bbs/pttbbs; \
+    if git apply --check /tmp/patches/fs-mail-utf8-export.patch 2>/dev/null; then \
+      git apply /tmp/patches/fs-mail-utf8-export.patch; \
+    elif grep -q 'bof_text_export' site/adapter/fs/mail.c || ! grep -q 'home_mail_end(&hm, req->bbs_owner, req->bbs_title' site/adapter/fs/mail.c; then \
+      echo "Skipping fs-mail-utf8-export.patch (already changed upstream in site/adapter/fs/mail.c)"; \
+    else \
+      echo "Failed to apply fs-mail-utf8-export.patch cleanly" >&2; \
+      exit 1; \
+    fi; \
     cp sample/pttbbs.conf pttbbs.conf; \
     cat /tmp/pttbbs.conf.append >> pttbbs.conf; \
     if [ "${PTTBBS_PROFILE}" = "nest" ]; then \
@@ -69,7 +78,7 @@ RUN --mount=type=cache,target=/home/bbs/.cache/go-mod,uid=9999,gid=99 \
     fi; \
     printf '%s\n' "${PTTBBS_REF}" > /home/bbs/.pttbbs-ref; \
     printf '%s\n' "${PTTBBS_PROFILE}" > /home/bbs/.pttbbs-profile; \
-    rm -f /tmp/pttbbs.conf.append
+    rm -rf /tmp/pttbbs.conf.append /tmp/patches
 
 # Compile our small pure-ASCII seeding helper in its own layer so seed tweaks reuse the cached pttbbs build.
 COPY --chown=bbs:bbs minptt_seed.c /home/bbs/pttbbs/util/minptt_seed.c

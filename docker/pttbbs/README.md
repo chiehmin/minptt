@@ -58,6 +58,10 @@ PTTBBS_REF=main PTTBBS_PROFILE=classic docker compose -f docker/pttbbs/docker-co
 
 In GitHub Actions, run `.github/workflows/bbs-e2e.yml` via **Run workflow** with a custom `pttbbs_ref` (or let it trigger automatically on `v*` release tags and `src/bbs/**` changes).
 
+## Upstream Patches
+
+- `patches/fs-mail-utf8-export.patch`: fixes a classic (`CONFIG_MAILBOX` off, `MB_IS_UTF8=0`) upstream `ptt/pttbbs` bug at `aba147c577b7` (introduced in `5c2eacfc1b`), where `site/adapter/fs/mail.c:fs_create_private_message()` passed UTF-8 `bbs_owner`/`bbs_title` directly into `home_mail_end()` without calling `bof_text_export(..., 0)`, causing CJK mail subjects to be stored as UTF-8 bytes in Big5 `.DIR`. `Dockerfile` skips this patch automatically if upstream has already updated `site/adapter/fs/mail.c`.
+
 ## Security Invariants
 
 - The container binds strictly to `127.0.0.1:3023` (never `0.0.0.0`).

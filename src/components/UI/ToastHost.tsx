@@ -232,12 +232,12 @@ export const ToastHost = React.memo(function ToastHost({
   return (
     <div
       data-testid={`${toast.testId}-container`}
+      role={toast.role}
+      aria-live={toast.role === 'alert' ? 'assertive' : 'polite'}
       className={`pointer-events-none fixed ${horizontalClass} ${bottomOffsetClass} z-[60] flex justify-center`}
     >
       <div
         key={toast.id}
-        role={toast.role}
-        aria-live={toast.role === 'alert' ? 'assertive' : 'polite'}
         data-testid={toast.testId}
         className={`minptt-fade-in inline-flex w-fit max-w-full items-center gap-2 rounded-2xl border bg-[var(--bg-surface)]/95 px-4 py-2 text-xs font-semibold leading-snug shadow-2xl backdrop-blur-md ${
           toast.showCheckIcon ? 'text-left' : 'text-center'

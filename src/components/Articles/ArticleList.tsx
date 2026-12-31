@@ -72,6 +72,7 @@ import {
 } from '../../hooks/useMobileGestures';
 import { useHorizontalSwipe, useTabSlideAnimation } from '../../hooks/useHorizontalSwipe';
 import { PullToRefreshIndicator } from '../Layout/PullToRefreshIndicator';
+import { ErrorBoundary } from '../Layout/ErrorBoundary';
 import { LoadingProgressBar, ProgressiveLoadingCard } from '../Layout/LoadingState';
 import type { ReportContentTarget } from '../../lib/legalLinks';
 
@@ -713,7 +714,13 @@ export const ArticleList = React.memo(function ArticleList({
   const pendingRestoreTopRef = useRef<number | null>(null);
   useLayoutEffect(() => {
     const el = hotTabSlideElRef.current;
-    if (!el || !isHotFeed || hotTabSlide.slideKey === 0 || !hotTabSlide.className) return;
+    if (!el) return;
+    if (!isHotFeed || !hotTabSlide.className) {
+      clearCssAnimation(el, 'animate-tab-slide-left');
+      clearCssAnimation(el, 'animate-tab-slide-right');
+      return;
+    }
+    if (hotTabSlide.slideKey === 0) return;
     clearCssAnimation(el, 'animate-tab-slide-left');
     clearCssAnimation(el, 'animate-tab-slide-right');
     replayCssAnimation(el, hotTabSlide.className);
@@ -1729,14 +1736,88 @@ export const ArticleList = React.memo(function ArticleList({
     }
   }, [isPeeking, isVisible, feedScrollEl, requiresOver18, scrollKey, isReversedBoardList, syncFilterDockScrollAnchor]);
 
-  // Manage scroll restoration, reversed initial scroll-to-bottom, and prepend scroll preservation
+  const hasArticles = articles.length > 0;
+
+  // Normal-mode scroll restoration (kept in its own effect so unrelated `displayedArticles` /
+  // `loadingMore` / `articles.length` / `selectedCategory` commits do not cancel an in-flight rAF retry).
+  useLayoutEffect(() => {
+    if (!isVisible) {
+      if (normalScrollStateRef.current) {
+        normalScrollStateRef.current.wasVisible = false;
+      }
+      pendingRestoreTopRef.current = null;
+      return;
+    }
+    if (isReversedBoardList) {
+      normalScrollStateRef.current = null;
+      pendingRestoreTopRef.current = null;
+      return;
+    }
+    if (!feedScrollEl || requiresOver18) {
+      pendingRestoreTopRef.current = null;
+      return;
+    }
+
+    const prevNormal = normalScrollStateRef.current;
+    if (loading && !hasArticles) {
+      if (prevNormal?.scrollKey !== scrollKey) {
+        pendingRestoreTopRef.current = null;
+        feedScrollEl.scrollTop = 0;
+        syncFilterDockScrollAnchor(0);
+      }
+      return;
+    }
+    const saved = scrollPosMapRef.current.get(scrollKey);
+    let restoreCleanup: (() => void) | undefined;
+    if (prevNormal?.scrollKey !== scrollKey) {
+      const target = saved ?? 0;
+      if (target > 0) {
+        restoreCleanup = scheduleScrollRestore(
+          feedScrollEl,
+          target,
+          pendingRestoreTopRef,
+          syncFilterDockScrollAnchor,
+        );
+      } else {
+        pendingRestoreTopRef.current = null;
+        feedScrollEl.scrollTop = 0;
+        syncFilterDockScrollAnchor(0);
+      }
+    } else if (!prevNormal.wasVisible && saved !== undefined) {
+      if (saved > 0) {
+        restoreCleanup = scheduleScrollRestore(
+          feedScrollEl,
+          saved,
+          pendingRestoreTopRef,
+          syncFilterDockScrollAnchor,
+        );
+      } else {
+        pendingRestoreTopRef.current = null;
+        feedScrollEl.scrollTop = 0;
+        syncFilterDockScrollAnchor(0);
+      }
+    }
+    normalScrollStateRef.current = {
+      scrollKey,
+      wasVisible: true,
+    };
+    return restoreCleanup;
+  }, [
+    isVisible,
+    isReversedBoardList,
+    scrollKey,
+    feedScrollEl,
+    requiresOver18,
+    loading,
+    hasArticles,
+    syncFilterDockScrollAnchor,
+  ]);
+
+  // Manage reversed initial scroll-to-bottom and prepend scroll preservation
   useLayoutEffect(() => {
     if (!isVisible) {
       if (reversedLayoutSnapshotRef.current) {
         reversedLayoutSnapshotRef.current.wasVisible = false;
-      }
-      if (normalScrollStateRef.current) {
-        normalScrollStateRef.current.wasVisible = false;
       }
       return;
     }
@@ -1749,48 +1830,8 @@ export const ArticleList = React.memo(function ArticleList({
       pendingPrependScrollHeightRef.current = null;
       pendingAutoFillAnchorRef.current = null;
       pendingPullUpAnchorRef.current = null;
-      const prevNormal = normalScrollStateRef.current;
-      if (loading && articles.length === 0) {
-        return;
-      }
-      const saved = scrollPosMapRef.current.get(scrollKey);
-      let restoreCleanup: (() => void) | undefined;
-      if (prevNormal?.scrollKey !== scrollKey) {
-        const target = saved ?? 0;
-        if (target > 0) {
-          restoreCleanup = scheduleScrollRestore(
-            feedScrollEl,
-            target,
-            pendingRestoreTopRef,
-            syncFilterDockScrollAnchor,
-          );
-        } else {
-          pendingRestoreTopRef.current = null;
-          feedScrollEl.scrollTop = 0;
-          syncFilterDockScrollAnchor(0);
-        }
-      } else if (!prevNormal.wasVisible && saved !== undefined) {
-        if (saved > 0) {
-          restoreCleanup = scheduleScrollRestore(
-            feedScrollEl,
-            saved,
-            pendingRestoreTopRef,
-            syncFilterDockScrollAnchor,
-          );
-        } else {
-          pendingRestoreTopRef.current = null;
-          feedScrollEl.scrollTop = 0;
-          syncFilterDockScrollAnchor(0);
-        }
-      }
-      normalScrollStateRef.current = {
-        scrollKey,
-        wasVisible: true,
-      };
-      return restoreCleanup;
+      return;
     }
-
-    normalScrollStateRef.current = null;
 
     const pendingAnchor = pendingPullUpAnchorRef.current;
     if (pendingAnchor && pendingAnchor.scrollKey !== scrollKey) {
@@ -2900,34 +2941,56 @@ export const ArticleList = React.memo(function ArticleList({
             const st = el.scrollTop;
             // Ignore stale scrollTop=0 emitted by WebKit right as display:none is lifted
             if (pendingRestoreTopRef.current !== null && st === 0) return;
+            const canPersistNormalScroll =
+              normalScrollStateRef.current?.scrollKey === scrollKey &&
+              normalScrollStateRef.current.wasVisible &&
+              !(loading && articles.length === 0);
             if (
               isVisible &&
-              (!isReversedBoardList || reversedInitialSettledKeyRef.current === scrollKey)
+              (isReversedBoardList
+                ? reversedInitialSettledKeyRef.current === scrollKey
+                : canPersistNormalScroll)
             ) {
               setScrollPos(scrollKey, st);
-              if (isReversedBoardList) {
-                // Only capture the top-visible anchor continuously near the top prepend zone;
-                // `handleTriggerLoadMore` also captures it right before every prepend.
-                if (st <= 320) {
-                  if (reversedAnchorRafRef.current === null) {
-                    reversedAnchorDirtyRef.current = false;
-                    reversedAnchorRef.current = captureTopVisibleArticleAnchor(el);
-                    reversedAnchorRafRef.current = requestAnimationFrame(() => {
-                      reversedAnchorRafRef.current = null;
-                      if (reversedAnchorDirtyRef.current) {
-                        reversedAnchorDirtyRef.current = false;
-                        if (el.scrollTop <= 320) {
-                          reversedAnchorRef.current = captureTopVisibleArticleAnchor(el);
-                        }
+            }
+            if (isVisible && isReversedBoardList && reversedInitialSettledKeyRef.current === scrollKey) {
+              // Capture the top-visible anchor near the top prepend zone or while a prepend is
+              // in flight; clear any stale anchor when scrolling past 320px so unexpected prepends
+              // fall back cleanly to the scrollHeight delta instead of snapping back up.
+              const shouldTrackAnchor =
+                st <= 320 || loadingMoreRef.current || pendingPrependScrollHeightRef.current !== null;
+              if (shouldTrackAnchor) {
+                if (reversedAnchorRafRef.current === null) {
+                  reversedAnchorDirtyRef.current = false;
+                  reversedAnchorRef.current = captureTopVisibleArticleAnchor(el);
+                  reversedAnchorRafRef.current = requestAnimationFrame(() => {
+                    reversedAnchorRafRef.current = null;
+                    if (reversedAnchorDirtyRef.current) {
+                      reversedAnchorDirtyRef.current = false;
+                      if (
+                        el.scrollTop <= 320 ||
+                        loadingMoreRef.current ||
+                        pendingPrependScrollHeightRef.current !== null
+                      ) {
+                        reversedAnchorRef.current = captureTopVisibleArticleAnchor(el);
+                      } else {
+                        reversedAnchorRef.current = null;
                       }
-                    });
-                  } else {
-                    reversedAnchorDirtyRef.current = true;
-                  }
+                    }
+                  });
+                } else {
+                  reversedAnchorDirtyRef.current = true;
                 }
-                if (pendingPrependScrollHeightRef.current !== null) {
-                  pendingPrependScrollHeightRef.current = el.scrollHeight;
+              } else {
+                if (reversedAnchorRafRef.current !== null) {
+                  cancelAnimationFrame(reversedAnchorRafRef.current);
+                  reversedAnchorRafRef.current = null;
                 }
+                reversedAnchorDirtyRef.current = false;
+                reversedAnchorRef.current = null;
+              }
+              if (pendingPrependScrollHeightRef.current !== null) {
+                pendingPrependScrollHeightRef.current = el.scrollHeight;
               }
             }
             if (
@@ -3635,25 +3698,31 @@ export const ArticleList = React.memo(function ArticleList({
       )}
       {/* Report / Hide Objectionable Content Modal (App Store Guideline 1.2) */}
       {isVisible && reportTarget && (
-        <React.Suspense fallback={null}>
-          <ReportContentModal
-            target={reportTarget}
-            canBlockAuthor={Boolean(reportTarget.authorId)}
-            authorAlreadyBlocked={Boolean(
-              reportTarget.authorId && isBlockedAuthor(reportTarget.authorId),
-            )}
-            onConfirm={({ alsoBlockAuthor }) => {
-              hideArticle(reportTarget.board, reportTarget.articleId);
-              if (alsoBlockAuthor && reportTarget.authorId) {
-                addBlockedAuthor(reportTarget.authorId);
-                notify('ok', `已隱藏文章並封鎖作者 ${reportTarget.authorId}`);
-              } else {
-                notify('ok', '已隱藏此篇文章');
-              }
-            }}
-            onClose={() => setReportTarget(null)}
-          />
-        </React.Suspense>
+        <ErrorBoundary
+          variant="modal"
+          title="檢舉視窗載入失敗"
+          onClose={() => setReportTarget(null)}
+        >
+          <React.Suspense fallback={null}>
+            <ReportContentModal
+              target={reportTarget}
+              canBlockAuthor={Boolean(reportTarget.authorId)}
+              authorAlreadyBlocked={Boolean(
+                reportTarget.authorId && isBlockedAuthor(reportTarget.authorId),
+              )}
+              onConfirm={({ alsoBlockAuthor }) => {
+                hideArticle(reportTarget.board, reportTarget.articleId);
+                if (alsoBlockAuthor && reportTarget.authorId) {
+                  addBlockedAuthor(reportTarget.authorId);
+                  notify('ok', `已隱藏文章並封鎖作者 ${reportTarget.authorId}`);
+                } else {
+                  notify('ok', '已隱藏此篇文章');
+                }
+              }}
+              onClose={() => setReportTarget(null)}
+            />
+          </React.Suspense>
+        </ErrorBoundary>
       )}
     </div>
   );

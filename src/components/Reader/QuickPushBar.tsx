@@ -1562,7 +1562,7 @@ export const QuickPushBar = React.memo(
                   <span className="inline-flex min-w-0 items-center gap-1 whitespace-nowrap @[30rem]/reader:gap-1.5">
                     <span
                       data-testid="nest-row-counter"
-                      className={`font-mono-num text-[0.625rem] @[30rem]/reader:text-[0.6875rem] ${
+                      className={`font-mono-num text-[0.625rem] tracking-tight @[30rem]/reader:text-[0.6875rem] @[30rem]/reader:tracking-normal ${
                         nestWrap?.truncated && nestRawBytes <= NEST_COMMENT_MAX_BYTES
                           ? 'font-bold text-rose-400'
                           : isNestOverLimit
@@ -1576,7 +1576,7 @@ export const QuickPushBar = React.memo(
                     </span>
                     <span
                       data-testid="nest-byte-counter"
-                      className={`font-mono-num text-[0.625rem] @[30rem]/reader:text-[0.6875rem] ${
+                      className={`font-mono-num text-[0.625rem] tracking-tight @[30rem]/reader:text-[0.6875rem] @[30rem]/reader:tracking-normal ${
                         nestRawBytes > NEST_COMMENT_MAX_BYTES
                           ? 'font-bold text-rose-400'
                           : nestRawBytes >= NEST_COMMENT_MAX_BYTES - 100
@@ -1618,9 +1618,17 @@ export const QuickPushBar = React.memo(
                         <span className={preferCompactDock ? 'sr-only' : 'sr-only @[30rem]/reader:not-sr-only'}>
                           共{' '}
                         </span>
-                        {splitLineCount} 則 ·{' '}
+                        {splitLineCount}
                         <span className={preferCompactDock ? 'sr-only' : 'sr-only @[30rem]/reader:not-sr-only'}>
-                          末行{' '}
+                          {' '}
+                        </span>
+                        則
+                        <span className={preferCompactDock ? 'sr-only' : 'sr-only @[30rem]/reader:not-sr-only'}>
+                          {' '}
+                        </span>
+                        ·
+                        <span className={preferCompactDock ? 'sr-only' : 'sr-only @[30rem]/reader:not-sr-only'}>
+                          {' 末行 '}
                         </span>
                         {lastLineBytes}/{byteLimit}B
                       </>

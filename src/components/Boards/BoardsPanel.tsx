@@ -194,7 +194,6 @@ export const BoardsPanel = React.memo(function BoardsPanel({
   const clsAbortRef = useRef<AbortController | null>(null);
   const clsFetchSeqRef = useRef(0);
   const clsScrollByIdRef = useRef<Record<number, number>>({});
-  const clsScrollRafRef = useRef<number | null>(null);
   const pendingClsScrollRestoreRef = useRef<{ classId: number; top: number } | null>(null);
   const currentClsIdRef = useRef(PTT_ROOT_CLASS_ID);
   const isClsBrowserActiveRef = useRef(false);
@@ -1077,10 +1076,7 @@ export const BoardsPanel = React.memo(function BoardsPanel({
   useEffect(() => {
     return () => {
       clsAbortRef.current?.abort();
-      if (clsScrollRafRef.current !== null) {
-        cancelAnimationFrame(clsScrollRafRef.current);
-        clsScrollRafRef.current = null;
-      }
+      pendingClsScrollRestoreRef.current = null;
       // clsPath resets to root on remount, so discard a nested subcategory's scroll offset
       // instead of applying it to the root category list.
       if (currentClsIdRef.current !== PTT_ROOT_CLASS_ID && scrollTopByTabRefLatest.current) {
@@ -1094,10 +1090,7 @@ export const BoardsPanel = React.memo(function BoardsPanel({
       if (classId === currentClsId) return;
       clsAbortRef.current?.abort();
       clsFetchSeqRef.current++;
-      if (clsScrollRafRef.current !== null) {
-        cancelAnimationFrame(clsScrollRafRef.current);
-        clsScrollRafRef.current = null;
-      }
+      pendingClsScrollRestoreRef.current = null;
       clsScrollByIdRef.current[currentClsId] = listScrollElRef.current?.scrollTop ?? 0;
       setClsLoading(false);
       setClsError(null);
@@ -1122,10 +1115,7 @@ export const BoardsPanel = React.memo(function BoardsPanel({
       if (!target || index >= clsPath.length - 1) return;
       clsAbortRef.current?.abort();
       clsFetchSeqRef.current++;
-      if (clsScrollRafRef.current !== null) {
-        cancelAnimationFrame(clsScrollRafRef.current);
-        clsScrollRafRef.current = null;
-      }
+      pendingClsScrollRestoreRef.current = null;
       setClsLoading(false);
       setClsError(null);
       setClsPath((prev) => prev.slice(0, index + 1));
@@ -1248,10 +1238,7 @@ export const BoardsPanel = React.memo(function BoardsPanel({
     if (!isClsBrowserActive) {
       clsAbortRef.current?.abort();
       clsFetchSeqRef.current++;
-      if (clsScrollRafRef.current !== null) {
-        cancelAnimationFrame(clsScrollRafRef.current);
-        clsScrollRafRef.current = null;
-      }
+      pendingClsScrollRestoreRef.current = null;
       setClsLoading(false);
       return;
     }
@@ -1395,7 +1382,12 @@ export const BoardsPanel = React.memo(function BoardsPanel({
 
   useLayoutEffect(() => {
     const pending = pendingClsScrollRestoreRef.current;
-    if (!pending || pending.classId !== currentClsId || !isClsBrowserActiveRef.current) return;
+    if (!pending) return;
+    if (!isClsBrowserActiveRef.current) {
+      pendingClsScrollRestoreRef.current = null;
+      return;
+    }
+    if (pending.classId !== currentClsId) return;
     pendingClsScrollRestoreRef.current = null;
     if (listScrollElRef.current) {
       listScrollElRef.current.scrollTop = pending.top;

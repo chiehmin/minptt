@@ -283,7 +283,9 @@ export const MailPanel = React.memo(function MailPanel({
       setMailTransition('idle');
     };
     const onAnimEnd = (ev: AnimationEvent) => {
-      if (ev.target === el) finish();
+      if (ev.target !== el) return;
+      if (ev.animationName && ev.animationName !== 'minptt-page-push-in') return;
+      finish();
     };
     el?.addEventListener('animationend', onAnimEnd);
     el?.addEventListener('animationcancel', onAnimEnd);

@@ -53,16 +53,24 @@ export function replayCssAnimation(el: HTMLElement | SVGElement | null, classNam
     }
   };
 
+  let expectedAnimName = '';
   const onDone = (event: Event) => {
-    if (event.target === el) {
-      cleanup();
-    }
+    if (event.target !== el) return;
+    const animName = (event as AnimationEvent).animationName;
+    if (expectedAnimName && animName && animName !== expectedAnimName) return;
+    cleanup();
   };
 
   map.set(className, cleanup);
   el.addEventListener('animationend', onDone);
   el.addEventListener('animationcancel', onDone);
   el.classList.add(className);
+  if (typeof getComputedStyle === 'function') {
+    const computed = getComputedStyle(el).animationName;
+    if (computed && computed !== 'none') {
+      expectedAnimName = computed;
+    }
+  }
 }
 
 /** Triggers a brief haptic vibration on supported devices, safely swallowing errors. */

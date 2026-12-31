@@ -252,7 +252,7 @@ export function useAppUpdate(options: UseAppUpdateOptions = {}): UseAppUpdateRes
               : null;
 
           if (controller?.signal.aborted || checkSeq !== checkSeqRef.current) {
-            return { ok: true, update: validUpdate };
+            return { ok: false, update: null };
           }
 
           setLastCheckedAt(checkedAt);

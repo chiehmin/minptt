@@ -591,7 +591,7 @@ export function useSwipeBack(options: {
     const h = hostRef.current;
     const touched = touchedNodesRef.current ?? undefined;
     if (!h) {
-      if (phase === 'idle') clearInteractiveSwipeStyles(undefined, touched);
+      clearInteractiveSwipeStyles(undefined, touched);
       return;
     }
     if (phase === 'idle') {
@@ -778,6 +778,10 @@ export function useSwipeBack(options: {
           cancelInteractive(h, prevOffset, prevWidth, 0);
         }
       } else {
+        clearInteractiveSwipeStyles(undefined, touchedNodesRef.current ?? undefined);
+        if (phaseRef.current !== 'idle') {
+          setNextPhase('idle');
+        }
         setIsSwiping(false);
         setOffsetX(0);
       }
@@ -914,6 +918,10 @@ export function useSwipeBack(options: {
         }
       } else {
         const triggered = shouldTriggerSwipeBack(finalTotalDx, durationMs);
+        clearInteractiveSwipeStyles(undefined, touchedNodesRef.current ?? undefined);
+        if (phaseRef.current !== 'idle') {
+          setNextPhase('idle');
+        }
         setIsSwiping(false);
         setOffsetX(0);
         if (triggered) {

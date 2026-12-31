@@ -54,7 +54,7 @@ const TAP_MAX_MOVE_PX = 10;
 const TAP_DRAG_ZOOM_SLOP_PX = 8;
 const TAP_DRAG_ZOOM_PX_PER_OCTAVE = 140;
 
-const imageAspectCache = new Map<string, number>();
+const imageAspectCache = new Map<string, { ratio: number; width: number }>();
 const resolvedImageUrlCache = new Map<string, string>();
 
 function setBoundedMapEntry<V>(map: Map<string, V>, key: string, value: V): void {
@@ -89,8 +89,9 @@ function recordResolvedImage(
   if (img && img.naturalWidth > 0 && img.naturalHeight > 0) {
     const ratio = img.naturalWidth / img.naturalHeight;
     if (Number.isFinite(ratio) && ratio > 0.05 && ratio < 20) {
-      setBoundedMapEntry(imageAspectCache, cacheKey, ratio);
-      setBoundedMapEntry(imageAspectCache, resolvedUrl, ratio);
+      const dims = { ratio, width: img.naturalWidth };
+      setBoundedMapEntry(imageAspectCache, cacheKey, dims);
+      setBoundedMapEntry(imageAspectCache, resolvedUrl, dims);
     }
   }
 }
@@ -333,9 +334,10 @@ export function AutoImage({
     onCorsError: handleAutoImageError,
   });
   const safeOriginalUrl = safeHttpUrl(originalUrl);
-  const cachedAspect =
+  const cachedDims =
     (activeImgUrl ? imageAspectCache.get(activeImgUrl) : undefined) ??
     imageAspectCache.get(cacheKey);
+  const cachedAspect = cachedDims?.ratio;
 
   useLayoutEffect(() => {
     if (
@@ -424,8 +426,8 @@ export function AutoImage({
         aria-label="檢視圖片"
         onClick={() => onOpenLightbox(activeImgUrl)}
         style={
-          !loaded && cachedAspect
-            ? { aspectRatio: `${cachedAspect}` }
+          !loaded && cachedDims
+            ? { aspectRatio: `${cachedDims.ratio}`, maxWidth: `${cachedDims.width}px` }
             : undefined
         }
         className={`group relative block max-w-full overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-left ${

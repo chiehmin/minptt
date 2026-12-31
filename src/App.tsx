@@ -576,8 +576,12 @@ function MinPttAppShell() {
       }
       setNavTransition('idle');
     };
+    const expectedAnim =
+      navTransition === 'board-pop' ? 'minptt-page-pop-out' : 'minptt-page-push-in';
     const onAnimEnd = (ev: AnimationEvent) => {
-      if (ev.target === el) finish();
+      if (ev.target !== el) return;
+      if (ev.animationName && ev.animationName !== expectedAnim) return;
+      finish();
     };
     el?.addEventListener('animationend', onAnimEnd);
     el?.addEventListener('animationcancel', onAnimEnd);

@@ -21,6 +21,7 @@ Canonical design, layout, interaction, gesture, and motion reference for agents 
 5. **Alignment & vertical centering**:
    - Keep pill inputs, icons, badges, and segmented controls cleanly vertically centered (`inline-flex` / `flex items-center`, matching `leading-` and symmetric vertical padding — e.g., `QuickPushBar`'s `以 <user> 推文…` pill and `ArticleReader`'s push filter tabs).
    - Non-scrolling pill/tab strips that are meant to stay anchored inside a panel (e.g., `ArticleReader` push filter tablist `全部 / 推 / 噓 / 原PO / 有圖`) must not drift into awkward vertical clipping or unintended scrollbars; verify both Dark and Light rendering at `390×844`.
+   - **Centered floating toasts (`ToastHost`)**: never center with `fixed left-1/2 -translate-x-1/2` without a full-width wrapper — CSS shrink-to-fit caps its available width at `50vw` (~195px on phones), wrapping 12-char CJK messages like `剛剛已檢查過，請稍後再試` into a single-char orphan at iOS's `18.5px` root font size. Always use a `pointer-events-none fixed inset-x-0 flex justify-center px-4` outer wrapper around a `w-fit max-w-full` pill (`text-left` with leading check icon, `text-center text-balance` without icon).
 
 ---
 

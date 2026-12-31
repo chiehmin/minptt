@@ -1674,6 +1674,60 @@ async function main() {
       await assertNoHorizontalOverflow(cdp, 'mobile-mail-tracked-light');
       await saveShot(cdp, opts.outDir, 'mobile-mail-tracked-light.png');
 
+      // ToastHost centering regression: must not shrink-to-fit at 50vw under iOS 18.5px root font size
+      await clickSelector(cdp, '[data-testid="tracked-mark-all-read-btn"]');
+      await waitUntil(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="global-toast"]'))`,
+        3_000,
+        'global toast after mark-all-read',
+      );
+      const toastMetrics = await evalJs(
+        cdp,
+        `(() => {
+          const prevPlatform = document.documentElement.dataset.platform;
+          document.documentElement.dataset.platform = 'ios';
+          const toast = document.querySelector('[data-testid="global-toast"]');
+          const span = toast?.querySelector('span');
+          if (!toast || !span) return null;
+          span.textContent = '剛剛已檢查過，請稍後再試';
+          void toast.offsetWidth;
+          const tr = toast.getBoundingClientRect();
+          const sr = span.getBoundingClientRect();
+          const vw = window.innerWidth;
+          const centerDelta = Math.abs((tr.left + tr.right) / 2 - vw / 2);
+          return {
+            prevPlatform: prevPlatform ?? null,
+            width: tr.width,
+            height: tr.height,
+            spanHeight: sr.height,
+            left: tr.left,
+            right: tr.right,
+            vw,
+            centerDelta,
+          };
+        })()`,
+      );
+      await saveShot(cdp, opts.outDir, 'mobile-toast-single-line-ios.png');
+      await evalJs(
+        cdp,
+        `(() => {
+          const prev = ${JSON.stringify(toastMetrics?.prevPlatform ?? null)};
+          if (prev === null) delete document.documentElement.dataset.platform;
+          else document.documentElement.dataset.platform = prev;
+        })()`,
+      );
+      assert(toastMetrics, 'Expected global-toast DOM node when marking tracked threads read');
+      assert(
+        toastMetrics.width > toastMetrics.vw * 0.5 &&
+          toastMetrics.left >= 15 &&
+          toastMetrics.right <= toastMetrics.vw - 15 &&
+          toastMetrics.centerDelta <= 1.5 &&
+          toastMetrics.height <= 46 &&
+          toastMetrics.spanHeight <= 24,
+        `Expected ToastHost 12-char CJK message to stay centered on a single line (>50vw) at iOS 18.5px root, got ${JSON.stringify(toastMetrics)}`,
+      );
+
       await clickButtonByText(cdp, '[data-testid="mobile-bottom-nav"]', '熱門');
       await delay(250);
       await assertNoHorizontalOverflow(cdp, 'mobile-hot-light');

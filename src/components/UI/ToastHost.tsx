@@ -210,28 +210,39 @@ export const ToastHost = React.memo(function ToastHost({
 
   return (
     <div
-      role={toast.role}
-      aria-live={toast.role === 'alert' ? 'assertive' : 'polite'}
-      data-testid={toast.testId}
-      className={`minptt-fade-in fixed ${bottomOffsetClass} left-1/2 z-[60] inline-flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-2 rounded-2xl border bg-[var(--bg-surface)]/95 px-4 py-2 text-center text-xs font-semibold shadow-2xl backdrop-blur-md ${
-        hasAction ? 'pointer-events-auto gap-2.5 whitespace-nowrap rounded-full' : 'pointer-events-none'
-      } ${toneClass}`}
+      data-testid={`${toast.testId}-container`}
+      className={`pointer-events-none fixed inset-x-0 ${bottomOffsetClass} z-[60] flex justify-center px-4`}
     >
-      {toast.showCheckIcon && <Check className="h-3.5 w-3.5 shrink-0" />}
-      <span>{toast.text}</span>
-      {hasAction && (
-        <>
-          <span aria-hidden="true" className="h-3.5 w-px bg-[var(--border-strong)]" />
-          <button
-            type="button"
-            data-testid={toast.actionTestId}
-            onClick={toast.onAction}
-            className="-my-1 -mr-1.5 min-h-[1.75rem] rounded-full px-1.5 font-bold text-[var(--accent-strong)] transition hover:brightness-110 active:scale-95"
-          >
-            {toast.actionLabel}
-          </button>
-        </>
-      )}
+      <div
+        role={toast.role}
+        aria-live={toast.role === 'alert' ? 'assertive' : 'polite'}
+        data-testid={toast.testId}
+        className={`minptt-fade-in inline-flex w-fit max-w-full items-center gap-2 rounded-2xl border bg-[var(--bg-surface)]/95 px-4 py-2 text-xs font-semibold leading-snug shadow-2xl backdrop-blur-md ${
+          toast.showCheckIcon ? 'text-left' : 'text-center'
+        } ${
+          hasAction
+            ? 'pointer-events-auto gap-2.5 whitespace-nowrap rounded-full'
+            : 'pointer-events-none'
+        } ${toneClass}`}
+      >
+        {toast.showCheckIcon && <Check className="h-3.5 w-3.5 shrink-0" />}
+        <span className={hasAction ? 'min-w-0 truncate' : toast.showCheckIcon ? 'min-w-0' : 'min-w-0 text-balance'}>
+          {toast.text}
+        </span>
+        {hasAction && (
+          <>
+            <span aria-hidden="true" className="h-3.5 w-px shrink-0 bg-[var(--border-strong)]" />
+            <button
+              type="button"
+              data-testid={toast.actionTestId}
+              onClick={toast.onAction}
+              className="-my-1 -mr-1.5 min-h-[1.75rem] shrink-0 rounded-full px-1.5 font-bold text-[var(--accent-strong)] transition hover:brightness-110 active:scale-95"
+            >
+              {toast.actionLabel}
+            </button>
+          </>
+        )}
+      </div>
     </div>
   );
 });

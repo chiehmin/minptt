@@ -308,8 +308,13 @@ describe('Phase 3 performance selectors & ToastHost', () => {
     expect(shellRenders).toBe(1);
     expect(view.container.querySelectorAll('[role="status"]')).toHaveLength(1);
     const toast = view.container.querySelector<HTMLElement>('[data-testid="global-toast"]')!;
+    const container = toast.parentElement!;
     expect(toast.textContent).toContain('已標記看到這裡');
-    expect(toast.className).toContain('+1.5rem');
+    expect(container.className).toContain('+1.5rem');
+    // Guard against CSS `fixed left-1/2 -translate-x-1/2` shrink-to-fit capping toasts at 50vw on phones.
+    expect(container.className).toContain('inset-x-0');
+    expect(container.className).toContain('justify-center');
+    expect(toast.className).not.toContain('left-1/2');
 
     act(() => {
       view.container.querySelector<HTMLButtonElement>('[data-testid="article-list-toast-action"]')!.click();

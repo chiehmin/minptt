@@ -1242,7 +1242,7 @@ export const QuickPushBar = React.memo(
               data-expanded={expanded ? 'true' : 'false'}
               className={
                 expanded && !mobileIdle
-                  ? 'flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1.5'
+                  ? 'flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-1.5 @[30rem]/reader:gap-x-2'
                   : expanded
                     ? preferCompactDock
                       ? 'flex min-w-0 flex-1 flex-nowrap items-center gap-1.5'
@@ -1254,7 +1254,7 @@ export const QuickPushBar = React.memo(
               <div
                 className={
                   expanded && !mobileIdle
-                    ? 'order-2 flex shrink-0 items-center gap-1.5'
+                    ? 'order-2 flex shrink-0 items-center gap-1 @[30rem]/reader:gap-1.5'
                     : expanded
                       ? preferCompactDock
                         ? 'hidden shrink-0 items-center gap-1.5'
@@ -1319,7 +1319,7 @@ export const QuickPushBar = React.memo(
                         type="button"
                         onMouseDown={(e) => e.preventDefault()}
                         onClick={() => setPushType(opt.id)}
-                        className={`min-h-[2rem] min-w-[2rem] rounded-lg px-2 py-1 transition ${
+                        className={`min-h-[2rem] min-w-[1.8125rem] rounded-lg px-1.5 py-1 transition @[30rem]/reader:min-w-[2rem] @[30rem]/reader:px-2 ${
                           pushType === opt.id ? opt.activeCls : opt.inactiveCls
                         }`}
                       >
@@ -1496,7 +1496,13 @@ export const QuickPushBar = React.memo(
                           }`
                       : `max-h-28 overflow-y-auto rounded-xl bg-[var(--bg-app)] py-2 pl-3 text-[0.9375rem] leading-snug ${
                           preferCompactDock ? '' : '@[30rem]/reader:text-sm'
-                        } ${pushText.length > 0 && !pushing ? 'pr-9' : 'pr-3'}`
+                        } ${
+                          !pushing && (pushText.length > 0 || isComposerFocused)
+                            ? preferCompactDock || pushText.length > 0
+                              ? 'pr-9'
+                              : 'pr-9 @[30rem]/reader:pr-3'
+                            : 'pr-3'
+                        }`
                   }`}
                 />
                 {!mobileIdle && pushText.length > 0 && !pushing && (
@@ -1518,16 +1524,34 @@ export const QuickPushBar = React.memo(
                     <X className="h-3.5 w-3.5" />
                   </button>
                 )}
+                {!mobileIdle && isComposerFocused && !pushing && !pushText && (
+                  <button
+                    type="button"
+                    data-testid="quick-push-collapse-btn"
+                    aria-label="收合推文輸入框"
+                    title="收合"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => {
+                      pushInputRef.current?.blur();
+                      setIsComposerFocused(false);
+                    }}
+                    className={`absolute right-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-[var(--bg-elevated)] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] active:scale-95 ${
+                      preferCompactDock ? '' : '@[30rem]/reader:hidden'
+                    }`}
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
               </div>
 
               {/* Toolbar Right: Crisp Counter + Send */}
               <div
                 className={
                   expanded && !mobileIdle
-                    ? 'order-3 ml-auto flex shrink-0 items-center gap-2'
+                    ? 'order-3 ml-auto flex min-w-0 shrink-0 items-center gap-1.5 @[30rem]/reader:gap-2'
                     : expanded
                       ? preferCompactDock
-                        ? 'hidden shrink-0 items-center gap-2'
+                        ? 'hidden shrink-0 items-center gap-1.5'
                         : 'hidden shrink-0 items-center gap-2 @[30rem]/reader:order-3 @[30rem]/reader:ml-auto @[30rem]/reader:flex'
                       : preferCompactDock
                         ? 'hidden shrink-0 items-center gap-1.5'
@@ -1535,10 +1559,10 @@ export const QuickPushBar = React.memo(
                 }
               >
                 {isNestMode ? (
-                  <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                  <span className="inline-flex min-w-0 items-center gap-1 whitespace-nowrap @[30rem]/reader:gap-1.5">
                     <span
                       data-testid="nest-row-counter"
-                      className={`font-mono-num text-[0.6875rem] ${
+                      className={`font-mono-num text-[0.625rem] @[30rem]/reader:text-[0.6875rem] ${
                         nestWrap?.truncated && nestRawBytes <= NEST_COMMENT_MAX_BYTES
                           ? 'font-bold text-rose-400'
                           : isNestOverLimit
@@ -1552,7 +1576,7 @@ export const QuickPushBar = React.memo(
                     </span>
                     <span
                       data-testid="nest-byte-counter"
-                      className={`font-mono-num text-[0.6875rem] ${
+                      className={`font-mono-num text-[0.625rem] @[30rem]/reader:text-[0.6875rem] ${
                         nestRawBytes > NEST_COMMENT_MAX_BYTES
                           ? 'font-bold text-rose-400'
                           : nestRawBytes >= NEST_COMMENT_MAX_BYTES - 100
@@ -1566,7 +1590,7 @@ export const QuickPushBar = React.memo(
                       <span
                         data-testid="nest-limit-warning"
                         role="alert"
-                        className="text-[0.6875rem] font-bold text-rose-400"
+                        className="text-[0.625rem] font-bold text-rose-400 @[30rem]/reader:text-[0.6875rem]"
                       >
                         超出上限
                       </span>
@@ -1575,7 +1599,7 @@ export const QuickPushBar = React.memo(
                 ) : expanded ? (
                   <span
                     data-testid="quick-push-counter"
-                    className={`font-mono-num text-[0.6875rem] ${
+                    className={`whitespace-nowrap font-mono-num text-[0.625rem] tracking-tight @[30rem]/reader:text-[0.6875rem] @[30rem]/reader:tracking-normal ${
                       splitLineCount > CLASSIC_PUSH_MAX_LINES
                         ? 'font-semibold text-amber-400'
                         : splitLineCount > 1
@@ -1583,34 +1607,28 @@ export const QuickPushBar = React.memo(
                           : 'text-[var(--text-muted)]'
                     }`}
                   >
-                    {pushProgress
-                      ? pushProgress.phase === 'cooldown'
-                        ? `冷卻 ${pushProgress.cooldownRemainingSec ?? 0}s`
-                        : `${pushProgress.current}/${pushProgress.total}`
-                      : splitLineCount > 1
-                        ? `共 ${splitLineCount} 則 · 末行 ${lastLineBytes}/${byteLimit}B`
-                        : `${lastLineBytes}/${byteLimit}B`}
+                    {pushProgress ? (
+                      pushProgress.phase === 'cooldown' ? (
+                        `冷卻 ${pushProgress.cooldownRemainingSec ?? 0}s`
+                      ) : (
+                        `${pushProgress.current}/${pushProgress.total}`
+                      )
+                    ) : splitLineCount > 1 ? (
+                      <>
+                        <span className={preferCompactDock ? 'sr-only' : 'sr-only @[30rem]/reader:not-sr-only'}>
+                          共{' '}
+                        </span>
+                        {splitLineCount} 則 ·{' '}
+                        <span className={preferCompactDock ? 'sr-only' : 'sr-only @[30rem]/reader:not-sr-only'}>
+                          末行{' '}
+                        </span>
+                        {lastLineBytes}/{byteLimit}B
+                      </>
+                    ) : (
+                      `${lastLineBytes}/${byteLimit}B`
+                    )}
                   </span>
                 ) : null}
-
-                {isComposerFocused && !pushing && !pushText && (
-                  <button
-                    type="button"
-                    data-testid="quick-push-collapse-btn"
-                    aria-label="收合推文輸入框"
-                    title="收合"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => {
-                      pushInputRef.current?.blur();
-                      setIsComposerFocused(false);
-                    }}
-                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] active:scale-95 ${
-                      preferCompactDock ? '' : '@[30rem]/reader:hidden'
-                    }`}
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
-                )}
 
                 <button
                   type="submit"
@@ -1623,7 +1641,7 @@ export const QuickPushBar = React.memo(
                     isNestOverLimit ||
                     (isSignedIn && !pushText.trim())
                   }
-                  className="flex h-8 shrink-0 items-center gap-1 rounded-xl bg-[var(--accent)] px-3 text-xs font-bold text-[var(--accent-fg)] transition active:scale-95 hover:brightness-110 disabled:opacity-45"
+                  className="flex h-8 shrink-0 items-center gap-1 rounded-xl bg-[var(--accent)] px-2.5 text-xs font-bold text-[var(--accent-fg)] transition active:scale-95 hover:brightness-110 disabled:opacity-45 @[30rem]/reader:px-3"
                 >
                   {pushing ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />

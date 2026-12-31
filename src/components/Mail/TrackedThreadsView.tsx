@@ -16,6 +16,7 @@ import { formatRelativeAge } from '../../../shared/hotRank';
 import { useBackHandler } from '../../lib/backButton';
 import { shouldUseDemoSnapshot } from '../../lib/demoMode';
 import { LIST_META_FONT_CLASS, LIST_TITLE_FONT_CLASS } from '../../lib/pushColorClasses';
+import { scheduleScrollRestore } from '../../lib/scrollRestore';
 import { isNativeApp } from '../../native/pttNative';
 import {
   getLastMyFloor,
@@ -390,15 +391,7 @@ export function TrackedThreadsView({
     }
     if ((!isVisible && !isPeeking) || !scrollEl) return;
     if (savedScrollTopRef.current > 0) {
-      const target = savedScrollTopRef.current;
-      pendingRestoreTopRef.current = target;
-      scrollEl.scrollTop = target;
-      const rafId = requestAnimationFrame(() => {
-        if (pendingRestoreTopRef.current === target) {
-          pendingRestoreTopRef.current = null;
-        }
-      });
-      return () => cancelAnimationFrame(rafId);
+      return scheduleScrollRestore(scrollEl, savedScrollTopRef.current, pendingRestoreTopRef);
     }
     pendingRestoreTopRef.current = null;
   }, [ownerKey, isVisible, isPeeking, scrollEl]);

@@ -45,7 +45,13 @@ import { isDemoMode } from '../../lib/demoMode';
 import { formatPttArticleDateOnly } from '../../lib/formatArticleMeta';
 import { getNativePlatform } from '../../native/pttNative';
 import { useBackHandler } from '../../lib/backButton';
-import { triggerIconPop, tryVibrate } from '../../lib/motion';
+import {
+  clearCssAnimation,
+  replayCssAnimation,
+  triggerIconPop,
+  tryVibrate,
+} from '../../lib/motion';
+import { scheduleScrollRestore } from '../../lib/scrollRestore';
 import { makeArticleKey } from '../../store/appStorePersistence';
 import {
   useAppFavorites,
@@ -137,6 +143,8 @@ interface BoardsPanelProps {
   isPeeking?: boolean;
   /** True when rendered in side-by-side 2-pane mode (incl. iPhone Duo Regular-width upright 669×951). */
   isTwoPane?: boolean;
+  /** True when rendered alongside the mobile bottom navigation bar (adds safe-area inset when false). */
+  hasBottomNav?: boolean;
   activeTab?: BoardTab;
   onTabChange?: (tab: BoardTab) => void;
   /** Optional parent-owned ref storing each tab's last scrollTop across unmounts (e.g. 2-pane drill or tab switches). */
@@ -156,6 +164,7 @@ export const BoardsPanel = React.memo(function BoardsPanel({
   isVisible = true,
   isPeeking = false,
   isTwoPane,
+  hasBottomNav = true,
   activeTab: controlledTab,
   onTabChange,
   scrollTopByTabRef,
@@ -186,6 +195,7 @@ export const BoardsPanel = React.memo(function BoardsPanel({
   const clsFetchSeqRef = useRef(0);
   const clsScrollByIdRef = useRef<Record<number, number>>({});
   const clsScrollRafRef = useRef<number | null>(null);
+  const pendingClsScrollRestoreRef = useRef<{ classId: number; top: number } | null>(null);
   const currentClsIdRef = useRef(PTT_ROOT_CLASS_ID);
   const isClsBrowserActiveRef = useRef(false);
   const [batchReorderMode, setBatchReorderMode] = useState(false);
@@ -1123,17 +1133,7 @@ export const BoardsPanel = React.memo(function BoardsPanel({
       if (scrollTopByTabRef) {
         scrollTopByTabRef.current.cls = savedTop;
       }
-      const targetClassId = target.classId;
-      clsScrollRafRef.current = requestAnimationFrame(() => {
-        clsScrollRafRef.current = null;
-        if (
-          isClsBrowserActiveRef.current &&
-          currentClsIdRef.current === targetClassId &&
-          listScrollElRef.current
-        ) {
-          listScrollElRef.current.scrollTop = savedTop;
-        }
-      });
+      pendingClsScrollRestoreRef.current = { classId: target.classId, top: savedTop };
     },
     [clsPath, scrollTopByTabRef],
   );
@@ -1388,11 +1388,19 @@ export const BoardsPanel = React.memo(function BoardsPanel({
   useLayoutEffect(() => {
     const el = tabSlideElRef.current;
     if (!el || tabSlide.slideKey === 0 || !tabSlide.className) return;
-    // Replay CSS animation without remounting the list subtree via React key
-    el.style.animation = 'none';
-    void el.offsetWidth;
-    el.style.animation = '';
+    clearCssAnimation(el, 'animate-tab-slide-left');
+    clearCssAnimation(el, 'animate-tab-slide-right');
+    replayCssAnimation(el, tabSlide.className);
   }, [tabSlide.slideKey, tabSlide.className]);
+
+  useLayoutEffect(() => {
+    const pending = pendingClsScrollRestoreRef.current;
+    if (!pending || pending.classId !== currentClsId || !isClsBrowserActiveRef.current) return;
+    pendingClsScrollRestoreRef.current = null;
+    if (listScrollElRef.current) {
+      listScrollElRef.current.scrollTop = pending.top;
+    }
+  }, [currentClsId]);
 
   const prevTabRef = useRef(tab);
   const tabRef = useRef(tab);
@@ -1436,26 +1444,7 @@ export const BoardsPanel = React.memo(function BoardsPanel({
       }
       return;
     }
-    pendingRestoreTopRef.current = target;
-    listScrollEl.scrollTop = target;
-    const cancelRestore = () => {
-      pendingRestoreTopRef.current = null;
-    };
-    listScrollEl.addEventListener('touchstart', cancelRestore, { passive: true, once: true });
-    listScrollEl.addEventListener('wheel', cancelRestore, { passive: true, once: true });
-    listScrollEl.addEventListener('pointerdown', cancelRestore, { passive: true, once: true });
-    const rafId = requestAnimationFrame(() => {
-      if (pendingRestoreTopRef.current === target && Math.abs(listScrollEl.scrollTop - target) > 2) {
-        listScrollEl.scrollTop = target;
-      }
-      pendingRestoreTopRef.current = null;
-    });
-    return () => {
-      cancelAnimationFrame(rafId);
-      listScrollEl.removeEventListener('touchstart', cancelRestore);
-      listScrollEl.removeEventListener('wheel', cancelRestore);
-      listScrollEl.removeEventListener('pointerdown', cancelRestore);
-    };
+    return scheduleScrollRestore(listScrollEl, target, pendingRestoreTopRef);
   }, [isVisible, isPeeking, listScrollEl, tab, scrollTopByTabRef]);
 
   const siteSearch = useMemo(
@@ -2051,7 +2040,7 @@ export const BoardsPanel = React.memo(function BoardsPanel({
           isDragging={ptr.isDragging}
         />
         <div style={swipe.swipeStyle}>
-          <div ref={tabSlideElRef} className={tabSlide.className || undefined}>
+          <div ref={tabSlideElRef}>
         {/* Unified Full-Site Board Search Results (active on both Favorites & Hot tabs) */}
         {isBoardSearchMode && siteSearch && (
           <div className="space-y-3 pt-0.5">
@@ -2425,12 +2414,12 @@ export const BoardsPanel = React.memo(function BoardsPanel({
                 data-dragging={isDraggedRow ? 'true' : undefined}
                 style={rowTransformStyle}
                 {...rowPressHandlers}
-                className={`group no-touch-callout flex select-none items-center justify-between gap-2 rounded-xl px-2 motion-reduce:transition-none ${boardRowPadding} ${
+                className={`group no-touch-callout flex select-none items-center justify-between gap-2 rounded-xl border px-2 motion-reduce:transition-none ${boardRowPadding} ${
                   isDraggedRow
-                    ? 'border border-[var(--accent)] bg-[var(--bg-segment-active)] shadow-lg shadow-black/25 ring-2 ring-[var(--accent)]/25'
+                    ? 'border-[var(--accent)] bg-[var(--bg-segment-active)] shadow-lg shadow-black/25 ring-2 ring-[var(--accent)]/25'
                     : active && !batchReorderMode
-                      ? 'bg-[var(--bg-active)] text-[var(--text-primary)] transition-colors'
-                      : 'transition-colors active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]'
+                      ? 'border-transparent bg-[var(--bg-active)] text-[var(--text-primary)] transition-colors'
+                      : 'border-transparent transition-colors active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]'
                 }`}
               >
                 {batchReorderMode && (
@@ -2919,9 +2908,10 @@ export const BoardsPanel = React.memo(function BoardsPanel({
                   aria-hidden="true"
                   data-drag-target-slot={dragState.toIndex}
                   style={{
-                    top: `${dragState.targetSlotTop}px`,
+                    top: 0,
+                    transform: `translate3d(0, ${dragState.targetSlotTop}px, 0)`,
                     height: `${dragState.draggedHeight}px`,
-                    transition: 'top 160ms cubic-bezier(0.22, 1, 0.36, 1)',
+                    transition: 'transform 160ms cubic-bezier(0.22, 1, 0.36, 1)',
                   }}
                   className="pointer-events-none absolute inset-x-0 z-0 rounded-xl border border-dashed border-[var(--accent)]/60 bg-[var(--accent-soft)]/50 motion-reduce:transition-none"
                 />
@@ -2932,7 +2922,7 @@ export const BoardsPanel = React.memo(function BoardsPanel({
                     {Array.from({ length: 6 }).map((_, i) => (
                       <div
                         key={i}
-                        className="h-12 animate-pulse rounded-xl bg-[var(--bg-elevated)]"
+                        className="h-12 animate-pulse rounded-xl bg-[var(--bg-elevated)] motion-reduce:animate-none"
                       />
                     ))}
                   </div>
@@ -3011,7 +3001,7 @@ export const BoardsPanel = React.memo(function BoardsPanel({
                 {Array.from({ length: 10 }).map((_, i) => (
                   <div
                     key={i}
-                    className="h-12 animate-pulse rounded-xl bg-[var(--bg-elevated)]"
+                    className="h-12 animate-pulse rounded-xl bg-[var(--bg-elevated)] motion-reduce:animate-none"
                   />
                 ))}
               </div>
@@ -3212,6 +3202,7 @@ export const BoardsPanel = React.memo(function BoardsPanel({
           deleteTestId="saved-article-batch-delete"
           confirmCancelTestId="saved-article-batch-delete-cancel"
           confirmSubmitTestId="saved-article-batch-delete-confirm"
+          hasBottomNav={hasBottomNav}
           selectedCount={savedArticleSelectedCount}
           countLabel={`已選 ${savedArticleSelectedCount} 篇`}
           allSelected={allVisibleSavedSelected}

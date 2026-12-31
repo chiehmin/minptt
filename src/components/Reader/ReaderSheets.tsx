@@ -1155,7 +1155,7 @@ export function ManualCopySheet({ text, onClose }: ManualCopySheetProps) {
       ariaLabel="手動複製文字"
       onClose={onClose}
       showGrabber={false}
-      panelClassName="pt-3.5 pb-3.5"
+      panelClassName="pt-3.5"
     >
       <h3 className={SHEET_TITLE_CLASS}>手動複製文字</h3>
       <p className={`mt-1 ${SHEET_SUBTITLE_CLASS}`}>

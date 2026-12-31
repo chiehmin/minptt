@@ -172,7 +172,7 @@ export const BoardClassBrowser = React.memo(function BoardClassBrowser({
       {loading && entries.length === 0 ? (
         <div data-testid="board-class-loading" className="space-y-2 p-1">
           {Array.from({ length: 8 }).map((_, i) => (
-            <div key={i} className="h-12 animate-pulse rounded-xl bg-[var(--bg-elevated)]" />
+            <div key={i} className="h-12 animate-pulse rounded-xl bg-[var(--bg-elevated)] motion-reduce:animate-none" />
           ))}
         </div>
       ) : entries.length === 0 && !error ? (

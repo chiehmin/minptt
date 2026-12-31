@@ -97,8 +97,12 @@ import {
   resolveShellLayout,
   useIosLayoutTraits,
 } from './lib/iosLayoutTraits';
-import { useAppUpdate } from './lib/update';
-import { UpdateBanner } from './components/Update/UpdateBanner';
+import { CAN_USE_SELF_UPDATE, DISABLED_APP_UPDATE_RESULT } from './lib/update/enabled';
+import type { UseAppUpdateResult } from './lib/update/types';
+
+const AppUpdateHost = CAN_USE_SELF_UPDATE
+  ? React.lazy(() => import('./components/Update/AppUpdateHost'))
+  : null;
 
 const loadArticleReader = () =>
   import('./components/Reader/ArticleReader').then((m) => ({ default: m.ArticleReader }));
@@ -294,7 +298,7 @@ function MinPttAppShell() {
     savedUsername: s.savedUsername,
     effectiveUsername: s.effectiveUsername,
   }));
-  const appUpdate = useAppUpdate();
+  const [appUpdate, setAppUpdate] = useState<UseAppUpdateResult>(DISABLED_APP_UPDATE_RESULT);
   const demoMode = isDemoMode();
   const settingsAppUpdate = useMemo(
     () => ({
@@ -537,6 +541,7 @@ function MinPttAppShell() {
   const [readerSwipePhase, setReaderSwipePhase] = useState<SwipeBackPhase>('idle');
   const [navTransition, setNavTransition] = useState<'idle' | 'board-push' | 'board-pop' | 'reader-push'>('idle');
   const navTransitionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const navTransitionDurationRef = useRef<number>(230);
   const clearNavTransition = useCallback(() => {
     if (navTransitionTimerRef.current !== null) {
       clearTimeout(navTransitionTimerRef.current);
@@ -548,16 +553,50 @@ function MinPttAppShell() {
     (next: 'board-push' | 'board-pop' | 'reader-push', durationMs: number) => {
       if (navTransitionTimerRef.current !== null) {
         clearTimeout(navTransitionTimerRef.current);
-      }
-      setNavTransition(next);
-      navTransitionTimerRef.current = setTimeout(() => {
         navTransitionTimerRef.current = null;
-        setNavTransition('idle');
-      }, durationMs);
+      }
+      navTransitionDurationRef.current = durationMs;
+      setNavTransition(next);
     },
     [],
   );
-  useEffect(() => clearNavTransition, [clearNavTransition]);
+  useEffect(() => {
+    if (navTransition === 'idle') return;
+    const el =
+      navTransition === 'reader-push'
+        ? articleReaderPaneRef.current
+        : articleListPaneRef.current;
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      if (navTransitionTimerRef.current !== null) {
+        clearTimeout(navTransitionTimerRef.current);
+        navTransitionTimerRef.current = null;
+      }
+      setNavTransition('idle');
+    };
+    const onAnimEnd = (ev: AnimationEvent) => {
+      if (ev.target === el) finish();
+    };
+    el?.addEventListener('animationend', onAnimEnd);
+    el?.addEventListener('animationcancel', onAnimEnd);
+    const animName =
+      el && typeof getComputedStyle === 'function' ? getComputedStyle(el).animationName : '';
+    const fallbackMs =
+      animName && animName !== 'none'
+        ? navTransitionDurationRef.current + 150
+        : navTransitionDurationRef.current;
+    navTransitionTimerRef.current = setTimeout(finish, fallbackMs);
+    return () => {
+      el?.removeEventListener('animationend', onAnimEnd);
+      el?.removeEventListener('animationcancel', onAnimEnd);
+      if (navTransitionTimerRef.current !== null) {
+        clearTimeout(navTransitionTimerRef.current);
+        navTransitionTimerRef.current = null;
+      }
+    };
+  }, [navTransition]);
   const boardSwipeBackHost = useMemo<SwipeBackHost>(
     () => ({
       getSurface: () => articleListPaneRef.current,
@@ -835,11 +874,13 @@ function MinPttAppShell() {
   const boardFeedScopeRef = useRef<string | null>(null);
   const loadedOlderPagesEpochRef = useRef<number | null>(null);
   const boardAbortRef = useRef<AbortController | null>(null);
+  const activeNonSilentBoardSeqRef = useRef<number | null>(null);
   const loadMoreAbortRef = useRef<AbortController | null>(null);
   const loadingMoreRef = useRef(false);
   const articleReqSeqRef = useRef(0);
   const activeNonSilentArticleSeqRef = useRef<number | null>(null);
   const articleAbortRef = useRef<AbortController | null>(null);
+  const titleRecoveryAbortRef = useRef<AbortController | null>(null);
   const articleBgPollAbortRef = useRef<AbortController | null>(null);
   const pendingOver18BoardRefreshRef = useRef(false);
   const pendingOver18ArticleRefreshRef = useRef(false);
@@ -851,6 +892,7 @@ function MinPttAppShell() {
       boardAbortRef.current?.abort();
       loadMoreAbortRef.current?.abort();
       articleAbortRef.current?.abort();
+      titleRecoveryAbortRef.current?.abort();
       articleBgPollAbortRef.current?.abort();
     };
   }, []);
@@ -937,6 +979,8 @@ function MinPttAppShell() {
     clearPublishArticleRetryTimer();
     articleAbortRef.current?.abort();
     articleAbortRef.current = null;
+    titleRecoveryAbortRef.current?.abort();
+    titleRecoveryAbortRef.current = null;
     articleBgPollAbortRef.current?.abort();
     articleBgPollAbortRef.current = null;
     articleReqSeqRef.current++;
@@ -954,6 +998,7 @@ function MinPttAppShell() {
     (nextBoard: string, nextQuery = '') => {
       boardAbortRef.current?.abort();
       boardAbortRef.current = null;
+      activeNonSilentBoardSeqRef.current = null;
       boardReqSeqRef.current += 1;
       loadMoreAbortRef.current?.abort();
       loadMoreAbortRef.current = null;
@@ -1045,6 +1090,18 @@ function MinPttAppShell() {
         (curArt?.id ?? null) !== (next.article?.id ?? null);
       if (artChanged) {
         if (next.article) {
+          if (
+            !boardChanged &&
+            (activeSectionRef.current === 'mail' || activeSectionRef.current === 'settings')
+          ) {
+            if (next.board === HOT_ARTICLES_BOARD) {
+              setActiveSection('hot');
+              setBoardDrillOpen(false);
+            } else {
+              setActiveSection('boards');
+              setBoardDrillOpen(true);
+            }
+          }
           const target = next.article;
           clearPublishArticleRetryTimer();
           setLiveModeActive(false);
@@ -1086,6 +1143,14 @@ function MinPttAppShell() {
       if (opts.signal?.aborted) {
         return;
       }
+      if (
+        opts.silent &&
+        activeNonSilentBoardSeqRef.current !== null &&
+        boardAbortRef.current !== null &&
+        !boardAbortRef.current.signal.aborted
+      ) {
+        return;
+      }
       const query = opts.query ?? '';
       const over18 = opts.over18Override ?? settings.over18Confirmed;
       const cachedBoardPage =
@@ -1125,6 +1190,7 @@ function MinPttAppShell() {
         opts.signal.addEventListener('abort', onExternalAbort, { once: true });
       }
       if (!opts.silent) {
+        activeNonSilentBoardSeqRef.current = seq;
         setLoadingBoard(!hasSwrCachedBoard);
         if (!preserveActiveSwrLoadMore) {
           setLoadingMore(false);
@@ -1323,6 +1389,12 @@ function MinPttAppShell() {
           boardAbortRef.current = null;
         }
         if (seq === boardReqSeqRef.current) {
+          if (
+            activeNonSilentBoardSeqRef.current !== null &&
+            activeNonSilentBoardSeqRef.current <= seq
+          ) {
+            activeNonSilentBoardSeqRef.current = null;
+          }
           setLoadingBoard(false);
           if (!loadingMoreRef.current) {
             setLoadingMore(false);
@@ -1376,7 +1448,8 @@ function MinPttAppShell() {
       !pendingFavCoverageCheckRef.current ||
       selectedBoard !== HOT_ARTICLES_BOARD ||
       deferInitialHotFetchRef.current ||
-      loadingBoard
+      loadingBoard ||
+      boardAbortRef.current !== null
     ) {
       return;
     }
@@ -1819,8 +1892,12 @@ function MinPttAppShell() {
     [commitRemainingRecentlyPushed, getFreshRecentlyPushed, settings.over18Confirmed],
   );
 
+  const prevSelectedArticlePreviewRef = useRef<ArticlePreviewMeta | null>(null);
   const selectedArticlePreview = useMemo<ArticlePreviewMeta | null>(() => {
-    if (!selectedArticle) return null;
+    if (!selectedArticle) {
+      prevSelectedArticlePreviewRef.current = null;
+      return null;
+    }
     const boardLower = selectedArticle.board.toLowerCase();
     const key = `${boardLower}:${selectedArticle.id}`;
     const remembered = articleMetaMapRef.current.get(key);
@@ -1846,7 +1923,7 @@ function MinPttAppShell() {
       [remembered?.date, fromList?.date, savedMeta?.date]
         .find((d) => d && d.trim())
         ?.trim() || undefined;
-    return {
+    const nextPreview: ArticlePreviewMeta = {
       board: fromList?.board || selectedArticle.board,
       id: selectedArticle.id,
       ...(rawTitle ? { title: rawTitle } : {}),
@@ -1854,6 +1931,20 @@ function MinPttAppShell() {
       ...(author ? { author } : {}),
       ...(date ? { date } : {}),
     };
+    const prev = prevSelectedArticlePreviewRef.current;
+    if (
+      prev &&
+      prev.board === nextPreview.board &&
+      prev.id === nextPreview.id &&
+      prev.title === nextPreview.title &&
+      prev.category === nextPreview.category &&
+      prev.author === nextPreview.author &&
+      prev.date === nextPreview.date
+    ) {
+      return prev;
+    }
+    prevSelectedArticlePreviewRef.current = nextPreview;
+    return nextPreview;
   }, [selectedArticle, articles, pinnedArticles, findSavedArticleMeta]);
 
   const isSelectedArticleNest = Boolean(
@@ -2001,6 +2092,8 @@ function MinPttAppShell() {
       const isSilent = Boolean(opts.silent);
       clearPublishArticleRetryTimer();
       articleAbortRef.current?.abort();
+      titleRecoveryAbortRef.current?.abort();
+      titleRecoveryAbortRef.current = null;
       articleBgPollAbortRef.current?.abort();
       articleBgPollAbortRef.current = null;
       const controller = new AbortController();
@@ -2188,14 +2281,19 @@ function MinPttAppShell() {
         // Direct link / off-page-1 metaline-stripped post (e.g. NBA boxscore): recover real
         // title via a single lightweight author search on the board.
         if (!merged.title && merged.authorId) {
+          const recoveryController = new AbortController();
+          titleRecoveryAbortRef.current = recoveryController;
           void fetchBoardPage({
             board: merged.board,
             query: `author:${merged.authorId}`,
             over18: effectiveOver18,
-            signal: controller.signal,
+            signal: recoveryController.signal,
           })
             .then((searchRes) => {
-              if (seq !== articleReqSeqRef.current || controller.signal.aborted) return;
+              if (titleRecoveryAbortRef.current === recoveryController) {
+                titleRecoveryAbortRef.current = null;
+              }
+              if (seq !== articleReqSeqRef.current || recoveryController.signal.aborted) return;
               const match =
                 searchRes.articles.find((a) => a.id === merged.id) ??
                 searchRes.pinnedArticles.find((a) => a.id === merged.id);
@@ -2449,10 +2547,9 @@ function MinPttAppShell() {
     [resetBoardFeedState, clearArticleSelection],
   );
 
-  const handleHotModeChange = (nextMode: HotArticlesMode) => {
-    if (nextMode === hotMode) return;
-    setHotMode(nextMode);
-  };
+  const handleHotModeChange = useCallback((nextMode: HotArticlesMode) => {
+    setHotMode((prev) => (prev === nextMode ? prev : nextMode));
+  }, []);
 
   const handleApplyPendingHotUpdate = useCallback(() => {
     const pending = pendingHotUpdateRef.current;
@@ -2970,16 +3067,6 @@ function MinPttAppShell() {
   const handleConfirmOver18 = useCallback(() => {
     setRequiresOver18(false);
     setArticleRequiresOver18(false);
-    if (!settings.over18Confirmed) {
-      // Flipping over18Confirmed -> true updates loadBoard/loadArticle callbacks and
-      // triggers their effects once; flag refresh: true so we don't fire duplicate fetches.
-      pendingOver18BoardRefreshRef.current = true;
-      if (selectedArticleRef.current) {
-        pendingOver18ArticleRefreshRef.current = true;
-      }
-      updateSettings({ over18Confirmed: true });
-      return;
-    }
     const skipBoardReload = Boolean(
       selectedArticleRef.current &&
         ((selectedBoardRef.current === HOT_ARTICLES_BOARD && deferInitialHotFetchRef.current) ||
@@ -2988,6 +3075,16 @@ function MinPttAppShell() {
             selectedBoardRef.current.toLowerCase() !==
               selectedArticleRef.current.board.toLowerCase())),
     );
+    if (!settings.over18Confirmed) {
+      // Flipping over18Confirmed -> true updates loadBoard/loadArticle callbacks and
+      // triggers their effects once; flag refresh: true so we don't fire duplicate fetches.
+      pendingOver18BoardRefreshRef.current = !skipBoardReload;
+      if (selectedArticleRef.current) {
+        pendingOver18ArticleRefreshRef.current = true;
+      }
+      updateSettings({ over18Confirmed: true });
+      return;
+    }
     if (!skipBoardReload) {
       void loadBoard(selectedBoardRef.current, {
         query: activeQueryRef.current,
@@ -3059,6 +3156,7 @@ function MinPttAppShell() {
     if (selectedBoardRef.current === HOT_ARTICLES_BOARD) {
       boardAbortRef.current?.abort();
       boardAbortRef.current = null;
+      activeNonSilentBoardSeqRef.current = null;
       boardReqSeqRef.current += 1;
       boardFeedEpochRef.current += 1;
       boardFeedScopeRef.current = null;
@@ -3209,6 +3307,7 @@ function MinPttAppShell() {
                 activeArticleKey: curSel ? `${curSel.board}:${curSel.id}` : null,
                 signal: ac.signal,
               })
+              .catch(() => {})
               .finally(() => {
                 if (resumeTrackedAbort === ac) {
                   resumeTrackedAbort = null;
@@ -3308,6 +3407,7 @@ function MinPttAppShell() {
     shellLayout.navPlacement === 'bottom' && (!isMobileReader || isReaderPeeking);
   const hasMobileBoardFilterDock =
     !isMdViewport &&
+    !composerTarget &&
     showArticleList &&
     !isHotFeed &&
     !requiresOver18 &&
@@ -4056,6 +4156,7 @@ function MinPttAppShell() {
                   activeArticleKey={showArticleReader ? selectedArticleKey : null}
                   isVisible={showMailPane}
                   isPeeking={isPeekingMailFromReader}
+                  hasBottomNav={shellLayout.navPlacement === 'bottom'}
                   onOpenTrackedArticle={handleOpenTrackedArticle}
                 />
               </Suspense>
@@ -4121,6 +4222,7 @@ function MinPttAppShell() {
                 isVisible={showBoardsPane}
                 isPeeking={isPeekingBoards}
                 isTwoPane={isDesktopViewport}
+                hasBottomNav={shellLayout.navPlacement === 'bottom'}
               />
             </ErrorBoundary>
           </aside>
@@ -4371,25 +4473,27 @@ function MinPttAppShell() {
       )}
       </div>
 
-      {/* Dismissible Self-Update Notification Banner (auto-disabled on Play Store / App Store) */}
-      <ErrorBoundary fallback={null} resetKey={appUpdate.update?.latestVersion ?? 'none'}>
-        <UpdateBanner
-          enabled={appUpdate.enabled}
-          update={appUpdate.update}
-          dismissed={appUpdate.dismissed}
-          yieldOnMobile={isMobileReader || activeSection === 'settings'}
-          navPlacement={shellLayout.navPlacement}
-          isNativeVerticalBar={isNativeVerticalBar}
-          isSlimSideRail={shellLayout.isSlimSideRail}
-          extraBottomOffset={hasMobileBoardFilterDock}
-          onDismiss={appUpdate.dismissUpdate}
-          onOpenDownload={appUpdate.openDownload}
-        />
-      </ErrorBoundary>
+      {/* Dismissible Self-Update Notification Banner (DCE-stripped on Play Store / App Store / Demo) */}
+      {AppUpdateHost && (
+        <ErrorBoundary fallback={null} resetKey={appUpdate.update?.latestVersion ?? 'none'}>
+          <React.Suspense fallback={null}>
+            <AppUpdateHost
+              yieldOnMobile={isMobileReader || activeSection === 'settings'}
+              navPlacement={shellLayout.navPlacement}
+              isNativeVerticalBar={isNativeVerticalBar}
+              isSlimSideRail={shellLayout.isSlimSideRail}
+              extraBottomOffset={hasMobileBoardFilterDock}
+              onStateChange={setAppUpdate}
+            />
+          </React.Suspense>
+        </ErrorBoundary>
+      )}
 
       {/* Unified Toast Host (single instance, isolated from shell re-renders) */}
       <ToastHost
         hasSideRail={shellLayout.hasSideRail}
+        navPlacement={shellLayout.navPlacement}
+        isNativeVerticalBar={isNativeVerticalBar}
         extraBottomOffset={hasMobileBoardFilterDock}
       />
 

@@ -66,7 +66,7 @@ export function installKeyboardInsetSync(): () => void {
   let baselineHeight = window.innerHeight;
   let focusOutTimer: ReturnType<typeof setTimeout> | null = null;
 
-  const sync = () => {
+  const sync = (fromResize = false) => {
     if (root.getAttribute('data-native-keyboard') === 'ios') {
       if (vv && vv.offsetTop > 0) {
         window.scrollTo?.(0, 0);
@@ -79,8 +79,14 @@ export function installKeyboardInsetSync(): () => void {
     if (Math.abs(curWidth - baselineWidth) > 2 || curHeight > baselineHeight) {
       baselineWidth = curWidth;
       baselineHeight = curHeight;
-    } else if (!isEditableElementFocused() && baselineHeight - curHeight >= KEYBOARD_INSET_MIN_PX) {
-      // Desktop window resize with no focused editable input — adopt new resting height
+    } else if (
+      fromResize &&
+      !isEditableElementFocused() &&
+      baselineHeight - curHeight >= KEYBOARD_INSET_MIN_PX
+    ) {
+      // Desktop window resize with no focused editable input — adopt new resting height.
+      // Only update on actual resize events so delayed Android adjustResize after focusout
+      // does not collapse baselineHeight to the shrunk keyboard-open viewport.
       baselineHeight = curHeight;
     }
 
@@ -99,6 +105,8 @@ export function installKeyboardInsetSync(): () => void {
     }
   };
 
+  const onResize = () => sync(true);
+  const onNonResize = () => sync(false);
   const onFocusChange = () => {
     if (focusOutTimer !== null) {
       clearTimeout(focusOutTimer);
@@ -106,15 +114,15 @@ export function installKeyboardInsetSync(): () => void {
     }
     focusOutTimer = setTimeout(() => {
       focusOutTimer = null;
-      sync();
+      sync(false);
     }, 0);
   };
 
-  sync();
-  vv?.addEventListener('resize', sync);
-  vv?.addEventListener('scroll', sync);
-  window.addEventListener('resize', sync);
-  document.addEventListener('focusin', sync);
+  sync(true);
+  vv?.addEventListener('resize', onResize);
+  vv?.addEventListener('scroll', onNonResize);
+  window.addEventListener('resize', onResize);
+  document.addEventListener('focusin', onNonResize);
   document.addEventListener('focusout', onFocusChange);
 
   return () => {
@@ -122,10 +130,10 @@ export function installKeyboardInsetSync(): () => void {
       clearTimeout(focusOutTimer);
       focusOutTimer = null;
     }
-    vv?.removeEventListener('resize', sync);
-    vv?.removeEventListener('scroll', sync);
-    window.removeEventListener('resize', sync);
-    document.removeEventListener('focusin', sync);
+    vv?.removeEventListener('resize', onResize);
+    vv?.removeEventListener('scroll', onNonResize);
+    window.removeEventListener('resize', onResize);
+    document.removeEventListener('focusin', onNonResize);
     document.removeEventListener('focusout', onFocusChange);
   };
 }

@@ -75,8 +75,8 @@ export function UpdateBanner({
             ? `left-[calc(4.25rem+env(safe-area-inset-left,0px))] right-[calc(0.75rem+env(safe-area-inset-right,0px))] ${sideBottomClass} justify-start md:left-[calc(4.5rem+env(safe-area-inset-left,0px))] md:right-auto md:w-[21rem] lg:w-[23rem]`
             : `left-[calc(5.25rem+env(safe-area-inset-left,0px))] right-[calc(0.75rem+env(safe-area-inset-right,0px))] ${sideBottomClass} justify-start md:left-[calc(5.5rem+env(safe-area-inset-left,0px))] md:right-auto md:w-[21rem] lg:w-[23rem]`
         : extraBottomOffset
-          ? 'left-[calc(0.75rem+env(safe-area-inset-left,0px))] right-[calc(0.75rem+env(safe-area-inset-right,0px))] bottom-[calc(7.5rem+var(--safe-area-bottom,env(safe-area-inset-bottom,0px))+var(--keyboard-height,0px))] justify-center md:left-[calc(5.25rem+env(safe-area-inset-left,0px))] md:right-auto md:bottom-[calc(1rem+var(--safe-area-bottom,env(safe-area-inset-bottom,0px))+var(--keyboard-height,0px))] md:w-[21rem] lg:w-[23rem]'
-          : 'left-[calc(0.75rem+env(safe-area-inset-left,0px))] right-[calc(0.75rem+env(safe-area-inset-right,0px))] bottom-[calc(4.25rem+var(--safe-area-bottom,env(safe-area-inset-bottom,0px))+var(--keyboard-height,0px))] justify-center md:left-[calc(5.25rem+env(safe-area-inset-left,0px))] md:right-auto md:bottom-[calc(1rem+var(--safe-area-bottom,env(safe-area-inset-bottom,0px))+var(--keyboard-height,0px))] md:w-[21rem] lg:w-[23rem]';
+          ? 'left-[calc(0.75rem+env(safe-area-inset-left,0px))] right-[calc(0.75rem+env(safe-area-inset-right,0px))] bottom-[calc(7.5rem+var(--safe-area-bottom,env(safe-area-inset-bottom,0px))+var(--keyboard-height,0px))] md:bottom-[calc(4.25rem+var(--safe-area-bottom,env(safe-area-inset-bottom,0px))+var(--keyboard-height,0px))] justify-center'
+          : 'left-[calc(0.75rem+env(safe-area-inset-left,0px))] right-[calc(0.75rem+env(safe-area-inset-right,0px))] bottom-[calc(4.25rem+var(--safe-area-bottom,env(safe-area-inset-bottom,0px))+var(--keyboard-height,0px))] justify-center';
 
   return (
     <div

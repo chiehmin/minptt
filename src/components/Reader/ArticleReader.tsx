@@ -1,6 +1,7 @@
 import React, {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -65,7 +66,7 @@ import { isDemoMode } from '../../lib/demoMode';
 import { copyTextNative, openExternalUrl, shareArticleNative } from '../../native/pttNative';
 import { parsePttDeepLinkUrl } from '../../app/appRouting';
 import { useBackHandler } from '../../lib/backButton';
-import { triggerIconPop } from '../../lib/motion';
+import { prefersReducedMotion, triggerIconPop } from '../../lib/motion';
 import { formatPttArticleDate, parsePttAuthorDisplay } from '../../lib/formatArticleMeta';
 import { LoadingProgressBar, ProgressiveLoadingCard } from '../Layout/LoadingState';
 import {
@@ -488,6 +489,17 @@ export const ArticleReader = React.memo(function ArticleReader({
         Date.now() < programmaticScrollUntilRef.current ||
         scrollAnchorCleanupRef.current !== null ||
         bottomSettleCleanupRef.current !== null,
+      adjustScrollTop: (delta: number) => {
+        const el = scrollElRef.current;
+        if (!el || delta === 0) return;
+        const nextTop = Math.max(0, el.scrollTop + delta);
+        programmaticLiveScrollUntilRef.current = Math.max(
+          programmaticLiveScrollUntilRef.current,
+          Date.now() + 200,
+        );
+        lastScrollTopRef.current = nextTop;
+        el.scrollTop = nextTop;
+      },
     }),
     [],
   );
@@ -1606,8 +1618,9 @@ export const ArticleReader = React.memo(function ArticleReader({
     floorPreview,
   ]);
 
-  // Track article transitions & record baseline floor for "new pushes" highlight
-  useEffect(() => {
+  // Reset visual state & scroll offset before paint on article transitions (prevents 1-frame
+  // stale scrollTop, baselineFloor banner jump, or boardMode flip).
+  useLayoutEffect(() => {
     if (!article) {
       trackedArticleKeyRef.current = null;
       clearPostPushTimers();
@@ -1617,6 +1630,13 @@ export const ArticleReader = React.memo(function ArticleReader({
       liveFollowPinnedRef.current = false;
       programmaticLiveScrollUntilRef.current = 0;
       lastScrollTopRef.current = 0;
+      if (scrollEl) {
+        try {
+          scrollEl.scrollTop = 0;
+        } catch {
+          // ignore read-only scrollTop in minimal test doubles
+        }
+      }
       setLivePausedNewCount(0);
       bottomRefreshPendingRef.current = null;
       prevLivePushCountRef.current = { articleKey: '', count: 0 };
@@ -1745,31 +1765,41 @@ export const ArticleReader = React.memo(function ArticleReader({
           ? Math.max(INITIAL_PUSH_BATCH, prevSeen + 80)
           : INITIAL_PUSH_BATCH,
       );
-      scrollEl?.scrollTo({ top: 0 });
+      if (scrollEl) {
+        try {
+          scrollEl.scrollTop = 0;
+        } catch {
+          // ignore read-only scrollTop in minimal test doubles
+        }
+        scrollEl.scrollTo?.({ top: 0 });
+      }
     }
-    if (isVisible && article.pushes.length > 0) {
+  }, [
+    article,
+    initialJump,
+    scrollEl,
+    getLastReadFloor,
+    clearPostPushTimers,
+    clearBottomTimers,
+    clearToastTimers,
+    resetUserInteraction,
+    dismissScopedReaderToast,
+  ]);
+
+  // Persist last-read floor & sync tracked thread state after commit
+  useEffect(() => {
+    if (!article || !isVisible) return;
+    if (article.pushes.length > 0) {
       let maxFloor = article.pushes.length;
       for (const p of article.pushes) {
         if (p.floor > maxFloor) maxFloor = p.floor;
       }
       setLastReadFloor(article.board, article.id, maxFloor);
     }
-    if (isVisible && !article.requiresOver18) {
+    if (!article.requiresOver18) {
       trackedThreadsStore.syncOpenedArticle(trackedOwnerKey, article);
     }
-  }, [
-    article,
-    isVisible,
-    trackedOwnerKey,
-    initialJump,
-    scrollEl,
-    getLastReadFloor,
-    setLastReadFloor,
-    clearPostPushTimers,
-    clearBottomTimers,
-    clearToastTimers,
-    resetUserInteraction,
-  ]);
+  }, [article, isVisible, trackedOwnerKey, setLastReadFloor]);
 
   const readerEffectiveUser = bbs.effectiveUsername || bbs.username || '';
   const signedInUserLower =
@@ -3813,7 +3843,7 @@ export const ArticleReader = React.memo(function ArticleReader({
                   data-testid="reader-loading-preview"
                   className="border-b border-[var(--border-subtle)] pb-2.5"
                 >
-                  <div className="mb-2 flex min-h-[1.875rem] items-center">
+                  <div className="mb-2 flex min-h-[2.125rem] items-center">
                     {preview.category && (
                       <span className="inline-block rounded-md bg-[var(--accent-soft)] px-2 py-0.5 text-xs font-semibold text-[var(--accent-strong)]">
                         {preview.category}
@@ -4000,9 +4030,10 @@ export const ArticleReader = React.memo(function ArticleReader({
                 ...(pullUpOffset > 0
                   ? { transform: `translate3d(0, -${pullUpOffset}px, 0)` }
                   : {}),
-                transition: pullUp.isDragging
-                  ? 'none'
-                  : 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1)',
+                transition:
+                  pullUp.isDragging || prefersReducedMotion()
+                    ? 'none'
+                    : 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1)',
               }}
               className={`mx-auto ${readerWidthClass} px-3 pt-3.5 pb-8 @[30rem]/reader:px-6 @[30rem]/reader:pt-5 @[30rem]/reader:pb-10`}
             >
@@ -4057,9 +4088,9 @@ export const ArticleReader = React.memo(function ArticleReader({
                       onClick={() => {
                         if (boardMode) handleToggleBoardMode();
                       }}
-                      className={`inline-flex min-h-[1.875rem] items-center gap-1 whitespace-nowrap rounded-md px-2.5 py-1 transition ${
+                      className={`inline-flex min-h-[1.875rem] items-center gap-1 whitespace-nowrap rounded-md px-2.5 py-1 font-medium transition ${
                         !boardMode
-                          ? 'segment-active bg-[var(--bg-segment-active)] font-semibold text-[var(--accent-strong)] shadow-xs'
+                          ? 'segment-active bg-[var(--bg-segment-active)] text-[var(--accent-strong)] shadow-xs'
                           : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                       }`}
                     >
@@ -4072,9 +4103,9 @@ export const ArticleReader = React.memo(function ArticleReader({
                       onClick={() => {
                         if (!boardMode) handleToggleBoardMode();
                       }}
-                      className={`inline-flex min-h-[1.875rem] items-center gap-1 whitespace-nowrap rounded-md px-2.5 py-1 transition ${
+                      className={`inline-flex min-h-[1.875rem] items-center gap-1 whitespace-nowrap rounded-md px-2.5 py-1 font-medium transition ${
                         boardMode
-                          ? 'segment-active bg-[var(--bg-segment-active)] font-semibold text-[var(--accent-strong)] shadow-xs'
+                          ? 'segment-active bg-[var(--bg-segment-active)] text-[var(--accent-strong)] shadow-xs'
                           : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                       }`}
                     >
@@ -4415,12 +4446,12 @@ export const ArticleReader = React.memo(function ArticleReader({
                               setFilterIp(null);
                               setPushFilter(tab.id);
                             }}
-                            className={`relative inline-flex min-h-[2.5rem] shrink-0 items-center gap-1.5 whitespace-nowrap py-2 text-[0.8125rem] transition ${
+                            className={`relative inline-flex min-h-[2.5rem] shrink-0 items-center gap-1.5 whitespace-nowrap py-2 text-[0.8125rem] font-medium transition ${
                               isActive
-                                ? `font-semibold ${tab.activeText}`
+                                ? tab.activeText
                                 : isZero
-                                  ? 'font-medium text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
-                                  : 'font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                                  ? 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
+                                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                             }`}
                           >
                             <span>{tab.label}</span>
@@ -4741,9 +4772,10 @@ export const ArticleReader = React.memo(function ArticleReader({
                           data-testid="bottom-refresh-icon"
                           style={{
                             transform: `rotate(${pullUpIconDeg}deg)`,
-                            transition: pullUp.isDragging
-                              ? 'none'
-                              : 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1)',
+                            transition:
+                              pullUp.isDragging || prefersReducedMotion()
+                                ? 'none'
+                                : 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1)',
                           }}
                           className="h-3.5 w-3.5 shrink-0 text-emerald-400"
                         />
@@ -4757,9 +4789,10 @@ export const ArticleReader = React.memo(function ArticleReader({
                           data-testid="bottom-refresh-icon"
                           style={{
                             transform: `rotate(${pullUpIconDeg}deg)`,
-                            transition: pullUp.isDragging
-                              ? 'none'
-                              : 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1)',
+                            transition:
+                              pullUp.isDragging || prefersReducedMotion()
+                                ? 'none'
+                                : 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1)',
                           }}
                           className="h-3.5 w-3.5 shrink-0 text-[var(--accent-strong)]"
                         />
@@ -4827,7 +4860,7 @@ export const ArticleReader = React.memo(function ArticleReader({
                     title="開啟後即時推播最新推文"
                     className={`inline-flex min-h-[2.25rem] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-medium transition active:scale-95 ${
                       liveMode
-                        ? 'bg-emerald-500/12 font-semibold text-emerald-400'
+                        ? 'bg-emerald-500/12 text-emerald-400'
                         : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
                     }`}
                   >

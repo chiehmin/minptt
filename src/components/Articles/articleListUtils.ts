@@ -79,26 +79,47 @@ export function mergeBoundedRecord<V>(
 
 export function captureTopVisibleArticleAnchor(scrollEl: HTMLElement): ReversedArticleAnchor | null {
   const rows = scrollEl.querySelectorAll<HTMLElement>('[data-article-key]');
-  if (rows.length === 0) return null;
+  const len = rows.length;
+  if (len === 0) return null;
   const scrollRect = scrollEl.getBoundingClientRect();
-  let hasMeasurableLayout = scrollRect.height > 0 || scrollRect.top !== 0;
-  let fallback: ReversedArticleAnchor | null = null;
-  for (let i = 0; i < rows.length; i++) {
-    const row = rows[i];
-    const key = row.getAttribute('data-article-key');
-    if (!key) continue;
-    const rect = row.getBoundingClientRect();
+  const hasScrollLayout = scrollRect.height > 0 || scrollRect.top !== 0;
+
+  // Rows are ordered monotonically top-to-bottom; binary-search for the first row whose
+  // bottom extends past `scrollRect.top` so large reversed lists stay O(log N) instead of O(N).
+  let lo = 0;
+  let hi = len - 1;
+  let matchIdx = -1;
+  let hasRowLayout = hasScrollLayout;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    const rect = rows[mid].getBoundingClientRect();
     if (rect.height > 0 || rect.top !== 0) {
-      hasMeasurableLayout = true;
+      hasRowLayout = true;
     }
-    if (!fallback) {
-      fallback = { key, offsetTop: rect.top - scrollRect.top };
-    }
-    if (hasMeasurableLayout && rect.bottom > scrollRect.top) {
-      return { key, offsetTop: rect.top - scrollRect.top };
+    if (rect.bottom > scrollRect.top) {
+      matchIdx = mid;
+      hi = mid - 1;
+    } else {
+      lo = mid + 1;
     }
   }
-  return hasMeasurableLayout ? fallback : null;
+
+  if (matchIdx !== -1 && hasRowLayout) {
+    for (let i = matchIdx; i < len; i++) {
+      const key = rows[i].getAttribute('data-article-key');
+      if (key) {
+        return { key, offsetTop: rows[i].getBoundingClientRect().top - scrollRect.top };
+      }
+    }
+  }
+
+  // Fallback for zero-height/non-layout environments (e.g. happy-dom) where only row 0 or no row measures.
+  const firstRect = rows[0].getBoundingClientRect();
+  if (!hasRowLayout && firstRect.height === 0 && firstRect.top === 0) {
+    return null;
+  }
+  const firstKey = rows[0].getAttribute('data-article-key');
+  return firstKey ? { key: firstKey, offsetTop: firstRect.top - scrollRect.top } : null;
 }
 
 export function findArticleRowByKey(scrollEl: HTMLElement, key: string): HTMLElement | null {

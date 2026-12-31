@@ -544,11 +544,12 @@ describe('Issue #26 hardening (ArticleList, ErrorBoundary, UpdateBanner)', () =>
       consoleSpy.mockRestore();
     }
 
-    // UpdateBanner desktop anchors away from right-pane QuickPushBar and centered globalToast
+    // UpdateBanner desktop left-rail anchors away from right-pane QuickPushBar and centered globalToast
     const bannerView = mount(
       <UpdateBanner
         enabled={true}
         dismissed={false}
+        navPlacement="left"
         onDismiss={() => {}}
         update={{
           currentVersion: '0.4.0',
@@ -567,10 +568,38 @@ describe('Issue #26 hardening (ArticleList, ErrorBoundary, UpdateBanner)', () =>
       />,
     );
     const wrapper = bannerView.container.firstElementChild as HTMLElement;
-    expect(wrapper.className).toContain('md:left-[calc(5.25rem+env(safe-area-inset-left,0px))]');
+    expect(wrapper.className).toContain('md:left-[calc(5.5rem+env(safe-area-inset-left,0px))]');
     expect(wrapper.className).toContain('md:right-auto');
     expect(bannerView.container.textContent).toContain('GitHub Releases 已發布最新版本');
     bannerView.unmount();
+
+    // UpdateBanner in bottom-nav layout (incl. >= md layoutMode='single') stays above bottom nav
+    const bottomBannerView = mount(
+      <UpdateBanner
+        enabled={true}
+        dismissed={false}
+        navPlacement="bottom"
+        onDismiss={() => {}}
+        update={{
+          currentVersion: '0.4.0',
+          latestVersion: '0.4.1',
+          releaseUrl: 'https://github.com/chiehmin/minptt/releases/tag/v0.4.1',
+          downloadUrl: 'https://github.com/chiehmin/minptt/releases/tag/v0.4.1',
+          downloadLabel: '前往下載',
+          downloadHint: 'hint',
+          assetSizeBytes: null,
+          assetSizeLabel: null,
+          releaseNotes: '',
+          publishedAt: null,
+          channel: 'sideload',
+          providerId: 'mock',
+        }}
+      />,
+    );
+    const bottomWrapper = bottomBannerView.container.firstElementChild as HTMLElement;
+    expect(bottomWrapper.className).not.toContain('md:left-[calc(5.25rem');
+    expect(bottomWrapper.className).not.toContain('md:bottom-[calc(1rem');
+    bottomBannerView.unmount();
   });
 
   it('bounds normal-mode IntersectionObserver auto-pagination at 3 unfilled loads, skips hidden or 0-visible lists, and resets on manual load-more click', () => {

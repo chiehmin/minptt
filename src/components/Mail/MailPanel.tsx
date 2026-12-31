@@ -35,6 +35,7 @@ import {
 import { useBackHandler } from '../../lib/backButton';
 import { formatCooldownRemaining, useCooldownNow } from '../../lib/bbsCooldown';
 import { clearCssAnimation, prefersReducedMotion, replayCssAnimation } from '../../lib/motion';
+import { scheduleScrollRestore } from '../../lib/scrollRestore';
 import {
   SWIPE_BACK_SCRIM_MAX_OPACITY,
   usePullToRefresh,
@@ -88,6 +89,8 @@ interface MailPanelProps {
   isVisible?: boolean;
   /** True while revealed underneath a sliding ArticleReader during interactive swipe-back/push. */
   isPeeking?: boolean;
+  /** True when rendered alongside the mobile bottom navigation bar (adds safe-area inset when false). */
+  hasBottomNav?: boolean;
   onOpenTrackedArticle?: OpenTrackedArticleHandler;
 }
 
@@ -106,6 +109,7 @@ export const MailPanel = React.memo(function MailPanel({
   activeArticleKey = null,
   isVisible = true,
   isPeeking = false,
+  hasBottomNav = true,
   onOpenTrackedArticle,
 }: MailPanelProps) {
   const bbs = useBbsSessionSelector((s) => ({
@@ -247,6 +251,7 @@ export const MailPanel = React.memo(function MailPanel({
   const inboxPaneRef = useRef<HTMLDivElement | null>(null);
   const mailScrimRef = useRef<HTMLDivElement | null>(null);
   const inboxScrollTopRef = useRef(0);
+  const pendingInboxRestoreTopRef = useRef<number | null>(null);
   const [mailSwipePhase, setMailSwipePhase] = useState<SwipeBackPhase>('idle');
   const [mailTransition, setMailTransition] = useState<'idle' | 'push'>('idle');
   const mailTransitionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -260,14 +265,38 @@ export const MailPanel = React.memo(function MailPanel({
   const startMailPushTransition = useCallback(() => {
     if (mailTransitionTimerRef.current !== null) {
       clearTimeout(mailTransitionTimerRef.current);
+      mailTransitionTimerRef.current = null;
     }
     setMailTransition('push');
-    mailTransitionTimerRef.current = setTimeout(() => {
-      mailTransitionTimerRef.current = null;
-      setMailTransition('idle');
-    }, 230);
   }, []);
-  useEffect(() => clearMailTransition, [clearMailTransition]);
+  useEffect(() => {
+    if (mailTransition === 'idle') return;
+    const el = readerEl;
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      if (mailTransitionTimerRef.current !== null) {
+        clearTimeout(mailTransitionTimerRef.current);
+        mailTransitionTimerRef.current = null;
+      }
+      setMailTransition('idle');
+    };
+    const onAnimEnd = (ev: AnimationEvent) => {
+      if (ev.target === el) finish();
+    };
+    el?.addEventListener('animationend', onAnimEnd);
+    el?.addEventListener('animationcancel', onAnimEnd);
+    mailTransitionTimerRef.current = setTimeout(finish, 380);
+    return () => {
+      el?.removeEventListener('animationend', onAnimEnd);
+      el?.removeEventListener('animationcancel', onAnimEnd);
+      if (mailTransitionTimerRef.current !== null) {
+        clearTimeout(mailTransitionTimerRef.current);
+        mailTransitionTimerRef.current = null;
+      }
+    };
+  }, [mailTransition, readerEl]);
   const prevMailNavRef = useRef<{ hasSelectedMail: boolean; mailSwipePhase: SwipeBackPhase } | null>(
     null,
   );
@@ -960,8 +989,13 @@ export const MailPanel = React.memo(function MailPanel({
   useLayoutEffect(() => {
     if ((selectedMail && !isPeekingInbox) || !listScrollEl) return;
     if (inboxScrollTopRef.current > 0) {
-      listScrollEl.scrollTop = inboxScrollTopRef.current;
+      return scheduleScrollRestore(
+        listScrollEl,
+        inboxScrollTopRef.current,
+        pendingInboxRestoreTopRef,
+      );
     }
+    pendingInboxRestoreTopRef.current = null;
   }, [selectedMail, isPeekingInbox, listScrollEl]);
 
   useSwipeBack({
@@ -1908,7 +1942,9 @@ export const MailPanel = React.memo(function MailPanel({
               data-testid="mail-panel-scroll"
               onScroll={(e) => {
                 if (!selectedMail) {
-                  inboxScrollTopRef.current = e.currentTarget.scrollTop;
+                  const nextTop = e.currentTarget.scrollTop;
+                  if (pendingInboxRestoreTopRef.current !== null && nextTop === 0) return;
+                  inboxScrollTopRef.current = nextTop;
                 }
               }}
               className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain"
@@ -2006,8 +2042,8 @@ export const MailPanel = React.memo(function MailPanel({
                 <div className="divide-y divide-[var(--border-subtle)]">
                   {Array.from({ length: 8 }).map((_, i) => (
                     <div key={i} className="space-y-2 px-3 py-3.5 sm:px-4">
-                      <div className="h-4 w-3/4 animate-pulse rounded bg-[var(--bg-elevated)]" />
-                      <div className="h-3 w-1/3 animate-pulse rounded bg-[var(--bg-elevated)]" />
+                      <div className="h-4 w-3/4 animate-pulse rounded bg-[var(--bg-elevated)] motion-reduce:animate-none" />
+                      <div className="h-3 w-1/3 animate-pulse rounded bg-[var(--bg-elevated)] motion-reduce:animate-none" />
                     </div>
                   ))}
                 </div>
@@ -2104,6 +2140,7 @@ export const MailPanel = React.memo(function MailPanel({
               confirmCancelTestId="mail-batch-delete-cancel"
               confirmSubmitTestId="mail-batch-delete-confirm"
               innerClassName="mx-auto w-full max-w-4xl"
+              hasBottomNav={hasBottomNav}
               selectedCount={selectedCount}
               countLabel={`已選 ${selectedCount} 封`}
               allSelected={allLoadedSelected}

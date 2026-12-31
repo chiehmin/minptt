@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useId, useRef, useSyncExternalStore } from 'react';
 import { Check } from 'lucide-react';
+import type { NavPlacement } from '../../lib/iosLayoutTraits';
 
 export type ToastKind = 'ok' | 'err' | 'info';
 
@@ -167,6 +168,10 @@ export function useScopedToast() {
 interface ToastHostProps {
   /** Aligns bottom offset with the app shell's actual nav placement (side rail vs. bottom bar). */
   hasSideRail?: boolean;
+  /** Primary navigation rail placement so toasts center within the workspace (clearing iPhone Duo vertical bars). */
+  navPlacement?: NavPlacement;
+  /** True when the side rail occupies the system iPhone Duo Shared Vertical Bar (--ios-vbar-inset). */
+  isNativeVerticalBar?: boolean;
   /** Lift above the mobile floating board filter capsule when a regular board list is visible. */
   extraBottomOffset?: boolean;
   /** When set, only renders toasts emitted for this scope when no root `<ToastProvider>` is mounted. */
@@ -175,6 +180,8 @@ interface ToastHostProps {
 
 export const ToastHost = React.memo(function ToastHost({
   hasSideRail = false,
+  navPlacement,
+  isNativeVerticalBar = false,
   extraBottomOffset = false,
   standaloneScope,
 }: ToastHostProps) {
@@ -210,17 +217,25 @@ export const ToastHost = React.memo(function ToastHost({
       ? 'bottom-[calc(var(--safe-area-bottom,env(safe-area-inset-bottom,0px))+var(--keyboard-height,0px)+4.75rem)] md:bottom-[calc(var(--safe-area-bottom,env(safe-area-inset-bottom,0px))+var(--keyboard-height,0px)+1.5rem)]'
       : 'bottom-[calc(var(--safe-area-bottom,env(safe-area-inset-bottom,0px))+var(--keyboard-height,0px)+1.5rem)]'
     : extraBottomOffset
-      ? 'bottom-[calc(var(--safe-area-bottom,env(safe-area-inset-bottom,0px))+var(--keyboard-height,0px)+8.25rem)]'
+      ? 'bottom-[calc(var(--safe-area-bottom,env(safe-area-inset-bottom,0px))+var(--keyboard-height,0px)+8.25rem)] md:bottom-[calc(var(--safe-area-bottom,env(safe-area-inset-bottom,0px))+var(--keyboard-height,0px)+5rem)]'
       : 'bottom-[calc(var(--safe-area-bottom,env(safe-area-inset-bottom,0px))+var(--keyboard-height,0px)+5rem)]';
+
+  const horizontalClass =
+    isNativeVerticalBar && navPlacement === 'trailing'
+      ? 'inset-x-0 pl-[calc(1rem+env(safe-area-inset-left,0px))] pr-[calc(1rem+max(3.5rem,var(--ios-vbar-inset,0px)))] md:pr-[calc(1rem+max(4.5rem,var(--ios-vbar-inset,0px)))]'
+      : isNativeVerticalBar && navPlacement === 'left'
+        ? 'inset-x-0 pl-[calc(1rem+max(3.5rem,var(--ios-vbar-inset,0px)))] md:pl-[calc(1rem+max(4.5rem,var(--ios-vbar-inset,0px)))] pr-[calc(1rem+env(safe-area-inset-right,0px))]'
+        : 'inset-x-0 pl-[calc(1rem+env(safe-area-inset-left,0px))] pr-[calc(1rem+env(safe-area-inset-right,0px))]';
 
   const hasAction = Boolean(toast.actionLabel && toast.onAction);
 
   return (
     <div
       data-testid={`${toast.testId}-container`}
-      className={`pointer-events-none fixed inset-x-0 ${bottomOffsetClass} z-[60] flex justify-center px-4`}
+      className={`pointer-events-none fixed ${horizontalClass} ${bottomOffsetClass} z-[60] flex justify-center`}
     >
       <div
+        key={toast.id}
         role={toast.role}
         aria-live={toast.role === 'alert' ? 'assertive' : 'polite'}
         data-testid={toast.testId}

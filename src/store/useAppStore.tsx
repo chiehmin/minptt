@@ -1886,11 +1886,17 @@ export function AppStoreProvider({
 
   const restoreBoardReadSnapshot = useCallback((snapshot: BoardReadUndoSnapshot) => {
     const boardLower = snapshot.board.trim().toLowerCase();
-    if (!boardLower) return;
+    if (!boardLower || FORBIDDEN_MAP_KEYS.has(boardLower)) return;
     setState((prev) => {
       const nextReadIds = { ...prev.readIds, ...snapshot.removedReadIds };
-      const nextWatermarks = { ...prev.boardReadWatermarks };
+      let nextWatermarks = { ...prev.boardReadWatermarks };
       if (snapshot.prevWatermark) {
+        if (!Object.prototype.hasOwnProperty.call(nextWatermarks, boardLower)) {
+          const entries = Object.entries(nextWatermarks);
+          if (entries.length >= MAX_BOARD_READ_WATERMARKS) {
+            nextWatermarks = Object.fromEntries(entries.slice(-(MAX_BOARD_READ_WATERMARKS - 1)));
+          }
+        }
         nextWatermarks[boardLower] = snapshot.prevWatermark;
       } else {
         delete nextWatermarks[boardLower];
@@ -1899,6 +1905,14 @@ export function AppStoreProvider({
       if (snapshot.prevLatestRead !== undefined) {
         nextLatestRead = { ...prev.boardLatestRead };
         if (snapshot.prevLatestRead) {
+          if (!Object.prototype.hasOwnProperty.call(nextLatestRead, boardLower)) {
+            const latestEntries = Object.entries(nextLatestRead);
+            if (latestEntries.length >= MAX_BOARD_READ_WATERMARKS) {
+              nextLatestRead = Object.fromEntries(
+                latestEntries.slice(-(MAX_BOARD_READ_WATERMARKS - 1)),
+              );
+            }
+          }
           nextLatestRead[boardLower] = snapshot.prevLatestRead;
         } else {
           delete nextLatestRead[boardLower];

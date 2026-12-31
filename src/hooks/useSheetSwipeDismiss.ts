@@ -451,7 +451,6 @@ export function useSheetSwipeDismiss(
 
       clearSnapBackTimer();
       setIsSnappingBack(false);
-      measureHeight();
 
       const touch = e.touches[0];
       mode = 'touch';
@@ -504,6 +503,7 @@ export function useSheetSwipeDismiss(
           return;
         }
         locked = true;
+        measureHeight();
         setHasInteracted(true);
         setIsDragging(true);
       }
@@ -543,10 +543,10 @@ export function useSheetSwipeDismiss(
       if (!isSheetHandleTarget(e.target, sheetEl)) return;
       if (isMouseInteractiveTarget(e.target)) return;
 
+      detachMouseListeners();
       disarmClickGuard();
       clearSnapBackTimer();
       setIsSnappingBack(false);
-      measureHeight();
 
       mode = 'mouse';
       locked = false;
@@ -572,6 +572,7 @@ export function useSheetSwipeDismiss(
           }
           if (dy <= 0) return;
           locked = true;
+          measureHeight();
           setHasInteracted(true);
           setIsDragging(true);
         }

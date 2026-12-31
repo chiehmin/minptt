@@ -29,6 +29,7 @@ import type {
 
 interface InFlightEntry {
   key: string;
+  controller: AbortController | null;
   promise: Promise<{ ok: boolean; update: UpdateInfo | null }>;
 }
 
@@ -223,6 +224,10 @@ export function useAppUpdate(options: UseAppUpdateOptions = {}): UseAppUpdateRes
 
       const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
       if (mode === 'manual') {
+        if (inFlightAutoCheck) {
+          inFlightAutoCheck.controller?.abort();
+          inFlightAutoCheck = null;
+        }
         manualAbortRef.current?.abort();
         manualAbortRef.current = controller;
         setStatus('checking');
@@ -246,6 +251,10 @@ export function useAppUpdate(options: UseAppUpdateOptions = {}): UseAppUpdateRes
               ? result
               : null;
 
+          if (controller?.signal.aborted || checkSeq !== checkSeqRef.current) {
+            return { ok: true, update: validUpdate };
+          }
+
           setLastCheckedAt(checkedAt);
           setErrorBackoffUntil(0);
           writeCachedUpdate({
@@ -255,7 +264,7 @@ export function useAppUpdate(options: UseAppUpdateOptions = {}): UseAppUpdateRes
             update: validUpdate,
           });
 
-          if (!mountedRef.current || controller?.signal.aborted || checkSeq !== checkSeqRef.current) {
+          if (!mountedRef.current) {
             return { ok: true, update: validUpdate };
           }
 
@@ -283,7 +292,7 @@ export function useAppUpdate(options: UseAppUpdateOptions = {}): UseAppUpdateRes
 
           return { ok: true, update: validUpdate };
         } catch (err) {
-          if (controller?.signal.aborted) {
+          if (controller?.signal.aborted || checkSeq !== checkSeqRef.current) {
             return { ok: false, update: null };
           }
 
@@ -310,6 +319,7 @@ export function useAppUpdate(options: UseAppUpdateOptions = {}): UseAppUpdateRes
       if (mode === 'auto') {
         const tracked: InFlightEntry = {
           key: dedupeKey,
+          controller,
           promise: run.finally(() => {
             if (inFlightAutoCheck === tracked) {
               inFlightAutoCheck = null;
@@ -431,21 +441,44 @@ export function useAppUpdate(options: UseAppUpdateOptions = {}): UseAppUpdateRes
   const hasUpdate =
     effectiveUpdate !== null &&
     hasNewerUpdate(effectiveUpdate.latestVersion, baseConfig.currentVersion);
+  const effectiveStatus = enabled ? status : 'idle';
+  const effectiveDismissed = enabled ? dismissed : false;
+  const effectiveSnoozedUntil = enabled && dismissed ? snoozedUntil : null;
+  const effectiveError = enabled ? error : null;
+  const effectiveLastCheckedAt = enabled ? lastCheckedAt : null;
 
-  return {
-    enabled,
-    status: enabled ? status : 'idle',
-    update: effectiveUpdate,
-    hasUpdate,
-    dismissed: enabled ? dismissed : false,
-    snoozedUntil: enabled && dismissed ? snoozedUntil : null,
-    currentVersion: baseConfig.currentVersion,
-    channel: baseConfig.channel,
-    platform: baseConfig.platform,
-    error: enabled ? error : null,
-    lastCheckedAt: enabled ? lastCheckedAt : null,
-    checkNow,
-    dismissUpdate,
-    openDownload,
-  };
+  return useMemo(
+    () => ({
+      enabled,
+      status: effectiveStatus,
+      update: effectiveUpdate,
+      hasUpdate,
+      dismissed: effectiveDismissed,
+      snoozedUntil: effectiveSnoozedUntil,
+      currentVersion: baseConfig.currentVersion,
+      channel: baseConfig.channel,
+      platform: baseConfig.platform,
+      error: effectiveError,
+      lastCheckedAt: effectiveLastCheckedAt,
+      checkNow,
+      dismissUpdate,
+      openDownload,
+    }),
+    [
+      enabled,
+      effectiveStatus,
+      effectiveUpdate,
+      hasUpdate,
+      effectiveDismissed,
+      effectiveSnoozedUntil,
+      baseConfig.currentVersion,
+      baseConfig.channel,
+      baseConfig.platform,
+      effectiveError,
+      effectiveLastCheckedAt,
+      checkNow,
+      dismissUpdate,
+      openDownload,
+    ],
+  );
 }

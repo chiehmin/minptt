@@ -95,7 +95,7 @@ export function SettingsAccountSection({
                         isConnected
                           ? 'bg-emerald-500/15 text-emerald-400'
                           : isReconnecting
-                            ? 'animate-pulse bg-[var(--accent-soft)] text-[var(--accent-strong)]'
+                            ? 'animate-pulse bg-[var(--accent-soft)] text-[var(--accent-strong)] motion-reduce:animate-none'
                             : isOfflineReady
                               ? 'bg-amber-500/15 text-amber-400'
                               : 'bg-[var(--bg-app)] text-[var(--text-muted)]'

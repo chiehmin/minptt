@@ -250,9 +250,13 @@ function writeStore(store: BoardCategoryStore): void {
     };
   }
   const serialized = JSON.stringify({ version: 1, boards: plainBoards });
-  safeStorageSet(BOARD_CATEGORY_MEMORY_STORAGE_KEY, serialized);
-  cachedStoreRaw = serialized;
-  cachedStoreValue = store;
+  if (safeStorageSet(BOARD_CATEGORY_MEMORY_STORAGE_KEY, serialized)) {
+    cachedStoreRaw = serialized;
+    cachedStoreValue = store;
+  } else {
+    cachedStoreRaw = undefined;
+    cachedStoreValue = null;
+  }
 }
 
 function countArticleCategories(

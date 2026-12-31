@@ -38,8 +38,22 @@ export function useFavoriteBbsSync({
   const syncedFavUserRef = useRef<string | null>(null);
   const wasSignedInRef = useRef(false);
   const favSyncInFlightRef = useRef(0);
+  const mountedRef = useRef(true);
+  const reconnectWaitCleanupsRef = useRef<Set<() => void>>(new Set());
   const pttFavoritesOwnerRef = useRef(pttFavoritesOwner);
   pttFavoritesOwnerRef.current = pttFavoritesOwner;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    const cleanups = reconnectWaitCleanupsRef.current;
+    return () => {
+      mountedRef.current = false;
+      for (const cleanup of Array.from(cleanups)) {
+        cleanup();
+      }
+      cleanups.clear();
+    };
+  }, []);
 
   // Wire two-way optimistic PTT favorites sync (add/remove/move) into the app store
   useEffect(() => {
@@ -99,24 +113,37 @@ export function useFavoriteBbsSync({
       setSyncingFavorites(true);
       try {
         if (snapState === 'reconnecting') {
-          const settled = await new Promise<ReturnType<typeof pttBbsSession.getSnapshot>>((resolve) => {
+          const settled = await new Promise<ReturnType<typeof pttBbsSession.getSnapshot> | null>((resolve) => {
             const current = pttBbsSession.getSnapshot();
+            if (!mountedRef.current) {
+              resolve(null);
+              return;
+            }
             if (resolveBbsAccountState(current) !== 'reconnecting') {
               resolve(current);
               return;
             }
-            const timer = setTimeout(() => {
+            let done = false;
+            const cleanup = (value: ReturnType<typeof pttBbsSession.getSnapshot> | null) => {
+              if (done) return;
+              done = true;
+              clearTimeout(timer);
               unsub();
-              resolve(pttBbsSession.getSnapshot());
+              reconnectWaitCleanupsRef.current.delete(cancelOnUnmount);
+              resolve(value);
+            };
+            const cancelOnUnmount = () => cleanup(null);
+            const timer = setTimeout(() => {
+              cleanup(pttBbsSession.getSnapshot());
             }, 15_000);
             const unsub = pttBbsSession.subscribe((next) => {
               if (resolveBbsAccountState(next) !== 'reconnecting') {
-                clearTimeout(timer);
-                unsub();
-                resolve(next);
+                cleanup(next);
               }
             });
+            reconnectWaitCleanupsRef.current.add(cancelOnUnmount);
           });
+          if (!settled || !mountedRef.current) return false;
           const settledState = resolveBbsAccountState(settled);
           if (settledState === 'logged_out') return false;
           if (settledState !== 'connected') {

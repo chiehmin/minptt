@@ -1,5 +1,6 @@
 import { ArrowDown, RefreshCw } from 'lucide-react';
 import type { PullRefreshState } from '../../hooks/useMobileGestures';
+import { prefersReducedMotion } from '../../lib/motion';
 
 interface PullToRefreshIndicatorProps {
   pullDistance: number;
@@ -20,7 +21,10 @@ export function PullToRefreshIndicator({
       aria-hidden={!visible}
       style={{
         height: `${height}px`,
-        transition: isDragging ? 'none' : 'height 200ms cubic-bezier(0.22, 1, 0.36, 1)',
+        transition:
+          isDragging || prefersReducedMotion()
+            ? 'none'
+            : 'height 200ms cubic-bezier(0.22, 1, 0.36, 1)',
       }}
       className="flex items-center justify-center overflow-hidden bg-[var(--bg-app)]"
     >

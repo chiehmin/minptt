@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Check,
@@ -295,8 +295,8 @@ export function PostComposerModal({
   const shortenableUrls = useMemo(() => extractShortenableUrls(body), [body]);
   const shortenableCount = shortenableUrls.length;
 
-  // Restore saved draft whenever composer opens for a new target or switches signed-in account owner
-  useEffect(() => {
+  // Restore saved draft before paint whenever composer opens for a new target or switches signed-in account owner
+  useLayoutEffect(() => {
     const activeTarget = targetRef.current;
     if (!activeTarget || !targetIdentityKey) {
       abortActiveMediaOp();
@@ -1094,7 +1094,7 @@ export function PostComposerModal({
       <div
         aria-hidden="true"
         style={sheetSwipe.backdropStyle}
-        className="minptt-fade-in pointer-events-none absolute inset-0 bg-black/70 backdrop-blur-xs"
+        className="minptt-fade-in pointer-events-none absolute inset-0 bg-black/70 sm:backdrop-blur-xs"
       />
       <form
         ref={sheetSwipe.sheetRef}

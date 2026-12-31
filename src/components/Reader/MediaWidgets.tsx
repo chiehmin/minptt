@@ -106,6 +106,8 @@ export interface ScrollAnchorContextValue {
   isUserInteracting: () => boolean;
   /** True while an intentional programmatic scroll or anchor/bottom settle is active. */
   isProgrammaticScrolling?: () => boolean;
+  /** Adjusts `scrollTop` by `delta` while updating the reader's programmatic-scroll/Live-pin tracking. */
+  adjustScrollTop?: (delta: number) => void;
 }
 
 export const ScrollAnchorContext = createContext<ScrollAnchorContextValue | null>(null);
@@ -143,13 +145,21 @@ function useAboveViewportScrollAnchor(anchorKey: string) {
   const prevHeightRef = useRef(0);
   const lastKeyRef = useRef(anchorKey);
 
-  if (lastKeyRef.current !== anchorKey) {
-    lastKeyRef.current = anchorKey;
-    hasMeasuredRef.current = false;
-    prevHeightRef.current = 0;
-  }
+  useLayoutEffect(() => {
+    if (lastKeyRef.current !== anchorKey) {
+      lastKeyRef.current = anchorKey;
+      hasMeasuredRef.current = false;
+      prevHeightRef.current = 0;
+    }
+  }, [anchorKey]);
 
   const compensateHeightChange = useCallback(() => {
+    if (!scrollAnchor) return;
+    if (lastKeyRef.current !== anchorKey) {
+      lastKeyRef.current = anchorKey;
+      hasMeasuredRef.current = false;
+      prevHeightRef.current = 0;
+    }
     const el = wrapperRef.current;
     const nextHeight = measureElementHeight(el);
     if (!hasMeasuredRef.current) {
@@ -160,16 +170,20 @@ function useAboveViewportScrollAnchor(anchorKey: string) {
     const prevHeight = prevHeightRef.current;
     const delta = nextHeight - prevHeight;
     prevHeightRef.current = nextHeight;
-    if (!el || delta === 0 || !scrollAnchor) return;
+    if (!el || delta === 0) return;
     if (scrollAnchor.isUserInteracting() || scrollAnchor.isProgrammaticScrolling?.()) return;
     const scroller = scrollAnchor.getScrollEl();
     if (!scroller || scroller.scrollTop <= 0) return;
     const scrollerRect = scroller.getBoundingClientRect();
     const wrapperRect = el.getBoundingClientRect();
     if (wrapperRect.bottom - delta <= scrollerRect.top + 8) {
-      scroller.scrollTop = Math.max(0, scroller.scrollTop + delta);
+      if (scrollAnchor.adjustScrollTop) {
+        scrollAnchor.adjustScrollTop(delta);
+      } else {
+        scroller.scrollTop = Math.max(0, scroller.scrollTop + delta);
+      }
     }
-  }, [scrollAnchor]);
+  }, [anchorKey, scrollAnchor]);
 
   return { wrapperRef, compensateHeightChange, scrollAnchor };
 }
@@ -419,15 +433,19 @@ export function AutoImage({
         } ${
           !loaded
             ? compact
-              ? 'min-h-[8rem] max-h-[min(55dvh,24rem)] w-full max-w-[18rem]'
-              : 'min-h-[10rem] max-h-[min(75dvh,44rem)] w-full max-w-[22rem]'
+              ? cachedAspect
+                ? 'min-h-[8rem] max-h-[min(55dvh,24rem)] w-full'
+                : 'min-h-[8rem] max-h-[min(55dvh,24rem)] w-full max-w-[18rem]'
+              : cachedAspect
+                ? 'min-h-[10rem] max-h-[min(75dvh,44rem)] w-full'
+                : 'min-h-[10rem] max-h-[min(75dvh,44rem)] w-full max-w-[22rem]'
             : ''
         }`}
       >
         {!loaded && (
           <div
             aria-hidden="true"
-            className="absolute inset-0 flex animate-pulse items-center justify-center bg-[var(--bg-elevated)] text-xs text-[var(--text-muted)]"
+            className="absolute inset-0 flex animate-pulse items-center justify-center bg-[var(--bg-elevated)] text-xs text-[var(--text-muted)] motion-reduce:animate-none"
           >
             載入圖片中…
           </div>
@@ -913,7 +931,7 @@ function LightboxThumbImage({ url, originalUrl }: { url: string; originalUrl: st
     );
   }
   if (!displayThumbSrc) {
-    return <div ref={thumbPlaceholderRef} className="h-full w-full animate-pulse bg-white/10" />;
+    return <div ref={thumbPlaceholderRef} className="h-full w-full animate-pulse bg-white/10 motion-reduce:animate-none" />;
   }
 
   return (

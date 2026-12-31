@@ -444,16 +444,33 @@ export interface SwipeBackResult {
   phase: SwipeBackPhase;
 }
 
-function applyInteractiveSwipeFrame(host: SwipeBackHost, offsetX: number, width: number): void {
+interface TouchedSwipeNodes {
+  surfaces: Set<HTMLElement>;
+  underlays: Set<HTMLElement>;
+  scrims: Set<HTMLElement>;
+}
+
+function createTouchedSwipeNodes(): TouchedSwipeNodes {
+  return { surfaces: new Set(), underlays: new Set(), scrims: new Set() };
+}
+
+function applyInteractiveSwipeFrame(
+  host: SwipeBackHost,
+  offsetX: number,
+  width: number,
+  touched?: TouchedSwipeNodes,
+): void {
   const progress = width > 0 ? Math.max(0, Math.min(1, offsetX / width)) : 0;
   const surface = host.getSurface();
   if (surface) {
+    touched?.surfaces.add(surface);
     surface.style.transition = 'none';
     surface.style.willChange = 'transform';
     surface.style.transform = `translate3d(${offsetX}px, 0, 0)`;
   }
   const underlay = host.getUnderlay?.();
   if (underlay) {
+    touched?.underlays.add(underlay);
     const pct = (-SWIPE_BACK_PARALLAX_RATIO * (1 - progress) * 100).toFixed(3);
     underlay.style.transition = 'none';
     underlay.style.willChange = 'transform';
@@ -461,6 +478,7 @@ function applyInteractiveSwipeFrame(host: SwipeBackHost, offsetX: number, width:
   }
   const scrim = host.getScrim?.();
   if (scrim) {
+    touched?.scrims.add(scrim);
     scrim.style.transition = 'none';
     scrim.style.willChange = 'opacity';
     scrim.style.opacity = (SWIPE_BACK_SCRIM_MAX_OPACITY * (1 - progress)).toFixed(3);
@@ -472,17 +490,20 @@ function applyInteractiveSwipeSettle(
   commit: boolean,
   width: number,
   durationMs: number,
+  touched?: TouchedSwipeNodes,
 ): void {
   const transformTransition = `transform ${durationMs}ms ${SWIPE_BACK_EASING}`;
   const opacityTransition = `opacity ${durationMs}ms ${SWIPE_BACK_EASING}`;
   const surface = host.getSurface();
   if (surface) {
+    touched?.surfaces.add(surface);
     surface.style.transition = transformTransition;
     surface.style.willChange = 'transform';
     surface.style.transform = commit ? `translate3d(${width}px, 0, 0)` : 'translate3d(0, 0, 0)';
   }
   const underlay = host.getUnderlay?.();
   if (underlay) {
+    touched?.underlays.add(underlay);
     const restPct = (-SWIPE_BACK_PARALLAX_RATIO * 100).toFixed(3);
     underlay.style.transition = transformTransition;
     underlay.style.willChange = 'transform';
@@ -490,32 +511,41 @@ function applyInteractiveSwipeSettle(
   }
   const scrim = host.getScrim?.();
   if (scrim) {
+    touched?.scrims.add(scrim);
     scrim.style.transition = opacityTransition;
     scrim.style.willChange = 'opacity';
     scrim.style.opacity = commit ? '0' : String(SWIPE_BACK_SCRIM_MAX_OPACITY);
   }
 }
 
-function clearInteractiveSwipeStyles(host: SwipeBackHost | undefined): void {
+function clearInteractiveSwipeStyles(
+  host: SwipeBackHost | undefined,
+  touched?: TouchedSwipeNodes,
+): void {
+  const clearTransform = (node: HTMLElement | null | undefined) => {
+    if (!node) return;
+    node.style.transform = '';
+    node.style.transition = '';
+    node.style.willChange = '';
+  };
+  const clearOpacity = (node: HTMLElement | null | undefined) => {
+    if (!node) return;
+    node.style.opacity = '';
+    node.style.transition = '';
+    node.style.willChange = '';
+  };
+  if (touched) {
+    for (const s of touched.surfaces) clearTransform(s);
+    for (const u of touched.underlays) clearTransform(u);
+    for (const c of touched.scrims) clearOpacity(c);
+    touched.surfaces.clear();
+    touched.underlays.clear();
+    touched.scrims.clear();
+  }
   if (!host) return;
-  const surface = host.getSurface();
-  if (surface) {
-    surface.style.transform = '';
-    surface.style.transition = '';
-    surface.style.willChange = '';
-  }
-  const underlay = host.getUnderlay?.();
-  if (underlay) {
-    underlay.style.transform = '';
-    underlay.style.transition = '';
-    underlay.style.willChange = '';
-  }
-  const scrim = host.getScrim?.();
-  if (scrim) {
-    scrim.style.opacity = '';
-    scrim.style.transition = '';
-    scrim.style.willChange = '';
-  }
+  clearTransform(host.getSurface());
+  clearTransform(host.getUnderlay?.());
+  clearOpacity(host.getScrim?.());
 }
 
 /**
@@ -545,6 +575,10 @@ export function useSwipeBack(options: {
   const hostRef = useRef(host);
   hostRef.current = host;
   const phaseRef = useRef<SwipeBackPhase>('idle');
+  const touchedNodesRef = useRef<TouchedSwipeNodes | null>(null);
+  if (touchedNodesRef.current === null) {
+    touchedNodesRef.current = createTouchedSwipeNodes();
+  }
   const latestOffsetRef = useRef(0);
   const latestWidthRef = useRef(0);
   const pendingSettleRef = useRef<{ commit: boolean; width: number; durationMs: number } | null>(
@@ -555,15 +589,19 @@ export function useSwipeBack(options: {
   // or removing transforms only after `onBack()` hides the dismissed pane to prevent 1-frame flicker).
   useLayoutEffect(() => {
     const h = hostRef.current;
-    if (!h) return;
+    const touched = touchedNodesRef.current ?? undefined;
+    if (!h) {
+      if (phase === 'idle') clearInteractiveSwipeStyles(undefined, touched);
+      return;
+    }
     if (phase === 'idle') {
-      clearInteractiveSwipeStyles(h);
+      clearInteractiveSwipeStyles(h, touched);
     } else if (phase === 'dragging') {
-      applyInteractiveSwipeFrame(h, latestOffsetRef.current, latestWidthRef.current);
+      applyInteractiveSwipeFrame(h, latestOffsetRef.current, latestWidthRef.current, touched);
     } else {
       const pending = pendingSettleRef.current;
       if (pending) {
-        applyInteractiveSwipeSettle(h, pending.commit, pending.width, pending.durationMs);
+        applyInteractiveSwipeSettle(h, pending.commit, pending.width, pending.durationMs, touched);
       }
     }
   }, [phase]);
@@ -572,7 +610,7 @@ export function useSwipeBack(options: {
   // in the same commit as `idle`, so the parent-owned list pane never keeps a stale `transform`).
   useLayoutEffect(
     () => () => {
-      clearInteractiveSwipeStyles(hostRef.current);
+      clearInteractiveSwipeStyles(hostRef.current, touchedNodesRef.current ?? undefined);
     },
     [],
   );
@@ -653,7 +691,7 @@ export function useSwipeBack(options: {
     const cancelInteractive = (h: SwipeBackHost, offset: number, width: number, velocity: number) => {
       if (offset <= 0 || width <= 0 || prefersReducedMotion()) {
         latestOffsetRef.current = 0;
-        clearInteractiveSwipeStyles(h);
+        clearInteractiveSwipeStyles(h, touchedNodesRef.current ?? undefined);
         setNextPhase('idle');
         return;
       }
@@ -661,12 +699,13 @@ export function useSwipeBack(options: {
       const surface = h.getSurface();
       if (!surface) {
         latestOffsetRef.current = 0;
+        clearInteractiveSwipeStyles(h, touchedNodesRef.current ?? undefined);
         setNextPhase('idle');
         return;
       }
       void surface.offsetWidth;
       pendingSettleRef.current = { commit: false, width, durationMs };
-      applyInteractiveSwipeSettle(h, false, width, durationMs);
+      applyInteractiveSwipeSettle(h, false, width, durationMs, touchedNodesRef.current ?? undefined);
       setNextPhase('cancelling');
 
       let finished = false;
@@ -695,14 +734,14 @@ export function useSwipeBack(options: {
       if (!surface || width <= 0 || prefersReducedMotion()) {
         latestOffsetRef.current = 0;
         onBackRef.current();
-        clearInteractiveSwipeStyles(h);
+        clearInteractiveSwipeStyles(h, touchedNodesRef.current ?? undefined);
         setNextPhase('idle');
         return;
       }
       const durationMs = computeSwipeBackSettleMs(Math.max(0, width - offset), width, velocity, true);
       void surface.offsetWidth;
       pendingSettleRef.current = { commit: true, width, durationMs };
-      applyInteractiveSwipeSettle(h, true, width, durationMs);
+      applyInteractiveSwipeSettle(h, true, width, durationMs, touchedNodesRef.current ?? undefined);
       setNextPhase('committing');
 
       let finished = false;
@@ -798,7 +837,7 @@ export function useSwipeBack(options: {
           surfaceWidth = surface ? Math.round(surface.getBoundingClientRect().width) : 0;
           latestWidthRef.current = surfaceWidth;
           latestOffsetRef.current = 0;
-          applyInteractiveSwipeFrame(h, 0, surfaceWidth);
+          applyInteractiveSwipeFrame(h, 0, surfaceWidth, touchedNodesRef.current ?? undefined);
           setNextPhase('dragging');
         } else {
           setIsSwiping(true);
@@ -827,7 +866,7 @@ export function useSwipeBack(options: {
         );
         lastOffset = nextOffset;
         latestOffsetRef.current = nextOffset;
-        applyInteractiveSwipeFrame(h, nextOffset, surfaceWidth);
+        applyInteractiveSwipeFrame(h, nextOffset, surfaceWidth, touchedNodesRef.current ?? undefined);
       } else {
         if (dx <= 0) {
           lastTotalDx = 0;
@@ -902,8 +941,9 @@ export function useSwipeBack(options: {
         setPhase('idle');
         setIsSwiping(false);
         hostRef.current?.onPhaseChange?.('idle');
-        clearInteractiveSwipeStyles(hostRef.current);
+        clearInteractiveSwipeStyles(hostRef.current, touchedNodesRef.current ?? undefined);
       } else {
+        clearInteractiveSwipeStyles(undefined, touchedNodesRef.current ?? undefined);
         setIsSwiping(false);
         setOffsetX(0);
       }

@@ -33,7 +33,14 @@ import {
 import { formatRelativeAge } from '../../../shared/hotRank';
 import { getThumbCacheKey, hydrateHotThumbnails } from '../../lib/hotThumbnailHydrator';
 import { useBackHandler } from '../../lib/backButton';
-import { EASE_OUT_EXPO, triggerIconPop } from '../../lib/motion';
+import {
+  clearCssAnimation,
+  EASE_OUT_EXPO,
+  prefersReducedMotion,
+  replayCssAnimation,
+  triggerIconPop,
+} from '../../lib/motion';
+import { scheduleScrollRestore } from '../../lib/scrollRestore';
 import {
   areSearchResultsStaleOrEmpty,
   BOARD_CATEGORY_INITIAL_MIN_SAMPLE,
@@ -48,7 +55,11 @@ import {
   DEFAULT_BOARD_PUSH_THRESHOLD,
   MAX_BOARD_PUSH_THRESHOLD,
   MIN_BOARD_PUSH_THRESHOLD,
-  useAppStore,
+  useAppFavorites,
+  useAppModeration,
+  useAppReadingState,
+  useAppSettings,
+  useAppStoreActions,
   type HotFeedLayout,
 } from '../../store/useAppStore';
 import { ToastHost, useScopedToast } from '../UI/ToastHost';
@@ -62,8 +73,11 @@ import {
 import { useHorizontalSwipe, useTabSlideAnimation } from '../../hooks/useHorizontalSwipe';
 import { PullToRefreshIndicator } from '../Layout/PullToRefreshIndicator';
 import { LoadingProgressBar, ProgressiveLoadingCard } from '../Layout/LoadingState';
-import { ReportContentModal } from '../Moderation/ReportContentModal';
 import type { ReportContentTarget } from '../../lib/legalLinks';
+
+const ReportContentModal = React.lazy(() =>
+  import('../Moderation/ReportContentModal').then((m) => ({ default: m.ReportContentModal })),
+);
 import {
   captureTopVisibleArticleAnchor,
   createFilterDockScrollState,
@@ -199,25 +213,21 @@ export const ArticleList = React.memo(function ArticleList({
   onArticleDeleted,
   onNotify,
 }: ArticleListProps) {
+  const { favorites, isFavorite } = useAppFavorites();
+  const { isBookmarked, isRead } = useAppReadingState();
+  const { blockedAuthors, blockedKeywords, hiddenArticleKeys, isBlockedAuthor } =
+    useAppModeration();
+  const settings = useAppSettings();
   const {
-    favorites,
-    isFavorite,
     toggleFavorite,
-    isBookmarked,
     toggleBookmark,
-    isRead,
     markBoardReadUpTo,
     restoreBoardReadSnapshot,
-    blockedAuthors,
-    blockedKeywords,
-    hiddenArticleKeys,
     addBlockedAuthor,
     removeBlockedAuthor,
-    isBlockedAuthor,
     hideArticle,
-    settings,
     updateSettings,
-  } = useAppStore();
+  } = useAppStoreActions();
   const boardLower = board.trim().toLowerCase();
   const thresholdMap = settings.boardPushThresholds;
   const pushThreshold = isHotFeed
@@ -700,13 +710,13 @@ export const ArticleList = React.memo(function ArticleList({
 
   const hotTabSlide = useTabSlideAnimation(hotModeIndex, isHotFeed);
   const hotTabSlideElRef = useRef<HTMLDivElement | null>(null);
+  const pendingRestoreTopRef = useRef<number | null>(null);
   useLayoutEffect(() => {
     const el = hotTabSlideElRef.current;
     if (!el || !isHotFeed || hotTabSlide.slideKey === 0 || !hotTabSlide.className) return;
-    // Replay CSS slide animation without remounting list subtree / flashing thumbnails
-    el.style.animation = 'none';
-    void el.offsetWidth;
-    el.style.animation = '';
+    clearCssAnimation(el, 'animate-tab-slide-left');
+    clearCssAnimation(el, 'animate-tab-slide-right');
+    replayCssAnimation(el, hotTabSlide.className);
   }, [isHotFeed, hotTabSlide.slideKey, hotTabSlide.className]);
 
   // Android back closes open search bar & clears active search query instead of leaving the board
@@ -1003,8 +1013,8 @@ export const ArticleList = React.memo(function ArticleList({
     }
   }, [activeQuery, pushThreshold, isHotFeed]);
 
-  // Reset filters & transient UI state when switching board or hot scope
-  React.useEffect(() => {
+  // Reset filters & transient UI state before paint when switching board or hot scope
+  useLayoutEffect(() => {
     chipRecommendQueryRef.current = null;
     chipCategoryQueryRef.current = null;
     suppressAutoOpenSearchForQueryRef.current = null;
@@ -1530,7 +1540,10 @@ export const ArticleList = React.memo(function ArticleList({
         feedScrollEl.scrollHeight <= feedScrollEl.clientHeight + 160) ||
       visibleArticles.length < 12;
     if (!needsFill) return;
-    if (autoFillCountRef.current.count >= 3) return;
+    if (autoFillCountRef.current.count >= 3) {
+      setReversedManualFallback(true);
+      return;
+    }
     if (autoFillCountRef.current.lastAttemptArticleCount === articles.length) return;
     requestReversedLoadMore({ countAsAutoFill: true });
   }, [
@@ -1737,19 +1750,44 @@ export const ArticleList = React.memo(function ArticleList({
       pendingAutoFillAnchorRef.current = null;
       pendingPullUpAnchorRef.current = null;
       const prevNormal = normalScrollStateRef.current;
+      if (loading && articles.length === 0) {
+        return;
+      }
       const saved = scrollPosMapRef.current.get(scrollKey);
+      let restoreCleanup: (() => void) | undefined;
       if (prevNormal?.scrollKey !== scrollKey) {
-        feedScrollEl.scrollTop = saved ?? 0;
-        syncFilterDockScrollAnchor(feedScrollEl.scrollTop);
+        const target = saved ?? 0;
+        if (target > 0) {
+          restoreCleanup = scheduleScrollRestore(
+            feedScrollEl,
+            target,
+            pendingRestoreTopRef,
+            syncFilterDockScrollAnchor,
+          );
+        } else {
+          pendingRestoreTopRef.current = null;
+          feedScrollEl.scrollTop = 0;
+          syncFilterDockScrollAnchor(0);
+        }
       } else if (!prevNormal.wasVisible && saved !== undefined) {
-        feedScrollEl.scrollTop = saved;
-        syncFilterDockScrollAnchor(feedScrollEl.scrollTop);
+        if (saved > 0) {
+          restoreCleanup = scheduleScrollRestore(
+            feedScrollEl,
+            saved,
+            pendingRestoreTopRef,
+            syncFilterDockScrollAnchor,
+          );
+        } else {
+          pendingRestoreTopRef.current = null;
+          feedScrollEl.scrollTop = 0;
+          syncFilterDockScrollAnchor(0);
+        }
       }
       normalScrollStateRef.current = {
         scrollKey,
         wasVisible: true,
       };
-      return;
+      return restoreCleanup;
     }
 
     normalScrollStateRef.current = null;
@@ -1908,6 +1946,7 @@ export const ArticleList = React.memo(function ArticleList({
     requiresOver18,
     selectedCategory,
     displayedArticles,
+    articles.length,
     loading,
     loadingMore,
     syncFilterDockScrollAnchor,
@@ -2240,7 +2279,7 @@ export const ArticleList = React.memo(function ArticleList({
     setFilterDockScrollHidden(false);
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     revealFilterDock();
   }, [scrollKey, selectedCategory, scrollToTopSignal, showBoardCategoryStrip, isReversedBoardList, revealFilterDock]);
 
@@ -2467,9 +2506,9 @@ export const ArticleList = React.memo(function ArticleList({
                   key={w.id}
                   type="button"
                   onClick={() => setHotTimeWindow(w.id)}
-                  className={`relative z-10 flex min-h-[1.875rem] min-w-[2.125rem] items-center justify-center whitespace-nowrap rounded-lg px-2 py-1 transition-colors ${
+                  className={`relative z-10 flex min-h-[1.875rem] min-w-[2.125rem] items-center justify-center whitespace-nowrap rounded-lg px-2 py-1 font-medium transition-colors ${
                     hotTimeWindow === w.id
-                      ? 'font-semibold text-[var(--accent-strong)]'
+                      ? 'text-[var(--accent-strong)]'
                       : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                   }`}
                 >
@@ -2546,10 +2585,10 @@ export const ArticleList = React.memo(function ArticleList({
                   type="button"
                   aria-pressed={effectiveHotMode === 'favorites'}
                   onClick={() => onHotModeChange?.('favorites')}
-                  className={`inline-flex min-h-[2rem] shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-3 py-1 transition active:scale-95 @max-[20.5rem]:px-2.5 ${
+                  className={`inline-flex min-h-[2rem] shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-3 py-1 font-medium transition active:scale-95 @max-[20.5rem]:px-2.5 ${
                     effectiveHotMode === 'favorites'
-                      ? 'bg-[var(--accent)] font-semibold text-[var(--accent-fg)] shadow-xs'
-                      : 'bg-[var(--bg-elevated)] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                      ? 'bg-[var(--accent)] text-[var(--accent-fg)] shadow-xs'
+                      : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}
                 >
                   <Star
@@ -2565,10 +2604,10 @@ export const ArticleList = React.memo(function ArticleList({
                 type="button"
                 aria-pressed={effectiveHotMode === 'all'}
                 onClick={() => onHotModeChange?.('all')}
-                className={`inline-flex min-h-[2rem] shrink-0 items-center whitespace-nowrap rounded-full px-3 py-1 transition active:scale-95 @max-[20.5rem]:px-2.5 ${
+                className={`inline-flex min-h-[2rem] shrink-0 items-center whitespace-nowrap rounded-full px-3 py-1 font-medium transition active:scale-95 @max-[20.5rem]:px-2.5 ${
                   effectiveHotMode === 'all'
-                    ? 'bg-[var(--accent)] font-semibold text-[var(--accent-fg)] shadow-xs'
-                    : 'bg-[var(--bg-elevated)] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    ? 'bg-[var(--accent)] text-[var(--accent-fg)] shadow-xs'
+                    : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
                 全站
@@ -2601,9 +2640,9 @@ export const ArticleList = React.memo(function ArticleList({
                     type="button"
                     aria-pressed={active}
                     onClick={() => updateSettings({ hotFeedLayout: opt.id })}
-                    className={`relative z-10 flex min-h-[1.875rem] items-center justify-center whitespace-nowrap rounded-lg px-2.5 py-1 transition-colors @max-[20.5rem]:px-2 ${
+                    className={`relative z-10 flex min-h-[1.875rem] items-center justify-center whitespace-nowrap rounded-lg px-2.5 py-1 font-medium transition-colors @max-[20.5rem]:px-2 ${
                       active
-                        ? 'font-semibold text-[var(--accent-strong)]'
+                        ? 'text-[var(--accent-strong)]'
                         : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                     }`}
                   >
@@ -2859,24 +2898,32 @@ export const ArticleList = React.memo(function ArticleList({
           onScroll={(e) => {
             const el = e.currentTarget;
             const st = el.scrollTop;
+            // Ignore stale scrollTop=0 emitted by WebKit right as display:none is lifted
+            if (pendingRestoreTopRef.current !== null && st === 0) return;
             if (
               isVisible &&
               (!isReversedBoardList || reversedInitialSettledKeyRef.current === scrollKey)
             ) {
               setScrollPos(scrollKey, st);
               if (isReversedBoardList) {
-                if (reversedAnchorRafRef.current === null) {
-                  reversedAnchorDirtyRef.current = false;
-                  reversedAnchorRef.current = captureTopVisibleArticleAnchor(el);
-                  reversedAnchorRafRef.current = requestAnimationFrame(() => {
-                    reversedAnchorRafRef.current = null;
-                    if (reversedAnchorDirtyRef.current) {
-                      reversedAnchorDirtyRef.current = false;
-                      reversedAnchorRef.current = captureTopVisibleArticleAnchor(el);
-                    }
-                  });
-                } else {
-                  reversedAnchorDirtyRef.current = true;
+                // Only capture the top-visible anchor continuously near the top prepend zone;
+                // `handleTriggerLoadMore` also captures it right before every prepend.
+                if (st <= 320) {
+                  if (reversedAnchorRafRef.current === null) {
+                    reversedAnchorDirtyRef.current = false;
+                    reversedAnchorRef.current = captureTopVisibleArticleAnchor(el);
+                    reversedAnchorRafRef.current = requestAnimationFrame(() => {
+                      reversedAnchorRafRef.current = null;
+                      if (reversedAnchorDirtyRef.current) {
+                        reversedAnchorDirtyRef.current = false;
+                        if (el.scrollTop <= 320) {
+                          reversedAnchorRef.current = captureTopVisibleArticleAnchor(el);
+                        }
+                      }
+                    });
+                  } else {
+                    reversedAnchorDirtyRef.current = true;
+                  }
                 }
                 if (pendingPrependScrollHeightRef.current !== null) {
                   pendingPrependScrollHeightRef.current = el.scrollHeight;
@@ -3005,23 +3052,19 @@ export const ArticleList = React.memo(function ArticleList({
                     ...(pullUpOffset > 0
                       ? { transform: `translate3d(0, -${pullUpOffset}px, 0)` }
                       : {}),
-                    transition: pullUp.isDragging
-                      ? 'none'
-                      : `transform 200ms ${EASE_OUT_EXPO}`,
+                    transition:
+                      pullUp.isDragging || prefersReducedMotion()
+                        ? 'none'
+                        : `transform 200ms ${EASE_OUT_EXPO}`,
                   }
                 : undefined
             }
             className={
-              [
-                isHotFeed && hotTabSlide.className ? hotTabSlide.className : '',
-                showBoardCategoryStrip
-                  ? hasBottomNav
-                    ? 'pb-[3.75rem] md:pb-0'
-                    : 'pb-[calc(3.75rem+var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))] md:pb-0'
-                  : '',
-              ]
-                .filter(Boolean)
-                .join(' ') || undefined
+              showBoardCategoryStrip
+                ? hasBottomNav
+                  ? 'pb-[3.75rem] md:pb-0'
+                  : 'pb-[calc(3.75rem+var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))] md:pb-0'
+                : undefined
             }
           >
         {/* Error Box (TOP in normal mode) */}
@@ -3114,12 +3157,7 @@ export const ArticleList = React.memo(function ArticleList({
             ) : !loading &&
               (reversedManualFallback ||
                 reversedZeroGrowthCapped ||
-                visibleArticles.length === 0 ||
-                (autoFillCountRef.current.scrollKey === scrollKey &&
-                  autoFillCountRef.current.count >= 3 &&
-                  ((feedScrollEl?.clientHeight ?? 0) > 0
-                    ? (feedScrollEl?.scrollHeight ?? 0) <= (feedScrollEl?.clientHeight ?? 0) + 160
-                    : visibleArticles.length < 12))) ? (
+                visibleArticles.length === 0) ? (
               <button
                 type="button"
                 data-testid="article-list-load-more-manual"
@@ -3488,11 +3526,16 @@ export const ArticleList = React.memo(function ArticleList({
                   ? Math.max(0, PULL_UP_OVERLAY_HEIGHT_PX - pullUpIndicatorHeight)
                   : PULL_UP_OVERLAY_HEIGHT_PX
               }px, 0)`,
-              transition: pullUp.isDragging
-                ? 'none'
-                : `transform 200ms ${EASE_OUT_EXPO}`,
+              transition:
+                pullUp.isDragging || prefersReducedMotion()
+                  ? 'none'
+                  : `transform 200ms ${EASE_OUT_EXPO}`,
             }}
-            className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex items-center justify-center overflow-hidden bg-[var(--bg-app)]/95 backdrop-blur-xs"
+            className={`pointer-events-none absolute inset-x-0 z-10 flex items-center justify-center overflow-hidden bg-[var(--bg-app)]/95 ${
+              hasBottomNav
+                ? 'bottom-0'
+                : 'bottom-[var(--safe-area-bottom,env(safe-area-inset-bottom,0px))]'
+            } ${isPullUpIndicatorVisible ? 'backdrop-blur-xs' : 'invisible'}`}
           >
             {isPullUpIndicatorVisible && (
               <div
@@ -3591,24 +3634,27 @@ export const ArticleList = React.memo(function ArticleList({
         />
       )}
       {/* Report / Hide Objectionable Content Modal (App Store Guideline 1.2) */}
-      <ReportContentModal
-        target={isVisible ? reportTarget : null}
-        canBlockAuthor={Boolean(reportTarget?.authorId)}
-        authorAlreadyBlocked={Boolean(
-          reportTarget?.authorId && isBlockedAuthor(reportTarget.authorId),
-        )}
-        onConfirm={({ alsoBlockAuthor }) => {
-          if (!reportTarget) return;
-          hideArticle(reportTarget.board, reportTarget.articleId);
-          if (alsoBlockAuthor && reportTarget.authorId) {
-            addBlockedAuthor(reportTarget.authorId);
-            notify('ok', `已隱藏文章並封鎖作者 ${reportTarget.authorId}`);
-          } else {
-            notify('ok', '已隱藏此篇文章');
-          }
-        }}
-        onClose={() => setReportTarget(null)}
-      />
+      {isVisible && reportTarget && (
+        <React.Suspense fallback={null}>
+          <ReportContentModal
+            target={reportTarget}
+            canBlockAuthor={Boolean(reportTarget.authorId)}
+            authorAlreadyBlocked={Boolean(
+              reportTarget.authorId && isBlockedAuthor(reportTarget.authorId),
+            )}
+            onConfirm={({ alsoBlockAuthor }) => {
+              hideArticle(reportTarget.board, reportTarget.articleId);
+              if (alsoBlockAuthor && reportTarget.authorId) {
+                addBlockedAuthor(reportTarget.authorId);
+                notify('ok', `已隱藏文章並封鎖作者 ${reportTarget.authorId}`);
+              } else {
+                notify('ok', '已隱藏此篇文章');
+              }
+            }}
+            onClose={() => setReportTarget(null)}
+          />
+        </React.Suspense>
+      )}
     </div>
   );
 });

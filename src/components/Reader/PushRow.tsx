@@ -775,7 +775,7 @@ export const PushRow = React.memo(function PushRow({
           data-testid={`inline-reply-${p.floor}`}
           data-highlighted={isOpInsertHighlighted ? 'true' : undefined}
           data-highlight-active={isOpInsertHighlightActive ? 'true' : undefined}
-          className={`border-b-[var(--border-strong)] border-l-[3px] border-l-[var(--accent)] py-3 pr-3 pl-[0.5625rem] sm:pr-3.5 sm:pl-[0.6875rem] ${
+          className={`border-b-[var(--border-strong)] border-l-[3px] border-l-[var(--accent)] py-3 pr-3 pl-[0.5625rem] @[30rem]/reader:pr-3.5 @[30rem]/reader:pl-[0.6875rem] ${
             isOpInsertHighlightActive
               ? 'bg-[var(--accent)]/14 ring-1 ring-inset ring-[var(--accent)]/45'
               : isOpInsertHighlighted

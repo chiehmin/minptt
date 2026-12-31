@@ -202,6 +202,52 @@ function buildMergedSnapshotJson(origin) {
         };
       }
     }
+
+    // Append an untitled article (`(無標題)`) fixture at the end of `Test` board (T0-5 regression).
+    const untitledId = 'M.1798000598.A.000';
+    if (!existingIds.has(untitledId)) {
+      mergedBoards.test = {
+        ...mergedBoards.test,
+        articles: [
+          ...mergedBoards.test.articles,
+          {
+            id: untitledId,
+            board: 'Test',
+            title: '(無標題)',
+            category: null,
+            cleanTitle: '',
+            isReply: false,
+            author: 'untitledUser',
+            date: '12/31',
+            pushRaw: '',
+            pushScore: 0,
+            url: `https://www.ptt.cc/bbs/Test/${untitledId}.html`,
+            aid: '#1bUnt000',
+            isPinned: false,
+            isDeleted: false,
+          },
+        ],
+      };
+    }
+    if (!mergedArticles[`test:${untitledId}`]) {
+      mergedArticles[`test:${untitledId}`] = {
+        id: untitledId,
+        aid: '#1bUnt000',
+        board: 'Test',
+        title: '',
+        cleanTitle: '',
+        category: null,
+        author: 'untitledUser',
+        authorId: 'untitledUser',
+        date: 'Thu Dec 31 10:59:00 2026',
+        url: `https://www.ptt.cc/bbs/Test/${untitledId}.html`,
+        hasAnsiArt: false,
+        lines: [{ segments: [{ type: 'text', text: '無標題文章回歸測試內文，開啟與返回不得卡死。' }] }],
+        pushes: [],
+        stats: { total: 0, push: 0, boo: 0, arrow: 0, score: 0 },
+        media: [],
+      };
+    }
   }
 
   return JSON.stringify({
@@ -853,6 +899,43 @@ async function main() {
       await pressEscape(cdp);
       const lbGone = await evalJs(cdp, `!document.querySelector('[data-testid="lightbox-stage"]')`);
       assert(lbGone, 'ImageLightbox should close synchronously on Escape');
+      await delay(220);
+      const staleOverlay = await evalJs(
+        cdp,
+        `(() => {
+          const vw = window.innerWidth;
+          const vh = window.innerHeight;
+          const hit = document.elementFromPoint(Math.round(vw / 2), Math.round(vh / 2));
+          const hitStyle = hit ? getComputedStyle(hit) : null;
+          const hitRect = hit ? hit.getBoundingClientRect() : null;
+          const hitCoversScreen = Boolean(
+            hit &&
+              hit !== document.documentElement &&
+              hit !== document.body &&
+              hit.id !== 'root' &&
+              hitStyle?.position === 'fixed' &&
+              hitStyle.pointerEvents !== 'none' &&
+              hitRect &&
+              hitRect.width >= vw * 0.9 &&
+              hitRect.height >= vh * 0.9 &&
+              !hit.querySelector('article, main, [data-testid="push-list-container"]'),
+          );
+          const backdrops = Array.from(document.querySelectorAll('.fixed.inset-0')).filter((el) => {
+            const st = getComputedStyle(el);
+            return st.display !== 'none' && st.visibility !== 'hidden' && st.pointerEvents !== 'none' && Number(st.opacity) > 0;
+          });
+          return {
+            hitCoversScreen,
+            hitTag: hit?.tagName ?? null,
+            hitClass: typeof hit?.className === 'string' ? hit.className.slice(0, 120) : null,
+            backdropCount: backdrops.length,
+          };
+        })()`,
+      );
+      assert(
+        !staleOverlay.hitCoversScreen && staleOverlay.backdropCount === 0,
+        `Expected no stale full-screen overlay after ImageLightbox close, got ${JSON.stringify(staleOverlay)}`,
+      );
 
       // 2. Merged consecutive pushes (3-5F) + >>12 floor preview & return pill
       const hasMergedRange = await evalJs(
@@ -1959,6 +2042,155 @@ async function main() {
       await delay(200);
       await assertNoHorizontalOverflow(cdp, 'mobile-same-thread-light');
       await saveShot(cdp, opts.outDir, 'mobile-same-thread-light.png');
+    });
+
+    await runCheck('Mobile: OLED theme, font scale (80%/150% + article), 3 list densities, push color & (無標題) article', async () => {
+      // 1. Open (無標題) article directly & return without infinite render / error (T0-5).
+      await navigateHash(cdp, '#/Test/M.1798000598.A.000');
+      await waitForArticleTitle(cdp, '(無標題)');
+      await delay(300);
+      await assertNoHorizontalOverflow(cdp, 'mobile-untitled-article');
+      await clickSelector(cdp, '[aria-label="返回列表"]');
+      await waitUntil(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="mobile-bottom-nav"]'))`,
+        6_000,
+        'return from untitled article to list',
+      );
+
+      // 2. Switch to OLED theme & PTT classic push colors, verify pure-black canvas & data-theme.
+      await clickButtonByText(cdp, '[data-testid="mobile-bottom-nav"]', '設定');
+      await waitUntil(
+        cdp,
+        `Array.from(document.querySelectorAll('button')).some((b) => (b.textContent || '').includes('純黑 OLED'))`,
+        8_000,
+        'SettingsPanel OLED theme button',
+      );
+      await clickButtonByText(cdp, null, '純黑 OLED');
+      await delay(150);
+      const oledState = await evalJs(
+        cdp,
+        `(() => ({
+          theme: document.documentElement.getAttribute('data-theme'),
+          bg: getComputedStyle(document.body).backgroundColor,
+        }))()`,
+      );
+      assert(
+        oledState.theme === 'oled' && oledState.bg === 'rgb(0, 0, 0)',
+        `Expected OLED theme with rgb(0, 0, 0) body background, got ${JSON.stringify(oledState)}`,
+      );
+      await clickSelector(cdp, '[data-testid="settings-push-color-style-classic"]');
+      await delay(100);
+      const classicPressed = await evalJs(
+        cdp,
+        `document.querySelector('[data-testid="settings-push-color-style-classic"]')?.getAttribute('aria-pressed')`,
+      );
+      assert(classicPressed === 'true', 'Expected classic push color style button to activate');
+      await assertNoHorizontalOverflow(cdp, 'mobile-settings-oled');
+      await saveShot(cdp, opts.outDir, 'mobile-settings-oled.png');
+
+      // 3. Font scale extremes (80% & 150%) + independent article font scale (T1-2).
+      const setRange = async (selector, value) => {
+        const ok = await evalJs(
+          cdp,
+          `(() => {
+            const el = document.querySelector(${JSON.stringify(selector)});
+            if (!el) return false;
+            const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+            setter.call(el, ${JSON.stringify(String(value))});
+            el.dispatchEvent(new Event('input', { bubbles: true }));
+            el.dispatchEvent(new Event('change', { bubbles: true }));
+            return true;
+          })()`,
+        );
+        assert(ok, `Range slider ${selector} not found`);
+        await delay(120);
+      };
+      await setRange('[data-testid="settings-font-scale-slider"]', 80);
+      const label80 = await evalJs(
+        cdp,
+        `document.querySelector('[data-testid="settings-font-scale-value"]')?.textContent?.trim()`,
+      );
+      assert(label80 === '80%', `Expected font scale 80%, got ${label80}`);
+      await assertNoHorizontalOverflow(cdp, 'mobile-settings-oled-scale-80');
+
+      await setRange('[data-testid="settings-font-scale-slider"]', 150);
+      const label150 = await evalJs(
+        cdp,
+        `document.querySelector('[data-testid="settings-font-scale-value"]')?.textContent?.trim()`,
+      );
+      assert(label150 === '150%', `Expected font scale 150%, got ${label150}`);
+      await assertNoHorizontalOverflow(cdp, 'mobile-settings-oled-scale-150');
+
+      // Toggle independent article font scale ON, verify CSS custom properties update cleanly.
+      await clickSelector(cdp, '[data-testid="settings-article-font-scale-toggle"]');
+      await delay(120);
+      const scaleVars = await evalJs(
+        cdp,
+        `(() => {
+          const cs = getComputedStyle(document.documentElement);
+          return {
+            listScale: cs.getPropertyValue('--font-scale').trim(),
+            articleScale: cs.getPropertyValue('--article-font-scale').trim(),
+            hasArticleInput: Boolean(document.querySelector('#settings-article-font-scale-input')),
+          };
+        })()`,
+      );
+      assert(
+        scaleVars.hasArticleInput,
+        `Expected independent article font scale slider to appear, got ${JSON.stringify(scaleVars)}`,
+      );
+      await setRange('#settings-article-font-scale-input', 120);
+
+      // 4. Verify 3 list densities (comfortable -> compact -> ultra) strictly shrink Hot row height.
+      const measureHotRowHeight = async (density) => {
+        await clickButtonByText(cdp, '[data-testid="mobile-bottom-nav"]', '設定');
+        await waitUntil(
+          cdp,
+          `Boolean(document.querySelector('[data-testid="settings-list-density-${density}"]'))`,
+          6_000,
+          `density ${density} button`,
+        );
+        await clickSelector(cdp, `[data-testid="settings-list-density-${density}"]`);
+        await delay(100);
+        await clickButtonByText(cdp, '[data-testid="mobile-bottom-nav"]', '熱門');
+        await waitUntil(
+          cdp,
+          `Boolean(document.querySelector('[data-article-key]'))`,
+          6_000,
+          `hot list row (${density})`,
+        );
+        await delay(150);
+        await assertNoHorizontalOverflow(cdp, `mobile-hot-oled-${density}-150`);
+        return evalJs(
+          cdp,
+          `(() => {
+            const rows = Array.from(document.querySelectorAll('[data-article-key]')).slice(0, 5);
+            return rows.length ? rows.reduce((sum, r) => sum + r.getBoundingClientRect().height, 0) / rows.length : 0;
+          })()`,
+        );
+      };
+      const hComfort = await measureHotRowHeight('comfortable');
+      const hCompact = await measureHotRowHeight('compact');
+      const hUltra = await measureHotRowHeight('ultra');
+      assert(
+        hComfort > 0 && hComfort >= hCompact && hCompact > hUltra,
+        `Expected Hot row heights comfortable >= compact > ultra, got ${hComfort.toFixed(1)} / ${hCompact.toFixed(1)} / ${hUltra.toFixed(1)}`,
+      );
+
+      // 5. Reset font scale, independent article scale, density, and push color back to defaults.
+      await clickButtonByText(cdp, '[data-testid="mobile-bottom-nav"]', '設定');
+      await waitUntil(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="settings-font-scale-reset"]'))`,
+        6_000,
+        'font scale reset button',
+      );
+      await clickSelector(cdp, '[data-testid="settings-font-scale-reset"]');
+      await clickSelector(cdp, '[data-testid="settings-article-font-scale-toggle"]');
+      await clickSelector(cdp, '[data-testid="settings-list-density-comfortable"]');
+      await clickSelector(cdp, '[data-testid="settings-push-color-style-modern"]');
+      await delay(120);
     });
 
     // =========================================================================

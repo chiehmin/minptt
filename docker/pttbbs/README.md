@@ -49,7 +49,12 @@ npm run bbs:docker:down && npm run bbs:docker:up
 | Board | `TestIP` | `BRD_COMMENT_SHOWIP \| BRD_ALIGNEDCMT` (33-col classic push boundary) |
 | Board | `TestFast` | `TestIP` + `BRD_NO_FAST_COMMENT` (`fastcomment_pause = 2`s) |
 | Board | `TestNoBoo` | `BRD_NO_DOWNVOTE` (verifies boo-to-fallback choice) |
-| Board | `TestFavA`, `TestFavB` | Favorite add / reorder / remove persistence |
+| Board | `TestLock` | `post_limit_logins = 200` (verifies fast posting-restriction rejection, not timeout) |
+| Board | `TestNoCmt` | `BRD_NO_COMMENTS` (verifies comment-disabled board rejection) |
+| Board | `TestNoDel` | `BRD_NOSELFDELPOST` (verifies save-screen warning & self-delete rejection) |
+| Board | `TestAnon` | `BRD_ANONYMOUS \| BRD_DEFAULTANONYMOUS` (default-anonymous posting & `AnonymousBoardRequiredError` abort) |
+| Board | `TestAnonOpt` | `BRD_ANONYMOUS` (optional-anonymous board where blank Enter uses real ID) |
+| Board | `TestFavA`, `TestFavB` | Favorite add / reorder / separator / remove persistence |
 | Board | `TestNest` (`nest` only) | `BRD_SCORE` — single/multiline `vtextarea` comments, edit/delete own comment, `%` rating & `Q -> V` details |
 | Board | `TestNestUp` (`nest` only) | `BRD_SCORE \| BRD_NO_DOWNVOTE` — upvote-only `%` rating |
 | Board | `TestNestRO` (`nest` only) | `BRD_SCORE \| BRD_COMMENT_READONLY` — rejects editing own comments |

@@ -20,6 +20,7 @@ typedef struct {
     const char *desc;
     uint32_t brdattr;
     uint8_t fastcomment_pause;
+    uint8_t post_limit_logins;
 } seed_board_t;
 
 static const seed_board_t kSeedBoards[] = {
@@ -29,12 +30,14 @@ static const seed_board_t kSeedBoards[] = {
         "Classic PTT1 E2E Test Board",
         0,
         0,
+        0,
     },
     {
         "TestIP",
         "TEST",
         "IP-Logging Aligned Board",
         BRD_COMMENT_SHOWIP | BRD_ALIGNEDCMT,
+        0,
         0,
     },
     {
@@ -43,12 +46,54 @@ static const seed_board_t kSeedBoards[] = {
         "Fast-Comment Cooldown 2s Board",
         BRD_COMMENT_SHOWIP | BRD_ALIGNEDCMT | BRD_NO_FAST_COMMENT,
         2,
+        0,
     },
     {
         "TestNoBoo",
         "TEST",
         "No-Downvote Classic Board",
         BRD_NO_DOWNVOTE,
+        0,
+        0,
+    },
+    {
+        "TestLock",
+        "TEST",
+        "Post Login-Limit Guard Board",
+        0,
+        0,
+        200,
+    },
+    {
+        "TestNoCmt",
+        "TEST",
+        "Comments Disabled Board",
+        BRD_NO_COMMENTS,
+        0,
+        0,
+    },
+    {
+        "TestNoDel",
+        "TEST",
+        "No Self-Delete Post Board",
+        BRD_NOSELFDELPOST,
+        0,
+        0,
+    },
+    {
+        "TestAnon",
+        "TEST",
+        "Default Anonymous Board",
+        BRD_ANONYMOUS | BRD_DEFAULTANONYMOUS,
+        0,
+        0,
+    },
+    {
+        "TestAnonOpt",
+        "TEST",
+        "Optional Anonymous Board",
+        BRD_ANONYMOUS,
+        0,
         0,
     },
     {
@@ -57,11 +102,13 @@ static const seed_board_t kSeedBoards[] = {
         "Favorite Sync Test Board A",
         0,
         0,
+        0,
     },
     {
         "TestFavB",
         "TEST",
         "Favorite Sync Test Board B",
+        0,
         0,
         0,
     },
@@ -73,6 +120,7 @@ static const seed_board_t kSeedBoards[] = {
         "Nest Multiline & Rating Board",
         BRD_SCORE,
         0,
+        0,
     },
     {
         "TestNestUp",
@@ -80,12 +128,14 @@ static const seed_board_t kSeedBoards[] = {
         "Nest Rating Upvote-Only Board",
         BRD_SCORE | BRD_NO_DOWNVOTE,
         0,
+        0,
     },
     {
         "TestNestRO",
         "TEST",
         "Nest Read-Only Comments Board",
         BRD_SCORE | BRD_COMMENT_READONLY,
+        0,
         0,
     },
 #endif
@@ -156,6 +206,7 @@ static int seed_boards(void) {
             STRLCPY(b.desc, spec->desc);
             b.brdattr = spec->brdattr;
             b.fastcomment_pause = spec->fastcomment_pause;
+            b.post_limit_logins = spec->post_limit_logins;
             b.level = 0;
             b.gid = 5; /* Citizen square group created by initbbs */
 
@@ -164,8 +215,10 @@ static int seed_boards(void) {
                 fclose(fp);
                 return 1;
             }
-            printf("minptt_seed: added board %s (brdattr=0x%x pause=%u)\n",
-                   spec->name, (unsigned)spec->brdattr, (unsigned)spec->fastcomment_pause);
+            printf("minptt_seed: added board %s (brdattr=0x%x pause=%u logins=%u)\n",
+                   spec->name, (unsigned)spec->brdattr,
+                   (unsigned)spec->fastcomment_pause,
+                   (unsigned)spec->post_limit_logins);
         }
 
         setbpath(bpath, spec->name);

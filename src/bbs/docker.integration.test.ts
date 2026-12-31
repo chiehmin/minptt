@@ -17,9 +17,9 @@ import net from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import NodeWebSocket, { WebSocketServer } from 'ws';
-import { CLASSIC_PUSH_MAX_BYTES, splitPushText } from '../../shared/aid';
+import { CLASSIC_PUSH_MAX_BYTES, getBig5ByteLength, splitPushText } from '../../shared/aid';
 import { wrapCommentForNest } from '../../shared/nestComments';
-import { PttBbsSession } from './session';
+import { isAnonymousRequiredError, PttBbsSession } from './session';
 import type { PushArticleResult } from './session';
 
 const RUN_DOCKER_BBS = process.env.PTT_DOCKER_BBS_TEST === '1';
@@ -141,6 +141,7 @@ async function startLoopbackWsTcpBridge(host: string, port: number): Promise<WsT
 
 interface RawSocketHandle {
   send: (bytes: Uint8Array) => void;
+  close: () => void;
 }
 
 function installLoopbackWebSocketShim(
@@ -172,6 +173,7 @@ function installLoopbackWebSocketShim(
       this.inner.on('open', () => {
         onOpenSocket?.({
           send: (bytes: Uint8Array) => this.send(bytes),
+          close: () => this.inner.terminate(),
         });
         this.onopen?.({});
       });
@@ -305,6 +307,26 @@ function readArticleFileFromContainer(board: string, articleId: string): string 
   }
 }
 
+function listBoardArticleFilesFromContainer(board: string): string[] | null {
+  if (!CONTAINER_NAME) return null;
+  if (!SAFE_CONTAINER_RE.test(CONTAINER_NAME) || !SAFE_SEGMENT_RE.test(board)) {
+    throw new Error(`Unsafe docker exec segment: container=${CONTAINER_NAME} board=${board}`);
+  }
+  const dir = `/home/bbs/boards/${board[0]}/${board}`;
+  try {
+    const out = execFileSync('docker', ['exec', CONTAINER_NAME, 'ls', '-1', dir], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    return out
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter((name) => /^[MG]\.\d+\.A\.[0-9A-F]{3}$/.test(name));
+  } catch {
+    return null;
+  }
+}
+
 async function waitForTcpReady(host: string, port: number, timeoutMs = 15_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -389,9 +411,11 @@ describe.skipIf(!RUN_DOCKER_BBS)('Real Docker pttbbs E2E integration', () => {
       shim.clearStorage();
 
       const bad = createSession();
+      const badStart = Date.now();
       await expect(
         bad.login(USER1, 'wrongpw', { remember: false }),
       ).rejects.toThrow();
+      expect(Date.now() - badStart).toBeLessThan(5_000);
       expect(bad.getSnapshot().isAuthenticated).toBe(false);
       closeSession(bad);
 
@@ -402,11 +426,17 @@ describe.skipIf(!RUN_DOCKER_BBS)('Real Docker pttbbs E2E integration', () => {
       );
       expect(s.getSnapshot().isAuthenticated).toBe(true);
 
-      // Verify raw TELNET_NOP heartbeat keeps the real mbbsd session alive.
-      expect(latestRawSocket).not.toBeNull();
-      latestRawSocket?.send(TELNET_NOP);
+      // Verify raw TELNET_NOP heartbeat & keepalive-only handleAppResume keep mbbsd alive.
+      const sock = latestRawSocket;
+      expect(sock).not.toBeNull();
+      sock?.send(TELNET_NOP);
+      await s.handleAppResume();
       await new Promise((r) => setTimeout(r, 300));
       expect(s.getSnapshot().isAuthenticated).toBe(true);
+
+      // Unexpected abrupt socket drop updates isAuthenticated cleanly.
+      sock?.close();
+      expect(await waitUntil(() => !s.getSnapshot().isAuthenticated, 3_000)).toBe(true);
 
       closeSession(s);
     },
@@ -414,13 +444,13 @@ describe.skipIf(!RUN_DOCKER_BBS)('Real Docker pttbbs E2E integration', () => {
   );
 
   it(
-    'supports concurrent duplicate login keep (autoKeepDuplicate) and explicit kick',
+    'supports concurrent duplicate login auto-keep, explicit keep (false), and explicit kick (true)',
     async () => {
       shim.clearStorage();
       const s1 = createSession();
       await withScreenDump(s1, 's1 login', () => s1.login(USER1, PASS1, { remember: false }));
 
-      // Keep duplicate: s1 stays connected while s2 also completes login.
+      // Auto-keep duplicate: s1 stays connected while s2 also completes login without prompting.
       const s2 = createSession();
       await withScreenDump(s2, 's2 keep duplicate login', () =>
         s2.login(USER1, PASS1, { remember: false, autoKeepDuplicate: true }),
@@ -430,28 +460,42 @@ describe.skipIf(!RUN_DOCKER_BBS)('Real Docker pttbbs E2E integration', () => {
       closeSession(s2);
       await new Promise((r) => setTimeout(r, 400));
 
-      // Explicit kick: s3 pauses at needs_kick_confirm, then kicks s1.
+      // Explicit keep: s3 pauses at needs_kick_confirm, then chooses "保留其他連線" (false).
       const s3 = createSession();
-      await withScreenDump(s3, 's3 login expecting duplicate prompt', () =>
+      await withScreenDump(s3, 's3 login expecting duplicate prompt (keep)', () =>
         s3.login(USER1, PASS1, { remember: false, autoKeepDuplicate: false }),
       );
-      if (s3.getSnapshot().status === 'needs_kick_confirm') {
-        await withScreenDump(s3, 's3 respondKickDuplicate(true)', () =>
-          s3.respondKickDuplicate(true),
+      expect(s3.getSnapshot().status).toBe('needs_kick_confirm');
+      await withScreenDump(s3, 's3 respondKickDuplicate(false)', () =>
+        s3.respondKickDuplicate(false),
+      );
+      expect(s3.getSnapshot().isAuthenticated).toBe(true);
+      expect(s1.getSnapshot().isAuthenticated).toBe(true);
+      closeSession(s3);
+      await new Promise((r) => setTimeout(r, 400));
+
+      // Explicit kick: s4 pauses at needs_kick_confirm, then kicks s1.
+      const s4 = createSession();
+      await withScreenDump(s4, 's4 login expecting duplicate prompt (kick)', () =>
+        s4.login(USER1, PASS1, { remember: false, autoKeepDuplicate: false }),
+      );
+      if (s4.getSnapshot().status === 'needs_kick_confirm') {
+        await withScreenDump(s4, 's4 respondKickDuplicate(true)', () =>
+          s4.respondKickDuplicate(true),
         );
       }
-      expect(s3.getSnapshot().isAuthenticated).toBe(true);
+      expect(s4.getSnapshot().isAuthenticated).toBe(true);
       const s1Dropped = await waitUntil(() => !s1.getSnapshot().isAuthenticated, 5_000);
       expect(s1Dropped).toBe(true);
 
       closeSession(s1);
-      closeSession(s3);
+      closeSession(s4);
     },
-    60_000,
+    90_000,
   );
 
   it(
-    'runs full classic article lifecycle (post, edit title, push, push-safe edit body, reply, delete)',
+    'runs full article lifecycle (category, byte bounds, edit title/body/combined, quote reply, delete)',
     async () => {
       shim.clearStorage();
       const s = createSession();
@@ -459,10 +503,18 @@ describe.skipIf(!RUN_DOCKER_BBS)('Real Docker pttbbs E2E integration', () => {
         s.login(USER1, PASS1, { remember: false, autoKeepDuplicate: true }),
       );
 
-      const post = await withScreenDump(s, 'postArticle TestClassic', () =>
+      // Upfront Big5 byte limit guards (44B post title, 64B edit title).
+      const exact44Title = `a${'字'.repeat(18)}`; // "[測試] " (7) + 1 + 36 = 44 Big5 bytes
+      expect(getBig5ByteLength(`[測試] ${exact44Title}`)).toBe(44);
+      await expect(
+        s.postArticle({ board: 'TestClassic', category: '測試', title: `${exact44Title}x`, body: 'x' }),
+      ).rejects.toThrow(/44/);
+
+      const post = await withScreenDump(s, 'postArticle TestClassic (44B category title)', () =>
         s.postArticle({
           board: 'TestClassic',
-          title: 'Docker E2E 測試文',
+          category: '測試',
+          title: exact44Title,
           body: '第一行內文\n第二行內文',
         }),
       );
@@ -472,11 +524,17 @@ describe.skipIf(!RUN_DOCKER_BBS)('Real Docker pttbbs E2E integration', () => {
       const aid = post.aid!;
       const articleId = post.articleId!;
 
-      await withScreenDump(s, 'editArticleTitle', () =>
+      const exact64Title = `[測試] a${'標'.repeat(28)}`; // 7 + 1 + 56 = 64 Big5 bytes
+      expect(getBig5ByteLength(exact64Title)).toBe(64);
+      await expect(
+        s.editArticleTitle({ board: 'TestClassic', aid, title: `${exact64Title}x` }),
+      ).rejects.toThrow(/64/);
+
+      await withScreenDump(s, 'editArticleTitle (64B)', () =>
         s.editArticleTitle({
           board: 'TestClassic',
           aid,
-          title: '[測試] 修改後標題',
+          title: exact64Title,
         }),
       );
 
@@ -495,16 +553,27 @@ describe.skipIf(!RUN_DOCKER_BBS)('Real Docker pttbbs E2E integration', () => {
         }),
       );
 
+      // Combined editArticle (title + body in one queued op) must also preserve pushes.
+      await withScreenDump(s, 'editArticle (combined title + body)', () =>
+        s.editArticle({
+          board: 'TestClassic',
+          aid,
+          title: '[測試] 合併編輯後標題',
+          body: '合併編輯正文第一行\n合併編輯正文第二行',
+          originalBody: '更新後的正文第一行\n更新後的正文第二行',
+        }),
+      );
+
       const raw = readArticleFileFromContainer('TestClassic', articleId);
       if (raw !== null) {
-        expect(raw).toContain('更新後的正文第一行');
-        expect(raw).toContain('更新後的正文第二行');
+        expect(raw).toContain('合併編輯正文第一行');
+        expect(raw).toContain('合併編輯正文第二行');
         expect(raw).toContain('※ 發信站:');
         expect(raw).toContain(keptPush);
       }
 
-      // Keep reply >= 25 runes so nest.svc's default min_reply_runes = 20 keeps it as a full reply.
-      const reply = await withScreenDump(s, 'replyArticle', () =>
+      // Keep replies >= 25 runes so nest.svc's default min_reply_runes = 20 keeps them as full replies.
+      const reply = await withScreenDump(s, 'replyArticle (no quote)', () =>
         s.replyArticle({
           board: 'TestClassic',
           aid,
@@ -514,11 +583,216 @@ describe.skipIf(!RUN_DOCKER_BBS)('Real Docker pttbbs E2E integration', () => {
       );
       expect(reply.aid).toMatch(/^#[A-Za-z0-9_-]{8}$/);
 
+      const quotedReply = await withScreenDump(s, 'replyArticle (quoteOriginal: true)', () =>
+        s.replyArticle({
+          board: 'TestClassic',
+          aid,
+          body: '這是包含引言的 Docker E2E 回文測試內容，長度同樣刻意超過二十個字。',
+          quoteOriginal: true,
+        }),
+      );
+      expect(quotedReply.aid).toMatch(/^#[A-Za-z0-9_-]{8}$/);
+      const quotedRaw = readArticleFileFromContainer('TestClassic', quotedReply.articleId!);
+      if (quotedRaw !== null) {
+        expect(quotedRaw).toContain('合併編輯正文第一行');
+        expect(quotedRaw).toMatch(/※ 引述|:/);
+      }
+
+      await withScreenDump(s, 'deleteArticle quotedReply', () =>
+        s.deleteArticle('TestClassic', quotedReply.aid!),
+      );
       await withScreenDump(s, 'deleteArticle reply', () =>
         s.deleteArticle('TestClassic', reply.aid!),
       );
       await withScreenDump(s, 'deleteArticle original', () =>
         s.deleteArticle('TestClassic', aid),
+      );
+
+      closeSession(s);
+    },
+    150_000,
+  );
+
+  it(
+    'enforces board guards, prompt-spoofing immunity, invalid #AID recovery, and delete safety',
+    async () => {
+      shim.clearStorage();
+      const s1 = createSession();
+      await withScreenDump(s1, 's1 login', () =>
+        s1.login(USER1, PASS1, { remember: false, autoKeepDuplicate: true }),
+      );
+
+      // 1. Prompt-spoofing title on board rows 3..21 must never hijack prompt detection.
+      const spoof = await withScreenDump(s1, 'post prompt-spoofing title', () =>
+        s1.postArticle({
+          board: 'TestClassic',
+          title: '水桶 確定[y/N] 分類 禁止推薦',
+          body: '驗證看板標題關鍵字不會誤觸提示偵測。',
+        }),
+      );
+      expect(spoof.aid).toBeTruthy();
+      await withScreenDump(s1, 'push prompt-spoofing post', () =>
+        s1.pushArticle('TestClassic', spoof.aid!, 'arrow', '確認可正常推文'),
+      );
+      await withScreenDump(s1, 'editTitle prompt-spoofing post', () =>
+        s1.editArticleTitle({ board: 'TestClassic', aid: spoof.aid!, title: '[測試] 標題偽裝通過' }),
+      );
+      await withScreenDump(s1, 'delete prompt-spoofing post', () =>
+        s1.deleteArticle('TestClassic', spoof.aid!),
+      );
+
+      // 2. TestLock (post_limit_logins = 200) rejects immediately instead of waiting for timeout.
+      const lockStart = Date.now();
+      await expect(
+        s1.postArticle({ board: 'TestLock', title: '權限不足測試', body: '不應成功發文' }),
+      ).rejects.toThrow(/限制|權限|門檻|登入/);
+      expect(Date.now() - lockStart).toBeLessThan(6_000);
+
+      // 3. Invalid #AID rejects cleanly on row-22 overlay without wedging the session.
+      await expect(
+        s1.pushArticle('TestClassic', '#1AAAAAAA0', 'arrow', '無效代碼'),
+      ).rejects.toThrow();
+
+      // 4. TestNoDel (BRD_NOSELFDELPOST): save warning succeeds, self-delete is rejected.
+      const noDel = await withScreenDump(s1, 'post TestNoDel', () =>
+        s1.postArticle({ board: 'TestNoDel', title: '禁止自刪測試', body: '作者應無法自刪此文。' }),
+      );
+      expect(noDel.aid).toBeTruthy();
+      await expect(s1.deleteArticle('TestNoDel', noDel.aid!)).rejects.toThrow();
+      const noDelRaw = readArticleFileFromContainer('TestNoDel', noDel.articleId!);
+      if (noDelRaw !== null) {
+        expect(noDelRaw).toContain('作者應無法自刪此文');
+      }
+
+      // 5. Cross-user delete & TestNoCmt (BRD_NO_COMMENTS) rejections.
+      const s2 = createSession();
+      await withScreenDump(s2, 's2 login', () =>
+        s2.login(USER2, PASS2, { remember: false, autoKeepDuplicate: true }),
+      );
+      const otherPost = await withScreenDump(s2, 's2 post TestClassic', () =>
+        s2.postArticle({ board: 'TestClassic', title: '他人文章不可刪', body: 'USER2 擁有此文。' }),
+      );
+      const noCmtPost = await withScreenDump(s2, 's2 post TestNoCmt', () =>
+        s2.postArticle({ board: 'TestNoCmt', title: '禁止留言測試', body: '此板禁止推文留言。' }),
+      );
+
+      await expect(s1.deleteArticle('TestClassic', otherPost.aid!)).rejects.toThrow();
+      const otherStillThere = readArticleFileFromContainer('TestClassic', otherPost.articleId!);
+      if (otherStillThere !== null) {
+        expect(otherStillThere).toContain('USER2 擁有此文');
+      }
+      await expect(
+        s1.pushArticle('TestNoCmt', noCmtPost.aid!, 'push', '不應成功推文'),
+      ).rejects.toThrow();
+
+      // Confirm s1 is still responsive after multiple rejections.
+      await expect(withScreenDump(s1, 's1 post-error fetchFavorites', () =>
+        s1.fetchFavorites({ force: true }),
+      )).resolves.toBeInstanceOf(Array);
+
+      await withScreenDump(s2, 's2 delete otherPost', () =>
+        s2.deleteArticle('TestClassic', otherPost.aid!),
+      );
+      await withScreenDump(s2, 's2 delete noCmtPost', () =>
+        s2.deleteArticle('TestNoCmt', noCmtPost.aid!),
+      );
+      closeSession(s1);
+      closeSession(s2);
+    },
+    120_000,
+  );
+
+  it(
+    'handles default and optional anonymous boards without leaking real ID',
+    async () => {
+      shim.clearStorage();
+
+      // 1. anonymous: undefined must abort with AnonymousBoardRequiredError and not publish.
+      const beforeAnon = listBoardArticleFilesFromContainer('TestAnon');
+      const sUndef = createSession();
+      await withScreenDump(sUndef, 'sUndef login', () =>
+        sUndef.login(USER1, PASS1, { remember: false, autoKeepDuplicate: true }),
+      );
+      const undefErr = await sUndef
+        .postArticle({ board: 'TestAnon', title: '未決定是否匿名', body: '不應直接送出。' })
+        .catch((err) => err);
+      const undefScreen = getScreenDump(sUndef);
+      closeSession(sUndef);
+      await new Promise((r) => setTimeout(r, 300));
+      expect(
+        isAnonymousRequiredError(undefErr),
+        `Expected AnonymousBoardRequiredError, got ${String(undefErr)}\n${undefScreen}`,
+      ).toBe(true);
+      if (beforeAnon !== null) {
+        const afterAnon = listBoardArticleFilesFromContainer('TestAnon');
+        expect(afterAnon?.length).toBe(beforeAnon.length);
+      }
+
+      // 2. TestAnon (BRD_ANONYMOUS | BRD_DEFAULTANONYMOUS): explicit true vs false.
+      const s = createSession();
+      await withScreenDump(s, 's login', () =>
+        s.login(USER1, PASS1, { remember: false, autoKeepDuplicate: true }),
+      );
+      const anonTrue = await withScreenDump(s, 'TestAnon anonymous: true', () =>
+        s.postArticle({
+          board: 'TestAnon',
+          title: '預設匿名板匿名發文',
+          body: '應以 Anonymous. 發表。',
+          anonymous: true,
+        }),
+      );
+      const anonTrueRaw = readArticleFileFromContainer('TestAnon', anonTrue.articleId!);
+      if (anonTrueRaw !== null) {
+        expect(anonTrueRaw).toContain('Anonymous.');
+        expect(anonTrueRaw).not.toContain(`作者: ${USER1}`);
+      }
+
+      const anonFalse = await withScreenDump(s, 'TestAnon anonymous: false', () =>
+        s.postArticle({
+          board: 'TestAnon',
+          title: '預設匿名板真名發文',
+          body: '應以真實帳號發表。',
+          anonymous: false,
+        }),
+      );
+      const anonFalseRaw = readArticleFileFromContainer('TestAnon', anonFalse.articleId!);
+      if (anonFalseRaw !== null) {
+        expect(anonFalseRaw).toContain(USER1);
+      }
+      await withScreenDump(s, 'delete TestAnon real-ID post', () =>
+        s.deleteArticle('TestAnon', anonFalse.aid!),
+      );
+
+      // 3. TestAnonOpt (BRD_ANONYMOUS without BRD_DEFAULTANONYMOUS): blank Enter uses real ID,
+      //    so anonymous: true MUST still publish as Anonymous. (never leak real ID).
+      const optTrue = await withScreenDump(s, 'TestAnonOpt anonymous: true', () =>
+        s.postArticle({
+          board: 'TestAnonOpt',
+          title: '選用匿名板匿名發文',
+          body: '不可誤用真實帳號發表。',
+          anonymous: true,
+        }),
+      );
+      const optTrueRaw = readArticleFileFromContainer('TestAnonOpt', optTrue.articleId!);
+      if (optTrueRaw !== null) {
+        expect(optTrueRaw).toContain('Anonymous.');
+        expect(optTrueRaw).not.toContain(`作者: ${USER1}`);
+      }
+
+      const optFalse = await withScreenDump(s, 'TestAnonOpt anonymous: false', () =>
+        s.postArticle({
+          board: 'TestAnonOpt',
+          title: '選用匿名板真名發文',
+          body: '選用真名應以真實帳號發表。',
+          anonymous: false,
+        }),
+      );
+      const optFalseRaw = readArticleFileFromContainer('TestAnonOpt', optFalse.articleId!);
+      if (optFalseRaw !== null) {
+        expect(optFalseRaw).toContain(USER1);
+      }
+      await withScreenDump(s, 'delete TestAnonOpt real-ID post', () =>
+        s.deleteArticle('TestAnonOpt', optFalse.aid!),
       );
 
       closeSession(s);
@@ -631,6 +905,41 @@ describe.skipIf(!RUN_DOCKER_BBS)('Real Docker pttbbs E2E integration', () => {
       );
       expect(noBooCount).toBe(1);
       closeSession(s2);
+    },
+    90_000,
+  );
+
+  it(
+    'reads tail pushes on a multi-page classic pmore article via G and previous-page merge',
+    async () => {
+      shim.clearStorage();
+      const s = createSession();
+      await withScreenDump(s, 'login', () =>
+        s.login(USER1, PASS1, { remember: false, autoKeepDuplicate: true }),
+      );
+      const longBody = Array.from({ length: 34 }, (_, i) => `長文內文第 ${String(i + 1).padStart(2, '0')} 行`).join('\n');
+      const post = await withScreenDump(s, 'post long classic article', () =>
+        s.postArticle({ board: 'TestClassic', title: '長文 pmore 推文同步', body: longBody }),
+      );
+      const aid = post.aid!;
+      for (const line of ['尾端推文一', '尾端推文二', '尾端推文三', '尾端推文四']) {
+        await withScreenDump(s, `push ${line}`, () =>
+          s.pushArticle('TestClassic', aid, 'arrow', line),
+        );
+      }
+      const tail = await withScreenDump(s, 'fetchArticleTailPushes classic long', () =>
+        s.fetchArticleTailPushes('TestClassic', aid, USER1),
+      );
+      const rendered = tail.rawLines.join('\n');
+      const pushTexts = tail.pushes.map((p) => p.content).join('\n');
+      const combined = `${rendered}\n${pushTexts}`;
+      expect(combined).toContain('尾端推文一');
+      expect(combined).toContain('尾端推文四');
+
+      await withScreenDump(s, 'delete long classic article', () =>
+        s.deleteArticle('TestClassic', aid),
+      );
+      closeSession(s);
     },
     90_000,
   );
@@ -847,6 +1156,12 @@ describe.skipIf(!RUN_DOCKER_BBS)('Real Docker pttbbs E2E integration', () => {
           s.login(USER1, PASS1, { remember: false, autoKeepDuplicate: true }),
         );
 
+        // Unrated post returns empty voter list cleanly.
+        const initialRating = await withScreenDump(s, 'fetchArticleRatingDetails unrated', () =>
+          s.fetchArticleRatingDetails('TestNest', scorePost.aid!),
+        );
+        expect(initialRating.items).toEqual([]);
+
         const up = await withScreenDump(s, 'rateArticle +1', () =>
           s.rateArticle('TestNest', scorePost.aid!, 1),
         );
@@ -914,10 +1229,68 @@ describe.skipIf(!RUN_DOCKER_BBS)('Real Docker pttbbs E2E integration', () => {
       },
       120_000,
     );
+
+    it(
+      'returns empty listMyComments when none exist and preserves own comment when author edits body on TestNest',
+      async () => {
+        shim.clearStorage();
+        const s = createSession();
+        await withScreenDump(s, 'login author', () =>
+          s.login(USER1, PASS1, { remember: false, autoKeepDuplicate: true }),
+        );
+        const post = await withScreenDump(s, 'post TestNest author edit', () =>
+          s.postArticle({
+            board: 'TestNest',
+            title: 'Nest 作者修文與空留言清單',
+            body: '初始作者正文內容。',
+          }),
+        );
+        const aid = post.aid!;
+
+        // 0 own comments -> []
+        const emptyBefore = await withScreenDump(s, 'listMyComments empty', () =>
+          s.listMyComments('TestNest', aid),
+        );
+        expect(emptyBefore).toEqual([]);
+
+        // Author comments, then edits article body (exercises `E -> [1] 文章內文` disambiguation).
+        await withScreenDump(s, 'author comment', () =>
+          s.pushArticle('TestNest', aid, 'arrow', '作者自留的測試留言'),
+        );
+        await withScreenDump(s, 'author editArticleBody with own comment', () =>
+          s.editArticleBody({
+            board: 'TestNest',
+            aid,
+            body: '修文後的作者正文內容。',
+            originalBody: '初始作者正文內容。',
+          }),
+        );
+        const raw = readArticleFileFromContainer('TestNest', post.articleId!);
+        if (raw !== null) {
+          expect(raw).toContain('修文後的作者正文內容');
+          expect(raw).toContain('作者自留的測試留言');
+        }
+
+        // Delete the only own comment -> listMyComments returns [] again.
+        await withScreenDump(s, 'delete only own comment', () =>
+          s.deleteMyComment('TestNest', aid, 1),
+        );
+        const emptyAfter = await withScreenDump(s, 'listMyComments after delete all', () =>
+          s.listMyComments('TestNest', aid),
+        );
+        expect(emptyAfter).toEqual([]);
+
+        await withScreenDump(s, 'delete TestNest author edit post', () =>
+          s.deleteArticle('TestNest', aid),
+        );
+        closeSession(s);
+      },
+      120_000,
+    );
   });
 
   it(
-    'syncs favorites add, reorder, and remove across a fresh session',
+    'serializes concurrent FIFO ops/dedup and syncs favorites add, reorder, separator, and remove',
     async () => {
       shim.clearStorage();
       const s1 = createSession();
@@ -925,11 +1298,26 @@ describe.skipIf(!RUN_DOCKER_BBS)('Real Docker pttbbs E2E integration', () => {
         s1.login(USER1, PASS1, { remember: false, autoKeepDuplicate: true }),
       );
 
+      // Concurrent non-forced fetchFavorites dedup + FIFO serialization alongside fetchMailList.
+      const [fav1, fav2, initialMail] = await withScreenDump(s1, 'concurrent FIFO/dedup', () =>
+        Promise.all([
+          s1.fetchFavorites({ force: false }),
+          s1.fetchFavorites({ force: false }),
+          s1.fetchMailList(1),
+        ]),
+      );
+      expect(fav1).toEqual(fav2);
+      expect(Array.isArray(initialMail)).toBe(true);
+
       await withScreenDump(s1, 'addFavoriteBoard TestFavA', () => s1.addFavoriteBoard('TestFavA'));
+      await withScreenDump(s1, 'addFavoriteBoard TestFavA (idempotent)', () =>
+        s1.addFavoriteBoard('TestFavA'),
+      );
       await withScreenDump(s1, 'addFavoriteBoard TestFavB', () => s1.addFavoriteBoard('TestFavB'));
       const afterAdd = await withScreenDump(s1, 'fetchFavorites after add', () =>
         s1.fetchFavorites({ force: true }),
       );
+      expect(afterAdd.filter((b) => b.toLowerCase() === 'testfava')).toHaveLength(1);
       const idxA = afterAdd.findIndex((b) => b.toLowerCase() === 'testfava');
       const idxB = afterAdd.findIndex((b) => b.toLowerCase() === 'testfavb');
       expect(idxA).toBeGreaterThanOrEqual(0);
@@ -938,19 +1326,40 @@ describe.skipIf(!RUN_DOCKER_BBS)('Real Docker pttbbs E2E integration', () => {
       await withScreenDump(s1, 'moveFavoriteBoard TestFavB before TestFavA', () =>
         s1.moveFavoriteBoard('TestFavB', idxA),
       );
+      const treeBeforeSep = await withScreenDump(s1, 'fetchFavoriteTree before sep', () =>
+        s1.fetchFavoriteTree({ force: true }),
+      );
+      const sepCountBefore = treeBeforeSep.tree.filter((n) => n.kind === 'separator').length;
+      await withScreenDump(s1, 'addFavoriteSeparator after TestFavB', () =>
+        s1.addFavoriteSeparator('TestFavB', 'after'),
+      );
       closeSession(s1);
 
-      // Re-login on a brand-new session to confirm persistence in pttbbs.
+      // Re-login on a brand-new session to confirm order & separator persistence in pttbbs.
       const s2 = createSession();
       await withScreenDump(s2, 'login s2', () =>
         s2.login(USER1, PASS1, { remember: false, autoKeepDuplicate: true }),
       );
-      const persisted = await withScreenDump(s2, 'fetchFavorites persisted', () =>
-        s2.fetchFavorites({ force: true }),
+      const persistedTree = await withScreenDump(s2, 'fetchFavoriteTree persisted', () =>
+        s2.fetchFavoriteTree({ force: true }),
       );
+      const persisted = persistedTree.boards;
       expect(persisted.findIndex((b) => b.toLowerCase() === 'testfavb')).toBeLessThan(
         persisted.findIndex((b) => b.toLowerCase() === 'testfava'),
       );
+      const sepCountAfter = persistedTree.tree.filter((n) => n.kind === 'separator').length;
+      expect(sepCountAfter).toBe(sepCountBefore + 1);
+
+      await withScreenDump(s2, 'removeFavoriteSeparator between TestFavB and TestFavA', () =>
+        s2.removeFavoriteSeparator(sepCountBefore, {
+          prevBoard: 'TestFavB',
+          nextBoard: 'TestFavA',
+        }),
+      );
+      const treeAfterRemove = await withScreenDump(s2, 'fetchFavoriteTree after remove sep', () =>
+        s2.fetchFavoriteTree({ force: true }),
+      );
+      expect(treeAfterRemove.tree.filter((n) => n.kind === 'separator').length).toBe(sepCountBefore);
 
       await withScreenDump(s2, 'removeFavoriteBoard TestFavA', () =>
         s2.removeFavoriteBoard('TestFavA'),
@@ -960,26 +1369,76 @@ describe.skipIf(!RUN_DOCKER_BBS)('Real Docker pttbbs E2E integration', () => {
       );
       closeSession(s2);
     },
-    90_000,
+    120_000,
   );
 
   it(
-    'sends, lists, reads, and deletes mail between two seeded accounts',
+    'handles empty inbox, self-mail, saveCopy, spoofed subject, multi-page read, unread toggle, and safe deleteMail',
     async () => {
       shim.clearStorage();
+
+      // 1. Fresh USER2 inbox returns [] quickly (not a 6s timeout).
+      const recipientCheck = createSession();
+      await withScreenDump(recipientCheck, 'recipientCheck login', () =>
+        recipientCheck.login(USER2, PASS2, { remember: false, autoKeepDuplicate: true }),
+      );
+      const emptyStart = Date.now();
+      const emptyMails = await withScreenDump(recipientCheck, 'fetchMailList empty', () =>
+        recipientCheck.fetchMailList(1),
+      );
+      expect(emptyMails).toEqual([]);
+      expect(Date.now() - emptyStart).toBeLessThan(5_000);
+      closeSession(recipientCheck);
+
+      // 2. Self-mail + saveCopy + 3 mails (A spoofed multi-page, B middle, C newest).
       const sender = createSession();
       await withScreenDump(sender, 'sender login', () =>
         sender.login(USER1, PASS1, { remember: false, autoKeepDuplicate: true }),
       );
 
-      const subject = 'Docker 站內信測試';
-      const body = '你好，這是自動化端對端站內信。\n第二行測試內容！';
-      await withScreenDump(sender, 'sendMail', () =>
-        sender.sendMail({ to: USER2, subject, body, saveCopy: false }),
+      const selfSubj = '寄給自己的備忘信';
+      await withScreenDump(sender, 'sendMail self', () =>
+        sender.sendMail({ to: USER1, subject: selfSubj, body: '自寄信內容確認。', saveCopy: false }),
       );
+
+      const subjA = '確定要刪除 測試信A';
+      const bodyA = Array.from({ length: 30 }, (_, i) => `多頁信件第 ${String(i + 1).padStart(2, '0')} 行標記`).join('\n');
+      const subjB = '測試信B 中間刪除目標';
+      const subjC = '測試信C 必須保留';
+
+      await withScreenDump(sender, 'sendMail A (saveCopy)', () =>
+        sender.sendMail({ to: USER2, subject: subjA, body: bodyA, saveCopy: true }),
+      );
+      await withScreenDump(sender, 'sendMail B', () =>
+        sender.sendMail({ to: USER2, subject: subjB, body: '第二封信內容', saveCopy: false }),
+      );
+      await withScreenDump(sender, 'sendMail C', () =>
+        sender.sendMail({ to: USER2, subject: subjC, body: '第三封信內容', saveCopy: false }),
+      );
+
+      // Confirm sender got both self-mail and saved copy (`saveCopy: true`).
+      const senderMails = await withScreenDump(sender, 'sender fetchMailList', () =>
+        sender.fetchMailList(1),
+      );
+      expect(
+        senderMails.some((m) => m.title.includes(selfSubj)),
+        `Expected self-mail in ${JSON.stringify(senderMails)}`,
+      ).toBe(true);
+      expect(
+        senderMails.some((m) => m.title.includes('測試信A')),
+        `Expected saveCopy of 測試信A in ${JSON.stringify(senderMails)}`,
+      ).toBe(true);
+      for (const m of [...senderMails].sort((a, b) => b.index - a.index)) {
+        if (m.title.includes(selfSubj) || m.title.includes('測試信A')) {
+          await withScreenDump(sender, `delete sender mail ${m.index}`, () =>
+            sender.deleteMail(m.index, { author: m.author, title: m.title }),
+          );
+        }
+      }
       const senderAfterScreen = getScreenDump(sender);
       closeSession(sender);
 
+      // 3. Recipient checks unread -> read, multi-page detail, fingerprint mismatch, targeted delete.
       const recipient = createSession();
       await withScreenDump(recipient, 'recipient login', () =>
         recipient.login(USER2, PASS2, { remember: false, autoKeepDuplicate: true }),
@@ -988,52 +1447,65 @@ describe.skipIf(!RUN_DOCKER_BBS)('Real Docker pttbbs E2E integration', () => {
       let mails = await withScreenDump(recipient, 'fetchMailList', () =>
         recipient.fetchMailList(1),
       );
-      let match = mails.find((m) => m.title.includes(subject));
-      if (!match) {
+      if (mails.length < 3) {
         await new Promise((r) => setTimeout(r, 1_500));
         mails = await withScreenDump(recipient, 'fetchMailList retry', () =>
           recipient.fetchMailList(1),
         );
-        match = mails.find((m) => m.title.includes(subject));
       }
-      if (!match) {
-        let homeListing = '(docker exec unavailable)';
-        if (CONTAINER_NAME && SAFE_CONTAINER_RE.test(CONTAINER_NAME)) {
-          try {
-            homeListing = execFileSync(
-              'docker',
-              ['exec', CONTAINER_NAME, 'ls', '-la', `/home/bbs/home/${USER2[0]}/${USER2}`],
-              { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
-            );
-          } catch (err) {
-            homeListing = `ls failed: ${err instanceof Error ? err.message : String(err)}`;
-          }
-        }
+      const mailA = mails.find((m) => m.title.includes(subjA));
+      const mailB = mails.find((m) => m.title.includes(subjB));
+      const mailC = mails.find((m) => m.title.includes(subjC));
+      if (!mailA || !mailB || !mailC) {
         throw new Error(
-          `Expected mail containing "${subject}" for ${USER2}, got mails=${JSON.stringify(mails)}\n` +
-            `--- recipient home ---\n${homeListing}\n` +
+          `Expected 3 mails (A/B/C) for ${USER2}, got ${JSON.stringify(mails)}\n` +
             `--- sender screen ---\n${senderAfterScreen}\n` +
             `--- recipient screen ---\n${getScreenDump(recipient)}`,
         );
       }
 
-      const detail = await withScreenDump(recipient, 'fetchMailDetail', () =>
-        recipient.fetchMailDetail(match!.index, match!, true, {
-          author: match!.author,
-          title: match!.title,
+      expect(mailA.isUnread).toBe(true);
+      const detailA = await withScreenDump(recipient, 'fetchMailDetail A (multi-page)', () =>
+        recipient.fetchMailDetail(mailA.index, mailA, true, {
+          author: mailA.author,
+          title: mailA.title,
         }),
       );
-      expect(detail.lines.join('\n')).toContain('自動化端對端站內信');
-      expect(detail.lines.join('\n')).toContain('第二行測試內容');
+      const detailText = detailA.lines.join('\n');
+      expect(detailText).toContain('多頁信件第 01 行標記');
+      expect(detailText).toContain('多頁信件第 30 行標記');
 
-      await withScreenDump(recipient, 'deleteMail', () =>
-        recipient.deleteMail(match!.index, {
-          author: match!.author,
-          title: match!.title,
-        }),
+      const afterRead = await withScreenDump(recipient, 'fetchMailList after reading A', () =>
+        recipient.fetchMailList(1),
       );
+      expect(afterRead.find((m) => m.index === mailA.index)?.isUnread).toBe(false);
+
+      // Mismatched expected fingerprint must abort without deleting.
+      await expect(
+        recipient.deleteMail(mailB.index, { author: mailB.author, title: '故意不符的主旨' }),
+      ).rejects.toThrow();
+
+      // Delete middle mail B only; A and C must remain intact.
+      await withScreenDump(recipient, 'deleteMail B', () =>
+        recipient.deleteMail(mailB.index, { author: mailB.author, title: mailB.title }),
+      );
+      const afterDelB = await withScreenDump(recipient, 'fetchMailList after deleting B', () =>
+        recipient.fetchMailList(1),
+      );
+      expect(afterDelB.some((m) => m.title.includes(subjB))).toBe(false);
+      expect(afterDelB.some((m) => m.title.includes(subjA))).toBe(true);
+      expect(afterDelB.some((m) => m.title.includes(subjC))).toBe(true);
+
+      // Clean up remaining A and C (highest index first).
+      for (const m of [...afterDelB].sort((a, b) => b.index - a.index)) {
+        if (m.title.includes(subjA) || m.title.includes(subjC)) {
+          await withScreenDump(recipient, `deleteMail cleanup ${m.index}`, () =>
+            recipient.deleteMail(m.index, { author: m.author, title: m.title }),
+          );
+        }
+      }
       closeSession(recipient);
     },
-    90_000,
+    150_000,
   );
 });

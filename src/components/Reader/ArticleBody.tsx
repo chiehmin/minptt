@@ -344,7 +344,6 @@ export const ArticleBody = React.memo(function ArticleBody({
                     url={previewUrl}
                     autoLoad={showLinkPreviews}
                     autoLoadImages={autoLoadImages}
-                    onOpenLightbox={onOpenLightbox}
                     onOpenLink={onOpenLink}
                   />
                 ))}

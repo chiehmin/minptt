@@ -572,7 +572,6 @@ export interface LinkPreviewCardProps {
   autoLoad: boolean;
   autoLoadImages?: boolean;
   compact?: boolean;
-  onOpenLightbox?: (url: string) => void;
   onOpenLink?: (url: string) => void;
 }
 
@@ -581,7 +580,6 @@ export function LinkPreviewCard({
   autoLoad,
   autoLoadImages = true,
   compact = false,
-  onOpenLightbox,
   onOpenLink,
 }: LinkPreviewCardProps) {
   const safeTargetUrl = safeHttpUrl(url);
@@ -600,6 +598,7 @@ export function LinkPreviewCard({
   });
   const [loadedImgUrl, setLoadedImgUrl] = useState('');
   const sentinelRef = useRef<HTMLDivElement | null>(null);
+  const deferredUrlRef = useRef<string | null>(null);
   const { wrapperRef, compensateHeightChange, scrollAnchor } = useAboveViewportScrollAnchor(url);
   const setSentinelEl = useCallback(
     (node: HTMLDivElement | null) => {
@@ -615,7 +614,8 @@ export function LinkPreviewCard({
     [wrapperRef],
   );
 
-  const cachedSync = eligible ? getCachedLinkPreview(url) : undefined;
+  const cachedSync =
+    eligible && deferredUrlRef.current !== url ? getCachedLinkPreview(url) : undefined;
   const preview =
     previewState.url === url && previewState.data !== undefined
       ? previewState.data
@@ -627,7 +627,7 @@ export function LinkPreviewCard({
     return getImageFallbackCandidates(upgradeKnownHttpsImageUrl(previewImgKey));
   }, [previewImgKey]);
 
-  const fallbackOpenImage = useCallback(() => {
+  const openPreviewTarget = useCallback(() => {
     if (!safeTargetUrl) return;
     if (onOpenLink) onOpenLink(safeTargetUrl);
     else void openExternalUrl(safeTargetUrl);
@@ -682,12 +682,16 @@ export function LinkPreviewCard({
     const commitPreview = (data: LinkPreviewData | null) => {
       if (cancelled) return;
       if (data && scrollAnchor?.isUserInteracting() && isStrictlyAboveViewport()) {
+        deferredUrlRef.current = url;
         clearRetryTimer();
         retryTimer = setTimeout(() => {
           retryTimer = null;
           commitPreview(data);
         }, 160);
         return;
+      }
+      if (deferredUrlRef.current === url) {
+        deferredUrlRef.current = null;
       }
       setPreviewState({ url, data });
     };
@@ -745,6 +749,9 @@ export function LinkPreviewCard({
 
     return () => {
       cancelled = true;
+      if (deferredUrlRef.current === url) {
+        deferredUrlRef.current = null;
+      }
       clearRetryTimer();
       observer?.disconnect();
       controller.abort();
@@ -791,9 +798,9 @@ export function LinkPreviewCard({
     return (
       <AutoImage
         url={activeImgUrl}
-        originalUrl={preview.url || safeTargetUrl}
+        originalUrl={activeImgUrl}
         autoLoad={false}
-        onOpenLightbox={onOpenLightbox ?? fallbackOpenImage}
+        onOpenLightbox={openPreviewTarget}
         compact={compact}
       />
     );

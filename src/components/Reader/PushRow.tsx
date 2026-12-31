@@ -398,7 +398,7 @@ export const PushRow = React.memo(function PushRow({
                 <div
                   data-testid={`push-link-previews-${p.floor}`}
                   data-no-long-press="true"
-                  className="flex flex-col"
+                  className="flex flex-col items-start"
                   onClick={(e) => e.stopPropagation()}
                   onContextMenu={(e) => e.stopPropagation()}
                 >
@@ -409,7 +409,6 @@ export const PushRow = React.memo(function PushRow({
                       autoLoad={true}
                       autoLoadImages={autoLoadImages}
                       compact={true}
-                      onOpenLightbox={onOpenLightbox}
                       onOpenLink={onOpenLink}
                     />
                   ))}
@@ -676,7 +675,7 @@ export const PushRow = React.memo(function PushRow({
               <div
                 data-testid={`push-link-previews-${p.floor}`}
                 data-no-long-press="true"
-                className="flex flex-col"
+                className="flex flex-col items-start"
                 onClick={(e) => e.stopPropagation()}
                 onContextMenu={(e) => e.stopPropagation()}
               >
@@ -687,7 +686,6 @@ export const PushRow = React.memo(function PushRow({
                     autoLoad={true}
                     autoLoadImages={autoLoadImages}
                     compact={true}
-                    onOpenLightbox={onOpenLightbox}
                     onOpenLink={onOpenLink}
                   />
                 ))}
@@ -823,7 +821,7 @@ export const PushRow = React.memo(function PushRow({
             <div
               data-testid={`inline-reply-link-previews-${p.floor}`}
               data-no-long-press="true"
-              className="flex flex-col"
+              className="flex flex-col items-start"
               onClick={(e) => e.stopPropagation()}
               onContextMenu={(e) => e.stopPropagation()}
             >
@@ -834,7 +832,6 @@ export const PushRow = React.memo(function PushRow({
                   autoLoad={true}
                   autoLoadImages={autoLoadImages}
                   compact={true}
-                  onOpenLightbox={onOpenLightbox}
                   onOpenLink={onOpenLink}
                 />
               ))}

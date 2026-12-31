@@ -92,6 +92,7 @@ import {
   ImageLightbox,
   LIGHTBOX_ZOOM_MS,
   LinkPreviewCard,
+  ScrollAnchorContext,
   YouTubeCard,
   clearMediaWidgetCachesForTests,
   formatCollapsedImageSource,
@@ -1933,6 +1934,174 @@ describe('ArticleReader link preview integration', () => {
       view.unmount();
     } finally {
       vi.stubGlobal('IntersectionObserver', prevIO);
+    }
+  });
+
+  it('opens the target URL instead of unrelated article.media[0] lightbox when tapping an expanded direct-image preview inside ArticleReader', async () => {
+    const earlierImg = 'https://i.imgur.com/earlier.jpg';
+    const shortImgUrl = 'https://reurl.cc/xyz123';
+    const resolvedImgUrl = 'https://iili.io/direct123.jpg';
+    const ogOnlyPageUrl = 'https://page.example/pic';
+    const ogOnlyImgUrl = 'https://cdn.example/only.jpg';
+
+    mocks.openExternalUrl.mockClear();
+    mocks.getCachedLinkPreview.mockImplementation((u) => {
+      if (u === shortImgUrl) {
+        return { url: resolvedImgUrl, domain: 'iili.io', image: resolvedImgUrl };
+      }
+      if (u === ogOnlyPageUrl) {
+        return { url: ogOnlyPageUrl, domain: 'page.example', image: ogOnlyImgUrl };
+      }
+      return undefined;
+    });
+
+    window.localStorage.setItem(
+      'minptt_state_v1',
+      JSON.stringify({ settings: { autoLoadImages: false, showLinkPreviews: true } }),
+    );
+
+    const article: ArticleDetail = {
+      id: 'M.1700000101.A.001',
+      aid: '#1bTestA1',
+      board: 'Test',
+      title: '[測試] 短網址圖片點擊',
+      cleanTitle: '[測試] 短網址圖片點擊',
+      category: '測試',
+      author: 'op',
+      authorId: 'op',
+      date: 'Thu Dec 31 13:00:00 2026',
+      url: 'https://www.ptt.cc/bbs/Test/M.1700000101.A.001.html',
+      hasAnsiArt: false,
+      lines: [
+        { segments: [{ type: 'image', url: earlierImg, originalUrl: earlierImg }] },
+        { segments: [{ type: 'link', url: ogOnlyPageUrl, label: ogOnlyPageUrl }] },
+      ],
+      pushes: [
+        {
+          floor: 1,
+          tag: '推',
+          userId: 'u1',
+          content: shortImgUrl,
+          ipDatetime: '12/31 13:01',
+          isOp: false,
+          media: [],
+          segments: [{ type: 'link', url: shortImgUrl, label: shortImgUrl }],
+        },
+      ],
+      stats: { total: 1, push: 1, boo: 0, arrow: 0, score: 1 },
+      media: [{ id: 'body-0', url: earlierImg, originalUrl: earlierImg, source: 'body' }],
+    };
+
+    const view = renderNode(
+      <AppStoreProvider>
+        <ArticleReader
+          article={article}
+          loading={false}
+          error={null}
+          onRefresh={() => {}}
+          onSearchInBoard={() => {}}
+          onOpenLogin={() => {}}
+        />
+      </AppStoreProvider>,
+    );
+    await flushMicrotasks();
+
+    // og:image-only HTML page displays the actual image host about to be fetched
+    const sourceLabels = Array.from(
+      view.container.querySelectorAll('[data-testid="auto-image-source-url"]'),
+    ).map((el) => el.textContent?.trim());
+    expect(sourceLabels).toEqual([
+      'i.imgur.com/earlier.jpg',
+      'cdn.example/only.jpg',
+      'iili.io/direct123.jpg',
+    ]);
+
+    const pushPreviewWrap = view.container.querySelector('[data-testid="push-link-previews-1"]')!;
+    expect(pushPreviewWrap.className).toContain('items-start');
+
+    // Expand the push's direct-image short link and tap the expanded image
+    act(() => {
+      pushPreviewWrap.querySelector<HTMLButtonElement>('[data-testid="auto-image-expand-btn"]')!.click();
+    });
+    const viewImgBtn = pushPreviewWrap.querySelector<HTMLButtonElement>('button[aria-label="檢視圖片"]');
+    expect(viewImgBtn).not.toBeNull();
+    act(() => {
+      viewImgBtn!.click();
+    });
+
+    expect(view.container.querySelector('[data-testid="lightbox-stage"]')).toBeNull();
+    expect(mocks.openExternalUrl).toHaveBeenCalledTimes(1);
+    expect(mocks.openExternalUrl).toHaveBeenCalledWith(shortImgUrl);
+    view.unmount();
+  });
+
+  it('does not bypass deferred above-viewport LinkPreviewCard reveal via cachedSync during a concurrent parent re-render', async () => {
+    vi.useFakeTimers();
+    const targetUrl = 'https://example.com/deferred-above';
+    const previewData = { url: targetUrl, title: 'Deferred', domain: 'example.com' };
+    let cached: typeof previewData | undefined;
+    let resolveFetch!: (v: typeof previewData) => void;
+    mocks.getCachedLinkPreview.mockImplementation((u) => (u === targetUrl ? cached : undefined));
+    mocks.fetchLinkPreview.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveFetch = (v) => {
+            cached = v;
+            resolve(v);
+          };
+        }),
+    );
+
+    const prevIO = globalThis.IntersectionObserver;
+    vi.stubGlobal('IntersectionObserver', undefined);
+    const scroller = document.createElement('div');
+    Object.defineProperty(scroller, 'scrollTop', { value: 1000, configurable: true });
+    scroller.getBoundingClientRect = () =>
+      ({ top: 100, bottom: 700, left: 0, right: 390, width: 390, height: 600, x: 0, y: 100, toJSON: () => ({}) }) as DOMRect;
+    let interacting = true;
+    const ctx = {
+      getScrollEl: () => scroller,
+      isUserInteracting: () => interacting,
+      isProgrammaticScrolling: () => false,
+    };
+
+    const origGetRect = HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.getAttribute('aria-hidden') === 'true' && this.classList.contains('h-0')) {
+        return { top: 20, bottom: 20, left: 0, right: 360, width: 360, height: 0, x: 0, y: 20, toJSON: () => ({}) } as DOMRect;
+      }
+      return origGetRect.call(this);
+    });
+
+    try {
+      const renderTree = (compact: boolean) => (
+        <ScrollAnchorContext.Provider value={ctx}>
+          <LinkPreviewCard url={targetUrl} autoLoad={true} compact={compact} />
+        </ScrollAnchorContext.Provider>
+      );
+      const view = renderNode(renderTree(true));
+      await act(async () => {
+        resolveFetch(previewData);
+        await Promise.resolve();
+      });
+      // Still interacting above viewport -> stays deferred
+      expect(view.container.querySelector('[data-testid="link-preview-card"]')).toBeNull();
+
+      // Unrelated parent re-render while still interacting must NOT read cachedSync early
+      view.rerender(renderTree(false));
+      expect(view.container.querySelector('[data-testid="link-preview-card"]')).toBeNull();
+
+      // Once interaction ends, deferred timer flushes and mounts the card
+      interacting = false;
+      await act(async () => {
+        vi.advanceTimersByTime(200);
+      });
+      expect(view.container.querySelector('[data-testid="link-preview-card"]')).not.toBeNull();
+      view.unmount();
+    } finally {
+      vi.restoreAllMocks();
+      vi.stubGlobal('IntersectionObserver', prevIO);
+      vi.useRealTimers();
     }
   });
 });

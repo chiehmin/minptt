@@ -75,7 +75,7 @@ RUN --mount=type=cache,target=/home/bbs/.cache/go-mod,uid=9999,gid=99 \
 COPY --chown=bbs:bbs minptt_seed.c /home/bbs/pttbbs/util/minptt_seed.c
 RUN set -eux; \
     cd /home/bbs/pttbbs; \
-    make -C util CPROG_WITHOUT_UTIL="initbbs merge_board bbsmail minptt_seed" minptt_seed; \
+    make -C util CPROG_WITH_UTIL="minptt_seed" minptt_seed; \
     install -c -m 755 util/minptt_seed /home/bbs/bin/minptt_seed; \
     rm -rf /home/bbs/pttbbs
 

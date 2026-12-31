@@ -7,6 +7,9 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     var window: UIWindow?
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        // Snapshot WebKit/WebsiteData and wipe stale Keychain items on a true reinstall
+        // BEFORE SceneDelegate instantiates WKWebView (which can create WebsiteData early).
+        PttNativePlugin.performFreshInstallKeychainCleanupBeforeWebView()
         // Prevent iOS Shake-to-Undo ("Undo Typing") alerts from popping up while
         // reading articles after prior typing in search, push, or composer inputs.
         application.applicationSupportsShakeToEdit = false

@@ -13,3 +13,15 @@ ios/build/
 .env.local
 .env.*
 coverage/
+
+# Signing keys, certificates, provisioning profiles & service accounts
+*.jks
+*.keystore
+*.p8
+*.p12
+*.mobileprovision
+*.cer
+*.pem
+*.key
+*service-account*.json
+google-services.json

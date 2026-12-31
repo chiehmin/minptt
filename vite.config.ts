@@ -121,12 +121,16 @@ export default defineConfig({
             workbox: {
               globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
               navigateFallback: `${basePath}index.html`,
-              navigateFallbackDenylist: [
-                /^\/api\//,
-                /^\/sw\.js$/,
-                /^\/workbox-.*\.js$/,
-                /^\/manifest\.webmanifest$/,
-              ],
+              navigateFallbackDenylist: (() => {
+                const escapedBase = basePath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                return [
+                  /^\/api\//,
+                  new RegExp(`^${escapedBase}api/`),
+                  new RegExp(`^${escapedBase}sw\\.js$`),
+                  new RegExp(`^${escapedBase}workbox-.*\\.js$`),
+                  new RegExp(`^${escapedBase}manifest\\.webmanifest$`),
+                ];
+              })(),
               runtimeCaching: [
                 {
                   urlPattern: boardApiRuntimeCachePattern,

@@ -320,6 +320,7 @@ export const MailPanel = React.memo(function MailPanel({
     setDeleting(false);
     exitMailSelect();
     setConfirmBatchDelete(false);
+    batchDeletingRef.current = false;
     setBatchDeleting(false);
     setBatchDeleteStopping(false);
     setBatchDeleteProgress(null);
@@ -857,7 +858,8 @@ export const MailPanel = React.memo(function MailPanel({
       } else if (selectedMail) {
         if (deleting) return;
         e.preventDefault();
-        handleCloseReader();
+        if (confirmDelete) setConfirmDelete(false);
+        else handleCloseReader();
       } else if (selectionMode) {
         e.preventDefault();
         if (batchDeletingRef.current) {
@@ -877,6 +879,7 @@ export const MailPanel = React.memo(function MailPanel({
     composeOpen,
     confirmDiscardMail,
     selectedMail,
+    confirmDelete,
     selectionMode,
     confirmBatchDelete,
     deleting,
@@ -1060,10 +1063,10 @@ export const MailPanel = React.memo(function MailPanel({
   }, [toggleSelectAllMails, loadedMailIndices]);
 
   useEffect(() => {
-    if (selectionMode && !batchDeleting && (isTrackedTab || mails.length === 0)) {
+    if (selectionMode && !batchDeleting && (!isVisible || isTrackedTab || mails.length === 0)) {
       clearSelectionState();
     }
-  }, [selectionMode, batchDeleting, isTrackedTab, mails.length, clearSelectionState]);
+  }, [selectionMode, batchDeleting, isVisible, isTrackedTab, mails.length, clearSelectionState]);
 
   const handleExitSelectionMode = useCallback(() => {
     if (batchDeletingRef.current) {
@@ -1156,11 +1159,13 @@ export const MailPanel = React.memo(function MailPanel({
         wasCancelled = true;
       }
     } finally {
-      batchDeletingRef.current = false;
-      if (opEpoch === ownerEpochRef.current && mountedRef.current) {
-        setBatchDeleting(false);
-        setBatchDeleteStopping(false);
-        setBatchDeleteProgress(null);
+      if (opEpoch === ownerEpochRef.current) {
+        batchDeletingRef.current = false;
+        if (mountedRef.current) {
+          setBatchDeleting(false);
+          setBatchDeleteStopping(false);
+          setBatchDeleteProgress(null);
+        }
       }
     }
 

@@ -73,6 +73,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TARGET_SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
           UPSTREAM_RUN_NUMBER: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.run_number || '' }}
+          UPSTREAM_RUN_ATTEMPT: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.run_attempt || '1' }}
         run: |
           # Shared nightly train version (respects package.json `nightlyVersion` when > `version`,
           # otherwise next patch) so TestFlight matches Android/APK/IPA/Release and never collides
@@ -84,9 +85,13 @@ jobs:
               echo "::error::Invalid upstream workflow run_number '${UPSTREAM_RUN_NUMBER}'."
               exit 1
             fi
-            BUILD_NUMBER="${UPSTREAM_RUN_NUMBER}"
+            if [[ "${UPSTREAM_RUN_ATTEMPT}" =~ ^[0-9]+$ ]] && [ "${UPSTREAM_RUN_ATTEMPT}" -gt 1 ]; then
+              BUILD_NUMBER="${UPSTREAM_RUN_NUMBER}.0.${UPSTREAM_RUN_ATTEMPT}"
+            else
+              BUILD_NUMBER="${UPSTREAM_RUN_NUMBER}"
+            fi
           else
-            MOBILE_RUN_NUMBER="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/mobile.yml/runs?status=completed&per_page=1" --jq '.workflow_runs[0].run_number // 0')"
+            MOBILE_RUN_NUMBER="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/mobile.yml/runs?branch=main&event=push&status=completed&per_page=1" --jq '.workflow_runs[0].run_number // 0')"
             if [[ ! "${MOBILE_RUN_NUMBER}" =~ ^[0-9]+$ ]]; then
               echo "::error::Failed to resolve latest mobile.yml run_number (got '${MOBILE_RUN_NUMBER}')."
               exit 1
@@ -99,6 +104,14 @@ jobs:
           if [ "${TAG_EXACT_MATCH}" = "true" ]; then
             SKIP_UPLOAD="true"
             echo "::notice::Tag v${IOS_MARKETING_VERSION} already exists; skipping superseded nightly TestFlight build."
+          elif [ "${GITHUB_EVENT_NAME}" = "workflow_run" ]; then
+            # Paginate `/tags` (dereferences annotated tags so `.commit.sha` matches commit SHA)
+            # and drain stdin via awk to avoid SIGPIPE under `set -o pipefail`.
+            RELEASE_TAG_AT_SHA="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/tags?per_page=100" --jq ".[] | select((.name | startswith(\"v\")) and .commit.sha == \"${TARGET_SHA}\") | .name" 2>/dev/null | awk 'NR==1 { print }' || true)"
+            if [ -n "${RELEASE_TAG_AT_SHA}" ]; then
+              SKIP_UPLOAD="true"
+              echo "::notice::Commit ${SHORT_SHA} already carries release tag ${RELEASE_TAG_AT_SHA}; skipping redundant nightly TestFlight upload."
+            fi
           fi
           DISPLAY_VERSION="${IOS_MARKETING_VERSION}-nightly+${BUILD_NUMBER}.${SHORT_SHA}"
           echo "ios_marketing_version=${IOS_MARKETING_VERSION}" >> "$GITHUB_OUTPUT"

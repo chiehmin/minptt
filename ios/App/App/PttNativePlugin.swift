@@ -38,12 +38,18 @@ public class PttNativePlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "wsClose", returnType: CAPPluginReturnPromise)
     ]
 
-    let keychainService = "dev.cmwang.minptt.ptt"
-    let keychainAccount = "default"
-    let keychainInstallSentinelKey = "dev.cmwang.minptt.keychain_initialized_v1"
-    let keychainPendingCleanupKey = "dev.cmwang.minptt.keychain_pending_cleanup_v1"
+    static let sharedKeychainService = "dev.cmwang.minptt.ptt"
+    static let sharedKeychainAccount = "default"
+    static let sharedKeychainInstallSentinelKey = "dev.cmwang.minptt.keychain_initialized_v1"
+    static let sharedKeychainPendingCleanupKey = "dev.cmwang.minptt.keychain_pending_cleanup_v1"
+    static let sharedVaultLock = NSLock()
+
+    let keychainService = PttNativePlugin.sharedKeychainService
+    let keychainAccount = PttNativePlugin.sharedKeychainAccount
+    let keychainInstallSentinelKey = PttNativePlugin.sharedKeychainInstallSentinelKey
+    let keychainPendingCleanupKey = PttNativePlugin.sharedKeychainPendingCleanupKey
     let maxSavedAccounts = 20
-    let vaultLock = NSLock()
+    let vaultLock = PttNativePlugin.sharedVaultLock
     var vaultInitialized = false
 
     let httpLock = NSLock()

@@ -112,6 +112,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
   private handleKeyDown = (event: KeyboardEvent): void => {
     if (
       event.key === 'Escape' &&
+      !event.defaultPrevented &&
       this.props.variant === 'modal' &&
       this.props.onClose &&
       this.props.fallback === undefined

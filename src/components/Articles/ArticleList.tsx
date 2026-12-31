@@ -421,7 +421,10 @@ export const ArticleList = React.memo(function ArticleList({
       key: '',
       count: 0,
       lastAttemptArticleCount: -1,
+      lastVisibleCount: -1,
     };
+    reversedZeroGrowthRef.current = { key: '', count: 0, lastVisibleCount: -1 };
+    setReversedZeroGrowthCapped(false);
     setPtrRefreshing(true);
     onRefresh();
   }, [onRefresh]);
@@ -452,7 +455,10 @@ export const ArticleList = React.memo(function ArticleList({
       key: '',
       count: 0,
       lastAttemptArticleCount: -1,
+      lastVisibleCount: -1,
     };
+    reversedZeroGrowthRef.current = { key: '', count: 0, lastVisibleCount: -1 };
+    setReversedZeroGrowthCapped(false);
     if (isReversedBoardList) {
       pendingPrependScrollHeightRef.current = null;
       reversedAnchorRef.current = null;
@@ -629,11 +635,29 @@ export const ArticleList = React.memo(function ArticleList({
   const normalAutoFillKey = `${scrollKey}\0${selectedCategory}\0${activeQuery}`;
   const normalAutoFillKeyRef = useRef(normalAutoFillKey);
   normalAutoFillKeyRef.current = normalAutoFillKey;
+  const visibleArticlesLengthRef = useRef(0);
   const normalAutoFillCountRef = useRef<{
     key: string;
     count: number;
     lastAttemptArticleCount: number;
-  }>({ key: '', count: 0, lastAttemptArticleCount: -1 });
+    lastVisibleCount: number;
+  }>({ key: '', count: 0, lastAttemptArticleCount: -1, lastVisibleCount: -1 });
+  const reversedZeroGrowthRef = useRef<{
+    key: string;
+    count: number;
+    lastVisibleCount: number;
+  }>({ key: '', count: 0, lastVisibleCount: -1 });
+  const [reversedZeroGrowthCapped, setReversedZeroGrowthCapped] = useState(false);
+
+  useEffect(() => {
+    reversedZeroGrowthRef.current = { key: normalAutoFillKey, count: 0, lastVisibleCount: -1 };
+    setReversedZeroGrowthCapped(false);
+    autoFillCountRef.current = {
+      scrollKey: scrollKeyRef.current,
+      count: 0,
+      lastAttemptArticleCount: -1,
+    };
+  }, [normalAutoFillKey]);
 
   const handleTriggerLoadMore = useCallback((): void | Promise<unknown> => {
     if (loadingMore) return;
@@ -643,6 +667,7 @@ export const ArticleList = React.memo(function ArticleList({
       key: normalAutoFillKeyRef.current,
       count: 0,
       lastAttemptArticleCount: -1,
+      lastVisibleCount: -1,
     };
     if (isReversedBoardList && feedScrollElRef.current) {
       if (reversedAnchorRafRef.current !== null) {
@@ -662,9 +687,33 @@ export const ArticleList = React.memo(function ArticleList({
       if (opts?.force) {
         reversedAutoLoadTokenRef.current = null;
         reversedAutoLoadCooldownUntilRef.current = 0;
+        reversedZeroGrowthRef.current = {
+          key: normalAutoFillKeyRef.current,
+          count: 0,
+          lastVisibleCount: -1,
+        };
+        setReversedZeroGrowthCapped(false);
       }
       if (reversedAutoLoadTokenRef.current === token) return false;
       if (Date.now() < reversedAutoLoadCooldownUntilRef.current) return false;
+      if (!opts?.force && !opts?.countAsAutoFill) {
+        const curKey = normalAutoFillKeyRef.current;
+        const curVisible = visibleArticlesLengthRef.current;
+        const prev = reversedZeroGrowthRef.current;
+        if (prev.key !== curKey || prev.lastVisibleCount < 0 || curVisible > prev.lastVisibleCount) {
+          reversedZeroGrowthRef.current = { key: curKey, count: 0, lastVisibleCount: curVisible };
+        } else if (prev.count >= 2) {
+          reversedZeroGrowthRef.current = { key: curKey, count: 3, lastVisibleCount: curVisible };
+          setReversedZeroGrowthCapped(true);
+          return false;
+        } else {
+          reversedZeroGrowthRef.current = {
+            key: curKey,
+            count: prev.count + 1,
+            lastVisibleCount: curVisible,
+          };
+        }
+      }
       reversedAutoLoadTokenRef.current = token;
       const prevAutoFillState = opts?.countAsAutoFill
         ? { ...autoFillCountRef.current }
@@ -1082,6 +1131,8 @@ export const ArticleList = React.memo(function ArticleList({
     localHotFilter,
   ]);
 
+  visibleArticlesLengthRef.current = visibleArticles.length;
+
   const displayedArticles = useMemo(
     () => (isReversedBoardList ? [...visibleArticles].reverse() : visibleArticles),
     [isReversedBoardList, visibleArticles],
@@ -1218,6 +1269,7 @@ export const ArticleList = React.memo(function ArticleList({
         key: normalAutoFillKey,
         count: 0,
         lastAttemptArticleCount: -1,
+        lastVisibleCount: -1,
       };
     }
     if (
@@ -1237,13 +1289,23 @@ export const ArticleList = React.memo(function ArticleList({
     if (!sentinel || typeof IntersectionObserver === 'undefined') return;
     const observer = new IntersectionObserver(
       (entries) => {
-        if (!entries[0]?.isIntersecting) return;
         const isUnfilledViewport =
           (feedScrollEl.clientHeight > 0 &&
             feedScrollEl.scrollHeight <= feedScrollEl.clientHeight + 160) ||
           (feedScrollEl.clientHeight === 0 && visibleArticles.length < 12);
+        if (!entries[0]?.isIntersecting) {
+          if (!isUnfilledViewport) {
+            normalAutoFillCountRef.current = {
+              key: normalAutoFillKey,
+              count: 0,
+              lastAttemptArticleCount: -1,
+              lastVisibleCount: -1,
+            };
+          }
+          return;
+        }
+        const cur = normalAutoFillCountRef.current;
         if (isUnfilledViewport) {
-          const cur = normalAutoFillCountRef.current;
           if (
             cur.key === normalAutoFillKey &&
             (cur.count >= 3 || cur.lastAttemptArticleCount === articles.length)
@@ -1254,12 +1316,27 @@ export const ArticleList = React.memo(function ArticleList({
             key: normalAutoFillKey,
             count: cur.key === normalAutoFillKey ? cur.count + 1 : 1,
             lastAttemptArticleCount: articles.length,
+            lastVisibleCount: visibleArticles.length,
           };
-        } else {
+        } else if (
+          cur.key !== normalAutoFillKey ||
+          cur.lastVisibleCount < 0 ||
+          visibleArticles.length > cur.lastVisibleCount
+        ) {
           normalAutoFillCountRef.current = {
             key: normalAutoFillKey,
             count: 0,
-            lastAttemptArticleCount: -1,
+            lastAttemptArticleCount: articles.length,
+            lastVisibleCount: visibleArticles.length,
+          };
+        } else if (cur.count >= 2) {
+          return;
+        } else {
+          normalAutoFillCountRef.current = {
+            key: normalAutoFillKey,
+            count: cur.count + 1,
+            lastAttemptArticleCount: articles.length,
+            lastVisibleCount: visibleArticles.length,
           };
         }
         onLoadMore();
@@ -2216,6 +2293,14 @@ export const ArticleList = React.memo(function ArticleList({
               pendingAutoFillAnchorRef.current = null;
             }
             onScrollTopChange?.(st);
+            if (isReversedBoardList && st > 320 && reversedZeroGrowthRef.current.lastVisibleCount >= 0) {
+              reversedZeroGrowthRef.current = {
+                key: normalAutoFillKeyRef.current,
+                count: 0,
+                lastVisibleCount: -1,
+              };
+              if (reversedZeroGrowthCapped) setReversedZeroGrowthCapped(false);
+            }
             if (
               isReversedBoardList &&
               isVisible &&
@@ -2387,6 +2472,7 @@ export const ArticleList = React.memo(function ArticleList({
               </>
             ) : !loading &&
               (reversedManualFallback ||
+                reversedZeroGrowthCapped ||
                 visibleArticles.length === 0 ||
                 (autoFillCountRef.current.scrollKey === scrollKey &&
                   autoFillCountRef.current.count >= 3 &&

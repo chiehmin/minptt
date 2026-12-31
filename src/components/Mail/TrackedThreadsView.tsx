@@ -144,6 +144,7 @@ const TrackedThreadRow = React.memo(function TrackedThreadRow({
         onOpen(thread);
       }}
       onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) return;
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
           onOpen(thread);
@@ -345,7 +346,7 @@ export function TrackedThreadsView({
   useEffect(() => {
     if (!isVisible || !actionThread) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !e.defaultPrevented) {
         e.preventDefault();
         closeActions();
       }

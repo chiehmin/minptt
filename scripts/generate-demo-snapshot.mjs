@@ -14,8 +14,8 @@ const DEFAULT_OUT_PATH = join(root, 'artifacts/demo-snapshot.json');
 const BASELINE_SNAPSHOT_PATH = join(root, 'site/demo-snapshot.json');
 const LIVE_SNAPSHOT_URL = 'https://cmwang.dev/minptt/demo/demo-snapshot.json';
 
+// All-ages featured boards (never include Over-18 boards in the public un-gated Web Demo).
 const FEATURED_BOARDS = [
-  'Gossiping',
   'C_Chat',
   'Stock',
   'NBA',
@@ -26,15 +26,14 @@ const FEATURED_BOARDS = [
   'iOS',
   'MobileComm',
   'PC_Shopping',
-  'Beauty',
   'KoreaStar',
   'LoL',
   'Boy-Girl',
+  'movie',
+  'car',
 ];
 
-// Default favorites matching `DEFAULT_FAVORITES` in `src/store/useAppStore.tsx`
 const DEMO_DEFAULT_FAVORITES = [
-  'Gossiping',
   'C_Chat',
   'Stock',
   'Tech_Job',
@@ -43,9 +42,76 @@ const DEMO_DEFAULT_FAVORITES = [
   'Baseball',
   'iOS',
   'MobileComm',
-  'Beauty',
   'Soft_Job',
+  'movie',
+  'car',
 ];
+
+// Defensive blocklist for `hotBoards` (which lacks an `isOver18` flag) and cached fallback snapshots.
+const DEMO_EXCLUDED_OVER18_BOARDS = new Set([
+  'gossiping',
+  'beauty',
+  'hatepolitics',
+  'sex',
+  'japanavgirls',
+  'ac_in',
+  'feminine_sex',
+  'lgbt_sex',
+  'avencode',
+  'h-game',
+  'erotic',
+]);
+
+export function stripOver18FromSnapshot(snapshot) {
+  if (!snapshot || typeof snapshot !== 'object') return snapshot;
+  const isExcluded = (name) =>
+    DEMO_EXCLUDED_OVER18_BOARDS.has(String(name || '').trim().toLowerCase());
+  const hotBoards = Array.isArray(snapshot.hotBoards)
+    ? snapshot.hotBoards.filter((b) => !isExcluded(b?.name))
+    : [];
+  const rawHot = snapshot.hotArticles && typeof snapshot.hotArticles === 'object' ? snapshot.hotArticles : {};
+  const hotArticlesList = Array.isArray(rawHot.articles)
+    ? rawHot.articles.filter((a) => !isExcluded(a?.board) && !a?.requiresOver18)
+    : [];
+  const hotArticles = {
+    ...rawHot,
+    articles: hotArticlesList,
+    scannedBoards: Array.isArray(rawHot.scannedBoards)
+      ? rawHot.scannedBoards.filter((b) => !isExcluded(b))
+      : [],
+  };
+  const boards = {};
+  if (snapshot.boards && typeof snapshot.boards === 'object') {
+    for (const [k, v] of Object.entries(snapshot.boards)) {
+      if (isExcluded(k) || isExcluded(v?.board) || v?.requiresOver18) continue;
+      boards[k] = v;
+    }
+  }
+  const articles = {};
+  if (snapshot.articles && typeof snapshot.articles === 'object') {
+    for (const [k, v] of Object.entries(snapshot.articles)) {
+      const boardPrefix = k.split(':')[0];
+      if (isExcluded(boardPrefix) || isExcluded(v?.board) || v?.requiresOver18) continue;
+      articles[k] = v;
+    }
+  }
+  const pinnedCount = PINNED_SHOWCASE_ARTICLES.filter((p) =>
+    Boolean(articles[`${p.board.toLowerCase()}:${p.articleId}`]),
+  ).length;
+  return {
+    ...snapshot,
+    hotBoards,
+    hotArticles,
+    boards,
+    articles,
+    stats: {
+      boardCount: Object.keys(boards).length,
+      hotArticleCount: hotArticlesList.length,
+      articleDetailCount: Object.keys(articles).length,
+      pinnedCount,
+    },
+  };
+}
 
 // Pinned showcase articles ALWAYS included in the demo snapshot
 // (e.g. 80-col NBA Boxscore Board Mode showcase & Soft_Job showcase)
@@ -317,7 +383,7 @@ async function main() {
     const fetchedHot = await getHotArticles({
       mode: 'unified',
       favorites: DEMO_DEFAULT_FAVORITES,
-      over18: true,
+      over18: false,
       refresh: true,
     });
     hotArticles = {
@@ -348,7 +414,7 @@ async function main() {
   const boards = {};
   await runPool(targetBoards, FETCH_CONCURRENCY, async (board) => {
     try {
-      const page = await getBoardArticles({ board, over18: true, refresh: true });
+      const page = await getBoardArticles({ board, over18: false, refresh: true });
       if (!page.requiresOver18) {
         boards[board.toLowerCase()] = {
           ...page,
@@ -409,7 +475,7 @@ async function main() {
       let detail = await getArticleDetail({
         board: item.board,
         articleId: item.articleId,
-        over18: true,
+        over18: false,
         refresh: false,
       });
       if (detail.requiresOver18) return;
@@ -422,7 +488,7 @@ async function main() {
             const authorPage = await getBoardArticles({
               board: item.board,
               query: `author:${detail.authorId}`,
-              over18: true,
+              over18: false,
             });
             const match =
               authorPage.articles.find((a) => a.id === detail.id) ??
@@ -491,11 +557,11 @@ async function main() {
     if (candidates.length > 0) {
       candidates.sort((a, b) => b.timestamp - a.timestamp);
       const chosen = candidates[0];
+      const sanitized = stripOver18FromSnapshot(chosen.parsed);
+      const { json: sanitizedJson } = fitSnapshotBudget(sanitized);
       mkdirSync(dirname(outPath), { recursive: true });
-      if (chosen.label !== outPath) {
-        writeFileSync(outPath, chosen.text, 'utf8');
-      }
-      const sizeKb = (Buffer.byteLength(chosen.text, 'utf8') / 1024).toFixed(1);
+      writeFileSync(outPath, sanitizedJson, 'utf8');
+      const sizeKb = (Buffer.byteLength(sanitizedJson, 'utf8') / 1024).toFixed(1);
       console.warn(
         `Warning: PTT unreachable or incomplete from this runner (e.g. HTTP 403 on datacenter IP); using fallback snapshot from ${chosen.label} (${sizeKb} KB, generatedAt=${chosen.parsed.generatedAt || 'unknown'}).`,
       );
@@ -521,7 +587,7 @@ async function main() {
     },
   };
 
-  const { snapshot, json } = fitSnapshotBudget(rawSnapshot);
+  const { snapshot, json } = fitSnapshotBudget(stripOver18FromSnapshot(rawSnapshot));
   mkdirSync(dirname(outPath), { recursive: true });
   writeFileSync(outPath, json, 'utf8');
   if (writeBaseline && resolve(outPath) !== resolve(BASELINE_SNAPSHOT_PATH)) {

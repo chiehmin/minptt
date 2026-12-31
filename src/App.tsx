@@ -808,6 +808,9 @@ function MinPttAppShell() {
       !boardDrillOpen &&
       !selectedArticle
     ) {
+      if (window.location.hash) {
+        window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+      }
       return;
     }
     let nextHash: string;
@@ -1043,6 +1046,9 @@ function MinPttAppShell() {
       if (artChanged) {
         if (next.article) {
           const target = next.article;
+          clearPublishArticleRetryTimer();
+          setLiveModeActive(false);
+          setPendingArticleJump(null);
           setArticleDetail((prev) =>
             prev &&
             prev.board.toLowerCase() === target.board.toLowerCase() &&
@@ -1064,7 +1070,7 @@ function MinPttAppShell() {
     };
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
-  }, [resetBoardFeedState, clearArticleSelection]);
+  }, [resetBoardFeedState, clearArticleSelection, clearPublishArticleRetryTimer]);
 
   const loadBoard = useCallback(
     async (
@@ -2837,7 +2843,11 @@ function MinPttAppShell() {
   );
 
   const handleSelectBookmark = useCallback(
-    (board: string, articleId: string, opts?: { preserveBoardsList?: boolean }) => {
+    (
+      board: string,
+      articleId: string,
+      opts?: { preserveBoardsList?: boolean; keepPendingJump?: boolean },
+    ) => {
       // When opened directly from BoardsPanel (收藏 / 紀錄 / #AID jump), keep BoardsPanel as
       // the active pane / live push & swipe-back underlay across both mobile and 2-pane without
       // mutating `selectedBoard` or triggering an unnecessary fetch for the target board.
@@ -2847,9 +2857,10 @@ function MinPttAppShell() {
           activeSectionRef.current === 'boards' &&
           !boardDrillOpenRef.current,
       );
+      const activateOpts = opts?.keepPendingJump ? { keepPendingJump: true } : undefined;
       if (stayInBoardsList) {
         setActiveSection('boards');
-        activateArticleReaderState(board, articleId);
+        activateArticleReaderState(board, articleId, activateOpts);
         return;
       }
       if (
@@ -2867,7 +2878,7 @@ function MinPttAppShell() {
         setActiveSection('boards');
         setBoardDrillOpen(true);
       }
-      activateArticleReaderState(board, articleId);
+      activateArticleReaderState(board, articleId, activateOpts);
     },
     [resetBoardFeedState, activateArticleReaderState],
   );
@@ -2931,7 +2942,7 @@ function MinPttAppShell() {
         });
         return;
       }
-      handleSelectBookmark(board, articleId);
+      handleSelectBookmark(board, articleId, { keepPendingJump: Boolean(jump) });
       if (detailLacksTarget || (sameLoadedDetail && hasUnreadBeyondLoaded)) {
         // Clear stale in-memory snapshot (e.g. desktop pane still holding pre-unread detail)
         // so `ArticleReader` waits for the refreshed article before consuming `initialJump`.
@@ -3299,7 +3310,7 @@ function MinPttAppShell() {
   // hand the open article off to the 2-pane board+reader workspace so it stays visible.
   useEffect(() => {
     if (isDesktopViewport && activeSection === 'mail' && mobileView === 'reader' && selectedArticle) {
-      handleSelectBookmark(selectedArticle.board, selectedArticle.id);
+      handleSelectBookmark(selectedArticle.board, selectedArticle.id, { keepPendingJump: true });
     }
   }, [isDesktopViewport, activeSection, mobileView, selectedArticle, handleSelectBookmark]);
   const prevNavRef = useRef<{
@@ -3453,6 +3464,7 @@ function MinPttAppShell() {
   }, [
     activeSection,
     selectedBoard,
+    selectedArticle,
     boardDrillOpen,
     boardTab,
     hotMode,

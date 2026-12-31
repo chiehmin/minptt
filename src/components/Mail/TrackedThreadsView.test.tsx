@@ -182,6 +182,14 @@ describe('TrackedThreadsView', () => {
       { kind: 'floor', floor: 10 },
     );
 
+    // Keyboard Enter/Space on an inner button must NOT trigger row onOpen
+    onOpen.mockClear();
+    const myLastBtn = container.querySelector<HTMLButtonElement>(`[data-testid="tracked-my-last-${keyA}"]`)!;
+    act(() => {
+      myLastBtn.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+    expect(onOpen).not.toHaveBeenCalled();
+
     // Click row body -> jumps to unread baselineFloor (10)
     act(() => {
       container.querySelector<HTMLDivElement>(`[data-testid="tracked-row-${keyA}"]`)!.click();
@@ -199,9 +207,15 @@ describe('TrackedThreadsView', () => {
     });
     expect(container.querySelector(`[data-testid="tracked-row-${keyB}"]`)).toBeNull();
 
-    // Open action sheet and remove A
+    // Open action sheet; already-prevented Escape leaves it open; unprevented Escape closes it
     act(() => {
       container.querySelector<HTMLButtonElement>(`[data-testid="tracked-actions-btn-${keyA}"]`)!.click();
+    });
+    expect(container.querySelector('[data-testid="tracked-thread-action-sheet"]')).not.toBeNull();
+    const preventedEsc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    preventedEsc.preventDefault();
+    act(() => {
+      window.dispatchEvent(preventedEsc);
     });
     expect(container.querySelector('[data-testid="tracked-thread-action-sheet"]')).not.toBeNull();
     act(() => {

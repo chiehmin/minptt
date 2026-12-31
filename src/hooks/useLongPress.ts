@@ -102,8 +102,16 @@ export function useLongPress({
       if (resetSuppressOnTouchStart) {
         suppressClickUntilRef.current = 0;
       }
-      if (disabled || touchDisabled || e.touches.length !== 1) {
+      if (disabled || e.touches.length !== 1) {
         touchActiveRef.current = false;
+        clearTimer();
+        startPosRef.current = null;
+        return;
+      }
+      if (touchDisabled) {
+        // Still mark touch active (without starting a long-press timer) so a subsequent
+        // mobile `contextmenu` event is not misclassified as a desktop right-click.
+        touchActiveRef.current = true;
         clearTimer();
         startPosRef.current = null;
         return;
@@ -217,7 +225,7 @@ export function useLongPress({
         longPressFiredRef.current ||
         Date.now() < suppressClickUntilRef.current ||
         Boolean(isExternalSuppressedRef.current?.());
-      if (isTouch && !handleTouchContextMenu) {
+      if (isTouch && (touchDisabled || !handleTouchContextMenu)) {
         e.preventDefault();
         if (!hadActiveTouchGesture) {
           clearTimer();
@@ -251,6 +259,7 @@ export function useLongPress({
     },
     [
       disabled,
+      touchDisabled,
       contextMenuSkipSelector,
       handleTouchContextMenu,
       ignoreDesktopTextSelection,

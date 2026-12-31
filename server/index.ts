@@ -364,6 +364,14 @@ export function createApp(options?: { corsOrigin?: string }): Hono {
       await next();
       c.header('Cache-Control', 'no-cache, no-store, must-revalidate');
     });
+    app.use('/', async (c, next) => {
+      await next();
+      c.header('Cache-Control', 'no-cache');
+    });
+    app.use('/index.html', async (c, next) => {
+      await next();
+      c.header('Cache-Control', 'no-cache');
+    });
     app.use('/*', serveStatic({ root: './dist' }));
     app.get('*', (c) => {
       const reqPath = c.req.path;
@@ -373,6 +381,7 @@ export function createApp(options?: { corsOrigin?: string }): Hono {
       if (cachedIndexHtml === null) {
         return c.notFound();
       }
+      c.header('Cache-Control', 'no-cache');
       return c.html(cachedIndexHtml);
     });
   }

@@ -287,7 +287,8 @@ class AppBridgeViewController: CAPBridgeViewController {
         guard let endFrame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else {
             return
         }
-        let converted = view.convert(endFrame, from: nil)
+        let windowFrame = view.window?.convert(endFrame, from: nil) ?? endFrame
+        let converted = view.convert(windowFrame, from: nil)
         let intersection = view.bounds.intersection(converted)
         // Ignore iPad floating / split / off-screen keyboards that are not docked across the bottom edge
         let isDockedBottom =

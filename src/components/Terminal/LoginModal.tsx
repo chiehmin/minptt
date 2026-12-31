@@ -114,6 +114,9 @@ export function LoginModal({ open, onClose, initialMode = 'default' }: LoginModa
         const last = pttBbsSession.getLastUsername();
         if (last) setUsername(last);
       }
+    } else {
+      setPassword('');
+      setShowPassword(false);
     }
   }, [open, initialMode]);
 
@@ -206,7 +209,7 @@ export function LoginModal({ open, onClose, initialMode = 'default' }: LoginModa
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
       e.preventDefault();
       e.stopImmediatePropagation();
       if (!isBusy) onClose();

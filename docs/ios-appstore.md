@@ -95,7 +95,8 @@ open ios/App/App.xcodeproj
 | 項目 | 建議勾選 | 說明（與 `PrivacyInfo.xcprivacy` 一致） |
 | :--- | :--- | :--- |
 | Privacy Policy URL | `https://cmwang.dev/minptt/privacy.html` | 雙語隱私權政策 |
-| Do you or your third-party partners collect data from this app? | **Yes** | 預設啟用的無 Cookie 匿名統計（Umami，可於設定一鍵關閉） |
+| Do you or your third-party partners collect data from this app? | **Yes** | 預設啟用的無 Cookie 匿名統計（Umami，每日最多 1 次，可於設定一鍵關閉） |
+| **Identifiers → Device ID** | 勾選 | Purpose: **Analytics**；Linked to User: **No**；Used for Tracking: **No**（對應本機隨機安裝 UUID，用於每日去重） |
 | **Usage Data → Product Interaction** | 勾選 | Purpose: **Analytics**；Linked to User: **No**；Used for Tracking: **No** |
 | **Diagnostics → Other Diagnostic Data** | 勾選 | Purpose: **App Functionality**, **Analytics**；Linked to User: **No**；Used for Tracking: **No** |
 | 其他所有資料類別（聯絡資訊、定位、帳號憑證、使用者內容等） | **不勾選** | PTT 帳密僅存本機 Apple Keychain 並直連 PTT 官方伺服器，絕不經由開發者伺服器 |

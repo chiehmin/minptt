@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ArticleDetail, MediaItem, PushItem } from './types.js';
+import { parsePushDelta } from '../server/pttParser.js';
 import {
   appendPushesToArticleDetail,
   awaitCoalescedPoll,
@@ -463,5 +464,44 @@ describe('awaitCoalescedPoll', () => {
     soloCtrl.abort();
     await expect(soloWait).rejects.toMatchObject({ name: 'AbortError' });
     expect(soloEntry.controller.signal.aborted).toBe(true);
+  });
+});
+
+describe('Nest deleted-floor gap polling deltas', () => {
+  it('assigns maxFloor + 1 (not length + 1) to legacy/unnumbered delta comments after a deleted floor gap', () => {
+    const base = makeDetail({
+      commentMode: 'nest',
+      pushes: [
+        { floor: 1, tag: '推', userId: 'a', content: 'f1', segments: [], ipDatetime: '12/31 01:00', isOp: false, media: [], mode: 'nest' },
+        { floor: 3, tag: '推', userId: 'c', content: 'f3', segments: [], ipDatetime: '12/31 01:02', isOp: false, media: [], mode: 'nest' },
+      ],
+      stats: { total: 2, push: 2, boo: 0, arrow: 0, score: 2 },
+    });
+
+    // Simulate polling client passing startFloor = maxExistingFloor (3) instead of pushes.length (2)
+    const maxExistingFloor = base.pushes.reduce((m, p) => Math.max(m, p.floor), 0);
+    const parsed = parsePushDelta(
+      '<div class="push"><span class="hl push-tag">推 </span><span class="f3 hl push-userid">d</span><span class="f3 push-content">: legacy after gap</span><span class="push-ipdatetime"> 12/31 01:05</span></div>',
+      base.authorId,
+      maxExistingFloor,
+    );
+    expect(parsed.pushes).toHaveLength(1);
+    expect(parsed.pushes[0].floor).toBe(4);
+
+    const deduped = dedupeNestPushesByFloor(base.pushes, parsed.pushes, parsed.media, true);
+    expect(deduped.pushes).toHaveLength(1);
+
+    const updated = appendPushesToArticleDetail(base, deduped.pushes, deduped.media);
+    expect(updated.pushes.map((p) => p.floor)).toEqual([1, 3, 4]);
+    expect(updated.stats.total).toBe(3);
+
+    // parsePushDelta also advances past an explicit floor within the same delta
+    const multi = parsePushDelta(
+      '<div class="comment" data-comment-floor="7"><span class="comment-userid">e</span><span class="comment-content">seven</span></div>' +
+        '<div class="push"><span class="hl push-tag">推 </span><span class="f3 hl push-userid">f</span><span class="f3 push-content">: eight</span><span class="push-ipdatetime"> 12/31 01:06</span></div>',
+      base.authorId,
+      4,
+    );
+    expect(multi.pushes.map((p) => p.floor)).toEqual([7, 8]);
   });
 });

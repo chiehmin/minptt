@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ArticleDetail, PushItem } from '../../shared/types';
+import { setDemoModeOverrideForTests } from './demoMode';
 import {
   applyDetailToTrackedThread,
   countBadgeUnreadThreads,
@@ -993,5 +994,81 @@ describe('trackedThreadsStore lifecycle & throttled HTTPS checker', () => {
     expect(next.firstReplyFloor).toBe(13);
     expect(next.hasOpReply).toBe(true);
     expect(next.firstOpReplyFloor).toBe(14);
+  });
+
+  it('keeps Web Demo seeded tracked threads strictly in-memory without reading or writing localStorage', () => {
+    const existingReal = JSON.stringify({
+      version: 1,
+      updatedAt: 1000,
+      byOwner: {
+        __guest__: [
+          {
+            board: 'NBA',
+            articleId: 'M.1.A.001',
+            title: '真實訪客追蹤',
+            author: 'real',
+            source: 'manual',
+            lastSeenFloor: 1,
+            latestKnownFloor: 2,
+            unreadCount: 1,
+            myFloors: [],
+            hasReplyToMe: false,
+            firstReplyFloor: null,
+            hasOpReply: false,
+            firstOpReplyFloor: null,
+            createdAt: 1000,
+            updatedAt: 1000,
+            lastCheckedAt: 1000,
+          },
+        ],
+      },
+    });
+    window.localStorage.setItem(TRACKED_THREADS_STORAGE_KEY, existingReal);
+    setDemoModeOverrideForTests({ demoMode: true });
+    trackedThreadsStore.resetForTests();
+    try {
+      // Must NOT hydrate real guest threads while in ephemeral Web Demo mode
+      expect(trackedThreadsStore.getSnapshot('__guest__').threads).toHaveLength(0);
+      const seeded = trackedThreadsStore.seedDemoThreads('__guest__', [
+        {
+          board: 'Test',
+          articleId: 'M.9.A.999',
+          title: 'Demo 範例串',
+          author: 'demo',
+          date: '12/31',
+          source: 'auto_post',
+          lastSeenFloor: 1,
+          latestKnownFloor: 3,
+          unreadCount: 2,
+          myFloors: [1],
+          hasReplyToMe: false,
+          firstReplyFloor: null,
+          hasOpReply: false,
+          firstOpReplyFloor: null,
+          pinned: true,
+          createdAt: 2000,
+          updatedAt: 2000,
+          lastCheckedAt: 2000,
+        },
+      ]);
+      expect(seeded).toBe(true);
+      // Opening or marking read must NOT overwrite localStorage
+      trackedThreadsStore.syncOpenedArticle(
+        '__guest__',
+        makeDetail('Test', 'M.9.A.999', [
+          makePush({ floor: 1, userId: 'demo' }),
+          makePush({ floor: 2, userId: 'u2' }),
+          makePush({ floor: 3, userId: 'u3' }),
+        ]),
+        3000,
+      );
+      trackedThreadsStore.markRead('__guest__', 'Test', 'M.9.A.999', 4000);
+      expect(trackedThreadsStore.getSnapshot('__guest__').threads[0]?.unreadCount).toBe(0);
+      expect(window.localStorage.getItem(TRACKED_THREADS_STORAGE_KEY)).toBe(existingReal);
+    } finally {
+      setDemoModeOverrideForTests(null);
+      trackedThreadsStore.resetForTests();
+      window.localStorage.removeItem(TRACKED_THREADS_STORAGE_KEY);
+    }
   });
 });

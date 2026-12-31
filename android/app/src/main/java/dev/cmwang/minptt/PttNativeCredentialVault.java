@@ -13,6 +13,7 @@ import com.getcapacitor.JSObject;
 import com.getcapacitor.PluginCall;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.security.InvalidAlgorithmParameterException;
 import java.security.InvalidKeyException;
 import java.security.KeyStore;
 import java.security.UnrecoverableKeyException;
@@ -23,6 +24,7 @@ import java.util.Locale;
 import java.util.Set;
 import javax.crypto.AEADBadTagException;
 import javax.crypto.Cipher;
+import javax.crypto.IllegalBlockSizeException;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
@@ -187,7 +189,7 @@ final class PttNativeCredentialVault {
             deleteSecretKeyLocked();
             deleteVaultLocked();
             return new CredentialVault(null, new ArrayList<>());
-        } catch (AEADBadTagException | JSONException | IllegalArgumentException ex) {
+        } catch (AEADBadTagException | IllegalBlockSizeException | InvalidAlgorithmParameterException | JSONException | IllegalArgumentException ex) {
             // Ciphertext tampered or payload permanently corrupted: wipe vault cleanly
             deleteVaultLocked();
             return new CredentialVault(null, new ArrayList<>());

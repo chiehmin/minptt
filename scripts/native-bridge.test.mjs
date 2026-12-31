@@ -201,9 +201,13 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     expect(iosWriteVault).toContain('return updateStatus');
     expect(iosWriteVault).toContain('SecItemAdd(');
     expect(iosWriteVault).not.toContain('SecItemDelete(');
-    // Upgrade-safe first-launch UserDefaults sentinel checks Library/WebKit/WebsiteData
+    // Upgrade-safe first-launch UserDefaults sentinel runs in AppDelegate before WKWebView init
+    // and checks Library/WebKit/WebsiteData (retried in plugin.load() if Keychain was locked).
+    const iosAppDelegate = readIosPlugin('AppDelegate.swift');
+    expect(iosAppDelegate).toContain('PttNativePlugin.performFreshInstallKeychainCleanupBeforeWebView()');
     expect(iosPlugin).toContain('override public func load()');
     expect(iosPlugin).toContain('ensureFreshInstallKeychainCleanupLocked()');
+    expect(iosVault).toContain('static func performFreshInstallKeychainCleanupBeforeWebView()');
     expect(iosVault).toContain('UserDefaults.standard');
     expect(iosVault).toContain('WebKit/WebsiteData');
     expect(iosVault).toContain('fileExists(atPath: websiteDataUrl.path, isDirectory: &isDir)');
@@ -223,6 +227,8 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     expect(androidReadVault).toContain('KeyPermanentlyInvalidatedException');
     expect(androidReadVault).toContain('InvalidKeyException');
     expect(androidReadVault).toContain('UnrecoverableKeyException');
+    expect(androidReadVault).toContain('InvalidAlgorithmParameterException');
+    expect(androidReadVault).toContain('IllegalBlockSizeException');
     expect(androidReadVault).toContain('deleteSecretKeyLocked();');
     expect(androidReadVault).not.toContain('.apply()');
     // writeCredentialVaultLocked retries once on key invalidation and uses checked .commit()
@@ -830,6 +836,7 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     expect(privacyManifest).toContain('<key>NSPrivacyTracking</key>');
     expect(privacyManifest).toContain('<false/>');
     expect(privacyManifest).toContain('<key>NSPrivacyCollectedDataTypes</key>');
+    expect(privacyManifest).toContain('<string>NSPrivacyCollectedDataTypeDeviceID</string>');
     expect(privacyManifest).toContain('<key>NSPrivacyAccessedAPITypes</key>');
     expect(privacyManifest).toContain('<string>NSPrivacyAccessedAPICategoryUserDefaults</string>');
     expect(privacyManifest).toContain('<string>CA92.1</string>');
@@ -891,7 +898,19 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     expect(tfWorkflow).toContain('testflight-nightly-noop-{0}');
     expect(tfWorkflow).toContain("vars.AUTO_TESTFLIGHT_NIGHTLY == 'true'");
     expect(tfWorkflow).toContain('github.event.workflow_run.head_repository.full_name == github.repository');
-    expect(tfWorkflow).toContain('mobile.yml/runs?status=completed&per_page=1');
+    expect(tfWorkflow).toContain('mobile.yml/runs?branch=main&event=push&status=completed&per_page=1');
+    expect(tfWorkflow).toContain('UPSTREAM_RUN_ATTEMPT');
+    expect(tfWorkflow).toContain('RELEASE_TAG_AT_SHA');
+
+    // Public un-gated demo snapshot must never fetch with over18=true or contain Over-18 boards
+    const demoGenSrc = readFileSync(join(root, 'scripts/generate-demo-snapshot.mjs'), 'utf8');
+    expect(demoGenSrc).not.toContain('over18: true');
+    const demoSnap = JSON.parse(readFileSync(join(root, 'site/demo-snapshot.json'), 'utf8'));
+    const forbiddenOver18 = new Set(['gossiping', 'beauty', 'hatepolitics', 'sex', 'japanavgirls', 'ac_in']);
+    expect(demoSnap.hotBoards.some((b) => forbiddenOver18.has(String(b.name).toLowerCase()))).toBe(false);
+    expect(demoSnap.hotArticles.articles.some((a) => forbiddenOver18.has(String(a.board).toLowerCase()))).toBe(false);
+    expect(Object.keys(demoSnap.boards).some((k) => forbiddenOver18.has(k.toLowerCase()))).toBe(false);
+    expect(Object.keys(demoSnap.articles).some((k) => forbiddenOver18.has(k.split(':')[0].toLowerCase()))).toBe(false);
     expect(tfWorkflow).toContain('uses: ./.github/actions/setup-ios-spm');
     expect(tfWorkflow).toContain('uses: ./.github/actions/export-appstore-ipa');
     expect(tfWorkflow).toContain('AuthKey_*.p8');

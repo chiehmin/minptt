@@ -3,33 +3,44 @@ import Security
 import Capacitor
 
 extension PttNativePlugin {
-    private func keychainBaseQuery() -> [String: Any] {
+    private static func sharedKeychainBaseQuery() -> [String: Any] {
         return [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: keychainService,
-            kSecAttrAccount as String: keychainAccount
+            kSecAttrService as String: sharedKeychainService,
+            kSecAttrAccount as String: sharedKeychainAccount
         ]
     }
 
+    private func keychainBaseQuery() -> [String: Any] {
+        return Self.sharedKeychainBaseQuery()
+    }
+
+    private static func deleteSharedKeychainVaultLocked() -> OSStatus {
+        return SecItemDelete(sharedKeychainBaseQuery() as CFDictionary)
+    }
+
     private func deleteKeychainVaultLocked() -> OSStatus {
-        return SecItemDelete(keychainBaseQuery() as CFDictionary)
+        return Self.deleteSharedKeychainVaultLocked()
     }
 
     private static func isKeychainDeleteOk(_ status: OSStatus) -> Bool {
         return status == errSecSuccess || status == errSecItemNotFound
     }
 
-    /// Upgrade-safe reinstall cleanup: iOS preserves Keychain items across uninstalls,
-    /// so on first launch (sentinel absent) wipe residual Keychain entries ONLY when
-    /// `Library/WebKit/WebsiteData` does not already exist (in-place upgrades keep data).
+    /// Run from `AppDelegate.application(_:didFinishLaunchingWithOptions:)` BEFORE
+    /// `SceneDelegate` / `CAPBridgeViewController` initializes `WKWebView` (which can create
+    /// `Library/WebKit/WebsiteData` prior to `PttNativePlugin.load()`).
     @discardableResult
-    func ensureFreshInstallKeychainCleanupLocked() -> OSStatus {
-        if vaultInitialized {
-            return errSecSuccess
-        }
+    static func performFreshInstallKeychainCleanupBeforeWebView() -> OSStatus {
+        sharedVaultLock.lock()
+        defer { sharedVaultLock.unlock() }
+        return ensureFreshInstallKeychainCleanupSharedLocked()
+    }
+
+    @discardableResult
+    private static func ensureFreshInstallKeychainCleanupSharedLocked() -> OSStatus {
         let defaults = UserDefaults.standard
-        if defaults.bool(forKey: keychainInstallSentinelKey) {
-            vaultInitialized = true
+        if defaults.bool(forKey: sharedKeychainInstallSentinelKey) {
             return errSecSuccess
         }
         guard let libraryUrl = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first else {
@@ -39,18 +50,33 @@ extension PttNativePlugin {
         var isDir: ObjCBool = false
         let hasExistingWebKitData =
             FileManager.default.fileExists(atPath: websiteDataUrl.path, isDirectory: &isDir) && isDir.boolValue
-        let shouldCleanup = defaults.bool(forKey: keychainPendingCleanupKey) || !hasExistingWebKitData
+        let shouldCleanup = defaults.bool(forKey: sharedKeychainPendingCleanupKey) || !hasExistingWebKitData
         if shouldCleanup {
-            defaults.set(true, forKey: keychainPendingCleanupKey)
-            let delStatus = deleteKeychainVaultLocked()
-            guard Self.isKeychainDeleteOk(delStatus) else {
+            defaults.set(true, forKey: sharedKeychainPendingCleanupKey)
+            let delStatus = deleteSharedKeychainVaultLocked()
+            guard isKeychainDeleteOk(delStatus) else {
                 return delStatus
             }
-            defaults.removeObject(forKey: keychainPendingCleanupKey)
+            defaults.removeObject(forKey: sharedKeychainPendingCleanupKey)
         }
-        defaults.set(true, forKey: keychainInstallSentinelKey)
-        vaultInitialized = true
+        defaults.set(true, forKey: sharedKeychainInstallSentinelKey)
         return errSecSuccess
+    }
+
+    /// Upgrade-safe reinstall cleanup: iOS preserves Keychain items across uninstalls,
+    /// so on first launch (sentinel absent) wipe residual Keychain entries ONLY when
+    /// `Library/WebKit/WebsiteData` does not already exist (in-place upgrades keep data).
+    /// Also retries pending cleanup if Keychain was locked during `didFinishLaunching`.
+    @discardableResult
+    func ensureFreshInstallKeychainCleanupLocked() -> OSStatus {
+        if vaultInitialized {
+            return errSecSuccess
+        }
+        let status = Self.ensureFreshInstallKeychainCleanupSharedLocked()
+        if status == errSecSuccess {
+            vaultInitialized = true
+        }
+        return status
     }
 
     private func readCredentialVaultLocked() -> VaultReadResult {

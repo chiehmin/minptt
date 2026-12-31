@@ -487,15 +487,17 @@ export function appendPushesToArticleDetail(
   let hasNestDelta = false;
 
   const normalizedAuthor = detail.authorId?.trim().toLowerCase() || '';
+  const isNestArticle = detail.commentMode === 'nest';
 
   const normalizedDelta: PushItem[] = deltaPushes.map((p, idx) => {
     if (p.mode === 'nest') hasNestDelta = true;
+    const sequentialFloor = startFloor + idx + 1;
     const floor =
       p.mode === 'nest' && Number.isInteger(p.floor) && p.floor > 0 && !usedFloors.has(p.floor)
         ? p.floor
-        : p.mode === 'nest'
+        : p.mode === 'nest' || isNestArticle || usedFloors.has(sequentialFloor)
           ? maxFloor + 1
-          : startFloor + idx + 1;
+          : sequentialFloor;
     usedFloors.add(floor);
     if (floor > maxFloor) maxFloor = floor;
 

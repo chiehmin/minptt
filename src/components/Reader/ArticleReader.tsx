@@ -1562,9 +1562,13 @@ export const ArticleReader = React.memo(function ArticleReader({
       } else if (pushUserSheet) {
         setPushUserSheet(null);
       } else if (showMoreMenu && !deletingArticle) {
-        setShowMoreMenu(false);
-        setConfirmDeleteArticle(false);
-        setDeleteArticleError(null);
+        if (confirmDeleteArticle) {
+          setConfirmDeleteArticle(false);
+          setDeleteArticleError(null);
+        } else {
+          setShowMoreMenu(false);
+          setDeleteArticleError(null);
+        }
       } else if (showAuthorMenu) {
         setShowAuthorMenu(false);
       } else if (floorPreview !== null) {
@@ -1579,6 +1583,7 @@ export const ArticleReader = React.memo(function ArticleReader({
     reportTarget,
     pushUserSheet,
     showMoreMenu,
+    confirmDeleteArticle,
     showAuthorMenu,
     showRatingDetails,
     deletingArticle,
@@ -4244,7 +4249,7 @@ export const ArticleReader = React.memo(function ArticleReader({
                       >
                         {liveMode ? (
                           <span className="relative flex h-2 w-2 shrink-0">
-                            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                            <span className="absolute inline-flex h-full w-full animate-ping motion-reduce:animate-none rounded-full bg-emerald-400 opacity-75" />
                             <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
                           </span>
                         ) : (
@@ -4747,7 +4752,7 @@ export const ArticleReader = React.memo(function ArticleReader({
                   >
                     {liveMode ? (
                       <span className="relative flex h-2 w-2 shrink-0">
-                        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                        <span className="absolute inline-flex h-full w-full animate-ping motion-reduce:animate-none rounded-full bg-emerald-400 opacity-75" />
                         <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
                       </span>
                     ) : (
@@ -4805,7 +4810,7 @@ export const ArticleReader = React.memo(function ArticleReader({
                     className="minptt-pill-in pointer-events-auto inline-flex min-h-[2.25rem] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-emerald-500/40 bg-[var(--bg-surface)]/95 px-3.5 py-1.5 text-xs font-semibold text-emerald-400 shadow-lg backdrop-blur-md transition active:scale-95 hover:bg-emerald-500/15"
                   >
                     <span className="relative flex h-2 w-2 shrink-0" aria-hidden="true">
-                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                      <span className="absolute inline-flex h-full w-full animate-ping motion-reduce:animate-none rounded-full bg-emerald-400 opacity-75" />
                       <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
                     </span>
                     <span>↓ {livePausedNewCount} 則新推文</span>

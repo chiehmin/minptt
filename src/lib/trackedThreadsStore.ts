@@ -141,10 +141,33 @@ class TrackedThreadsStore {
   private badgeCache = new Map<string, TrackedThreadsBadgeSummary>();
   private listeners = new Set<() => void>();
 
+  private isEphemeralDemoMode(): boolean {
+    return isDemoMode() && !isNativeApp();
+  }
+
+  private persistIfAllowed(ownerKey: string, now: number): void {
+    if (this.isEphemeralDemoMode() || this.seededDemoOwners.has(ownerKey)) {
+      return;
+    }
+    if (this.seededDemoOwners.size === 0) {
+      savePersistedTrackedMap(this.byOwner, now);
+      return;
+    }
+    const filtered = Object.create(null) as Record<string, TrackedThread[]>;
+    for (const [key, list] of Object.entries(this.byOwner)) {
+      if (!this.seededDemoOwners.has(key)) {
+        filtered[key] = list;
+      }
+    }
+    savePersistedTrackedMap(filtered, now);
+  }
+
   private ensureHydrated(): void {
     if (this.hydrated) return;
     this.hydrated = true;
-    this.byOwner = loadPersistedTrackedMap();
+    this.byOwner = this.isEphemeralDemoMode()
+      ? (Object.create(null) as Record<string, TrackedThread[]>)
+      : loadPersistedTrackedMap();
   }
 
   private emit(ownerKey?: string): void {
@@ -165,14 +188,14 @@ class TrackedThreadsStore {
     } else {
       this.byOwner[ownerKey] = sorted;
     }
-    savePersistedTrackedMap(this.byOwner, now);
+    this.persistIfAllowed(ownerKey, now);
     this.emit(ownerKey);
   }
 
   /**
-   * Seeds sample tracked threads in-memory for the read-only Web Demo when the owner has no
-   * threads yet (and has not already been seeded in this page session unless `force: true`).
-   * Does not write to `localStorage` until the user mutates a thread.
+   * Seeds sample tracked threads strictly in-memory for the read-only Web Demo when the owner has
+   * no threads yet (and has not already been seeded in this page session unless `force: true`).
+   * Never reads from or writes to `localStorage`, even after opening or mutating a demo thread.
    */
   seedDemoThreads(
     ownerKey: string,
@@ -782,7 +805,7 @@ class TrackedThreadsStore {
       }
       if (this.epoch !== runEpoch) return;
       if (dirty) {
-        savePersistedTrackedMap(this.byOwner, opts.now ?? Date.now());
+        this.persistIfAllowed(ownerKey, opts.now ?? Date.now());
       }
       const isCurrent = this.inFlightByOwner.get(ownerKey) === entry;
       if (isCurrent) {

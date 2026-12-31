@@ -1168,6 +1168,24 @@ export function createPttHtmlParser<TNode, TEl extends TNode>(
     const media: MediaItem[] = [];
     const seenUrls = new Set<string>(existingMediaUrls ?? []);
     const mediaByUrl = new Map<string, MediaItem>();
+    let nextFloor = Math.max(0, startFloor);
+    const usedDeltaFloors = new Set<number>();
+    const allocateDeltaFloor = (explicitFloor?: number): number => {
+      if (
+        explicitFloor !== undefined &&
+        Number.isInteger(explicitFloor) &&
+        explicitFloor > 0 &&
+        !usedDeltaFloors.has(explicitFloor)
+      ) {
+        usedDeltaFloors.add(explicitFloor);
+        if (explicitFloor > nextFloor) nextFloor = explicitFloor;
+        return explicitFloor;
+      }
+      nextFloor += 1;
+      while (usedDeltaFloors.has(nextFloor)) nextFloor += 1;
+      usedDeltaFloors.add(nextFloor);
+      return nextFloor;
+    };
 
     const registerDeltaMedia = (
       itemUrl: string,
@@ -1244,7 +1262,7 @@ export function createPttHtmlParser<TNode, TEl extends TNode>(
             postPushBuffer = [{ segments: [] }];
           }
 
-          const floor = startFloor + pushes.length + 1;
+          const floor = allocateDeltaFloor();
           const segments = tokenizeCommentText(parsedPush.content);
           const pushMedia: MediaItem[] = [];
 
@@ -1276,7 +1294,7 @@ export function createPttHtmlParser<TNode, TEl extends TNode>(
             postPushBuffer = [{ segments: [] }];
           }
 
-          const floor = draft.explicitFloor ?? startFloor + pushes.length + 1;
+          const floor = allocateDeltaFloor(draft.explicitFloor);
           const pushMedia: MediaItem[] = [];
           for (const seg of draft.segments) {
             if (seg.type === 'image') {

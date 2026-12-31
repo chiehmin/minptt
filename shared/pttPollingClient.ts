@@ -586,11 +586,16 @@ export function createPttPollingClient(config: PttPollingClientConfig): PttPolli
 
     const prevDetail = session.hydratedDetail;
     const basePushCount = prevDetail?.pushes.length ?? 0;
+    const maxExistingFloor = prevDetail
+      ? prevDetail.pushes.reduce((max, p) => Math.max(max, p.floor), 0)
+      : 0;
+    const deltaStartFloor =
+      prevDetail?.commentMode === 'nest' ? Math.max(basePushCount, maxExistingFloor) : basePushCount;
     const existingMediaUrls = new Set(prevDetail?.media.map((m) => m.url) ?? []);
     const { pushes, media } = config.parsePushDelta(
       contentHtml,
       session.authorId,
-      basePushCount,
+      deltaStartFloor,
       existingMediaUrls,
       prevDetail?.media.length ?? 0,
     );

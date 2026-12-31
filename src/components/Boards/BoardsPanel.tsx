@@ -26,7 +26,6 @@ import {
   RefreshCw,
   Search,
   Star,
-  Trash2,
   X,
 } from 'lucide-react';
 import type {
@@ -43,6 +42,7 @@ import { isAbortError } from '../../api/http';
 import { fetchBoardClass, fetchBoardPage } from '../../api/pttApi';
 import { getDirectoryBoard, searchAllBoards } from '../../data/pttBoardDirectory';
 import { isDemoMode } from '../../lib/demoMode';
+import { formatPttArticleDateOnly } from '../../lib/formatArticleMeta';
 import { getNativePlatform } from '../../native/pttNative';
 import { useBackHandler } from '../../lib/backButton';
 import { triggerIconPop, tryVibrate } from '../../lib/motion';
@@ -67,6 +67,7 @@ import {
 } from '../../hooks/useHorizontalSwipe';
 import { useSheetSwipeDismiss } from '../../hooks/useSheetSwipeDismiss';
 import { PullToRefreshIndicator } from '../Layout/PullToRefreshIndicator';
+import { MultiSelectActionBar } from '../UI/MultiSelectActionBar';
 import { BoardClassBrowser, type BoardClassBreadcrumb } from './BoardClassBrowser';
 import { BoardUnreadIndicator } from './BoardUnreadIndicator';
 import {
@@ -1508,7 +1509,7 @@ export const BoardsPanel = React.memo(function BoardsPanel({
         board: bm.board,
         title: bm.title,
         author: bm.author,
-        metaRight: bm.date,
+        metaRight: formatPttArticleDateOnly(bm.date),
       };
     }
     const entry = history.find(
@@ -1762,7 +1763,7 @@ export const BoardsPanel = React.memo(function BoardsPanel({
   );
 
   return (
-    <div className="@container flex h-full min-h-0 flex-1 flex-col bg-[var(--bg-surface)]">
+    <div className="@container relative flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-[var(--bg-surface)]">
       {/* Desktop / Tablet / Foldable 2-Pane Focused Boards Header (Nav Rail already owns brand logo & Hot Feed) */}
       <div
         className={`${desktopHeaderVisibilityClass} shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-3.5 pt-[calc(max(var(--app-safe-top,env(safe-area-inset-top,0px)),var(--ios-duo-top-clearance,0px))+0.625rem)] pb-2.5`}
@@ -1795,7 +1796,7 @@ export const BoardsPanel = React.memo(function BoardsPanel({
       </div>
 
       {/* Top Navigation Chrome + Zero-Shift Background Sync Bar */}
-      <div className="relative">
+      <div className="relative shrink-0">
         {/* Mobile safe-area spacer above segmented tabs */}
         <div className={`pt-safe ${mobileTopSpacerVisibilityClass}`} />
 
@@ -2041,7 +2042,9 @@ export const BoardsPanel = React.memo(function BoardsPanel({
             scrollTopByTabRef.current[tabRef.current] = nextTop;
           }
         }}
-        className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain px-1.5 pb-4"
+        className={`min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain px-1.5 ${
+          isSavedArticleTab && savedArticleSelectActive ? 'pb-24' : 'pb-4'
+        }`}
       >
         <PullToRefreshIndicator
           pullDistance={ptr.pullDistance}
@@ -3212,68 +3215,30 @@ export const BoardsPanel = React.memo(function BoardsPanel({
 
       {/* Docked Multi-Select Batch Action Bar for Bookmarks / History */}
       {isSavedArticleTab && savedArticleSelectActive && (
-        <div
-          data-testid="saved-article-multiselect-bar"
-          className="minptt-preview-in shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 px-3 py-2.5 backdrop-blur-sm md:pb-[max(0.625rem,env(safe-area-inset-bottom,0px))]"
-        >
-          {confirmBatchDelete && savedArticleSelectedCount > 0 ? (
-            <div
-              key="confirm"
-              className="minptt-confirm-in flex items-center justify-between gap-2"
-            >
-              <span className="min-w-0 truncate text-xs font-medium text-[var(--text-primary)]">
-                確定移除 {savedArticleSelectedCount} 篇{tab === 'bookmarks' ? '收藏' : '紀錄'}？
-              </span>
-              <div className="flex shrink-0 items-center gap-1.5">
-                <button
-                  type="button"
-                  data-testid="saved-article-batch-delete-cancel"
-                  onClick={() => setConfirmBatchDelete(false)}
-                  className="min-h-[2.25rem] rounded-xl bg-[var(--bg-elevated)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] transition active:scale-95 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                >
-                  取消
-                </button>
-                <button
-                  type="button"
-                  data-testid="saved-article-batch-delete-confirm"
-                  onClick={handleConfirmSavedArticleBatchDelete}
-                  className="min-h-[2.25rem] rounded-xl bg-rose-600 px-3.5 py-1.5 text-xs font-bold text-white transition active:scale-95 hover:bg-rose-500"
-                >
-                  確認移除
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div key="actions" className="flex items-center justify-between gap-2">
-              <button
-                type="button"
-                data-testid="saved-article-select-all"
-                disabled={visibleSavedArticleKeys.length === 0}
-                onClick={() => savedArticleMultiSelect.toggleSelectAll(visibleSavedArticleKeys)}
-                className="min-h-[2.25rem] shrink-0 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-[var(--accent-strong)] transition active:scale-95 hover:bg-[var(--accent-soft)]/50 disabled:cursor-not-allowed disabled:opacity-45"
-              >
-                {allVisibleSavedSelected ? '取消全選' : '全選'}
-              </button>
-              <span className="font-mono-num truncate text-xs text-[var(--text-secondary)]">
-                已選 {savedArticleSelectedCount} 篇
-              </span>
-              <button
-                type="button"
-                data-testid="saved-article-batch-delete"
-                disabled={savedArticleSelectedCount === 0}
-                onClick={() => setConfirmBatchDelete(true)}
-                className="inline-flex min-h-[2.25rem] shrink-0 items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 py-1.5 text-xs font-semibold text-white transition active:scale-95 hover:bg-rose-500 disabled:cursor-not-allowed disabled:opacity-45"
-              >
-                <Trash2 className="h-3.5 w-3.5 shrink-0" />
-                <span>
-                  {savedArticleSelectedCount > 0
-                    ? `移除 (${savedArticleSelectedCount})`
-                    : '移除'}
-                </span>
-              </button>
-            </div>
-          )}
-        </div>
+        <MultiSelectActionBar
+          testId="saved-article-multiselect-bar"
+          selectAllTestId="saved-article-select-all"
+          deleteTestId="saved-article-batch-delete"
+          confirmCancelTestId="saved-article-batch-delete-cancel"
+          confirmSubmitTestId="saved-article-batch-delete-confirm"
+          selectedCount={savedArticleSelectedCount}
+          countLabel={`已選 ${savedArticleSelectedCount} 篇`}
+          allSelected={allVisibleSavedSelected}
+          selectAllDisabled={visibleSavedArticleKeys.length === 0}
+          deleteLabel={
+            savedArticleSelectedCount > 0 ? `移除 (${savedArticleSelectedCount})` : '移除'
+          }
+          confirming={confirmBatchDelete}
+          confirmMessage={`確定移除 ${savedArticleSelectedCount} 篇${tab === 'bookmarks' ? '收藏' : '紀錄'}？`}
+          confirmSubmitLabel="確認移除"
+          confirmAriaLabel={tab === 'bookmarks' ? '確認移除收藏文章' : '確認移除瀏覽紀錄'}
+          onToggleSelectAll={() =>
+            savedArticleMultiSelect.toggleSelectAll(visibleSavedArticleKeys)
+          }
+          onRequestDelete={() => setConfirmBatchDelete(true)}
+          onCancelConfirm={() => setConfirmBatchDelete(false)}
+          onConfirmDelete={handleConfirmSavedArticleBatchDelete}
+        />
       )}
 
       {/* Long-Press / Right-Click Favorite Board Action Bottom Sheet */}

@@ -154,7 +154,7 @@ const TrackedThreadRow = React.memo(function TrackedThreadRow({
         WebkitUserSelect: 'none',
         userSelect: 'none',
       }}
-      className={`no-touch-callout group flex w-full cursor-pointer select-none flex-col gap-1.5 px-3.5 py-3 text-left transition-[background-color,opacity] hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)] sm:px-4 ${
+      className={`no-touch-callout group flex w-full cursor-pointer select-none flex-col gap-1.5 px-3 py-3 text-left transition-[background-color,opacity] hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)] sm:px-4 ${
         thread.deleted ? 'opacity-55' : ''
       } ${isActiveUnread ? 'bg-[var(--accent)]/[0.035]' : ''}`}
     >
@@ -268,8 +268,8 @@ const TrackedThreadRow = React.memo(function TrackedThreadRow({
                 thread.muted
                   ? 'bg-[var(--bg-elevated)] text-[var(--text-muted)]'
                   : thread.hasReplyToMe
-                    ? 'bg-rose-500 text-white'
-                    : 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                    ? 'bg-rose-500/18 text-rose-300'
+                    : 'bg-[var(--accent-soft)] text-[var(--accent-strong)]'
               }`}
             >
               +{thread.unreadCount > 999 ? '999' : thread.unreadCount}
@@ -524,14 +524,14 @@ export function TrackedThreadsView({
 
         <div className="mx-auto w-full max-w-4xl pb-6">
           {demoReadOnly && (
-            <div className="mx-3.5 mt-3 flex items-center gap-2 rounded-xl border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-[0.75rem] text-amber-300 sm:mx-4">
+            <div className="mx-3 mt-3 flex items-center gap-2 rounded-xl border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-[0.75rem] text-amber-300 sm:mx-4">
               <AlertCircle className="h-4 w-4 shrink-0" />
               <span>網頁試用版已停用推文追蹤自動檢查；下載 App 後可於本機即時追蹤新推文。</span>
             </div>
           )}
 
           {threads.length > 0 && (
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-3.5 py-2 sm:px-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-3 py-2 sm:px-4">
               <div
                 role="group"
                 aria-label="篩選追蹤文章"

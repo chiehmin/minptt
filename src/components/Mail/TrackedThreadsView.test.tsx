@@ -152,7 +152,13 @@ describe('TrackedThreadsView', () => {
 
     const keyA = getTrackedThreadKey('MobileComm', 'M.1.A.001');
     const keyB = getTrackedThreadKey('Test', 'M.2.A.002');
-    expect(container.querySelector(`[data-testid="tracked-unread-pill-${keyA}"]`)?.textContent).toBe('+5');
+    const pillA = container.querySelector<HTMLSpanElement>(`[data-testid="tracked-unread-pill-${keyA}"]`)!;
+    expect(pillA.textContent).toBe('+5');
+    // Soft tinted rose pill (no glaring solid bg-rose-500)
+    const pillATokens = pillA.className.split(/\s+/);
+    expect(pillATokens).toContain('bg-rose-500/18');
+    expect(pillATokens).toContain('text-rose-300');
+    expect(pillATokens).not.toContain('bg-rose-500');
 
     // Click reply badge -> jumps directly to firstReplyFloor (13F)
     act(() => {

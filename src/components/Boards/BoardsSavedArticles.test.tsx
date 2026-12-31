@@ -106,7 +106,7 @@ function seedSavedState() {
     JSON.stringify({
       favorites: ['NBA', 'C_Chat'],
       bookmarks: [
-        { id: 'M.100.A.001', board: 'NBA', title: '[討論] 季後賽分析', author: 'hoops', date: '12/30', savedAt: now },
+        { id: 'M.100.A.001', board: 'NBA', title: '[討論] 季後賽分析', author: 'hoops', date: 'Sun Dec 27 20:01:24 2026', savedAt: now },
         { id: 'M.100.A.002', board: 'C_Chat', title: '[閒聊] 新番推薦清單', author: 'anime', date: '12/29', savedAt: now - 1000 },
         { id: 'M.100.A.003', board: 'NBA', title: '[情報] 傷兵名單更新', author: 'news', date: '12/28', savedAt: now - 2000 },
       ],
@@ -195,6 +195,10 @@ describe('BoardsPanel saved articles (bookmarks & history) interactions', () => 
         expect(row.querySelector('[aria-label*="移除"]')).toBeNull();
         expect(row.className).toContain('px-2');
       }
+      // Raw PTT ctime string on saved bookmark renders date-only (no weekday or clock time)
+      expect(rows[0].textContent).toContain('2026/12/27');
+      expect(rows[0].textContent).not.toContain('Sun Dec');
+      expect(rows[0].textContent).not.toContain('20:01');
 
       act(() => {
         (rows[1].querySelector('button') as HTMLButtonElement).click();
@@ -279,7 +283,14 @@ describe('BoardsPanel saved articles (bookmarks & history) interactions', () => 
       });
 
       expect(view.container.querySelector('[data-testid="saved-article-action-sheet"]')).toBeNull();
-      expect(view.container.querySelector('[data-testid="saved-article-multiselect-bar"]')).not.toBeNull();
+      const barEl = view.container.querySelector<HTMLElement>(
+        '[data-testid="saved-article-multiselect-bar"]',
+      )!;
+      expect(barEl).not.toBeNull();
+      expect(barEl.className).toContain('absolute');
+      expect(barEl.className).toContain('minptt-dock-up');
+      expect(barEl.className).not.toContain('shrink-0');
+      expect(chatRow.firstElementChild?.className).not.toContain('transition-[width');
       expect(chatRow.getAttribute('data-selected')).toBe('true');
       expect(view.container.querySelector('[data-testid="saved-article-enter-select"]')).toBeNull();
 

@@ -134,6 +134,7 @@ vi.mock('../../native/pttNative', async () => {
   };
 });
 
+import { trackedThreadsStore } from '../../lib/trackedThreadsStore';
 import { AppStoreProvider } from '../../store/useAppStore';
 import { MAIL_LONG_PRESS_DELAY_MS, MailPanel } from './MailPanel';
 
@@ -2189,5 +2190,178 @@ describe('MailPanel reply, composePrefill handoff, iOS keyboard inset, and error
     expect(mutedSmall2).toContain('--');
     expect(mutedSmall2).toContain('※ 發信站: 批踢踢實業坊(ptt.cc)');
     view.unmount();
+  });
+
+  it('aligns MailListRow flush at px-3 sm:px-4 without a permanent unread gutter and renders inline unread dot only on unread rows', async () => {
+    const mails = [
+      {
+        index: 2,
+        date: '12/31',
+        author: 'alice',
+        title: '未讀通知信',
+        isUnread: true,
+        isReplied: false,
+        isMarked: false,
+        isReply: false,
+      },
+      {
+        index: 1,
+        date: '12/30',
+        author: 'bob',
+        title: '已讀舊信件',
+        isUnread: false,
+        isReplied: true,
+        isMarked: false,
+        isReply: false,
+      },
+    ];
+    mocks.cachedMails = mails;
+    mocks.cachedUpdatedAt = Date.now();
+    mocks.bbsSnapshot = {
+      ...mocks.bbsSnapshot,
+      status: 'logged_in',
+      username: 'cmturtle',
+      savedUsername: 'cmturtle',
+      effectiveUsername: 'cmturtle',
+      isAuthenticated: true,
+      isReconnecting: false,
+      accountState: 'connected',
+      lastError: null,
+    };
+    mocks.fetchMailList.mockResolvedValue(mails);
+
+    const view = renderMailPanel(<MailPanel onOpenLogin={vi.fn()} />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const unreadRow = view.container.querySelector<HTMLButtonElement>('[data-testid="mail-row-2"]')!;
+    const readRow = view.container.querySelector<HTMLButtonElement>('[data-testid="mail-row-1"]')!;
+    const selectModeBtn = view.container.querySelector<HTMLButtonElement>(
+      '[data-testid="mail-select-mode-btn"]',
+    )!;
+    expect(selectModeBtn.textContent?.trim()).toBe('選取');
+    for (const row of [unreadRow, readRow]) {
+      const tokens = row.className.split(/\s+/);
+      expect(tokens).toContain('px-3');
+      expect(tokens).toContain('sm:px-4');
+      expect(tokens).not.toContain('px-4');
+      expect(tokens).not.toContain('gap-3');
+      expect(row.querySelector('.w-2\\.5')).toBeNull();
+      // Collapsed leading SelectionCheckbox occupies zero horizontal width outside selection mode
+      expect(row.firstElementChild?.className).toContain('w-0');
+    }
+
+    expect(unreadRow.querySelector('[data-testid="mail-unread-dot-2"]')).not.toBeNull();
+    expect(unreadRow.className).toContain('bg-[var(--accent)]/[0.035]');
+    expect(readRow.querySelector('[data-testid="mail-unread-dot-1"]')).toBeNull();
+    expect(readRow.className).not.toContain('bg-[var(--accent)]/[0.035]');
+
+    // Entering selection mode via right-click expands SelectionCheckbox, keeps segmented tabs visible,
+    // and docks MultiSelectActionBar at the bottom below mail-panel-content
+    act(() => {
+      readRow.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    });
+    expect(readRow.firstElementChild?.className).toContain('w-5');
+    expect(readRow.getAttribute('data-selected')).toBe('true');
+    expect(view.container.querySelector('[data-testid="mail-subtab-tracked"]')).not.toBeNull();
+    const contentEl = view.container.querySelector('[data-testid="mail-panel-content"]')!;
+    const barEl = view.container.querySelector('[data-testid="mail-multiselect-bar"]')!;
+    expect(barEl).not.toBeNull();
+    expect(barEl.className).toContain('absolute');
+    expect(barEl.className).toContain('minptt-dock-up');
+    expect(Boolean(contentEl.compareDocumentPosition(barEl) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+    expect(
+      view.container.querySelector('[data-testid="mail-batch-delete-btn"]')?.textContent,
+    ).toContain('刪除 (1)');
+
+    // Switching to 追蹤 exits selection mode cleanly
+    act(() => {
+      view.container.querySelector<HTMLButtonElement>('[data-testid="mail-subtab-tracked"]')!.click();
+    });
+    expect(view.container.querySelector('[data-testid="mail-multiselect-bar"]')).toBeNull();
+
+    view.unmount();
+  });
+
+  it('uses unified dot indicators on both 站內信 and 追蹤 subtabs without harsh solid red pills', async () => {
+    const checkSpy = vi
+      .spyOn(trackedThreadsStore, 'checkForUpdates')
+      .mockResolvedValue({ checkedCount: 0, updatedCount: 0, skippedByCooldown: true });
+    try {
+      const now = Date.now();
+      window.localStorage.removeItem('minptt_tracked_threads_v1');
+      trackedThreadsStore.resetForTests();
+      trackedThreadsStore.upsert('cmturtle', {
+        board: 'Test',
+        articleId: 'M.9.A.001',
+        title: '有回覆的追蹤文',
+        author: 'op',
+        source: 'auto_push',
+        lastSeenFloor: 1,
+        latestKnownFloor: 4,
+        myFloors: [1],
+        now,
+      });
+      const raw = JSON.parse(window.localStorage.getItem('minptt_tracked_threads_v1') || '{}');
+      raw.byOwner.cmturtle.threads[0].hasReplyToMe = true;
+      raw.byOwner.cmturtle.threads[0].firstReplyFloor = 3;
+      raw.byOwner.cmturtle.threads[0].lastCheckedAt = now;
+      window.localStorage.setItem('minptt_tracked_threads_v1', JSON.stringify(raw));
+      trackedThreadsStore.resetForTests();
+
+      const mails = [makeMail(2, '未讀信件', true), makeMail(1, '已讀信件', false)];
+      mocks.cachedMails = mails;
+      mocks.cachedUpdatedAt = now;
+      mocks.fetchMailList.mockResolvedValue(mails);
+
+      const view = renderMailPanel(<MailPanel onOpenLogin={vi.fn()} />);
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      const inboxBadge = view.container.querySelector<HTMLSpanElement>(
+        '[data-testid="mail-subtab-inbox-badge"]',
+      );
+      const trackedBadge = view.container.querySelector<HTMLSpanElement>(
+        '[data-testid="mail-subtab-tracked-badge"]',
+      );
+      expect(inboxBadge).not.toBeNull();
+      expect(trackedBadge).not.toBeNull();
+      for (const badge of [inboxBadge!, trackedBadge!]) {
+        const tokens = badge.className.split(/\s+/);
+        expect(badge.textContent).toBe('');
+        expect(badge.getAttribute('aria-hidden')).toBe('true');
+        expect(tokens).toContain('h-1.5');
+        expect(tokens).toContain('w-1.5');
+        expect(tokens).toContain('rounded-full');
+        expect(tokens).toContain('bg-rose-400');
+        expect(tokens).not.toContain('bg-rose-500');
+      }
+
+      // Regular tracked updates (without reply-to-me) also stay unified on the same soft rose dot
+      const rawNoReply = JSON.parse(window.localStorage.getItem('minptt_tracked_threads_v1') || '{}');
+      rawNoReply.byOwner.cmturtle.threads[0].hasReplyToMe = false;
+      rawNoReply.byOwner.cmturtle.threads[0].firstReplyFloor = null;
+      window.localStorage.setItem('minptt_tracked_threads_v1', JSON.stringify(rawNoReply));
+      trackedThreadsStore.resetForTests();
+      const view2 = renderMailPanel(<MailPanel onOpenLogin={vi.fn()} />);
+      await act(async () => {
+        await Promise.resolve();
+      });
+      const regularDotTokens = view2.container
+        .querySelector('[data-testid="mail-subtab-tracked-badge"]')!
+        .className.split(/\s+/);
+      expect(regularDotTokens).toContain('bg-rose-400');
+      expect(regularDotTokens).not.toContain('bg-[var(--accent-strong)]');
+      expect(regularDotTokens).not.toContain('bg-rose-500');
+
+      view.unmount();
+      view2.unmount();
+    } finally {
+      checkSpy.mockRestore();
+      window.localStorage.removeItem('minptt_tracked_threads_v1');
+      trackedThreadsStore.resetForTests();
+    }
   });
 });

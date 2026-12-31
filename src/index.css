@@ -947,6 +947,17 @@
   }
 }
 
+@keyframes minptt-dock-up {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 100%, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
 @keyframes minptt-pill-in {
   from {
     opacity: 0;
@@ -1032,6 +1043,10 @@
   animation: minptt-preview-in 160ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
+.minptt-dock-up {
+  animation: minptt-dock-up 190ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
 .minptt-pill-in {
   animation: minptt-pill-in 180ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
@@ -1087,6 +1102,7 @@
   .minptt-sidebar-in,
   .minptt-lightbox-in,
   .minptt-preview-in,
+  .minptt-dock-up,
   .minptt-pill-in,
   .minptt-confirm-in,
   .minptt-popover-desktop,

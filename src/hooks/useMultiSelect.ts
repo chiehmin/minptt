@@ -1,27 +1,30 @@
 import { useCallback, useEffect, useState } from 'react';
 
-export interface UseMultiSelectResult {
+export interface UseMultiSelectResult<T extends string | number = string> {
   active: boolean;
-  selectedKeys: ReadonlySet<string>;
+  selectedKeys: ReadonlySet<T>;
   selectedCount: number;
-  isSelected: (key: string) => boolean;
-  enter: (initialKey?: string) => void;
+  isSelected: (key: T) => boolean;
+  enter: (initialKey?: T) => void;
   exit: () => void;
-  toggle: (key: string) => void;
-  selectAll: (keys: readonly string[]) => void;
+  toggle: (key: T) => void;
+  deselect: (key: T) => void;
+  selectAll: (keys: readonly T[]) => void;
   clearSelection: () => void;
-  areAllSelected: (keys: readonly string[]) => boolean;
-  toggleSelectAll: (keys: readonly string[]) => void;
+  areAllSelected: (keys: readonly T[]) => boolean;
+  toggleSelectAll: (keys: readonly T[]) => void;
 }
 
 /**
- * Reusable string-keyed multi-select state for list views (e.g. bookmarks, reading history).
+ * Reusable multi-select state for list views (e.g. bookmarks, reading history, mail inbox).
  * Automatically prunes selections whose keys disappear from `validKeys` without reallocating
  * state when nothing changed.
  */
-export function useMultiSelect(validKeys?: readonly string[]): UseMultiSelectResult {
+export function useMultiSelect<T extends string | number = string>(
+  validKeys?: readonly T[],
+): UseMultiSelectResult<T> {
   const [active, setActive] = useState(false);
-  const [selectedKeys, setSelectedKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const [selectedKeys, setSelectedKeys] = useState<ReadonlySet<T>>(() => new Set());
 
   useEffect(() => {
     if (!validKeys) return;
@@ -36,7 +39,7 @@ export function useMultiSelect(validKeys?: readonly string[]): UseMultiSelectRes
         }
       }
       if (!changed) return prev;
-      const next = new Set<string>();
+      const next = new Set<T>();
       for (const key of prev) {
         if (validSet.has(key)) {
           next.add(key);
@@ -46,7 +49,7 @@ export function useMultiSelect(validKeys?: readonly string[]): UseMultiSelectRes
     });
   }, [validKeys]);
 
-  const enter = useCallback((initialKey?: string) => {
+  const enter = useCallback((initialKey?: T) => {
     setActive(true);
     setSelectedKeys(initialKey !== undefined ? new Set([initialKey]) : new Set());
   }, []);
@@ -56,7 +59,7 @@ export function useMultiSelect(validKeys?: readonly string[]): UseMultiSelectRes
     setSelectedKeys((prev) => (prev.size === 0 ? prev : new Set()));
   }, []);
 
-  const toggle = useCallback((key: string) => {
+  const toggle = useCallback((key: T) => {
     setSelectedKeys((prev) => {
       const next = new Set(prev);
       if (next.has(key)) {
@@ -68,7 +71,16 @@ export function useMultiSelect(validKeys?: readonly string[]): UseMultiSelectRes
     });
   }, []);
 
-  const selectAll = useCallback((keys: readonly string[]) => {
+  const deselect = useCallback((key: T) => {
+    setSelectedKeys((prev) => {
+      if (!prev.has(key)) return prev;
+      const next = new Set(prev);
+      next.delete(key);
+      return next;
+    });
+  }, []);
+
+  const selectAll = useCallback((keys: readonly T[]) => {
     setSelectedKeys((prev) => {
       let added = false;
       for (const key of keys) {
@@ -90,14 +102,14 @@ export function useMultiSelect(validKeys?: readonly string[]): UseMultiSelectRes
     setSelectedKeys((prev) => (prev.size === 0 ? prev : new Set()));
   }, []);
 
-  const isSelected = useCallback((key: string) => selectedKeys.has(key), [selectedKeys]);
+  const isSelected = useCallback((key: T) => selectedKeys.has(key), [selectedKeys]);
 
   const areAllSelected = useCallback(
-    (keys: readonly string[]) => keys.length > 0 && keys.every((key) => selectedKeys.has(key)),
+    (keys: readonly T[]) => keys.length > 0 && keys.every((key) => selectedKeys.has(key)),
     [selectedKeys],
   );
 
-  const toggleSelectAll = useCallback((keys: readonly string[]) => {
+  const toggleSelectAll = useCallback((keys: readonly T[]) => {
     if (keys.length === 0) return;
     setSelectedKeys((prev) => {
       const all = keys.every((key) => prev.has(key));
@@ -123,6 +135,7 @@ export function useMultiSelect(validKeys?: readonly string[]): UseMultiSelectRes
     enter,
     exit,
     toggle,
+    deselect,
     selectAll,
     clearSelection,
     areAllSelected,

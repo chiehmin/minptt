@@ -1,27 +1,33 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   Bell,
   CheckCheck,
-  CheckSquare,
   Download,
   Loader2,
   Mail,
   MailOpen,
   PenSquare,
   RefreshCw,
-  Trash2,
-  X,
 } from 'lucide-react';
 import type { MailDetail, MailSummary } from '../../../shared/types';
 import { pttBbsSession } from '../../backend';
 import { useBbsSessionSelector } from '../../hooks/useBbsSession';
 import { ToastHost, useScopedToast } from '../UI/ToastHost';
+import { MultiSelectActionBar } from '../UI/MultiSelectActionBar';
 import { resolveBbsAccountState } from '../../lib/bbsAccountState';
 import {
+  CAN_USE_DEMO_SNAPSHOT,
   DEMO_APP_DOWNLOAD_URL,
   DEMO_READONLY_NOTICE,
   isDemoMode,
 } from '../../lib/demoMode';
+import { getLoadedDemoSnapshot, subscribeDemoSnapshotMeta } from '../../lib/demoSnapshot';
+import {
+  createDemoMailFixtures,
+  createDemoTrackedThreads,
+  DEMO_MAIL_SAMPLE_COUNT,
+} from '../../lib/demoMailSamples';
 import { useBackHandler } from '../../lib/backButton';
 import { formatCooldownRemaining, useCooldownNow } from '../../lib/bbsCooldown';
 import { clearCssAnimation, prefersReducedMotion, replayCssAnimation } from '../../lib/motion';
@@ -34,7 +40,8 @@ import {
 } from '../../hooks/useMobileGestures';
 import { useSheetSwipeDismiss } from '../../hooks/useSheetSwipeDismiss';
 import { DEFAULT_LONG_PRESS_GHOST_CLICK_MS } from '../../hooks/useLongPress';
-import { useGhostClickGuard } from '../../hooks/useGhostClickGuard';
+import { clearWindowSelection, useGhostClickGuard } from '../../hooks/useGhostClickGuard';
+import { useMultiSelect } from '../../hooks/useMultiSelect';
 import { PullToRefreshIndicator } from '../Layout/PullToRefreshIndicator';
 import { isNativeApp } from '../../native/pttNative';
 import { useHorizontalSwipe, useTabSlideAnimation } from '../../hooks/useHorizontalSwipe';
@@ -109,6 +116,9 @@ export const MailPanel = React.memo(function MailPanel({
   const accountState = bbs.accountState;
   const isAuthenticated = bbs.isAuthenticated;
   const isSignedIn = accountState !== 'logged_out';
+  const isDemoPreview =
+    CAN_USE_DEMO_SNAPSHOT && isDemoMode() && !isNativeApp() && !isSignedIn;
+  const canShowInbox = isSignedIn || isDemoPreview;
   const isReconnecting = accountState === 'reconnecting';
   const isOfflineReady = accountState === 'offline_ready';
   const inboxRefreshBlocked =
@@ -140,10 +150,19 @@ export const MailPanel = React.memo(function MailPanel({
     [trackedSnap.threads],
   );
 
-  // Hydrate immediately from session cache so tab switch is 0ms with zero flash!
-  const [mails, setMails] = useState<MailSummary[]>(() =>
-    isSignedIn ? pttBbsSession.getCachedMailList().mails : [],
-  );
+  // Hydrate immediately from session cache (or static offline samples in Web Demo) with zero flash!
+  const demoMailDetailsRef = useRef<Map<number, MailDetail>>(new Map());
+  const didSeedDemoMailRef = useRef(false);
+  const [mails, setMails] = useState<MailSummary[]>(() => {
+    if (isSignedIn) return pttBbsSession.getCachedMailList().mails;
+    if (CAN_USE_DEMO_SNAPSHOT && isDemoMode() && !isNativeApp()) {
+      const fixtures = createDemoMailFixtures();
+      demoMailDetailsRef.current = fixtures.details;
+      didSeedDemoMailRef.current = true;
+      return fixtures.mails;
+    }
+    return [];
+  });
   const [loadingList, setLoadingList] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [listError, setListError] = useState<string | null>(null);
@@ -156,9 +175,19 @@ export const MailPanel = React.memo(function MailPanel({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
-  // Batch multi-select & delete
-  const [selectionMode, setSelectionMode] = useState(false);
-  const [selectedMailIndices, setSelectedMailIndices] = useState<Set<number>>(() => new Set());
+  // Batch multi-select & delete (shared `useMultiSelect` + docked `MultiSelectActionBar`)
+  const loadedMailIndices = useMemo(() => mails.map((m) => m.index), [mails]);
+  const mailMultiSelect = useMultiSelect<number>(loadedMailIndices);
+  const {
+    active: selectionMode,
+    selectedKeys: selectedMailIndices,
+    selectedCount,
+    enter: enterMailSelect,
+    exit: exitMailSelect,
+    toggle: toggleMailSelect,
+    deselect: deselectMail,
+    toggleSelectAll: toggleSelectAllMails,
+  } = mailMultiSelect;
   const [confirmBatchDelete, setConfirmBatchDelete] = useState(false);
   const [batchDeleting, setBatchDeleting] = useState(false);
   const [batchDeleteStopping, setBatchDeleteStopping] = useState(false);
@@ -254,11 +283,10 @@ export const MailPanel = React.memo(function MailPanel({
   const unreadCount = mails.filter((m) => m.isUnread).length;
 
   const clearSelectionState = useCallback(() => {
-    setSelectionMode(false);
-    setSelectedMailIndices(new Set());
+    exitMailSelect();
     setConfirmBatchDelete(false);
     setBatchDeleteStopping(false);
-  }, []);
+  }, [exitMailSelect]);
 
   const resetAllMailState = useCallback(() => {
     didInitialEmptyConnectRef.current = false;
@@ -290,8 +318,7 @@ export const MailPanel = React.memo(function MailPanel({
     setDetailError(null);
     setConfirmDelete(false);
     setDeleting(false);
-    setSelectionMode(false);
-    setSelectedMailIndices(new Set());
+    exitMailSelect();
     setConfirmBatchDelete(false);
     setBatchDeleting(false);
     setBatchDeleteStopping(false);
@@ -308,7 +335,36 @@ export const MailPanel = React.memo(function MailPanel({
     sendingRef.current = false;
     setSending(false);
     setComposeError(null);
-  }, [disarmGhostClickGuard, clearMailTransition, dismissScopedToast]);
+  }, [disarmGhostClickGuard, clearMailTransition, dismissScopedToast, exitMailSelect]);
+
+  const resetDemoMailSamples = useCallback(() => {
+    if (!CAN_USE_DEMO_SNAPSHOT) return;
+    const fixtures = createDemoMailFixtures();
+    demoMailDetailsRef.current = fixtures.details;
+    didSeedDemoMailRef.current = true;
+    clearSelectionState();
+    setMails(fixtures.mails);
+    setListError(null);
+    setOlderError(null);
+  }, [clearSelectionState]);
+
+  // Seed sample tracked threads once per Web Demo session from the loaded snapshot so tapping
+  // any row opens a real article inside the demo snapshot (falling back only if still unloaded).
+  useEffect(() => {
+    if (!CAN_USE_DEMO_SNAPSHOT || !isDemoPreview) return;
+    const seedFromSnapshot = () => {
+      const snap = getLoadedDemoSnapshot();
+      if (!snap) return false;
+      trackedThreadsStore.seedDemoThreads(trackedOwnerKey, createDemoTrackedThreads(snap));
+      return true;
+    };
+    if (seedFromSnapshot()) return;
+    return subscribeDemoSnapshotMeta((meta) => {
+      if (meta) {
+        seedFromSnapshot();
+      }
+    });
+  }, [isDemoPreview, trackedOwnerKey]);
 
   useEffect(() => {
     onUnreadCountChange?.(unreadCount);
@@ -560,7 +616,16 @@ export const MailPanel = React.memo(function MailPanel({
     prevOwnerRef.current = currentOwner;
     const ownerChanged = prevOwner !== currentOwner;
 
+    if (isDemoPreview) {
+      if (!didSeedDemoMailRef.current) {
+        resetDemoMailSamples();
+      }
+      return;
+    }
+
     if (ownerChanged || accountState === 'logged_out') {
+      didSeedDemoMailRef.current = false;
+      demoMailDetailsRef.current.clear();
       resetAllMailState();
       if (accountState === 'logged_out') {
         return;
@@ -599,7 +664,7 @@ export const MailPanel = React.memo(function MailPanel({
         }
       }
     }
-  }, [accountState, currentOwner, bbs.lastError, bbs.ddosBlockedUntil, bbs.autoLoginBlockedUntil, awaitingInteractiveAuth, loadInbox, resetAllMailState, isTrackedTab]);
+  }, [isDemoPreview, resetDemoMailSamples, accountState, currentOwner, bbs.lastError, bbs.ddosBlockedUntil, bbs.autoLoginBlockedUntil, awaitingInteractiveAuth, loadInbox, resetAllMailState, isTrackedTab]);
 
   const setComposeFields = useCallback(
     (fields: { to: string; subject: string; body: string; initialTo: string; initialSubject: string }) => {
@@ -783,15 +848,18 @@ export const MailPanel = React.memo(function MailPanel({
   useEffect(() => {
     if (!isVisible || (!composeOpen && !selectedMail && !selectionMode)) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
       if (composeOpen) {
         if (sending) return;
+        e.preventDefault();
         if (confirmDiscardMail) setConfirmDiscardMail(false);
         else requestCloseCompose();
       } else if (selectedMail) {
         if (deleting) return;
+        e.preventDefault();
         handleCloseReader();
       } else if (selectionMode) {
+        e.preventDefault();
         if (batchDeletingRef.current) {
           batchDeleteCancelledRef.current = true;
           setBatchDeleteStopping(true);
@@ -894,14 +962,30 @@ export const MailPanel = React.memo(function MailPanel({
     }
   });
 
-  const handleOpenMail = useCallback(async (mail: MailSummary) => {
-    if (batchDeletingRef.current) return;
-    const reqSeq = ++detailReqSeqRef.current;
-    setSelectedMail(mail);
-    setDetailError(null);
-    setConfirmDelete(false);
+  const handleOpenMail = useCallback(
+    async (mail: MailSummary) => {
+      if (batchDeletingRef.current) return;
+      const reqSeq = ++detailReqSeqRef.current;
+      setSelectedMail(mail);
+      setDetailError(null);
+      setConfirmDelete(false);
 
-    // 0ms instant open if already cached
+      if (isDemoPreview) {
+        const detail = demoMailDetailsRef.current.get(mail.index) ?? null;
+        setMailDetail(detail);
+        setLoadingDetail(false);
+        if (!detail) {
+          setDetailError('找不到此範例信件');
+        }
+        if (mail.isUnread) {
+          setMails((prev) =>
+            prev.map((m) => (m.index === mail.index ? { ...m, isUnread: false } : m)),
+          );
+        }
+        return;
+      }
+
+      // 0ms instant open if already cached
     const cached = pttBbsSession.getCachedMailDetail(mail.index);
     if (cached) {
       setMailDetail(cached);
@@ -941,40 +1025,45 @@ export const MailPanel = React.memo(function MailPanel({
         setLoadingDetail(false);
       }
     }
-  }, []);
+    },
+    [isDemoPreview],
+  );
 
-  const handleEnterSelect = useCallback((index: number) => {
-    if (batchDeletingRef.current) return;
-    setSelectionMode(true);
-    setConfirmBatchDelete(false);
-    setSelectedMailIndices(new Set([index]));
-  }, []);
+  const handleEnterSelect = useCallback(
+    (index: number) => {
+      if (batchDeletingRef.current) return;
+      clearWindowSelection();
+      setConfirmBatchDelete(false);
+      enterMailSelect(index);
+    },
+    [enterMailSelect],
+  );
 
-  const handleToggleSelect = useCallback((index: number) => {
-    if (batchDeletingRef.current) return;
-    setConfirmBatchDelete(false);
-    setSelectedMailIndices((prev) => {
-      const next = new Set(prev);
-      if (next.has(index)) next.delete(index);
-      else next.add(index);
-      return next;
-    });
-  }, []);
+  const handleToggleSelect = useCallback(
+    (index: number) => {
+      if (batchDeletingRef.current) return;
+      setConfirmBatchDelete(false);
+      toggleMailSelect(index);
+    },
+    [toggleMailSelect],
+  );
 
   const handleLongPressTouchEnd = useCallback(() => {
+    clearWindowSelection();
     armGhostClickGuard(MAIL_LONG_PRESS_GHOST_CLICK_MS);
   }, [armGhostClickGuard]);
 
   const handleToggleSelectAll = useCallback(() => {
     if (batchDeletingRef.current) return;
     setConfirmBatchDelete(false);
-    setSelectedMailIndices((prev) => {
-      if (mails.length > 0 && mails.every((m) => prev.has(m.index))) {
-        return new Set();
-      }
-      return new Set(mails.map((m) => m.index));
-    });
-  }, [mails]);
+    toggleSelectAllMails(loadedMailIndices);
+  }, [toggleSelectAllMails, loadedMailIndices]);
+
+  useEffect(() => {
+    if (selectionMode && !batchDeleting && (isTrackedTab || mails.length === 0)) {
+      clearSelectionState();
+    }
+  }, [selectionMode, batchDeleting, isTrackedTab, mails.length, clearSelectionState]);
 
   const handleExitSelectionMode = useCallback(() => {
     if (batchDeletingRef.current) {
@@ -992,6 +1081,26 @@ export const MailPanel = React.memo(function MailPanel({
       .filter((n) => Number.isInteger(n) && n > 0)
       .sort((a, b) => b - a);
     if (targets.length === 0) return;
+
+    if (isDemoPreview) {
+      const nextDetails = new Map<number, MailDetail>();
+      const removeSet = new Set(targets);
+      const sortedAsc = Array.from(demoMailDetailsRef.current.entries()).sort(([a], [b]) => a - b);
+      let nextIdx = 1;
+      for (const [idx, detail] of sortedAsc) {
+        if (removeSet.has(idx)) continue;
+        nextDetails.set(nextIdx, { ...detail, index: nextIdx });
+        nextIdx++;
+      }
+      demoMailDetailsRef.current = nextDetails;
+      setMails((prev) => {
+        const kept = prev.filter((m) => !removeSet.has(m.index)).sort((a, b) => a.index - b.index);
+        return kept.map((m, i) => ({ ...m, index: i + 1 })).reverse();
+      });
+      clearSelectionState();
+      showToast(`已刪除 ${targets.length} 封範例信件（試用模式）`);
+      return;
+    }
 
     const initialMailCount = mailsCountRef.current;
     const mailByIndex = new Map(mails.map((m) => [m.index, m]));
@@ -1041,11 +1150,7 @@ export const MailPanel = React.memo(function MailPanel({
             .filter((m) => m.index !== targetIndex)
             .map((m) => (m.index > targetIndex ? { ...m, index: m.index - 1 } : m)),
         );
-        setSelectedMailIndices((prev) => {
-          const next = new Set(prev);
-          next.delete(targetIndex);
-          return next;
-        });
+        deselectMail(targetIndex);
       }
       if (!failedReason && batchDeleteCancelledRef.current && deletedCount < targets.length) {
         wasCancelled = true;
@@ -1127,6 +1232,10 @@ export const MailPanel = React.memo(function MailPanel({
   };
 
   const handleOpenNewCompose = () => {
+    if (isDemoPreview) {
+      showToast('網頁試用版僅供瀏覽；寄信與回覆請下載 iOS / Android App');
+      return;
+    }
     const saved = currentOwner ? readMailDraft(currentOwner) : null;
     draftOwnerRef.current = currentOwner;
     if (isNonEmptyMailDraft(saved)) {
@@ -1148,6 +1257,10 @@ export const MailPanel = React.memo(function MailPanel({
   };
 
   const handleReplyCurrent = () => {
+    if (isDemoPreview) {
+      showToast('網頁試用版僅供瀏覽；寄信與回覆請下載 iOS / Android App');
+      return;
+    }
     const targetAuthor = mailDetail?.authorId || selectedMail?.author || '';
     const rawTitle = mailDetail?.title || selectedMail?.title || '';
     const subject = /^Re:/i.test(rawTitle) ? rawTitle : `Re: ${rawTitle}`;
@@ -1234,6 +1347,23 @@ export const MailPanel = React.memo(function MailPanel({
       return;
     }
     const targetIndex = selectedMail.index;
+    if (isDemoPreview) {
+      const nextDetails = new Map<number, MailDetail>();
+      for (const [idx, detail] of demoMailDetailsRef.current.entries()) {
+        if (idx === targetIndex) continue;
+        const shifted = idx > targetIndex ? idx - 1 : idx;
+        nextDetails.set(shifted, { ...detail, index: shifted });
+      }
+      demoMailDetailsRef.current = nextDetails;
+      setMails((prev) =>
+        prev
+          .filter((m) => m.index !== targetIndex)
+          .map((m) => (m.index > targetIndex ? { ...m, index: m.index - 1 } : m)),
+      );
+      forceCloseReader();
+      showToast('已刪除範例信件（試用模式）');
+      return;
+    }
     const deleteSeq = detailReqSeqRef.current;
     const opEpoch = ownerEpochRef.current;
     setDeleting(true);
@@ -1270,9 +1400,7 @@ export const MailPanel = React.memo(function MailPanel({
   };
 
   const oldestIndex = mails.length > 0 ? mails[mails.length - 1].index : 1;
-  const selectedCount = selectedMailIndices.size;
-  const allLoadedSelected =
-    mails.length > 0 && mails.every((m) => selectedMailIndices.has(m.index));
+  const allLoadedSelected = mailMultiSelect.areAllSelected(loadedMailIndices);
   const selectedMarkedCount = selectionMode
     ? mails.filter((m) => selectedMailIndices.has(m.index) && m.isMarked).length
     : 0;
@@ -1296,7 +1424,7 @@ export const MailPanel = React.memo(function MailPanel({
           isMailPushing={isMailPushing}
           deleting={deleting}
           confirmDelete={confirmDelete}
-          isAuthenticated={isAuthenticated}
+          isAuthenticated={isAuthenticated || isDemoPreview}
           setReaderEl={setReaderEl}
           setConfirmDelete={setConfirmDelete}
           handleCloseReader={handleCloseReader}
@@ -1326,197 +1454,184 @@ export const MailPanel = React.memo(function MailPanel({
             ? isPeekingInbox
               ? `pointer-events-none absolute inset-0 z-0 flex min-h-0 flex-col bg-[var(--bg-app)]${isMailPushing ? ' minptt-underlay-push' : ''}`
               : 'hidden'
-            : 'flex min-h-0 flex-1 flex-col'
+            : 'relative flex min-h-0 flex-1 flex-col overflow-hidden'
         }
       >
-          <div className="pt-safe shrink-0 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 px-4 backdrop-blur-md">
+          <div className="pt-safe shrink-0 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 px-3 backdrop-blur-md sm:px-4">
             <div className="mx-auto flex w-full max-w-4xl items-center justify-between gap-2 py-2.5">
-            {selectionMode ? (
-              <>
-                <div className="flex min-w-0 items-center gap-2">
+              <div className="flex min-w-0 items-center gap-2">
+                {isTrackedTab ? (
+                  <Bell className="h-4.5 w-4.5 shrink-0 text-[var(--accent-strong)]" />
+                ) : (
+                  <Mail className="h-4.5 w-4.5 shrink-0 text-[var(--accent-strong)]" />
+                )}
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <h1 className="truncate text-base font-bold">
+                      {isTrackedTab ? '推文追蹤' : 'PTT 信箱'}
+                    </h1>
+                    {!isTrackedTab && !selectionMode && unreadCount > 0 && (
+                      <span className="font-mono-num rounded-full bg-rose-500/18 px-2 py-0.5 text-[0.65625rem] font-bold text-rose-400">
+                        {unreadCount} 未讀
+                      </span>
+                    )}
+                    {isTrackedTab && trackedSnap.badge.unreadThreadCount > 0 && (
+                      <span className="font-mono-num rounded-full bg-rose-500/18 px-2 py-0.5 text-[0.65625rem] font-bold text-rose-400">
+                        {trackedSnap.badge.unreadThreadCount} 未讀
+                      </span>
+                    )}
+                  </div>
+                  {isTrackedTab ? (
+                    <p className="truncate text-[0.6875rem] text-[var(--text-muted)]">
+                      {isSignedIn && displayUsername ? `${displayUsername} · 本機追蹤` : '本機公開網頁追蹤'}
+                    </p>
+                  ) : selectionMode ? (
+                    <p className="font-mono-num truncate text-[0.6875rem] text-[var(--text-secondary)]">
+                      {batchDeleting
+                        ? !isAuthenticated
+                          ? '等待自動重連…'
+                          : batchDeleteProgress
+                            ? `刪除中 ${batchDeleteProgress.current}/${batchDeleteProgress.total}`
+                            : '刪除中…'
+                        : `已選取 ${selectedCount} / ${mails.length} 封`}
+                    </p>
+                  ) : isDemoPreview ? (
+                    <p className="truncate text-[0.6875rem] text-[var(--text-muted)]">
+                      試用範例 · 僅本機預覽
+                    </p>
+                  ) : (
+                    isSignedIn &&
+                    displayUsername && (
+                      <p className="truncate text-[0.6875rem] text-[var(--text-muted)]">
+                        {displayUsername}
+                        {isReconnecting
+                          ? ' · 自動重連中…'
+                          : isOfflineReady
+                            ? isDdosBlocked
+                              ? ' · 冷卻保護中'
+                              : bbs.lastError
+                                ? ' · 已離線'
+                                : ' · 待命中'
+                            : ''}
+                      </p>
+                    )
+                  )}
+                </div>
+              </div>
+
+              <div className="flex shrink-0 items-center gap-1">
+                {selectionMode ? (
                   <button
                     type="button"
                     data-testid="mail-select-cancel-btn"
                     onClick={handleExitSelectionMode}
                     aria-label={batchDeleting ? '停止批次刪除' : '取消多選'}
-                    title={batchDeleting ? '停止' : '取消'}
-                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[var(--text-primary)] transition active:scale-95 hover:bg-[var(--bg-hover)]"
+                    title={batchDeleting ? '停止批次刪除' : '取消多選'}
+                    className="minptt-confirm-in inline-flex h-9 shrink-0 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 text-xs font-semibold text-[var(--text-primary)] transition active:scale-95 hover:bg-[var(--bg-hover)]"
                   >
-                    <X className="h-4.5 w-4.5" />
+                    {batchDeleting ? '停止' : '取消'}
                   </button>
-                  <span
-                    data-testid="mail-select-count"
-                    className="font-mono-num truncate text-sm font-bold"
-                  >
-                    {batchDeleting
-                      ? !isAuthenticated
-                        ? '等待自動重連…'
-                        : batchDeleteProgress
-                          ? `刪除中 ${batchDeleteProgress.current}/${batchDeleteProgress.total}`
-                          : '刪除中…'
-                      : `已選 ${selectedCount} 封`}
-                  </span>
-                </div>
-
-                <div className="flex shrink-0 items-center gap-1.5">
-                  <button
-                    type="button"
-                    data-testid="mail-select-all-btn"
-                    disabled={batchDeleting || mails.length === 0}
-                    onClick={handleToggleSelectAll}
-                    className="inline-flex h-9 items-center rounded-xl bg-[var(--bg-elevated)] px-3 text-xs font-semibold text-[var(--text-secondary)] transition active:scale-95 hover:text-[var(--text-primary)] disabled:opacity-40"
-                  >
-                    {allLoadedSelected ? '取消全選' : '全選'}
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="mail-batch-delete-btn"
-                    disabled={batchDeleting || selectedCount === 0}
-                    onClick={() => setConfirmBatchDelete(true)}
-                    className="inline-flex h-9 items-center gap-1 rounded-xl bg-rose-600 px-3 text-xs font-bold text-white transition active:scale-95 hover:brightness-110 disabled:opacity-40"
-                  >
-                    {batchDeleting ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Trash2 className="h-3.5 w-3.5" />
+                ) : isTrackedTab ? (
+                  <>
+                    {trackedAnyUnreadCount > 0 && (
+                      <button
+                        type="button"
+                        data-testid="tracked-mark-all-read-btn"
+                        onClick={() => {
+                          trackedThreadsStore.markAllRead(trackedOwnerKey);
+                          showToast('已全部標為已讀');
+                        }}
+                        className="inline-flex h-9 items-center gap-1 rounded-xl bg-[var(--bg-elevated)] px-2.5 text-xs font-semibold text-[var(--text-secondary)] transition active:scale-95 hover:text-[var(--text-primary)]"
+                      >
+                        <CheckCheck className="h-3.5 w-3.5" />
+                        <span>全部已讀</span>
+                      </button>
                     )}
-                    <span>刪除</span>
-                  </button>
-                </div>
-              </>
-            ) : (
-              <>
-                <div className="flex min-w-0 items-center gap-2">
-                  {isTrackedTab ? (
-                    <Bell className="h-4.5 w-4.5 shrink-0 text-[var(--accent-strong)]" />
-                  ) : (
-                    <Mail className="h-4.5 w-4.5 shrink-0 text-[var(--accent-strong)]" />
-                  )}
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <h1 className="truncate text-base font-bold">
-                        {isTrackedTab ? '推文追蹤' : 'PTT 信箱'}
-                      </h1>
-                      {!isTrackedTab && unreadCount > 0 && (
-                        <span className="font-mono-num rounded-full bg-rose-500/18 px-2 py-0.5 text-[0.65625rem] font-bold text-rose-400">
-                          {unreadCount} 未讀
-                        </span>
-                      )}
-                      {isTrackedTab && trackedSnap.badge.unreadThreadCount > 0 && (
-                        <span
-                          className={`font-mono-num rounded-full px-2 py-0.5 text-[0.65625rem] font-bold ${
-                            trackedSnap.badge.hasReplyToMe
-                              ? 'bg-rose-500/18 text-rose-400'
-                              : 'bg-[var(--accent-soft)] text-[var(--accent-strong)]'
-                          }`}
-                        >
-                          {trackedSnap.badge.unreadThreadCount} 未讀
-                        </span>
-                      )}
-                    </div>
-                    {isTrackedTab ? (
-                      <p className="truncate text-[0.6875rem] text-[var(--text-muted)]">
-                        {isSignedIn && displayUsername ? `${displayUsername} · 本機追蹤` : '本機公開網頁追蹤'}
-                      </p>
-                    ) : (
-                      isSignedIn &&
-                      displayUsername && (
-                        <p className="truncate text-[0.6875rem] text-[var(--text-muted)]">
-                          {displayUsername}
-                          {isReconnecting
-                            ? ' · 自動重連中…'
-                            : isOfflineReady
-                              ? isDdosBlocked
-                                ? ' · 冷卻保護中'
-                                : bbs.lastError
-                                  ? ' · 已離線'
-                                  : ' · 待命中'
-                              : ''}
-                        </p>
-                      )
+                    {trackedSnap.threads.length > 0 && (isNativeApp() || !isDemoMode()) && (
+                      <button
+                        type="button"
+                        data-testid="tracked-refresh-btn"
+                        onClick={handleManualTrackedRefresh}
+                        disabled={trackedSnap.checkingManual}
+                        title="檢查追蹤文章更新"
+                        aria-label="檢查追蹤文章更新"
+                        className="hidden h-9 w-9 items-center justify-center rounded-xl text-[var(--text-secondary)] transition active:scale-95 hover:bg-[var(--bg-hover)] sm:flex"
+                      >
+                        <RefreshCw className={`h-4 w-4 ${trackedSnap.checking ? 'animate-spin' : ''}`} />
+                      </button>
                     )}
-                  </div>
-                </div>
-
-                <div className="flex shrink-0 items-center gap-1">
-                  {isTrackedTab ? (
+                  </>
+                ) : isDemoPreview ? (
+                  <>
+                    {mails.length > 0 && (
+                      <button
+                        type="button"
+                        data-testid="mail-select-mode-btn"
+                        onClick={() => {
+                          setConfirmBatchDelete(false);
+                          enterMailSelect();
+                        }}
+                        title="批次選取信件"
+                        aria-label="批次選取信件"
+                        className="inline-flex h-9 shrink-0 items-center rounded-xl px-2.5 text-xs font-medium text-[var(--text-secondary)] transition active:scale-95 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                      >
+                        選取
+                      </button>
+                    )}
+                    <a
+                      href={DEMO_APP_DOWNLOAD_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex h-9 items-center gap-1 rounded-xl bg-[var(--accent-soft)] px-3 text-xs font-semibold text-[var(--accent-strong)] transition active:scale-95 hover:brightness-110"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      下載 App
+                    </a>
+                  </>
+                ) : (
+                  isSignedIn && (
                     <>
-                      {trackedAnyUnreadCount > 0 && (
+                      {mails.length > 0 && (
                         <button
                           type="button"
-                          data-testid="tracked-mark-all-read-btn"
+                          data-testid="mail-select-mode-btn"
+                          disabled={loadingList || isReconnecting}
                           onClick={() => {
-                            trackedThreadsStore.markAllRead(trackedOwnerKey);
-                            showToast('已全部標為已讀');
+                            setConfirmBatchDelete(false);
+                            enterMailSelect();
                           }}
-                          className="inline-flex h-9 items-center gap-1 rounded-xl bg-[var(--bg-elevated)] px-2.5 text-xs font-semibold text-[var(--text-secondary)] transition active:scale-95 hover:text-[var(--text-primary)]"
+                          title="批次選取信件"
+                          aria-label="批次選取信件"
+                          className="inline-flex h-9 shrink-0 items-center rounded-xl px-2.5 text-xs font-medium text-[var(--text-secondary)] transition active:scale-95 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-40"
                         >
-                          <CheckCheck className="h-3.5 w-3.5" />
-                          <span>全部已讀</span>
+                          選取
                         </button>
                       )}
-                      {trackedSnap.threads.length > 0 && (isNativeApp() || !isDemoMode()) && (
-                        <button
-                          type="button"
-                          data-testid="tracked-refresh-btn"
-                          onClick={handleManualTrackedRefresh}
-                          disabled={trackedSnap.checkingManual}
-                          title="檢查追蹤文章更新"
-                          aria-label="檢查追蹤文章更新"
-                          className="hidden h-9 w-9 items-center justify-center rounded-xl text-[var(--text-secondary)] transition active:scale-95 hover:bg-[var(--bg-hover)] sm:flex"
-                        >
-                          <RefreshCw className={`h-4 w-4 ${trackedSnap.checking ? 'animate-spin' : ''}`} />
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        onClick={handleOpenNewCompose}
+                        title="寫新信"
+                        className="inline-flex h-9 items-center gap-1 rounded-xl bg-[var(--accent-soft)] px-3 text-xs font-semibold text-[var(--accent-strong)] transition active:scale-95"
+                      >
+                        <PenSquare className="h-3.5 w-3.5" />
+                        寫信
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void loadInbox(true)}
+                        disabled={loadingList || isReconnecting || inboxRefreshBlocked}
+                        title={inboxRefreshBlocked ? 'PTT 防護系統冷卻保護中' : '重新整理信箱'}
+                        aria-label="重新整理信箱"
+                        className="hidden h-9 w-9 items-center justify-center rounded-xl text-[var(--text-secondary)] transition active:scale-95 hover:bg-[var(--bg-hover)] disabled:opacity-40 sm:flex"
+                      >
+                        <RefreshCw className={`h-4 w-4 ${loadingList || isReconnecting ? 'animate-spin' : ''}`} />
+                      </button>
                     </>
-                  ) : (
-                    isSignedIn && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={handleOpenNewCompose}
-                          title="寫新信"
-                          className="inline-flex h-9 items-center gap-1 rounded-xl bg-[var(--accent-soft)] px-3 text-xs font-semibold text-[var(--accent-strong)] transition active:scale-95"
-                        >
-                          <PenSquare className="h-3.5 w-3.5" />
-                          寫信
-                        </button>
-                        {mails.length > 0 && (
-                          <button
-                            type="button"
-                            data-testid="mail-select-mode-btn"
-                            disabled={loadingList || isReconnecting}
-                            onClick={() => {
-                              setSelectionMode(true);
-                              setSelectedMailIndices(new Set());
-                              setConfirmBatchDelete(false);
-                            }}
-                            title="批次選取信件"
-                            aria-label="批次選取信件"
-                            className="flex h-9 w-9 items-center justify-center rounded-xl text-[var(--text-secondary)] transition active:scale-95 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-40"
-                          >
-                            <CheckSquare className="h-4 w-4" />
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => void loadInbox(true)}
-                          disabled={loadingList || isReconnecting || inboxRefreshBlocked}
-                          title={inboxRefreshBlocked ? 'PTT 防護系統冷卻保護中' : '重新整理信箱'}
-                          aria-label="重新整理信箱"
-                          className="hidden h-9 w-9 items-center justify-center rounded-xl text-[var(--text-secondary)] transition active:scale-95 hover:bg-[var(--bg-hover)] disabled:opacity-40 sm:flex"
-                        >
-                          <RefreshCw className={`h-4 w-4 ${loadingList || isReconnecting ? 'animate-spin' : ''}`} />
-                        </button>
-                      </>
-                    )
-                  )}
-                </div>
-              </>
-            )}
+                  )
+                )}
+              </div>
             </div>
-            {!selectionMode && (
-              <div className="mx-auto w-full max-w-4xl pb-2.5">
+            <div className="mx-auto w-full max-w-4xl pb-2.5">
                 <div
                   role="tablist"
                   aria-label="信箱與推文追蹤"
@@ -1534,8 +1649,9 @@ export const MailPanel = React.memo(function MailPanel({
                     role="tab"
                     data-testid="mail-subtab-inbox"
                     aria-selected={!isTrackedTab}
+                    disabled={batchDeleting}
                     onClick={() => setActiveTab('inbox')}
-                    className={`relative z-10 inline-flex min-h-[2rem] items-center justify-center gap-1.5 rounded-lg px-2 py-1 transition-colors ${
+                    className={`relative z-10 inline-flex min-h-[2rem] items-center justify-center gap-1.5 rounded-lg px-2 py-1 transition-colors disabled:opacity-50 ${
                       !isTrackedTab
                         ? 'font-semibold text-[var(--accent-strong)]'
                         : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -1544,6 +1660,7 @@ export const MailPanel = React.memo(function MailPanel({
                     <span>站內信</span>
                     {unreadCount > 0 && (
                       <span
+                        data-testid="mail-subtab-inbox-badge"
                         aria-hidden="true"
                         className="h-1.5 w-1.5 rounded-full bg-rose-400"
                       />
@@ -1554,8 +1671,13 @@ export const MailPanel = React.memo(function MailPanel({
                     role="tab"
                     data-testid="mail-subtab-tracked"
                     aria-selected={isTrackedTab}
-                    onClick={() => setActiveTab('tracked')}
-                    className={`relative z-10 inline-flex min-h-[2rem] items-center justify-center gap-1.5 rounded-lg px-2 py-1 transition-colors ${
+                    disabled={batchDeleting}
+                    onClick={() => {
+                      if (batchDeleting) return;
+                      if (selectionMode) clearSelectionState();
+                      setActiveTab('tracked');
+                    }}
+                    className={`relative z-10 inline-flex min-h-[2rem] items-center justify-center gap-1.5 rounded-lg px-2 py-1 transition-colors disabled:opacity-50 ${
                       isTrackedTab
                         ? 'font-semibold text-[var(--accent-strong)]'
                         : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -1565,96 +1687,14 @@ export const MailPanel = React.memo(function MailPanel({
                     {trackedSnap.badge.unreadThreadCount > 0 && (
                       <span
                         data-testid="mail-subtab-tracked-badge"
-                        className={`font-mono-num inline-flex min-w-[1.125rem] items-center justify-center rounded-full px-1 py-0.5 text-[0.625rem] font-bold leading-none ${
-                          trackedSnap.badge.hasReplyToMe
-                            ? 'bg-rose-500 text-white'
-                            : 'bg-[var(--accent)] text-[var(--accent-fg)]'
-                        }`}
-                      >
-                        {trackedSnap.badge.unreadThreadCount > 99
-                          ? '99+'
-                          : trackedSnap.badge.unreadThreadCount}
-                      </span>
+                        aria-hidden="true"
+                        className="h-1.5 w-1.5 rounded-full bg-rose-400"
+                      />
                     )}
                   </button>
                 </div>
               </div>
-            )}
           </div>
-
-          {selectionMode && batchDeleting && (
-            <div
-              role="status"
-              data-testid="mail-batch-delete-progress-bar"
-              className="shrink-0 border-b border-rose-500/30 bg-rose-500/10 px-4 py-2 text-xs text-rose-300"
-            >
-              <div className="mx-auto flex w-full max-w-4xl items-center justify-between gap-2">
-                <span className="inline-flex min-w-0 items-center gap-1.5 font-medium">
-                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
-                  <span className="truncate">
-                    {!isAuthenticated
-                      ? '等待自動重連 PTT 並刪除信件…'
-                      : batchDeleteStopping
-                        ? '正在完成目前這封並停止…'
-                        : batchDeleteProgress
-                          ? `正在刪除第 ${batchDeleteProgress.current}/${batchDeleteProgress.total} 封信件…`
-                          : '正在刪除信件…'}
-                  </span>
-                </span>
-                {!batchDeleteStopping &&
-                  batchDeleteProgress &&
-                  batchDeleteProgress.current < batchDeleteProgress.total && (
-                    <button
-                      type="button"
-                      data-testid="mail-batch-delete-stop"
-                      onClick={() => {
-                        batchDeleteCancelledRef.current = true;
-                        setBatchDeleteStopping(true);
-                      }}
-                      className="shrink-0 rounded-lg border border-rose-400/40 bg-rose-500/15 px-2.5 py-1 text-xs font-semibold text-rose-200 transition active:scale-95"
-                    >
-                      停止剩餘
-                    </button>
-                  )}
-              </div>
-            </div>
-          )}
-
-          {selectionMode && !batchDeleting && confirmBatchDelete && selectedCount > 0 && (
-            <div
-              role="alertdialog"
-              aria-label="確認批次刪除信件"
-              data-testid="mail-batch-delete-confirm-bar"
-              className="shrink-0 border-b border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-300"
-            >
-              <div className="mx-auto flex w-full max-w-4xl flex-wrap items-center justify-between gap-2">
-                <span className="font-medium">
-                  確定刪除已選取的 {selectedCount} 封信件？此操作無法復原。
-                  {selectedMarkedCount > 0
-                    ? `（含 ${selectedMarkedCount} 封已標記 m 的信件，PTT 可能無法刪除）`
-                    : ''}
-                </span>
-                <div className="flex shrink-0 items-center gap-1.5">
-                  <button
-                    type="button"
-                    data-testid="mail-batch-delete-cancel"
-                    onClick={() => setConfirmBatchDelete(false)}
-                    className="min-h-[2.125rem] rounded-lg bg-[var(--bg-elevated)] px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)]"
-                  >
-                    取消
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="mail-batch-delete-confirm"
-                    onClick={() => void handleBatchDelete()}
-                    className="min-h-[2.125rem] rounded-lg bg-rose-600 px-3 py-1 text-xs font-bold text-white transition active:scale-95"
-                  >
-                    確認刪除
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
 
           <div
             ref={setSwipeContainerEl}
@@ -1682,7 +1722,7 @@ export const MailPanel = React.memo(function MailPanel({
               onOpenArticle={onOpenTrackedArticle ?? (() => {})}
               onNotify={handleTrackedNotify}
             />
-          ) : !isSignedIn ? (
+          ) : !canShowInbox ? (
             <div className="flex flex-1 items-center justify-center p-6">
               <div className="w-full max-w-xs rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 text-center shadow-lg">
                 <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--accent-soft)] text-[var(--accent-strong)]">
@@ -1793,7 +1833,30 @@ export const MailPanel = React.memo(function MailPanel({
                 isDragging={ptr.isDragging}
               />
 
-              <div className="mx-auto w-full max-w-4xl">
+              <div className={`mx-auto w-full max-w-4xl ${selectionMode ? 'pb-24' : ''}`}>
+              {isDemoPreview && (
+                <div
+                  data-testid="mail-demo-banner"
+                  className="mx-3 mt-2.5 mb-1 flex items-center justify-between gap-2 rounded-xl border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-[0.75rem] text-amber-300 sm:mx-4"
+                >
+                  <span className="inline-flex min-w-0 items-center gap-2">
+                    <AlertCircle className="h-4 w-4 shrink-0" />
+                    <span className="min-w-0 leading-snug">
+                      以下為試用範例信件，可點擊閱讀或測試多選刪除（不會連線至 PTT）。
+                    </span>
+                  </span>
+                  {mails.length < DEMO_MAIL_SAMPLE_COUNT && (
+                    <button
+                      type="button"
+                      data-testid="mail-demo-reset-btn"
+                      onClick={resetDemoMailSamples}
+                      className="min-h-[1.875rem] shrink-0 rounded-lg bg-amber-500/20 px-2.5 py-1 text-xs font-semibold text-amber-200 transition active:scale-95 hover:bg-amber-500/30"
+                    >
+                      重設範例
+                    </button>
+                  )}
+                </div>
+              )}
               {isReconnecting && (
                 <div
                   role="status"
@@ -1856,7 +1919,7 @@ export const MailPanel = React.memo(function MailPanel({
               {loadingList && mails.length === 0 ? (
                 <div className="divide-y divide-[var(--border-subtle)]">
                   {Array.from({ length: 8 }).map((_, i) => (
-                    <div key={i} className="space-y-2 px-4 py-3.5">
+                    <div key={i} className="space-y-2 px-3 py-3.5 sm:px-4">
                       <div className="h-4 w-3/4 animate-pulse rounded bg-[var(--bg-elevated)]" />
                       <div className="h-3 w-1/3 animate-pulse rounded bg-[var(--bg-elevated)]" />
                     </div>
@@ -1865,7 +1928,17 @@ export const MailPanel = React.memo(function MailPanel({
               ) : mails.length === 0 ? (
                 <div className="flex flex-col items-center justify-center px-6 py-16 text-center text-xs text-[var(--text-muted)]">
                   <MailOpen className="mb-2.5 h-8 w-8 opacity-40" />
-                  <p>信箱目前沒有信件</p>
+                  <p>{isDemoPreview ? '已清空範例信件' : '信箱目前沒有信件'}</p>
+                  {isDemoPreview && (
+                    <button
+                      type="button"
+                      data-testid="mail-demo-empty-reset-btn"
+                      onClick={resetDemoMailSamples}
+                      className="mt-3 rounded-xl bg-[var(--bg-elevated)] px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] transition active:scale-95 hover:bg-[var(--bg-hover)]"
+                    >
+                      重設範例信件
+                    </button>
+                  )}
                 </div>
               ) : (
                 <>
@@ -1927,6 +2000,63 @@ export const MailPanel = React.memo(function MailPanel({
           </div>
           </div>
           </div>
+
+          {/* Docked Multi-Select Batch Action Bar (unified with BoardsPanel saved articles) */}
+          {selectionMode && !isTrackedTab && (
+            <MultiSelectActionBar
+              testId="mail-multiselect-bar"
+              selectAllTestId="mail-select-all-btn"
+              countTestId="mail-select-count"
+              deleteTestId="mail-batch-delete-btn"
+              confirmBarTestId="mail-batch-delete-confirm-bar"
+              confirmCancelTestId="mail-batch-delete-cancel"
+              confirmSubmitTestId="mail-batch-delete-confirm"
+              innerClassName="mx-auto w-full max-w-4xl"
+              selectedCount={selectedCount}
+              countLabel={`已選 ${selectedCount} 封`}
+              allSelected={allLoadedSelected}
+              selectAllDisabled={batchDeleting || mails.length === 0}
+              deleteLabel={selectedCount > 0 ? `刪除 (${selectedCount})` : '刪除'}
+              confirming={confirmBatchDelete}
+              confirmMessage={`確定刪除已選取的 ${selectedCount} 封信件？此操作無法復原。${
+                selectedMarkedCount > 0
+                  ? `（含 ${selectedMarkedCount} 封已標記 m 的信件，PTT 可能無法刪除）`
+                  : ''
+              }`}
+              confirmSubmitLabel="確認刪除"
+              confirmAriaLabel="確認批次刪除信件"
+              busy={
+                batchDeleting
+                  ? {
+                      testId: 'mail-batch-delete-progress-bar',
+                      text: !isAuthenticated
+                        ? '等待自動重連 PTT 並刪除信件…'
+                        : batchDeleteStopping
+                          ? '正在完成目前這封並停止…'
+                          : batchDeleteProgress
+                            ? `正在刪除第 ${batchDeleteProgress.current}/${batchDeleteProgress.total} 封信件…`
+                            : '正在刪除信件…',
+                      ...(!batchDeleteStopping &&
+                      batchDeleteProgress &&
+                      batchDeleteProgress.current < batchDeleteProgress.total
+                        ? {
+                            actionLabel: '停止剩餘',
+                            actionTestId: 'mail-batch-delete-stop',
+                            onAction: () => {
+                              batchDeleteCancelledRef.current = true;
+                              setBatchDeleteStopping(true);
+                            },
+                          }
+                        : {}),
+                    }
+                  : null
+              }
+              onToggleSelectAll={handleToggleSelectAll}
+              onRequestDelete={() => setConfirmBatchDelete(true)}
+              onCancelConfirm={() => setConfirmBatchDelete(false)}
+              onConfirmDelete={() => void handleBatchDelete()}
+            />
+          )}
       </div>
 
       {/* Compose / Reply Modal */}

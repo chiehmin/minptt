@@ -69,6 +69,10 @@ describe('useMultiSelect', () => {
       const setRef = mounted.state.selectedKeys;
       act(() => mounted.state.selectAll(['nba:1']));
       expect(mounted.state.selectedKeys).toBe(setRef);
+      act(() => mounted.state.deselect('nba:missing'));
+      expect(mounted.state.selectedKeys).toBe(setRef);
+      act(() => mounted.state.deselect('nba:1'));
+      expect(Array.from(mounted.state.selectedKeys)).toEqual(['nba:3']);
 
       act(() => mounted.state.exit());
       expect(mounted.state.active).toBe(false);

@@ -87,7 +87,11 @@ import { PwaInstallPrompt } from './components/Layout/PwaInstallPrompt';
 import { DemoBanner } from './components/Layout/DemoBanner';
 import { ErrorBoundary } from './components/Layout/ErrorBoundary';
 import { ToastHost, ToastProvider, toastStore } from './components/UI/ToastHost';
-import { CAN_USE_DEMO_SNAPSHOT, isDemoMode } from './lib/demoMode';
+import {
+  CAN_USE_DEMO_SNAPSHOT,
+  DEMO_MAIL_INITIAL_UNREAD_COUNT,
+  isDemoMode,
+} from './lib/demoMode';
 import {
   canUseTwoPaneLayout,
   resolveShellLayout,
@@ -379,9 +383,13 @@ function MinPttAppShell() {
   const [loginOpen, setLoginOpen] = useState(false);
   const [loginModalMode, setLoginModalMode] = useState<'default' | 'add_account'>('default');
   const [mailPrefill, setMailPrefill] = useState<MailComposePrefill | null>(null);
-  const [unreadMailCount, setUnreadMailCount] = useState(0);
+  const [unreadMailCount, setUnreadMailCount] = useState(() =>
+    CAN_USE_DEMO_SNAPSHOT && demoMode && !isNativeApp() ? DEMO_MAIL_INITIAL_UNREAD_COUNT : 0,
+  );
   const [composerTarget, setComposerTarget] = useState<PostComposerTarget | null>(null);
   const bbsAccountState = resolveBbsAccountState(bbs);
+  const isDemoMailPreview =
+    CAN_USE_DEMO_SNAPSHOT && demoMode && !isNativeApp() && bbsAccountState === 'logged_out';
   const anchoredAccountUser = resolveAnchoredAccountUsername({
     isAuthenticated: bbs.isAuthenticated,
     accountState: bbsAccountState,
@@ -3110,6 +3118,7 @@ function MinPttAppShell() {
 
   // Keep unread mail count synced with session cache even when MailPanel is unmounted (zero network calls)
   useEffect(() => {
+    if (isDemoMailPreview) return;
     if (bbsAccountState === 'logged_out') {
       setUnreadMailCount(0);
       return;
@@ -3118,7 +3127,7 @@ function MinPttAppShell() {
     if (cached.updatedAt > 0 || cached.mails.length > 0) {
       setUnreadMailCount(cached.mails.filter((m) => m.isUnread).length);
     }
-  }, [bbs, bbsAccountState, activeAccountKey]);
+  }, [bbs, bbsAccountState, activeAccountKey, isDemoMailPreview]);
 
   // Keep BBS enterBoard over-18 gate aligned with user setting
   useEffect(() => {
@@ -3842,21 +3851,20 @@ function MinPttAppShell() {
         icon: Mail,
         active: activeSection === 'mail',
         dotClassName: (() => {
-          const activeTrackedBadge =
-            settings.notifyTrackedUpdates && !demoMode ? trackedBadge : null;
           const hasTracked = Boolean(
-            activeTrackedBadge && activeTrackedBadge.unreadThreadCount > 0,
+            settings.notifyTrackedUpdates &&
+              (!demoMode || isDemoMailPreview) &&
+              trackedBadge.unreadThreadCount > 0,
           );
-          if (unreadMailCount > 0 || (hasTracked && activeTrackedBadge?.hasReplyToMe)) {
-            return 'bg-rose-400';
+          if (unreadMailCount > 0 || hasTracked) {
+            return 'bg-rose-400 ring-2 ring-[var(--bg-surface)]';
           }
-          if (hasTracked) return 'bg-[var(--accent-strong)]';
           return undefined;
         })(),
         dotLabel: (() => {
           const hasTracked = Boolean(
             settings.notifyTrackedUpdates &&
-              !demoMode &&
+              (!demoMode || isDemoMailPreview) &&
               trackedBadge.unreadThreadCount > 0,
           );
           if (unreadMailCount > 0 && hasTracked) return '有未讀站內信與追蹤新推文';
@@ -3875,7 +3883,7 @@ function MinPttAppShell() {
           if (activeSection !== 'mail') {
             const hasTrackedUnread = Boolean(
               settings.notifyTrackedUpdates &&
-                !demoMode &&
+                (!demoMode || isDemoMailPreview) &&
                 trackedBadge.unreadThreadCount > 0,
             );
             const nextTab: MailSubTab =
@@ -3914,6 +3922,8 @@ function MinPttAppShell() {
       boardDrillOpen,
       boardTab,
       unreadMailCount,
+      demoMode,
+      isDemoMailPreview,
       settings.notifyTrackedUpdates,
       trackedBadge,
       hasSettingsUpdateBadge,

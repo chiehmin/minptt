@@ -93,6 +93,38 @@ export function formatPttArticleDate(raw?: string | null): FormattedArticleDate 
   return { short: trimmed, full: trimmed };
 }
 
+const SHORT_DATE_WITH_TIME_RE = /^(\d{4}\/\d{2}\/\d{2})\s+\d{2}:\d{2}$/;
+const ISO_OR_SLASH_DATE_RE = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[T\s].*)?$/;
+const MD_WITH_TIME_RE = /^(\d{1,2}\/\d{1,2})\s+\d{2}:\d{2}(?::\d{2})?$/;
+
+/**
+ * Formats a PTT article timestamp down to date-only (e.g. `Sun Dec 27 20:01:24 2026` → `2026/12/27`,
+ * `12/27` → `12/27`) so compact saved-article metadata rows never squeeze the author ID.
+ */
+export function formatPttArticleDateOnly(raw?: string | null): string {
+  const trimmed = (raw ?? '').trim();
+  if (!trimmed) return '';
+
+  const formatted = formatPttArticleDate(trimmed).short;
+  const fromShort = SHORT_DATE_WITH_TIME_RE.exec(formatted);
+  if (fromShort) return fromShort[1];
+
+  const ymd = ISO_OR_SLASH_DATE_RE.exec(trimmed);
+  if (ymd) {
+    const year = Number(ymd[1]);
+    const month = Number(ymd[2]);
+    const day = Number(ymd[3]);
+    if (isValidCalendarTime(year, month, day, 0, 0, 0)) {
+      return `${year}/${pad2(month)}/${pad2(day)}`;
+    }
+  }
+
+  const md = MD_WITH_TIME_RE.exec(trimmed);
+  if (md) return md[1];
+
+  return formatted;
+}
+
 export interface ParsedAuthorDisplay {
   id: string;
   nickname: string | null;

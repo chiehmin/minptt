@@ -1,5 +1,4 @@
 import React, { useCallback } from 'react';
-import { Check } from 'lucide-react';
 import type { ArticleLine, MailSummary, RichSegment } from '../../../shared/types';
 import { buildMailRichLines, mailAnsiClassToCss } from '../../../shared/mailLines';
 import {
@@ -11,6 +10,7 @@ import {
 import { LIST_TITLE_FONT_CLASS } from '../../lib/pushColorClasses';
 import { safeHttpUrl } from '../../lib/safeUrl';
 import { openExternalUrl } from '../../native/pttNative';
+import { SelectionCheckbox } from '../UI/SelectionCheckbox';
 
 export const MAIL_LONG_PRESS_DELAY_MS = DEFAULT_LONG_PRESS_DELAY_MS;
 const MAIL_LONG_PRESS_MOVE_THRESHOLD_PX = DEFAULT_LONG_PRESS_MOVE_THRESHOLD_PX;
@@ -91,39 +91,31 @@ export const MailListRow = React.memo(function MailListRow({
       onTouchCancel={handleTouchEndOrCancel}
       onContextMenu={handleContextMenu}
       onClick={handleClick}
-      className={`no-touch-callout flex w-full select-none items-start gap-3 px-4 py-3 text-left transition-[background-color,opacity] active:bg-[var(--bg-active)] disabled:opacity-60 ${
+      className={`no-touch-callout flex w-full select-none items-center px-3 py-3 text-left transition-[background-color,opacity] active:bg-[var(--bg-active)] disabled:opacity-60 sm:px-4 ${
         selectionMode && isSelected
           ? 'bg-[var(--accent-soft)]/55 hover:bg-[var(--accent-soft)]/70'
-          : 'hover:bg-[var(--bg-hover)]'
+          : mail.isUnread
+            ? 'bg-[var(--accent)]/[0.035] hover:bg-[var(--bg-hover)]'
+            : 'hover:bg-[var(--bg-hover)]'
       }`}
     >
-      {selectionMode ? (
-        <span
-          aria-hidden="true"
-          className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition ${
-            isSelected
-              ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]'
-              : 'border-[var(--border-strong)] bg-[var(--bg-surface)]'
-          }`}
-        >
-          {isSelected && <Check className="h-3.5 w-3.5 stroke-[2.5]" />}
-        </span>
-      ) : (
-        <div className="mt-1.5 flex w-2.5 shrink-0 justify-center">
-          {mail.isUnread && (
-            <span className="h-2 w-2 rounded-full bg-[var(--accent-strong)]" />
-          )}
-        </div>
-      )}
+      <SelectionCheckbox visible={selectionMode} checked={isSelected} />
       <div className="min-w-0 flex-1">
         <div
-          className={`truncate ${LIST_TITLE_FONT_CLASS} leading-snug ${
+          className={`flex min-w-0 items-center gap-1.5 ${LIST_TITLE_FONT_CLASS} leading-snug ${
             mail.isUnread
               ? 'font-bold text-[var(--text-primary)]'
               : 'font-medium text-[var(--text-secondary)]'
           }`}
         >
-          {mail.title}
+          {mail.isUnread && (
+            <span
+              aria-hidden="true"
+              data-testid={`mail-unread-dot-${mail.index}`}
+              className="h-2 w-2 shrink-0 rounded-full bg-[var(--accent-strong)]"
+            />
+          )}
+          <span className="min-w-0 truncate">{mail.title}</span>
         </div>
         <div className="mt-1 flex items-center gap-2 text-[0.6875rem] text-[var(--text-muted)]">
           <span className="truncate font-medium text-[var(--text-secondary)]">

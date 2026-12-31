@@ -1183,6 +1183,10 @@ async function main() {
       );
       await delay(220);
       await saveShot(cdp, opts.outDir, 'mobile-boards-history-sheet-dark.png');
+      const scrollHeightBeforeSelect = await evalJs(
+        cdp,
+        `Math.round(document.querySelector('[data-testid="boards-list-scroll"]')?.getBoundingClientRect().height ?? 0)`,
+      );
       await clickSelector(cdp, '[data-testid="saved-article-action-multi-select"]');
       await waitUntil(
         cdp,
@@ -1191,6 +1195,23 @@ async function main() {
         'saved article multi-select bar',
       );
       await delay(240);
+      const selectLayoutCheck = await evalJs(
+        cdp,
+        `(() => {
+          const sc = document.querySelector('[data-testid="boards-list-scroll"]');
+          const bar = document.querySelector('[data-testid="saved-article-multiselect-bar"]');
+          return {
+            heightAfter: Math.round(sc?.getBoundingClientRect().height ?? -1),
+            barPosition: bar ? getComputedStyle(bar).position : '',
+          };
+        })()`,
+      );
+      assert(
+        selectLayoutCheck &&
+          selectLayoutCheck.barPosition === 'absolute' &&
+          Math.abs(selectLayoutCheck.heightAfter - scrollHeightBeforeSelect) <= 1,
+        `Multi-select bar must overlay without squeezing scroll container (before=${scrollHeightBeforeSelect}, after=${JSON.stringify(selectLayoutCheck)})`,
+      );
       await evalJs(
         cdp,
         `document.querySelectorAll('[data-history-item]')[1]?.click()`,
@@ -1247,9 +1268,203 @@ async function main() {
       );
       await delay(150);
 
+      const hasInitialMailNavDot = await evalJs(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="mobile-bottom-nav"] [data-testid="mail-nav-dot"]'))`,
+      );
+      assert(hasInitialMailNavDot, 'Expected mail-nav-dot visible in Demo mode before opening 信箱');
       await clickButtonByText(cdp, '[data-testid="mobile-bottom-nav"]', '信箱');
-      await delay(200);
+      await waitUntil(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="mail-panel-root"]'))`,
+        8_000,
+        'MailPanel lazy load',
+      );
+      await waitUntil(
+        cdp,
+        `document.querySelectorAll('[data-testid^="mail-row-"]').length === 5`,
+        4_000,
+        'demo sample mail rows',
+      );
+      await delay(150);
       await assertNoHorizontalOverflow(cdp, 'mobile-mail-dark');
+      const mailAlign = await evalJs(
+        cdp,
+        `(() => {
+          const track = document.querySelector('[data-testid="mail-subtab-inbox"]')?.parentElement;
+          const readRow = document.querySelector('[data-testid="mail-row-3"]');
+          const readTitle = readRow?.querySelector('span.truncate');
+          const unreadDot = document.querySelector('[data-testid="mail-unread-dot-5"]');
+          const readDot = document.querySelector('[data-testid="mail-unread-dot-3"]');
+          const banner = document.querySelector('[data-testid="mail-demo-banner"]');
+          const inboxBadge = document.querySelector('[data-testid="mail-subtab-inbox-badge"]');
+          const trackedBadge = document.querySelector('[data-testid="mail-subtab-tracked-badge"]');
+          const navDot = document.querySelector('[data-testid="mobile-bottom-nav"] [data-testid="mail-nav-dot"]');
+          if (!track || !readRow || !readTitle) return null;
+          const inboxRect = inboxBadge?.getBoundingClientRect();
+          const trackedRect = trackedBadge?.getBoundingClientRect();
+          return {
+            trackLeft: Math.round(track.getBoundingClientRect().left * 10) / 10,
+            readTitleLeft: Math.round(readTitle.getBoundingClientRect().left * 10) / 10,
+            hasUnreadDot: Boolean(unreadDot),
+            hasReadDot: Boolean(readDot),
+            hasBanner: Boolean(banner),
+            hasNavDot: Boolean(navDot),
+            navDotColor: navDot ? getComputedStyle(navDot).backgroundColor : '',
+            inboxDot: inboxRect
+              ? { w: Math.round(inboxRect.width), h: Math.round(inboxRect.height), text: inboxBadge.textContent || '', color: getComputedStyle(inboxBadge).backgroundColor }
+              : null,
+            trackedDot: trackedRect
+              ? { w: Math.round(trackedRect.width), h: Math.round(trackedRect.height), text: trackedBadge.textContent || '', color: getComputedStyle(trackedBadge).backgroundColor }
+              : null,
+          };
+        })()`,
+      );
+      assert(
+        mailAlign &&
+          mailAlign.hasBanner &&
+          mailAlign.hasUnreadDot &&
+          !mailAlign.hasReadDot &&
+          mailAlign.hasNavDot &&
+          mailAlign.inboxDot &&
+          mailAlign.trackedDot &&
+          mailAlign.inboxDot.text === '' &&
+          mailAlign.trackedDot.text === '' &&
+          mailAlign.inboxDot.w <= 8 &&
+          mailAlign.trackedDot.w <= 8 &&
+          Math.abs(mailAlign.inboxDot.w - mailAlign.trackedDot.w) <= 1 &&
+          mailAlign.inboxDot.color === mailAlign.trackedDot.color &&
+          mailAlign.navDotColor === mailAlign.inboxDot.color &&
+          Math.abs(mailAlign.readTitleLeft - mailAlign.trackLeft) <= 1,
+        `Expected read mail row aligned flush and nav/subtab dots unified, got ${JSON.stringify(mailAlign)}`,
+      );
+      await saveShot(cdp, opts.outDir, 'mobile-mail-dark.png');
+
+      // Open unread ANSI demo mail -> verify colors & quote -> back marks it read
+      await clickSelector(cdp, '[data-testid="mail-row-5"]');
+      await waitUntil(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="mail-body"]'))`,
+        4_000,
+        'demo mail reader body',
+      );
+      await delay(240);
+      const mailBodyCheck = await evalJs(
+        cdp,
+        `(() => {
+          const body = document.querySelector('[data-testid="mail-body"]');
+          if (!body) return null;
+          return {
+            hasAnsi: Boolean(body.querySelector('.ptt-ansi-f2.ptt-ansi-hl, .ptt-ansi-f3.ptt-ansi-hl, .ptt-ansi-f6.ptt-ansi-hl')),
+            hasQuote: Boolean(body.querySelector('.border-l-2')),
+          };
+        })()`,
+      );
+      assert(
+        mailBodyCheck && mailBodyCheck.hasAnsi && mailBodyCheck.hasQuote,
+        `Expected demo welcome mail to render ANSI colors and quote, got ${JSON.stringify(mailBodyCheck)}`,
+      );
+      await saveShot(cdp, opts.outDir, 'mobile-mail-reader-dark.png');
+      await clickSelector(cdp, 'button[aria-label="返回收件匣"]');
+      await waitUntil(
+        cdp,
+        `!document.querySelector('[data-testid="mail-body"]') && !document.querySelector('[data-testid="mail-unread-dot-5"]')`,
+        4_000,
+        'return to inbox marks demo mail read',
+      );
+      await delay(180);
+
+      // Mail multi-select: docked overlay causes zero scroll-height squeeze, warns on marked `m`, deletes & resets locally
+      const mailScrollBefore = await evalJs(
+        cdp,
+        `Math.round(document.querySelector('[data-testid="mail-panel-scroll"]')?.getBoundingClientRect().height ?? 0)`,
+      );
+      await clickSelector(cdp, '[data-testid="mail-select-mode-btn"]');
+      await waitUntil(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="mail-multiselect-bar"]'))`,
+        3_000,
+        'mail multi-select bar',
+      );
+      await delay(220);
+      const mailSelectLayout = await evalJs(
+        cdp,
+        `(() => {
+          const sc = document.querySelector('[data-testid="mail-panel-scroll"]');
+          const bar = document.querySelector('[data-testid="mail-multiselect-bar"]');
+          return {
+            heightAfter: Math.round(sc?.getBoundingClientRect().height ?? -1),
+            barPosition: bar ? getComputedStyle(bar).position : '',
+            tabsStillVisible: Boolean(document.querySelector('[data-testid="mail-subtab-tracked"]')),
+          };
+        })()`,
+      );
+      assert(
+        mailSelectLayout &&
+          mailSelectLayout.barPosition === 'absolute' &&
+          mailSelectLayout.tabsStillVisible &&
+          Math.abs(mailSelectLayout.heightAfter - mailScrollBefore) <= 1,
+        `Mail multi-select must overlay without squeezing scroll container (before=${mailScrollBefore}, after=${JSON.stringify(mailSelectLayout)})`,
+      );
+      await clickSelector(cdp, '[data-testid="mail-row-2"]');
+      await clickSelector(cdp, '[data-testid="mail-row-1"]');
+      await delay(120);
+      await saveShot(cdp, opts.outDir, 'mobile-mail-multiselect-dark.png');
+      await clickSelector(cdp, '[data-testid="mail-batch-delete-btn"]');
+      await waitUntil(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="mail-batch-delete-confirm-bar"]')?.textContent?.includes('含 1 封已標記 m'))`,
+        3_000,
+        'mail marked warning confirm bar',
+      );
+      await delay(140);
+      await saveShot(cdp, opts.outDir, 'mobile-mail-multiselect-confirm-dark.png');
+      await clickSelector(cdp, '[data-testid="mail-batch-delete-confirm"]');
+      await waitUntil(
+        cdp,
+        `document.querySelectorAll('[data-testid^="mail-row-"]').length === 3 && Boolean(document.querySelector('[data-testid="mail-demo-reset-btn"]'))`,
+        4_000,
+        'demo batch delete updates count and shows reset',
+      );
+      await clickSelector(cdp, '[data-testid="mail-demo-reset-btn"]');
+      await waitUntil(
+        cdp,
+        `document.querySelectorAll('[data-testid^="mail-row-"]').length === 5`,
+        3_000,
+        'demo reset restores 5 sample mails',
+      );
+
+      // Tracked threads demo tab: 4 sample rows, aligned flush with track, opens real article & returns to 追蹤
+      await clickSelector(cdp, '[data-testid="mail-subtab-tracked"]');
+      await waitUntil(
+        cdp,
+        `document.querySelectorAll('[data-testid^="tracked-row-"]').length === 4`,
+        4_000,
+        'demo tracked thread rows',
+      );
+      await delay(200);
+      await assertNoHorizontalOverflow(cdp, 'mobile-mail-tracked-dark');
+      const hasSolidRosePill = await evalJs(
+        cdp,
+        `Array.from(document.querySelectorAll('[data-testid^="tracked-unread-pill-"]')).some((el) => el.className.split(/\\s+/).includes('bg-rose-500'))`,
+      );
+      assert(!hasSolidRosePill, 'Tracked unread pills should use soft tinted colors instead of glaring solid bg-rose-500');
+      await saveShot(cdp, opts.outDir, 'mobile-mail-tracked-dark.png');
+      await evalJs(cdp, `document.querySelector('[data-testid^="tracked-row-"]')?.click()`);
+      await waitUntil(
+        cdp,
+        `(() => { const r = document.querySelector('[data-testid="article-reader-pane"]'); return Boolean(r && !r.classList.contains('hidden')); })()`,
+        6_000,
+        'reader opened from demo tracked thread',
+      );
+      await delay(240);
+      await clickSelector(cdp, '[aria-label="返回列表"]');
+      await waitUntil(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="mail-panel-root"]')) && Boolean(document.querySelector('[data-testid="article-reader-pane"]')?.classList.contains('hidden'))`,
+        5_000,
+        'back from tracked thread returns to MailPanel',
+      );
 
       await clickButtonByText(cdp, '[data-testid="mobile-bottom-nav"]', '設定');
       await waitUntil(
@@ -1333,6 +1548,44 @@ async function main() {
       await saveShot(cdp, opts.outDir, 'mobile-boards-multiselect-light.png');
       await pressEscape(cdp);
       await delay(120);
+
+      // Light-theme Mail & Tracked dots and soft-tinted unread pills check
+      // (With 2 unread demo mails restored earlier, tapping 信箱 smart-lands on 站內信 first)
+      await clickButtonByText(cdp, '[data-testid="mobile-bottom-nav"]', '信箱');
+      await waitUntil(
+        cdp,
+        `document.querySelector('[data-testid="mail-subtab-inbox"]')?.getAttribute('aria-selected') === 'true'`,
+        4_000,
+        'mail tab smart-lands on inbox when unread demo mail exists',
+      );
+      await delay(180);
+      await assertNoHorizontalOverflow(cdp, 'mobile-mail-light');
+      const lightDotColors = await evalJs(
+        cdp,
+        `(() => {
+          const i = document.querySelector('[data-testid="mail-subtab-inbox-badge"]');
+          const t = document.querySelector('[data-testid="mail-subtab-tracked-badge"]');
+          const n = document.querySelector('[data-testid="mobile-bottom-nav"] [data-testid="mail-nav-dot"]');
+          return i && t && n
+            ? {
+                inbox: getComputedStyle(i).backgroundColor,
+                tracked: getComputedStyle(t).backgroundColor,
+                nav: getComputedStyle(n).backgroundColor,
+              }
+            : null;
+        })()`,
+      );
+      assert(
+        lightDotColors &&
+          lightDotColors.inbox === lightDotColors.tracked &&
+          lightDotColors.nav === lightDotColors.inbox,
+        `Expected 站內信, 追蹤, and bottom nav dots to share identical color even without reply-to-me, got ${JSON.stringify(lightDotColors)}`,
+      );
+      await saveShot(cdp, opts.outDir, 'mobile-mail-light.png');
+      await clickSelector(cdp, '[data-testid="mail-subtab-tracked"]');
+      await delay(200);
+      await assertNoHorizontalOverflow(cdp, 'mobile-mail-tracked-light');
+      await saveShot(cdp, opts.outDir, 'mobile-mail-tracked-light.png');
 
       await clickButtonByText(cdp, '[data-testid="mobile-bottom-nav"]', '熱門');
       await delay(250);

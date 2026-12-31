@@ -1,11 +1,13 @@
 import React, { useCallback } from 'react';
-import { Check, Star } from 'lucide-react';
+import { Star } from 'lucide-react';
 import type { BoardInfo } from '../../../shared/types';
 import { formatRelativeAge } from '../../../shared/hotRank';
 import { useLongPress } from '../../hooks/useLongPress';
+import { formatPttArticleDateOnly } from '../../lib/formatArticleMeta';
 import { triggerIconPop } from '../../lib/motion';
 import { makeArticleKey } from '../../store/appStorePersistence';
 import type { BookmarkedArticle, ReadingHistoryEntry } from '../../store/useAppStore';
+import { SelectionCheckbox } from '../UI/SelectionCheckbox';
 import { getHotnessColor, type BoardFontScaleConfig } from './boardsPanelUtils';
 
 export interface BoardDirectoryRowProps {
@@ -279,28 +281,7 @@ const SavedArticleItemRow = React.memo(function SavedArticleItemRow({
           : 'hover:bg-[var(--bg-hover)]'
       }`}
     >
-      <span
-        aria-hidden="true"
-        className={`pointer-events-none flex shrink-0 items-center overflow-hidden transition-[width,opacity,transform,margin] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
-          selectionMode
-            ? 'mr-2.5 w-5 translate-x-0 opacity-100'
-            : 'mr-0 w-0 -translate-x-2 opacity-0'
-        }`}
-      >
-        <span
-          className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition-[background-color,border-color,color,transform] duration-150 motion-reduce:transition-none ${
-            selectionMode && selected
-              ? 'scale-100 border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]'
-              : 'scale-95 border-[var(--border-strong)] bg-[var(--bg-surface)] text-transparent'
-          }`}
-        >
-          <Check
-            className={`h-3.5 w-3.5 stroke-[2.5] transition-transform duration-150 motion-reduce:transition-none ${
-              selectionMode && selected ? 'scale-100' : 'scale-50'
-            }`}
-          />
-        </span>
-      </span>
+      <SelectionCheckbox visible={selectionMode} checked={selected} />
       <button
         type="button"
         aria-pressed={selectionMode ? selected : undefined}
@@ -348,7 +329,7 @@ export const BookmarkItemRow = React.memo(function BookmarkItemRow({
       id={bm.id}
       title={bm.title}
       author={bm.author}
-      metaRight={bm.date}
+      metaRight={formatPttArticleDateOnly(bm.date)}
     />
   );
 });

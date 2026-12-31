@@ -59,6 +59,10 @@ function notifyMetaListeners(): void {
   }
 }
 
+export function getLoadedDemoSnapshot(): DemoSnapshot | null {
+  return cachedSnapshot;
+}
+
 export function getLoadedDemoSnapshotMeta(): DemoSnapshotMeta | null {
   return extractMeta(cachedSnapshot);
 }

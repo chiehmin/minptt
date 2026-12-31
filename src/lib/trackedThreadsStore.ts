@@ -129,6 +129,7 @@ function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
 class TrackedThreadsStore {
   private hydrated = false;
   private epoch = 0;
+  private seededDemoOwners = new Set<string>();
   private byOwner: Record<string, TrackedThread[]> = Object.create(null) as Record<
     string,
     TrackedThread[]
@@ -166,6 +167,29 @@ class TrackedThreadsStore {
     }
     savePersistedTrackedMap(this.byOwner, now);
     this.emit(ownerKey);
+  }
+
+  /**
+   * Seeds sample tracked threads in-memory for the read-only Web Demo when the owner has no
+   * threads yet (and has not already been seeded in this page session unless `force: true`).
+   * Does not write to `localStorage` until the user mutates a thread.
+   */
+  seedDemoThreads(
+    ownerKey: string,
+    threads: readonly TrackedThread[],
+    opts?: { force?: boolean; now?: number },
+  ): boolean {
+    this.ensureHydrated();
+    if (!ownerKey || threads.length === 0) return false;
+    const existing = this.byOwner[ownerKey];
+    if (!opts?.force && (this.seededDemoOwners.has(ownerKey) || (existing && existing.length > 0))) {
+      return false;
+    }
+    this.seededDemoOwners.add(ownerKey);
+    const now = opts?.now ?? Date.now();
+    this.byOwner[ownerKey] = sortTrackedThreads(pruneTrackedThreads([...threads], now));
+    this.emit(ownerKey);
+    return true;
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -780,6 +804,7 @@ class TrackedThreadsStore {
       entry.controller.abort();
     }
     this.hydrated = false;
+    this.seededDemoOwners.clear();
     this.byOwner = Object.create(null) as Record<string, TrackedThread[]>;
     this.checkingOwners.clear();
     this.lastGlobalCheckByOwner.clear();

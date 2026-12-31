@@ -6,6 +6,8 @@ export const DEMO_READONLY_NOTICE =
   '網頁試用版僅供純瀏覽體驗；登入、推文、發文與站內信請下載 iOS / Android App';
 export const DEMO_SNAPSHOT_MISSING_NOTICE =
   '此為每日自動更新的線上試用快照，未收錄此看板／文章；下載 MinPtt App 即可即時瀏覽全站 PTT';
+/** Unread count of the offline sample inbox in `demoMailSamples.ts` (keeps `App.tsx` eager bundle free of fixture strings). */
+export const DEMO_MAIL_INITIAL_UNREAD_COUNT = 2;
 
 export interface DemoModeTestOverride {
   demoMode?: boolean | null;

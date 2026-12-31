@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { formatPttArticleDate, parsePttAuthorDisplay } from './formatArticleMeta';
+import {
+  formatPttArticleDate,
+  formatPttArticleDateOnly,
+  parsePttAuthorDisplay,
+} from './formatArticleMeta';
 
 describe('formatPttArticleDate', () => {
   it('formats PTT ctime strings without weekday and preserves seconds in full', () => {
@@ -38,6 +42,19 @@ describe('formatPttArticleDate', () => {
       full: '12/29 00:47',
     });
     expect(formatPttArticleDate('')).toEqual({ short: '', full: '' });
+  });
+});
+
+describe('formatPttArticleDateOnly', () => {
+  it('strips time and weekday from PTT ctime, ISO, and naive datetime strings while keeping short dates', () => {
+    expect(formatPttArticleDateOnly('Sun Dec 27 20:01:24 2026')).toBe('2026/12/27');
+    expect(formatPttArticleDateOnly('Sun Feb  1 9:05:02 2026')).toBe('2026/02/01');
+    expect(formatPttArticleDateOnly('2026-4-5 8:09:10')).toBe('2026/04/05');
+    expect(formatPttArticleDateOnly('2026-12-29T00:47:39Z')).toBe('2026/12/29');
+    expect(formatPttArticleDateOnly('12/29 00:47')).toBe('12/29');
+    expect(formatPttArticleDateOnly('12/27')).toBe('12/27');
+    expect(formatPttArticleDateOnly('Mon Feb 30 12:00:00 2026')).toBe('Mon Feb 30 12:00:00 2026');
+    expect(formatPttArticleDateOnly('')).toBe('');
   });
 });
 

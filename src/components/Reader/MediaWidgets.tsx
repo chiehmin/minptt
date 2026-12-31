@@ -171,7 +171,7 @@ function useAboveViewportScrollAnchor(anchorKey: string) {
     }
   }, [scrollAnchor]);
 
-  return { wrapperRef, compensateHeightChange };
+  return { wrapperRef, compensateHeightChange, scrollAnchor };
 }
 
 import {
@@ -372,7 +372,9 @@ export function AutoImage({
   }
 
   if (!expanded) {
-    const sourceLabel = formatCollapsedImageSource(originalUrl || url);
+    const sourceLabel = formatCollapsedImageSource(
+      safeOriginalUrl ? originalUrl : activeImgUrl || originalUrl,
+    );
     return (
       <button
         ref={setWrapperEl}
@@ -568,14 +570,18 @@ export function YouTubeCard({
 export interface LinkPreviewCardProps {
   url: string;
   autoLoad: boolean;
+  autoLoadImages?: boolean;
   compact?: boolean;
+  onOpenLightbox?: (url: string) => void;
   onOpenLink?: (url: string) => void;
 }
 
 export function LinkPreviewCard({
   url,
   autoLoad,
+  autoLoadImages = true,
   compact = false,
+  onOpenLightbox,
   onOpenLink,
 }: LinkPreviewCardProps) {
   const safeTargetUrl = safeHttpUrl(url);
@@ -594,7 +600,7 @@ export function LinkPreviewCard({
   });
   const [loadedImgUrl, setLoadedImgUrl] = useState('');
   const sentinelRef = useRef<HTMLDivElement | null>(null);
-  const { wrapperRef, compensateHeightChange } = useAboveViewportScrollAnchor(url);
+  const { wrapperRef, compensateHeightChange, scrollAnchor } = useAboveViewportScrollAnchor(url);
   const setSentinelEl = useCallback(
     (node: HTMLDivElement | null) => {
       sentinelRef.current = node;
@@ -621,6 +627,12 @@ export function LinkPreviewCard({
     return getImageFallbackCandidates(upgradeKnownHttpsImageUrl(previewImgKey));
   }, [previewImgKey]);
 
+  const fallbackOpenImage = useCallback(() => {
+    if (!safeTargetUrl) return;
+    if (onOpenLink) onOpenLink(safeTargetUrl);
+    else void openExternalUrl(safeTargetUrl);
+  }, [onOpenLink, safeTargetUrl]);
+
   useEffect(() => {
     if (!eligible) return;
 
@@ -634,18 +646,61 @@ export function LinkPreviewCard({
 
     let cancelled = false;
     let started = false;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
     const controller = new AbortController();
     let observer: IntersectionObserver | null = null;
+
+    const clearRetryTimer = () => {
+      if (retryTimer !== null) {
+        clearTimeout(retryTimer);
+        retryTimer = null;
+      }
+    };
+
+    const isStrictlyAboveViewport = (): boolean => {
+      const node = sentinelRef.current;
+      const scroller = scrollAnchor?.getScrollEl();
+      if (!node || !scroller || scroller.scrollTop <= 0) return false;
+      const sRect = node.getBoundingClientRect();
+      const rRect = scroller.getBoundingClientRect();
+      return sRect.width > 0 && rRect.height > 0 && sRect.bottom <= rRect.top + 8;
+    };
+
+    const isWithinPrefetchBand = (): boolean => {
+      const node = sentinelRef.current;
+      if (!node) return false;
+      const scroller = scrollAnchor?.getScrollEl();
+      if (scroller && scroller.contains(node)) {
+        const sRect = node.getBoundingClientRect();
+        const rRect = scroller.getBoundingClientRect();
+        if (rRect.height <= 0) return true;
+        return sRect.bottom >= rRect.top && sRect.top <= rRect.bottom + 240;
+      }
+      return true;
+    };
+
+    const commitPreview = (data: LinkPreviewData | null) => {
+      if (cancelled) return;
+      if (data && scrollAnchor?.isUserInteracting() && isStrictlyAboveViewport()) {
+        clearRetryTimer();
+        retryTimer = setTimeout(() => {
+          retryTimer = null;
+          commitPreview(data);
+        }, 160);
+        return;
+      }
+      setPreviewState({ url, data });
+    };
 
     const startFetch = () => {
       if (started || cancelled) return;
       started = true;
+      clearRetryTimer();
       observer?.disconnect();
       observer = null;
       void fetchLinkPreview(url, controller.signal)
         .then((result) => {
-          if (cancelled) return;
-          setPreviewState({ url, data: result ?? null });
+          commitPreview(result ?? null);
         })
         .catch(() => {
           if (cancelled) return;
@@ -653,15 +708,35 @@ export function LinkPreviewCard({
         });
     };
 
+    const scheduleStartAfterProgrammaticScroll = () => {
+      if (started || cancelled || retryTimer !== null) return;
+      retryTimer = setTimeout(() => {
+        retryTimer = null;
+        if (started || cancelled) return;
+        if (scrollAnchor?.isProgrammaticScrolling?.()) {
+          scheduleStartAfterProgrammaticScroll();
+          return;
+        }
+        if (isWithinPrefetchBand()) {
+          startFetch();
+        }
+      }, 180);
+    };
+
     const sentinel = sentinelRef.current;
     if (typeof IntersectionObserver !== 'undefined' && sentinel) {
+      const scroller = scrollAnchor?.getScrollEl();
+      const root = scroller && scroller.contains(sentinel) ? scroller : null;
       observer = new IntersectionObserver(
         (entries) => {
-          if (entries.some((entry) => entry.isIntersecting)) {
-            startFetch();
+          if (!entries.some((entry) => entry.isIntersecting)) return;
+          if (scrollAnchor?.isProgrammaticScrolling?.()) {
+            scheduleStartAfterProgrammaticScroll();
+            return;
           }
+          startFetch();
         },
-        { rootMargin: '240px' },
+        { root, rootMargin: '0px 0px 240px 0px' },
       );
       observer.observe(sentinel);
     } else {
@@ -670,14 +745,19 @@ export function LinkPreviewCard({
 
     return () => {
       cancelled = true;
+      clearRetryTimer();
       observer?.disconnect();
       controller.abort();
     };
-  }, [url, eligible]);
+  }, [url, eligible, scrollAnchor]);
 
   const activeImgIdx = imgFallback.src === previewImgKey ? imgFallback.idx : 0;
   const activeImgUrl =
     activeImgIdx < imgCandidates.length ? imgCandidates[activeImgIdx] : undefined;
+  const isDirectImageOnly = Boolean(
+    preview && !preview.title && !preview.description && activeImgUrl,
+  );
+  const shouldCollapseDirectImage = Boolean(isDirectImageOnly && !autoLoadImages);
   const advancePreviewImg = useCallback(() => {
     setImgFallback({
       src: previewImgKey,
@@ -686,7 +766,7 @@ export function LinkPreviewCard({
   }, [previewImgKey, activeImgIdx]);
   const { src: displayPreviewImgSrc, triggerCorsFallback: triggerPreviewCorsFallback } =
     useResolvedImageSrc(activeImgUrl, {
-      enabled: Boolean(eligible && preview && activeImgUrl),
+      enabled: Boolean(eligible && preview && activeImgUrl && !shouldCollapseDirectImage),
       onCorsError: advancePreviewImg,
     });
   const showImage = Boolean(activeImgUrl);
@@ -705,6 +785,18 @@ export function LinkPreviewCard({
 
   if (!preview) {
     return null;
+  }
+
+  if (shouldCollapseDirectImage && activeImgUrl) {
+    return (
+      <AutoImage
+        url={activeImgUrl}
+        originalUrl={preview.url || safeTargetUrl}
+        autoLoad={false}
+        onOpenLightbox={onOpenLightbox ?? fallbackOpenImage}
+        compact={compact}
+      />
+    );
   }
 
   const hasContent = Boolean(preview.title || preview.description || showImage);

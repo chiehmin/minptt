@@ -1284,11 +1284,32 @@ describe('ArticleList filters, search presets, #AID/URL jump, Escape, Over-18 & 
     expect(roleOf(view.container, reply1.id, 'NBA')).toBe('reply');
     view.unmount();
 
-    // 6. Hot feed isolates same titles by board (grouped layout keeps each board scoped)
+    // 6. Lowercase board prefix in selectedArticleKey matches canonical article rows (desktop & hot grouped)
+    const lowerView = renderWithStore(
+      <ArticleList {...props} selectedArticleKey={`gossiping:${reply1.id}`} />,
+    );
+    expect(roleOf(lowerView.container, root.id)).toBe('root');
+    expect(roleOf(lowerView.container, reply1.id)).toBeNull();
+    expect(roleOf(lowerView.container, reply2.id)).toBe('reply');
+    lowerView.unmount();
+
+    // 7. Hot feed isolates same titles by board and ignores collapsed (> 4) siblings so no lone row tints
+    const filler = Array.from({ length: 4 }, (_, i): HotArticleItem => ({
+      ...makeArticle({
+        id: `M.170000200${i}.A.00${i}`,
+        board: 'NBA',
+        title: `[新聞] 佔位文章 ${i}`,
+        cleanTitle: `[新聞] 佔位文章 ${i}`,
+      }),
+      hotScore: 95 - i,
+      createdAt: Date.now(),
+      ageHours: 1,
+    }));
     const hotArticles: HotArticleItem[] = [
       { ...root, board: 'NBA', hotScore: 99, createdAt: Date.now(), ageHours: 1 },
       { ...reply1, board: 'Baseball', hotScore: 98, createdAt: Date.now(), ageHours: 1 },
-      { ...reply2, board: 'NBA', hotScore: 97, createdAt: Date.now(), ageHours: 1 },
+      ...filler,
+      { ...reply2, board: 'NBA', hotScore: 50, createdAt: Date.now(), ageHours: 1 },
     ];
     window.localStorage.setItem(
       'minptt_state_v1',
@@ -1301,10 +1322,33 @@ describe('ArticleList filters, search presets, #AID/URL jump, Escape, Over-18 & 
           isHotFeed: true,
           hotMode: 'all',
           articles: hotArticles,
-          selectedArticleKey: `NBA:${root.id}`,
+          selectedArticleKey: `nba:${root.id}`,
         })}
       />,
     );
+    // reply2 is at index 4 (collapsed under 展開更多) -> no lone highlight on mobile return
+    hotView.rerender(
+      <ArticleList
+        {...makeDefaultProps({
+          board: HOT_ARTICLES_BOARD,
+          isHotFeed: true,
+          hotMode: 'all',
+          articles: hotArticles,
+          selectedArticleKey: null,
+        })}
+      />,
+    );
+    expect(roleOf(hotView.container, root.id, 'NBA')).toBeNull();
+    expect(roleOf(hotView.container, reply1.id, 'Baseball')).toBeNull();
+
+    // Expanding the group reveals reply2 -> NBA thread highlights while Baseball stays isolated
+    const expandBtn = Array.from(hotView.container.querySelectorAll<HTMLButtonElement>('button')).find(
+      (b) => (b.textContent || '').includes('展開'),
+    )!;
+    act(() => {
+      expandBtn.click();
+    });
+    expect(roleOf(hotView.container, root.id, 'NBA')).toBe('root');
     expect(roleOf(hotView.container, reply2.id, 'NBA')).toBe('reply');
     expect(roleOf(hotView.container, reply1.id, 'Baseball')).toBeNull();
     hotView.unmount();

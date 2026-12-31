@@ -2108,21 +2108,51 @@ export const ArticleReader = React.memo(function ArticleReader({
     return () => observer.disconnect();
   }, [scrollEl, hasMorePushesToRender]);
 
+  const articlePushesForPreview = article?.pushes;
+  const articleLinesForPreview = article?.lines;
+  const articleUrlForPreview = article?.url;
+  const articleBoardForPreview = article?.board;
+  const articleIdForPreview = article?.id;
   const pushLinkPreviewsByFloor = useMemo(() => {
-    if (!article || !settings.showLinkPreviews || article.pushes.length === 0) {
+    if (
+      !articlePushesForPreview ||
+      !articleLinesForPreview ||
+      !settings.showLinkPreviews ||
+      articlePushesForPreview.length === 0
+    ) {
       return EMPTY_PUSH_LINK_PREVIEWS;
     }
     const excludeUrls = boardMode
       ? undefined
       : Array.from(
-          collectArticleLinkPreviews(article.lines, article.url, true).values(),
+          collectArticleLinkPreviews(articleLinesForPreview, articleUrlForPreview, true).values(),
         ).flat();
-    return collectPushLinkPreviews(article.pushes, {
+    const boardLower = articleBoardForPreview?.toLowerCase() ?? '';
+    const artId = articleIdForPreview ?? '';
+    const eligiblePushes =
+      blockedSet.size === 0 && hiddenPushKeySet.size === 0
+        ? articlePushesForPreview
+        : articlePushesForPreview.filter(
+            (p) =>
+              !blockedSet.has(p.userId.toLowerCase()) &&
+              !(artId && hiddenPushKeySet.has(`${boardLower}:${artId}:${p.floor}`)),
+          );
+    return collectPushLinkPreviews(eligiblePushes, {
       enabled: true,
-      articleUrl: article.url,
+      articleUrl: articleUrlForPreview,
       excludeUrls,
     });
-  }, [article, boardMode, settings.showLinkPreviews]);
+  }, [
+    articlePushesForPreview,
+    articleLinesForPreview,
+    articleUrlForPreview,
+    articleBoardForPreview,
+    articleIdForPreview,
+    boardMode,
+    settings.showLinkPreviews,
+    blockedSet,
+    hiddenPushKeySet,
+  ]);
 
   const pushMergeLayout = useMemo(
     () =>

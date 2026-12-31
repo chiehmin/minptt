@@ -3,6 +3,7 @@ import { ChevronDown } from 'lucide-react';
 import type { ArticleSummary } from '../../../shared/types';
 import { getThumbCacheKey } from '../../lib/hotThumbnailHydrator';
 import { EASE_OUT_EXPO, prefersReducedMotion } from '../../lib/motion';
+import { makeArticleKey, normalizeArticleKey } from '../../store/appStorePersistence';
 import type { FontSizeScale, ListDensity } from '../../store/useAppStore';
 import { ArticleRow } from './ArticleRow';
 import {
@@ -177,9 +178,12 @@ export const HotGroupedSection = React.memo(function HotGroupedSection({
     return cleanup;
   }, [isExpanded, remainingCount]);
 
+  const normalizedSelectedKey = selectedArticleKey ? normalizeArticleKey(selectedArticleKey) : null;
+
   const renderGroupRow = (art: ArticleSummary, disableContentVisibility = false) => {
     const rowKey = `${art.board}:${art.id}`;
-    const selected = selectedArticleKey === rowKey;
+    const selected =
+      normalizedSelectedKey !== null && makeArticleKey(art.board, art.id) === normalizedSelectedKey;
     const sameThreadRole = getSameThreadRole(art, selected, activeThreadKey);
     const read = isRead(art.board, art.id);
     const bookmarked = isBookmarked(art.board, art.id);

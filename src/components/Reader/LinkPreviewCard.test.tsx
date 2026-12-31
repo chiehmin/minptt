@@ -1655,10 +1655,34 @@ describe('ArticleReader link preview integration', () => {
       media: [],
     };
 
-    // Legacy persisted state: autoLoadImages=false, showLinkPreviews omitted -> defaults to true
+    // Legacy persisted state: autoLoadImages=false with showLinkPreviews omitted -> inherits false
     window.localStorage.setItem(
       'minptt_state_v1',
       JSON.stringify({ settings: { autoLoadImages: false, mergeConsecutivePushes: true } }),
+    );
+    const legacyView = renderNode(
+      <AppStoreProvider>
+        <ArticleReader
+          article={article}
+          loading={false}
+          error={null}
+          onRefresh={() => {}}
+          onSearchInBoard={() => {}}
+          onOpenLogin={() => {}}
+        />
+      </AppStoreProvider>,
+    );
+    await flushMicrotasks();
+    expect(legacyView.container.querySelectorAll('[data-testid="link-preview-card"]')).toHaveLength(0);
+    expect(mocks.fetchLinkPreview).not.toHaveBeenCalled();
+    legacyView.unmount();
+
+    // Explicit opt-in: autoLoadImages=false + showLinkPreviews=true -> shows preview cards while images stay collapsed
+    window.localStorage.setItem(
+      'minptt_state_v1',
+      JSON.stringify({
+        settings: { autoLoadImages: false, showLinkPreviews: true, mergeConsecutivePushes: true },
+      }),
     );
 
     const view1 = renderNode(
@@ -1738,5 +1762,177 @@ describe('ArticleReader link preview integration', () => {
     expect(view2.container.querySelectorAll('[data-testid="link-preview-card"]')).toHaveLength(0);
     expect(mocks.fetchLinkPreview).not.toHaveBeenCalled();
     view2.unmount();
+  });
+
+  it('collapses direct-image-only short link previews when autoLoadImages=false and dedupes #hash / PTT URL variants', async () => {
+    const shortImgUrl = 'https://reurl.cc/xyz123';
+    const resolvedImgUrl = 'https://iili.io/direct123.jpg';
+    mocks.getCachedLinkPreview.mockImplementation((u) =>
+      u === shortImgUrl
+        ? { url: resolvedImgUrl, domain: 'iili.io', image: resolvedImgUrl }
+        : undefined,
+    );
+
+    const collapsedView = renderNode(
+      <LinkPreviewCard url={shortImgUrl} autoLoad={true} autoLoadImages={false} />,
+    );
+    await flushMicrotasks();
+    expect(collapsedView.container.querySelector('img')).toBeNull();
+    expect(collapsedView.container.querySelector('[data-testid="link-preview-card"]')).toBeNull();
+    expect(
+      collapsedView.container.querySelector('[data-testid="auto-image-source-url"]')?.textContent?.trim(),
+    ).toBe('iili.io/direct123.jpg');
+    collapsedView.unmount();
+
+    const expandedView = renderNode(
+      <LinkPreviewCard url={shortImgUrl} autoLoad={true} autoLoadImages={true} />,
+    );
+    await flushMicrotasks();
+    expect(expandedView.container.querySelector('[data-testid="link-preview-card"] img')).not.toBeNull();
+    expandedView.unmount();
+
+    // #hash and http/apex/case-variant PTT article URL deduplication
+    const articleUrl = 'https://www.ptt.cc/bbs/Gossiping/M.1700000000.A.001.html';
+    const collected = collectPushLinkPreviews(
+      [
+        {
+          floor: 1,
+          tag: '推',
+          userId: 'u1',
+          content: '',
+          ipDatetime: '12/31 12:00',
+          isOp: false,
+          media: [],
+          segments: [
+            { type: 'link', url: 'http://ptt.cc/bbs/gossiping/M.1700000000.A.001.html#push', label: 'self' },
+            { type: 'link', url: 'https://example.com/page#one', label: 'p1' },
+            { type: 'link', url: 'https://example.com/page#two', label: 'p2' },
+          ],
+        },
+        {
+          floor: 2,
+          tag: '推',
+          userId: 'u2',
+          content: '',
+          ipDatetime: '12/31 12:01',
+          isOp: false,
+          media: [],
+          segments: [
+            { type: 'link', url: 'https://www.ptt.cc/bbs/NBA/M.1700000000.A.002.html', label: 'nba1' },
+            { type: 'link', url: 'http://ptt.cc/bbs/nba/m.1700000000.a.002.html#top', label: 'nba2' },
+          ],
+        },
+      ],
+      { enabled: true, articleUrl },
+    );
+    expect(collected.get(1)?.body).toEqual(['https://example.com/page#one']);
+    expect(collected.get(2)?.body).toEqual([
+      'https://www.ptt.cc/bbs/NBA/M.1700000000.A.002.html',
+    ]);
+  });
+
+  it('excludes blocked-author pushes from the push link preview cap', async () => {
+    const blockedUrl = 'https://example.com/from-blocked';
+    const cleanUrl = 'https://example.com/from-clean';
+    mocks.getCachedLinkPreview.mockImplementation((u) => ({
+      url: u,
+      title: u,
+      domain: 'example.com',
+    }));
+    window.localStorage.setItem(
+      'minptt_state_v1',
+      JSON.stringify({
+        blockedAuthors: ['spammer'],
+        settings: { autoLoadImages: true, showLinkPreviews: true },
+      }),
+    );
+    const article: ArticleDetail = {
+      id: 'M.1700000100.A.001',
+      aid: '#1bTestA0',
+      board: 'Test',
+      title: '[測試] 封鎖作者',
+      cleanTitle: '[測試] 封鎖作者',
+      category: '測試',
+      author: 'op',
+      authorId: 'op',
+      date: 'Thu Dec 31 12:00:00 2026',
+      url: 'https://www.ptt.cc/bbs/Test/M.1700000100.A.001.html',
+      hasAnsiArt: false,
+      lines: [],
+      pushes: [
+        {
+          floor: 1,
+          tag: '噓',
+          userId: 'Spammer',
+          content: '',
+          ipDatetime: '12/31 12:00',
+          isOp: false,
+          media: [],
+          segments: [
+            { type: 'link', url: blockedUrl, label: blockedUrl },
+            { type: 'link', url: cleanUrl, label: cleanUrl },
+          ],
+        },
+        {
+          floor: 2,
+          tag: '推',
+          userId: 'goodUser',
+          content: '',
+          ipDatetime: '12/31 12:01',
+          isOp: false,
+          media: [],
+          segments: [{ type: 'link', url: cleanUrl, label: cleanUrl }],
+        },
+      ],
+      stats: { total: 2, push: 1, boo: 1, arrow: 0, score: 0 },
+      media: [],
+    };
+    const view = renderNode(
+      <AppStoreProvider>
+        <ArticleReader
+          article={article}
+          loading={false}
+          error={null}
+          onRefresh={() => {}}
+          onSearchInBoard={() => {}}
+          onOpenLogin={() => {}}
+        />
+      </AppStoreProvider>,
+    );
+    await flushMicrotasks();
+    const hrefs = Array.from(
+      view.container.querySelectorAll<HTMLAnchorElement>('[data-testid="link-preview-card"]'),
+    ).map((a) => a.getAttribute('href'));
+    expect(hrefs).toEqual([cleanUrl]);
+    view.unmount();
+  });
+
+  it('observes LinkPreviewCard with bottom-only rootMargin (0px 0px 240px 0px) to avoid upward-scroll prefetch jitter', () => {
+    const capturedOpts: IntersectionObserverInit[] = [];
+    const prevIO = globalThis.IntersectionObserver;
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        constructor(_cb: IntersectionObserverCallback, opts: IntersectionObserverInit = {}) {
+          capturedOpts.push(opts);
+        }
+        observe() {}
+        disconnect() {}
+        unobserve() {}
+        takeRecords() {
+          return [];
+        }
+      },
+    );
+    try {
+      const view = renderNode(
+        <LinkPreviewCard url="https://example.com/bottom-only" autoLoad={true} />,
+      );
+      expect(capturedOpts).toHaveLength(1);
+      expect(capturedOpts[0].rootMargin).toBe('0px 0px 240px 0px');
+      view.unmount();
+    } finally {
+      vi.stubGlobal('IntersectionObserver', prevIO);
+    }
   });
 });

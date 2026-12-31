@@ -108,12 +108,33 @@ export function isPushPartialError(err: unknown): err is PushPartialError {
   );
 }
 
+const PTT_ARTICLE_PATH_RE = /^\/bbs\/([^/]+)\/([MG]\.\d+\.[A-Z]\.[0-9A-F]{3})\.html$/i;
+
+function normalizePreviewDedupKey(safeUrl: string): string {
+  const hashIdx = safeUrl.indexOf('#');
+  const withoutHash = hashIdx === -1 ? safeUrl : safeUrl.slice(0, hashIdx);
+  return normalizePttArticleUrlKey(withoutHash) ?? withoutHash;
+}
+
+function normalizePttArticleUrlKey(safeUrl: string): string | null {
+  try {
+    const parsed = new URL(safeUrl);
+    const host = parsed.hostname.toLowerCase();
+    if (host !== 'www.ptt.cc' && host !== 'ptt.cc') return null;
+    const match = PTT_ARTICLE_PATH_RE.exec(parsed.pathname);
+    if (!match) return null;
+    return `ptt:${match[1].toLowerCase()}/${match[2].toUpperCase()}`;
+  } catch {
+    return null;
+  }
+}
+
 function collectPreviewUrlsFromSegments(
   segments: readonly RichSegment[],
   seen: Set<string>,
   remaining: number,
   trimmedArticleUrl: string,
-  safeArticleUrl: string | undefined,
+  articleDedupKey: string | undefined,
 ): string[] {
   if (remaining <= 0 || segments.length === 0) return [];
   const urls: string[] = [];
@@ -124,12 +145,13 @@ function collectPreviewUrlsFromSegments(
     if (!rawUrl) continue;
     const safeUrl = safeHttpUrl(rawUrl);
     if (!safeUrl) continue;
-    if (rawUrl === trimmedArticleUrl || (safeArticleUrl && safeUrl === safeArticleUrl)) {
+    const dedupKey = normalizePreviewDedupKey(safeUrl);
+    if (rawUrl === trimmedArticleUrl || (articleDedupKey && dedupKey === articleDedupKey)) {
       continue;
     }
     if (!isPreviewableUrl(rawUrl)) continue;
-    if (seen.has(safeUrl)) continue;
-    seen.add(safeUrl);
+    if (seen.has(dedupKey)) continue;
+    seen.add(dedupKey);
     urls.push(rawUrl);
   }
   return urls;
@@ -146,6 +168,7 @@ export function collectArticleLinkPreviews(
   const seen = new Set<string>();
   const trimmedArticleUrl = articleUrl?.trim() ?? '';
   const safeArticleUrl = safeHttpUrl(trimmedArticleUrl);
+  const articleDedupKey = safeArticleUrl ? normalizePreviewDedupKey(safeArticleUrl) : undefined;
   let total = 0;
 
   for (let idx = 0; idx < lines.length && total < MAX_LINK_PREVIEWS_PER_ARTICLE; idx++) {
@@ -156,7 +179,7 @@ export function collectArticleLinkPreviews(
       seen,
       MAX_LINK_PREVIEWS_PER_ARTICLE - total,
       trimmedArticleUrl,
-      safeArticleUrl,
+      articleDedupKey,
     );
     if (lineUrls.length > 0) {
       total += lineUrls.length;
@@ -198,11 +221,12 @@ export function collectPushLinkPreviews(
   if (excludeUrls) {
     for (const raw of excludeUrls) {
       const safe = safeHttpUrl(raw);
-      if (safe) seen.add(safe);
+      if (safe) seen.add(normalizePreviewDedupKey(safe));
     }
   }
   const trimmedArticleUrl = articleUrl?.trim() ?? '';
   const safeArticleUrl = safeHttpUrl(trimmedArticleUrl);
+  const articleDedupKey = safeArticleUrl ? normalizePreviewDedupKey(safeArticleUrl) : undefined;
   let total = 0;
 
   const collectFromLines = (lines: readonly ArticleLine[]): string[] => {
@@ -216,7 +240,7 @@ export function collectPushLinkPreviews(
         seen,
         budget,
         trimmedArticleUrl,
-        safeArticleUrl,
+        articleDedupKey,
       );
       for (const u of found) {
         out.push(u);
@@ -239,7 +263,7 @@ export function collectPushLinkPreviews(
         seen,
         Math.min(maxPerPush, maxTotal - total),
         trimmedArticleUrl,
-        safeArticleUrl,
+        articleDedupKey,
       );
       total += bodyUrls.length;
     }

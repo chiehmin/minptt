@@ -33,6 +33,7 @@ import { formatRelativeAge } from '../../../shared/hotRank';
 import { getThumbCacheKey, hydrateHotThumbnails } from '../../lib/hotThumbnailHydrator';
 import { useBackHandler } from '../../lib/backButton';
 import { EASE_OUT_EXPO, triggerIconPop } from '../../lib/motion';
+import { makeArticleKey, normalizeArticleKey } from '../../store/appStorePersistence';
 import {
   DEFAULT_BOARD_PUSH_THRESHOLD,
   MAX_BOARD_PUSH_THRESHOLD,
@@ -287,13 +288,17 @@ export const ArticleList = React.memo(function ArticleList({
   scrollKeyRef.current = scrollKey;
   const boardRef = useRef(board);
   boardRef.current = board;
+  const normalizedSelectedKey = useMemo(
+    () => (selectedArticleKey ? normalizeArticleKey(selectedArticleKey) : null),
+    [selectedArticleKey],
+  );
   const [lastFocusedThread, setLastFocusedThread] = useState<{
     scopeBoard: string;
     threadKey: string;
   } | null>(null);
   useEffect(() => {
     setLastFocusedThread(null);
-  }, [board]);
+  }, [boardLower]);
   const loadingMoreRef = useRef(loadingMore);
   loadingMoreRef.current = loadingMore;
   const articlesLengthRef = useRef(articles.length);
@@ -391,7 +396,7 @@ export const ArticleList = React.memo(function ArticleList({
       setScrollPos(scrollKeyRef.current, feedScrollElRef.current.scrollTop);
     }
     const threadKey = getArticleThreadKey(art);
-    const scopeBoard = boardRef.current.toLowerCase();
+    const scopeBoard = boardRef.current.trim().toLowerCase();
     setLastFocusedThread((prev) => {
       if (!threadKey) return prev === null ? prev : null;
       if (prev && prev.scopeBoard === scopeBoard && prev.threadKey === threadKey) return prev;
@@ -1169,63 +1174,19 @@ export const ArticleList = React.memo(function ArticleList({
 
   // Sync last-focused thread when selection changes externally (e.g. #AID jump / 2-pane handoff)
   useEffect(() => {
-    if (!selectedArticleKey) return;
+    if (!normalizedSelectedKey) return;
     const match =
-      visibleArticles.find((a) => `${a.board}:${a.id}` === selectedArticleKey) ??
-      articles.find((a) => `${a.board}:${a.id}` === selectedArticleKey) ??
-      pinnedArticles.find((a) => `${a.board}:${a.id}` === selectedArticleKey);
+      visibleArticles.find((a) => makeArticleKey(a.board, a.id) === normalizedSelectedKey) ??
+      articles.find((a) => makeArticleKey(a.board, a.id) === normalizedSelectedKey) ??
+      pinnedArticles.find((a) => makeArticleKey(a.board, a.id) === normalizedSelectedKey);
     if (!match) return;
     const threadKey = getArticleThreadKey(match);
-    const scopeBoard = board.toLowerCase();
     setLastFocusedThread((prev) => {
       if (!threadKey) return prev === null ? prev : null;
-      if (prev && prev.scopeBoard === scopeBoard && prev.threadKey === threadKey) return prev;
-      return { scopeBoard, threadKey };
+      if (prev && prev.scopeBoard === boardLower && prev.threadKey === threadKey) return prev;
+      return { scopeBoard: boardLower, threadKey };
     });
-  }, [selectedArticleKey, visibleArticles, articles, pinnedArticles, board]);
-
-  const activeThreadKey = useMemo(() => {
-    const scopeBoard = board.toLowerCase();
-    const hasAtLeastTwo = (key: string | null): key is string => {
-      if (!key) return false;
-      let matchCount = 0;
-      for (let i = 0; i < visibleArticles.length; i++) {
-        if (getArticleThreadKey(visibleArticles[i]) === key) {
-          matchCount++;
-          if (matchCount >= 2) return true;
-        }
-      }
-      return false;
-    };
-
-    let candidate: string | null = null;
-    if (selectedArticleKey) {
-      const match =
-        visibleArticles.find((a) => `${a.board}:${a.id}` === selectedArticleKey) ??
-        articles.find((a) => `${a.board}:${a.id}` === selectedArticleKey) ??
-        pinnedArticles.find((a) => `${a.board}:${a.id}` === selectedArticleKey);
-      candidate = match ? getArticleThreadKey(match) : null;
-    } else if (lastFocusedThread && lastFocusedThread.scopeBoard === scopeBoard) {
-      candidate = lastFocusedThread.threadKey;
-    }
-    if (hasAtLeastTwo(candidate)) return candidate;
-
-    if (!isHotFeed && isThreadSearchQuery(activeQuery)) {
-      const queryTitle = normalizeThreadTitleText(activeQuery.trim().slice(7));
-      const queryKey = queryTitle ? `${scopeBoard}\0${queryTitle}` : null;
-      if (hasAtLeastTwo(queryKey)) return queryKey;
-    }
-    return null;
-  }, [
-    selectedArticleKey,
-    visibleArticles,
-    articles,
-    pinnedArticles,
-    lastFocusedThread,
-    board,
-    isHotFeed,
-    activeQuery,
-  ]);
+  }, [normalizedSelectedKey, visibleArticles, articles, pinnedArticles, boardLower]);
 
   // Reset top auto-load guard & dropped-promise cooldown once loadingMore finishes or board/list/visibility/error changes
   useEffect(() => {
@@ -1752,6 +1713,51 @@ export const ArticleList = React.memo(function ArticleList({
     }
     return out;
   }, [isHotFeed, isGroupedHotView, visibleArticles, hotBoardGroups, expandedHotGroups]);
+
+  const activeThreadKey = useMemo(() => {
+    const threadScanList = isHotFeed && isGroupedHotView ? displayedHotArticles : visibleArticles;
+    const hasAtLeastTwo = (key: string | null): key is string => {
+      if (!key) return false;
+      let matchCount = 0;
+      for (let i = 0; i < threadScanList.length; i++) {
+        if (getArticleThreadKey(threadScanList[i]) === key) {
+          matchCount++;
+          if (matchCount >= 2) return true;
+        }
+      }
+      return false;
+    };
+
+    let candidate: string | null = null;
+    if (normalizedSelectedKey) {
+      const match =
+        visibleArticles.find((a) => makeArticleKey(a.board, a.id) === normalizedSelectedKey) ??
+        articles.find((a) => makeArticleKey(a.board, a.id) === normalizedSelectedKey) ??
+        pinnedArticles.find((a) => makeArticleKey(a.board, a.id) === normalizedSelectedKey);
+      candidate = match ? getArticleThreadKey(match) : null;
+    } else if (lastFocusedThread && lastFocusedThread.scopeBoard === boardLower) {
+      candidate = lastFocusedThread.threadKey;
+    }
+    if (hasAtLeastTwo(candidate)) return candidate;
+
+    if (!isHotFeed && isThreadSearchQuery(activeQuery)) {
+      const queryTitle = normalizeThreadTitleText(activeQuery.trim().slice(7));
+      const queryKey = queryTitle ? `${boardLower}\0${queryTitle}` : null;
+      if (hasAtLeastTwo(queryKey)) return queryKey;
+    }
+    return null;
+  }, [
+    normalizedSelectedKey,
+    isHotFeed,
+    isGroupedHotView,
+    displayedHotArticles,
+    visibleArticles,
+    articles,
+    pinnedArticles,
+    lastFocusedThread,
+    boardLower,
+    activeQuery,
+  ]);
 
   const topVisibleHotKey = useMemo(() => {
     if (!isHotFeed) return '';
@@ -2617,7 +2623,10 @@ export const ArticleList = React.memo(function ArticleList({
                   <PinnedArticleRow
                     key={`${art.board}:${art.id}`}
                     article={art}
-                    selected={selectedArticleKey === `${art.board}:${art.id}`}
+                    selected={
+                      normalizedSelectedKey !== null &&
+                      makeArticleKey(art.board, art.id) === normalizedSelectedKey
+                    }
                     read={isRead(art.board, art.id)}
                     listDensity={settings.listDensity}
                     fontSize={settings.fontSize}
@@ -2673,9 +2682,9 @@ export const ArticleList = React.memo(function ArticleList({
                   group={group}
                   isExpanded={Boolean(expandedHotGroups[group.key])}
                   selectedArticleKey={
-                    selectedArticleKey &&
-                    selectedArticleKey.toLowerCase().startsWith(`${group.key}:`)
-                      ? selectedArticleKey
+                    normalizedSelectedKey &&
+                    normalizedSelectedKey.startsWith(`${group.key}:`)
+                      ? normalizedSelectedKey
                       : null
                   }
                   activeThreadKey={
@@ -2706,7 +2715,9 @@ export const ArticleList = React.memo(function ArticleList({
             >
               {displayedArticles.map((art) => {
                 const rowKey = `${art.board}:${art.id}`;
-                const selected = selectedArticleKey === rowKey;
+                const selected =
+                  normalizedSelectedKey !== null &&
+                  makeArticleKey(art.board, art.id) === normalizedSelectedKey;
                 const sameThreadRole = getSameThreadRole(art, selected, activeThreadKey);
                 const read = isRead(art.board, art.id);
                 const bookmarked = isBookmarked(art.board, art.id);
@@ -2850,7 +2861,10 @@ export const ArticleList = React.memo(function ArticleList({
                   <PinnedArticleRow
                     key={`${art.board}:${art.id}`}
                     article={art}
-                    selected={selectedArticleKey === `${art.board}:${art.id}`}
+                    selected={
+                      normalizedSelectedKey !== null &&
+                      makeArticleKey(art.board, art.id) === normalizedSelectedKey
+                    }
                     read={isRead(art.board, art.id)}
                     listDensity={settings.listDensity}
                     fontSize={settings.fontSize}

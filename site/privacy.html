@@ -31,7 +31,7 @@
 
       <main>
         <h1>MinPtt 隱私權政策 / Privacy Policy</h1>
-        <p class="updated">最後更新日期 / Last Updated: 2026-12-30</p>
+        <p class="updated">最後更新日期 / Last Updated: 2026-12-31</p>
 
         <section id="zh-tw" class="card" lang="zh-Hant">
           <h2>1. 總覽與核心原則</h2>
@@ -62,8 +62,8 @@
           <h2>3. 外部網址預覽、圖片上傳與縮網址工具</h2>
           <ul>
             <li>
-              <strong>外部圖片與連結預覽</strong>：當您開啟文章內的圖片預載或網址預覽卡片（Open Graph）時，App 會直接向該網址或圖片伺服器發送不含 Cookie 的精簡請求（僅讀取 HTML
-              <code>&lt;head&gt;</code> 摘要與縮圖），且圖片請求皆套用 <code>no-referrer</code>。您可隨時於設定中關閉「自動展開文章與推文圖片」。
+              <strong>外部圖片與連結預覽</strong>：當您啟用「自動展開文章與推文圖片」或「顯示網址預覽卡片」（兩者為獨立開關，新安裝預設皆開啟）時，App 會於滑動至附近時，直接由您的裝置向文章內文或推文中的第三方網站（每篇最多 10 則內文與 30 則推文不重複連結）發送不含 Cookie 的精簡請求（僅讀取前 96 KB HTML
+              <code>&lt;head&gt;</code> 摘要與縮圖），且一般外部圖片請求皆套用 <code>no-referrer</code>（僅少數因防盜鏈限制而要求來源網域的圖床，如 <code>i.verb.tw</code>／<code>img.verb.tw</code>，套用 <code>strict-origin-when-cross-origin</code>）。關閉「自動展開文章與推文圖片」後，內文、推文圖片與指向純圖片的短網址皆會收合並顯示來源網域／路徑，點擊後才載入；您亦可隨時於設定中獨立關閉「顯示網址預覽卡片」，停止對外發送網址預覽請求。
             </li>
             <li>
               <strong>選用圖片上傳（僅於主動操作時）</strong>：當您在發文或推文編輯器主動點擊「插入圖片」時，App 會先於您的裝置本機移除 EXIF 拍攝時間、機型與 GPS 位置等中繼資料，再上傳至公開第三方圖床（<code>freeimage.host</code>，失敗時備援 <code>catbox.moe</code>）以取得圖片連結。
@@ -161,10 +161,17 @@
           <h2>3. Link Previews, Image Upload &amp; URL Shortener</h2>
           <ul>
             <li>
-              <strong>Link Previews &amp; External Media</strong>: When auto-loading images and link
-              preview cards (Open Graph) is enabled, the app sends cookieless requests directly to
-              the linked host to read HTML metadata and images (with <code>no-referrer</code>). You
-              can disable this anytime in Settings.
+              <strong>Link Previews &amp; External Media</strong>: Image auto-loading and link
+              preview cards (Open Graph) are controlled by two separate settings (both default on
+              for fresh installs). When enabled, the app lazy-loads cookieless requests directly
+              from your device to linked third-party hosts in article bodies and pushes (up to 10
+              body and 30 push distinct URLs per article, reading up to 96 KB of HTML metadata plus
+              thumbnails). External image requests use <code>no-referrer</code> by default, except
+              for hotlink-protected hosts that require an origin header (<code>i.verb.tw</code> /
+              <code>img.verb.tw</code>), which use <code>strict-origin-when-cross-origin</code>.
+              Disabling auto-load images collapses images (including direct-image short links) to
+              show their source host/path before tapping; you can also disable “Show Link Preview
+              Cards” independently in Settings at any time to stop automatic preview requests.
             </li>
             <li>
               <strong>Optional Image Upload (User-Initiated Only)</strong>: When you explicitly tap

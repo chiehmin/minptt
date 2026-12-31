@@ -8,7 +8,7 @@
 
 - **iPhone Only 目標**：`ios/App/App.xcodeproj/project.pbxproj` 已設為 `TARGETED_DEVICE_FAMILY = 1`（無須額外準備 iPad 截圖；未來若要開放 iPad 版再改回 `"1,2"`）。
 - **App Store 建置通道（停用自更新）**：`npm run build:mobile:appstore` 帶入 `VITE_DISTRIBUTION_CHANNEL=appstore`，完全切換為 `noopUpdateProvider`（零 GitHub API 請求），並隱藏更新橫幅與設定頁「檢查更新」區塊（符合 Guideline 2.5.2）。
-- **Privacy Manifest**：`ios/App/App/PrivacyInfo.xcprivacy` 已註冊於 Xcode target Resources，宣告 `NSPrivacyTracking = false` 與非關聯身分之產品互動／診斷資料。
+- **Privacy Manifest**：`ios/App/App/PrivacyInfo.xcprivacy` 已註冊於 Xcode target Resources，宣告 `NSPrivacyTracking = false` 與非關聯身分之裝置識別碼（`Device ID`，本機隨機安裝識別碼）、產品互動與診斷資料。
 - **Info.plist 權限與語系**：
   - `ITSAppUsesNonExemptEncryption = false`
   - `NSCameraUsageDescription` + `NSPhotoLibraryUsageDescription` + `NSPhotoLibraryAddUsageDescription`

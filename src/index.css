@@ -144,7 +144,7 @@
   --text-read: #5e6d82;
   --text-push-author: #7c5518;
   --thread-root-title: #92400e;
-  --thread-root-title-read: #9a5b25;
+  --thread-root-title-read: #8b4d19;
   --thread-reply-title: #6b4c1e;
   --thread-reply-title-read: #7c6338;
   --thread-row-bg: rgba(217, 119, 6, 0.065);
@@ -193,14 +193,20 @@
 :root[data-read-style="subtle"],
 [data-theme="dark"][data-read-style="subtle"] {
   --text-read: #9aa7bc;
+  --thread-root-title-read: #d8a566;
+  --thread-reply-title-read: #c4b48c;
 }
 
 [data-theme="oled"][data-read-style="subtle"] {
   --text-read: #9ca3af;
+  --thread-root-title-read: #d8a566;
+  --thread-reply-title-read: #c4b48c;
 }
 
 [data-theme="light"][data-read-style="subtle"] {
   --text-read: #475569;
+  --thread-root-title-read: #92400e;
+  --thread-reply-title-read: #72592f;
 }
 
 /* High-contrast WCAG AA/AAA semantic palette remap for Light Mode.

@@ -627,7 +627,9 @@ export function loadState(): PersistedState {
         showLinkPreviews:
           typeof rawSettings.showLinkPreviews === 'boolean'
             ? rawSettings.showLinkPreviews
-            : DEFAULT_STATE.settings.showLinkPreviews,
+            : typeof rawSettings.autoLoadImages === 'boolean'
+              ? rawSettings.autoLoadImages
+              : DEFAULT_STATE.settings.showLinkPreviews,
         mergeConsecutivePushes:
           typeof rawSettings.mergeConsecutivePushes === 'boolean'
             ? rawSettings.mergeConsecutivePushes

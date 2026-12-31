@@ -661,7 +661,7 @@ export async function fetchBoardPage(params: {
     }
 
     const executeNative = async (reqSignal?: AbortSignal): Promise<BoardPageResponse> => {
-      const reqStartedAt = Date.now();
+      const reqTripSeq = pttHttpCircuit.getTripSeq();
       const { status, body } = await nativeFetchHtml(path, over18, {
         noCache: refresh,
         signal: reqSignal,
@@ -686,7 +686,7 @@ export async function fetchBoardPage(params: {
           markBoardOver18Skipped(board);
         }
       } else if (body.includes('r-list-container')) {
-        if (pttHttpCircuit.isOpen() && reqStartedAt > pttHttpCircuit.getTrippedAt()) {
+        if (pttHttpCircuit.isOpen() && reqTripSeq === pttHttpCircuit.getTripSeq()) {
           pttHttpCircuit.reset();
         }
         const isRecommendFirstPage = Boolean(

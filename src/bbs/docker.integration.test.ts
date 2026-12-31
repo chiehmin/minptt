@@ -815,11 +815,7 @@ describe.skipIf(!RUN_DOCKER_BBS)('Real Docker pttbbs E2E integration', () => {
       const anonFalseId = findAddedArticleId('TestAnon', beforeAnonFalse, anonFalse.articleId);
       const anonFalseRaw = anonFalseId ? readArticleFileFromContainer('TestAnon', anonFalseId) : null;
       if (anonFalseRaw !== null) {
-        if (IS_NEST) {
-          expect(anonFalseRaw).toContain('Anonymous.');
-        } else {
-          expect(anonFalseRaw).toContain(USER1);
-        }
+        expect(anonFalseRaw).toContain(USER1);
       }
       if (!IS_NEST) {
         expect(anonFalse.aid).toBeTruthy();

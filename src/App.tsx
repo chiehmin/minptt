@@ -4479,7 +4479,7 @@ function MinPttAppShell() {
 
       {/* Dismissible Self-Update Notification Banner (DCE-stripped on Play Store / App Store / Demo) */}
       {AppUpdateHost && (
-        <ErrorBoundary fallback={null} resetKey={appUpdate.update?.latestVersion ?? 'none'}>
+        <ErrorBoundary fallback={null}>
           <React.Suspense fallback={null}>
             <AppUpdateHost
               yieldOnMobile={isMobileReader || activeSection === 'settings'}

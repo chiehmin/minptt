@@ -27,7 +27,7 @@ export interface HttpCircuitBreaker {
   isOpen(now?: number): boolean;
   remainingMs(now?: number): number;
   getOpenUntil(): number;
-  getTrippedAt(): number;
+  getTripSeq(): number;
   trip(status?: number | null, cooldownMs?: number, now?: number): boolean;
   reset(): void;
 }
@@ -44,7 +44,7 @@ export function createHttpCircuitBreaker(
   defaultCooldownMs = DEFAULT_PTT_HTTP_CIRCUIT_COOLDOWN_MS,
 ): HttpCircuitBreaker {
   let openUntil = 0;
-  let trippedAt = 0;
+  let tripSeq = 0;
   return {
     isOpen(now = Date.now()): boolean {
       return openUntil > 0 && now < openUntil;
@@ -55,13 +55,14 @@ export function createHttpCircuitBreaker(
     getOpenUntil(): number {
       return openUntil;
     },
-    getTrippedAt(): number {
-      return trippedAt;
+    getTripSeq(): number {
+      return tripSeq;
     },
     trip(status?: number | null, cooldownMs?: number, now = Date.now()): boolean {
       if (status !== undefined && status !== null && !isPttRateLimitStatus(status)) {
         return false;
       }
+      tripSeq += 1;
       const duration =
         cooldownMs !== undefined && Number.isFinite(cooldownMs)
           ? Math.min(MAX_PTT_HTTP_CIRCUIT_COOLDOWN_MS, Math.max(1_000, cooldownMs))
@@ -71,13 +72,11 @@ export function createHttpCircuitBreaker(
       const nextUntil = now + duration;
       if (nextUntil > openUntil) {
         openUntil = nextUntil;
-        trippedAt = now;
       }
       return true;
     },
     reset(): void {
       openUntil = 0;
-      trippedAt = 0;
     },
   };
 }

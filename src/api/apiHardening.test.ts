@@ -633,5 +633,39 @@ describe('v0.5.18 API, parser, cache & store hardening', () => {
     });
     expect(pttHttpCircuit.isOpen()).toBe(false);
     expect(recovered.scannedBoards).toEqual(['NBA', 'C_Chat']);
+
+    // 8. Unclosed <title> and unclosed <title attr> never leak later <script> og:title
+    expect(
+      parseLinkPreviewHtml(
+        '<html><head><title>Unclosed</head><body><script>var s=\'<meta property="og:title" content="Leaked">\';</script></body></html>',
+        'https://example.com/unclosed-title',
+      ),
+    ).toBeNull();
+    expect(
+      parseLinkPreviewHtml(
+        '<head><title x="unclosed><script><meta property=\'og:title\' content=\'Leaked\'></script>',
+        'https://example.com/unclosed-title-attr',
+      ),
+    ).toBeNull();
+
+    // 9. hotFeed probe returning degraded 200 OK (no r-list-container) must NOT reset circuit or fan out
+    pttHttpCircuit.trip(429);
+    let probeCalls = 0;
+    mockNative.httpGet.mockImplementation(async (opts) => {
+      probeCalls += 1;
+      return makeOkRes(opts.url, '<html><body>challenge shell</body></html>', 200);
+    });
+    await expect(
+      fetchHotArticles({
+        hotBoards: [
+          { name: 'NBA', nuser: 500, nuserRaw: '500', className: '籃球', title: 'NBA' },
+          { name: 'C_Chat', nuser: 400, nuserRaw: '400', className: '閒聊', title: 'C_Chat' },
+        ],
+        over18: true,
+        refresh: true,
+      }),
+    ).rejects.toThrow();
+    expect(probeCalls).toBe(1);
+    expect(pttHttpCircuit.isOpen()).toBe(true);
   });
 });

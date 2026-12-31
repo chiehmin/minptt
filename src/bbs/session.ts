@@ -8391,6 +8391,9 @@ export class PttBbsSession {
                   currentLine: idx + 1,
                   phase: 'sending',
                 });
+                if (signal?.aborted) {
+                  throw makeCancelledPartialError(idx);
+                }
                 continue;
               }
               throw new PushPartialError(

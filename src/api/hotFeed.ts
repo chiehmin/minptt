@@ -258,9 +258,10 @@ export async function fetchHotArticles(
             refresh,
             signal: scanController.signal,
           });
-          pttHttpCircuit.reset();
           if (page.requiresOver18) {
             skippedOver18Boards.push(probeBoard);
+          } else if (pttHttpCircuit.isOpen()) {
+            failedBoards.push(probeBoard);
           } else {
             scannedBoards.push(probeBoard);
             collected.push(...page.articles);
@@ -281,7 +282,7 @@ export async function fetchHotArticles(
           }
         }
       }
-      if (!scanController.signal.aborted && cursor < targetBoards.length) {
+      if (!scanController.signal.aborted && !pttHttpCircuit.isOpen() && cursor < targetBoards.length) {
         const workerCount = Math.min(HOT_CONCURRENCY, targetBoards.length - cursor);
         await Promise.all(Array.from({ length: workerCount }, () => worker()));
       }

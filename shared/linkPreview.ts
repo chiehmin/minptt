@@ -516,23 +516,21 @@ function extractHeadSlice(html: string): { head: string; lowerHead: string } {
           openEnd++;
         }
         if (openEnd >= len) {
-          if (rawTag !== 'title') {
-            parts.push(bounded.slice(copyFrom, lt));
-            copyFrom = len;
-          }
+          parts.push(bounded.slice(copyFrom, lt));
+          copyFrom = len;
           break;
         }
         const close = findClosingTag(lower, rawTag, openEnd + 1);
+        if (!close) {
+          parts.push(bounded.slice(copyFrom, lt));
+          copyFrom = len;
+          break;
+        }
         if (rawTag === 'title') {
-          if (!close) break;
           i = close.end;
           continue;
         }
         parts.push(bounded.slice(copyFrom, lt));
-        if (!close) {
-          copyFrom = len;
-          break;
-        }
         i = close.end;
         copyFrom = i;
         continue;

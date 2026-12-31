@@ -17,12 +17,22 @@ import {
   TRACKED_THREADS_STORAGE_KEY,
 } from './trackedThreads';
 import {
+  formatTrackedManualCheckNotice,
+  isTrackedThreadInactiveOrMuted,
   TRACKED_AUTO_ACTIVE_WINDOW_MS,
   TRACKED_AUTO_CONCURRENCY,
   TRACKED_AUTO_YIELD_MS,
+  TRACKED_FETCH_TIMEOUT_MS,
   TRACKED_GLOBAL_COOLDOWN_MS,
   TRACKED_MANUAL_CONCURRENCY,
+  TRACKED_MANUAL_THREAD_COOLDOWN_MS,
   TRACKED_MAX_AUTO_CHECK,
+  TRACKED_MAX_MANUAL_TAIL_PROBES,
+  TRACKED_POLL_PROBE_CONCURRENCY,
+  TRACKED_POLL_TIMEOUT_MS,
+  TRACKED_PROGRESS_EMIT_INTERVAL_MS,
+  TRACKED_RATE_LIMIT_COOLDOWN_MS,
+  TRACKED_TAIL_RECENT_WINDOW_MS,
   TRACKED_THREAD_COOLDOWN_MS,
   trackedThreadsStore,
 } from './trackedThreadsStore';
@@ -538,7 +548,22 @@ describe('trackedThreadsStore lifecycle & throttled HTTPS checker', () => {
     expect(sleepSpy).toHaveBeenCalledTimes(TRACKED_MAX_AUTO_CHECK - 1);
     expect(setItemSpy).toHaveBeenCalledTimes(1);
 
-    // Manual force refresh bypasses cooldown, 7d window, and 10-item cap, and uses concurrency=2 with 0 yields
+    // Manual force refresh within 15s skips the 10 threads just checked by auto and checks only the remaining 3 active threads
+    checkedIds.length = 0;
+    maxInFlight = 0;
+    sleepSpy.mockClear();
+    setItemSpy.mockClear();
+    const immediateForceRes = await trackedThreadsStore.checkForUpdates('alice', {
+      over18Confirmed: true,
+      force: true,
+      now: now + 1000,
+      deps,
+    });
+    expect(immediateForceRes.checkedCount).toBe(3);
+    expect(immediateForceRes.skippedInactiveCount).toBe(1);
+    expect(checkedIds).not.toContain('M.202.A.001'); // stale unpinned deferred to `scope: 'inactive'`
+
+    // After the 15s manual per-thread cooldown elapses, default manual force checks all 13 active threads with concurrency=4 and 0 yields
     checkedIds.length = 0;
     maxInFlight = 0;
     sleepSpy.mockClear();
@@ -546,14 +571,42 @@ describe('trackedThreadsStore lifecycle & throttled HTTPS checker', () => {
     const forceRes = await trackedThreadsStore.checkForUpdates('alice', {
       over18Confirmed: true,
       force: true,
-      now: now + 1000,
+      now: now + TRACKED_MANUAL_THREAD_COOLDOWN_MS + 2000,
       deps,
     });
-    expect(forceRes.checkedCount).toBe(14);
-    expect(checkedIds).toContain('M.202.A.001');
+    expect(TRACKED_MANUAL_CONCURRENCY).toBe(4);
+    expect(forceRes.checkedCount).toBe(13);
+    expect(forceRes.skippedInactiveCount).toBe(1);
+    expect(checkedIds).not.toContain('M.202.A.001');
     expect(maxInFlight).toBe(TRACKED_MANUAL_CONCURRENCY);
     expect(sleepSpy).not.toHaveBeenCalled();
     expect(setItemSpy).toHaveBeenCalledTimes(1);
+
+    // Repeating manual refresh immediately when all active threads were just checked reports skippedByCooldown
+    checkedIds.length = 0;
+    const repeatForceRes = await trackedThreadsStore.checkForUpdates('alice', {
+      over18Confirmed: true,
+      force: true,
+      now: now + TRACKED_MANUAL_THREAD_COOLDOWN_MS + 3000,
+      deps,
+    });
+    expect(repeatForceRes.checkedCount).toBe(0);
+    expect(repeatForceRes.skippedByCooldown).toBe(true);
+    expect(checkedIds).toHaveLength(0);
+
+    // Explicit `scope: 'inactive'` checks stale (>7d) and muted threads without touching fresh active ones
+    trackedThreadsStore.toggleMuted('alice', 'Test', 'M.101.A.001', now);
+    checkedIds.length = 0;
+    const inactiveRes = await trackedThreadsStore.checkForUpdates('alice', {
+      over18Confirmed: true,
+      force: true,
+      scope: 'inactive',
+      now: now + TRACKED_MANUAL_THREAD_COOLDOWN_MS * 3,
+      deps,
+    });
+    expect(inactiveRes.checkedCount).toBe(2);
+    expect(checkedIds).toEqual(expect.arrayContaining(['M.101.A.001', 'M.202.A.001']));
+    expect(isTrackedThreadInactiveOrMuted(trackedThreadsStore.getThread('alice', 'Test', 'M.101.A.001')!, now)).toBe(true);
   });
 
   it('preserves unread reply/OP flags when syncOpenedArticle receives a stale snapshot below latestKnownFloor', () => {
@@ -773,10 +826,21 @@ describe('trackedThreadsStore lifecycle & throttled HTTPS checker', () => {
     expect(trackedThreadsStore.getSnapshot('alice').checking).toBe(true);
     expect(trackedThreadsStore.getSnapshot('alice').checkingManual).toBe(false);
 
-    const forceFetch = vi.fn(async ({ board, articleId, refresh }: { board: string; articleId: string; refresh?: boolean }) => {
-      expect(refresh).toBe(true);
-      return makeDetail(board, articleId, [makePush({ floor: 1, userId: 'bob' })]);
-    });
+    const forceFetch = vi.fn(
+      async (params: {
+        board: string;
+        articleId: string;
+        refresh?: boolean;
+        timeoutMs?: number;
+        retryOnTransient5xx?: boolean;
+      }) => {
+        // Native cold-start manual refresh avoids `_t=` cache-busting and uses tight non-retrying fetch
+        expect(params.refresh).toBe(false);
+        expect(params.timeoutMs).toBe(TRACKED_FETCH_TIMEOUT_MS);
+        expect(params.retryOnTransient5xx).toBe(false);
+        return makeDetail(params.board, params.articleId, [makePush({ floor: 1, userId: 'bob' })]);
+      },
+    );
     const forcePromise = trackedThreadsStore.checkForUpdates('alice', {
       over18Confirmed: true,
       force: true,
@@ -889,7 +953,7 @@ describe('trackedThreadsStore lifecycle & throttled HTTPS checker', () => {
     await trackedThreadsStore.checkForUpdates('alice', {
       over18Confirmed: true,
       force: true,
-      now: now + 200,
+      now: now + TRACKED_MANUAL_THREAD_COOLDOWN_MS + 200,
       deps: {
         fetchDetail: fetchMock,
         pollOnce: pollMock,
@@ -1070,5 +1134,616 @@ describe('trackedThreadsStore lifecycle & throttled HTTPS checker', () => {
       trackedThreadsStore.resetForTests();
       window.localStorage.removeItem(TRACKED_THREADS_STORAGE_KEY);
     }
+  });
+
+  it('emits throttled progressive updates without mid-refresh re-sorting and persists once in finally', async () => {
+    vi.useFakeTimers();
+    try {
+      const now = 1_800_000_000_000;
+      vi.setSystemTime(now);
+      trackedThreadsStore.upsert('alice', {
+        board: 'Test',
+        articleId: 'M.501.A.001',
+        title: 'Newer read thread',
+        author: 'op',
+        source: 'manual',
+        lastSeenFloor: 1,
+        latestKnownFloor: 1,
+        now,
+      });
+      trackedThreadsStore.upsert('alice', {
+        board: 'Test',
+        articleId: 'M.502.A.001',
+        title: 'Older thread that gets unread push',
+        author: 'op',
+        source: 'manual',
+        lastSeenFloor: 1,
+        latestKnownFloor: 1,
+        now: now - 60_000,
+      });
+      expect(trackedThreadsStore.getSnapshot('alice').threads.map((t) => t.articleId)).toEqual([
+        'M.501.A.001',
+        'M.502.A.001',
+      ]);
+
+      const resolvers = new Map<string, (d: ArticleDetail) => void>();
+      const setItemSpy = vi.spyOn(window.localStorage, 'setItem');
+      setItemSpy.mockClear();
+
+      const seen: Array<{
+        checking: boolean;
+        done: number | null;
+        total: number | null;
+        order: string[];
+        m502Unread: number;
+      }> = [];
+      const unsub = trackedThreadsStore.subscribe(() => {
+        const snap = trackedThreadsStore.getSnapshot('alice');
+        seen.push({
+          checking: snap.checking,
+          done: snap.progress?.done ?? null,
+          total: snap.progress?.total ?? null,
+          order: snap.threads.map((t) => t.articleId),
+          m502Unread: snap.threads.find((t) => t.articleId === 'M.502.A.001')?.unreadCount ?? 0,
+        });
+      });
+
+      const p = trackedThreadsStore.checkForUpdates('alice', {
+        over18Confirmed: true,
+        force: true,
+        now: now + 1000,
+        deps: {
+          fetchDetail: vi.fn(
+            ({ articleId }: { articleId: string }) =>
+              new Promise<ArticleDetail>((resolve) => {
+                resolvers.set(articleId, resolve);
+              }),
+          ),
+          pollOnce: vi.fn(async () => ({ status: 'idle' as const })),
+          hasPollingSession: () => false,
+          isNative: () => true,
+          isDemo: () => false,
+        },
+      });
+
+      expect(seen[0]).toEqual({
+        checking: true,
+        done: 0,
+        total: 2,
+        order: ['M.501.A.001', 'M.502.A.001'],
+        m502Unread: 0,
+      });
+
+      // M.502 resolves first with a new unread push; order must NOT jump until batch finishes
+      resolvers.get('M.502.A.001')!(
+        makeDetail('Test', 'M.502.A.001', [
+          makePush({ floor: 1, userId: 'u1' }),
+          makePush({ floor: 2, userId: 'u2' }),
+        ]),
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+      // Throttled: hasn't emitted yet before 250ms
+      expect(seen).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(TRACKED_PROGRESS_EMIT_INTERVAL_MS);
+      expect(seen).toHaveLength(2);
+      expect(seen[1]).toEqual({
+        checking: true,
+        done: 1,
+        total: 2,
+        order: ['M.501.A.001', 'M.502.A.001'],
+        m502Unread: 1,
+      });
+      expect(setItemSpy).not.toHaveBeenCalled();
+
+      // Now M.501 resolves with no new push -> batch finishes, sorts M.502 to top, persists once
+      resolvers.get('M.501.A.001')!(
+        makeDetail('Test', 'M.501.A.001', [makePush({ floor: 1, userId: 'u1' })]),
+      );
+      await p;
+      unsub();
+
+      const last = seen[seen.length - 1];
+      expect(last).toEqual({
+        checking: false,
+        done: null,
+        total: null,
+        order: ['M.502.A.001', 'M.501.A.001'],
+        m502Unread: 1,
+      });
+      expect(setItemSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('runs pollOnce tail catch-up and single refresh refetch on native manual cold-start, keeping refresh: true on web', async () => {
+    const now = 1_800_000_000_000;
+    trackedThreadsStore.upsert('alice', {
+      board: 'Test',
+      articleId: 'M.510.A.001',
+      title: 'Refetch fallback',
+      author: 'op',
+      source: 'manual',
+      lastSeenFloor: 1,
+      latestKnownFloor: 1,
+      now,
+    });
+
+    let sessionReady = false;
+    const fetchMock = vi.fn(async ({ refresh }: { refresh?: boolean }) => {
+      sessionReady = true;
+      if (!refresh) {
+        return makeDetail('Test', 'M.510.A.001', [makePush({ floor: 1, userId: 'u1' })]);
+      }
+      return makeDetail('Test', 'M.510.A.001', [
+        makePush({ floor: 1, userId: 'u1' }),
+        makePush({ floor: 2, userId: 'u2' }),
+        makePush({ floor: 3, userId: 'u3' }),
+      ]);
+    });
+    const pollMock = vi.fn(async () => ({ status: 'refetch' as const }));
+
+    const res = await trackedThreadsStore.checkForUpdates('alice', {
+      over18Confirmed: true,
+      force: true,
+      now: now + 1000,
+      deps: {
+        fetchDetail: fetchMock,
+        pollOnce: pollMock,
+        hasPollingSession: () => sessionReady,
+        isNative: () => true,
+        isDemo: () => false,
+      },
+    });
+    expect(res.checkedCount).toBe(1);
+    expect(res.updatedCount).toBe(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[0]?.[0]).toMatchObject({
+      refresh: false,
+      timeoutMs: TRACKED_FETCH_TIMEOUT_MS,
+      retryOnTransient5xx: false,
+    });
+    expect(pollMock).toHaveBeenCalledWith(
+      expect.objectContaining({ longPoll: false, timeoutMs: TRACKED_POLL_TIMEOUT_MS }),
+    );
+    expect(fetchMock.mock.calls[1]?.[0]).toMatchObject({ refresh: true });
+    expect(trackedThreadsStore.getThread('alice', 'Test', 'M.510.A.001')?.unreadCount).toBe(2);
+
+    // Web/PWA (isNative: false) keeps refresh: true and skips Stage B pollOnce
+    const webFetch = vi.fn(async () => makeDetail('Test', 'M.510.A.001', []));
+    const webPoll = vi.fn(async () => ({ status: 'idle' as const }));
+    await trackedThreadsStore.checkForUpdates('alice', {
+      over18Confirmed: true,
+      force: true,
+      now: now + TRACKED_MANUAL_THREAD_COOLDOWN_MS + 2000,
+      deps: {
+        fetchDetail: webFetch,
+        pollOnce: webPoll,
+        hasPollingSession: () => false,
+        isNative: () => false,
+        isDemo: () => false,
+      },
+    });
+    expect(webFetch).toHaveBeenCalledWith(expect.objectContaining({ refresh: true }));
+    expect(webPoll).not.toHaveBeenCalled();
+  });
+
+  it('uses Stage A checkHtml unchanged fast-path, prioritizes and caps Stage B tail probes, and persists html offset stamp across recordOwnPush', async () => {
+    const now = 1_800_000_000_000;
+    // 16 active threads: 14 older than 24h (<=7d), 1 within 24h, 1 pinned (>24h), and 1 whose HTML changes
+    for (let i = 1; i <= 14; i++) {
+      trackedThreadsStore.upsert('alice', {
+        board: 'Test',
+        articleId: `M.${600 + i}.A.001`,
+        title: `Mid ${i}`,
+        author: 'op',
+        source: 'manual',
+        now: now - TRACKED_TAIL_RECENT_WINDOW_MS - i * 60_000,
+      });
+    }
+    trackedThreadsStore.upsert('alice', {
+      board: 'Test',
+      articleId: 'M.699.A.001',
+      title: 'Recent 1h',
+      author: 'op',
+      source: 'manual',
+      now: now - 3600_000,
+    });
+    trackedThreadsStore.upsert('alice', {
+      board: 'Test',
+      articleId: 'M.698.A.001',
+      title: 'Pinned 3d',
+      author: 'op',
+      source: 'manual',
+      now: now - 3 * 24 * 3600_000,
+    });
+    trackedThreadsStore.togglePinned('alice', 'Test', 'M.698.A.001', now);
+
+    const probedOrder: string[] = [];
+    let probeInFlight = 0;
+    let maxProbeInFlight = 0;
+    const phases: string[] = [];
+    const unsub = trackedThreadsStore.subscribe(() => {
+      const ph = trackedThreadsStore.getSnapshot('alice').progress?.phase;
+      if (ph && phases[phases.length - 1] !== ph) phases.push(ph);
+    });
+
+    const checkHtmlMock = vi.fn(async ({ articleId }: { articleId: string }) => {
+      if (articleId === 'M.614.A.001') {
+        return {
+          status: 'detail' as const,
+          detail: makeDetail('Test', articleId, [makePush({ floor: 1, userId: 'bob' })]),
+          htmlOffset: 900,
+          htmlOffsetSig: 'sig900',
+          longPollUrl: `/v1/longpoll?id=${articleId}`,
+          pollOffset: 900,
+        };
+      }
+      return {
+        status: 'unchanged' as const,
+        htmlOffset: 300,
+        htmlOffsetSig: 'sig300',
+        longPollUrl: `/v1/longpoll?id=${articleId}`,
+        pollOffset: 300,
+      };
+    });
+    const probeMock = vi.fn(async ({ longPollUrl }: { longPollUrl: string }) => {
+      const id = longPollUrl.split('id=')[1]!;
+      probedOrder.push(id);
+      probeInFlight++;
+      maxProbeInFlight = Math.max(maxProbeInFlight, probeInFlight);
+      await new Promise((r) => setTimeout(r, 12));
+      probeInFlight--;
+      if (id === 'M.699.A.001') {
+        return { status: 'changed' as const, size: 420 };
+      }
+      return { status: 'timeout' as const };
+    });
+    const fetchMock = vi.fn(async ({ board, articleId }: { board: string; articleId: string }) =>
+      makeDetail(board, articleId, [makePush({ floor: 1, userId: 'carol' })]),
+    );
+
+    const res = await trackedThreadsStore.checkForUpdates('alice', {
+      over18Confirmed: true,
+      force: true,
+      now: now + 1000,
+      deps: {
+        fetchDetail: fetchMock,
+        pollOnce: vi.fn(async () => ({ status: 'idle' as const })),
+        hasPollingSession: () => false,
+        checkHtml: checkHtmlMock,
+        probeLongPoll: probeMock,
+        getHtmlStamp: () => ({ offset: 420, offsetSig: 'sig420' }),
+        isNative: () => true,
+        isDemo: () => false,
+      },
+    });
+    unsub();
+
+    expect(res.checkedCount).toBe(16);
+    expect(res.updatedCount).toBe(2); // M.614 (HTML changed) + M.699 (tail probe changed)
+    expect(phases).toEqual(['checking', 'tail']);
+    expect(probedOrder).toHaveLength(TRACKED_MAX_MANUAL_TAIL_PROBES);
+    // Priority: htmlChanged (M.614) -> updatedWithin24h (M.699) -> pinned (M.698)
+    expect(probedOrder.slice(0, 3)).toEqual(['M.614.A.001', 'M.699.A.001', 'M.698.A.001']);
+    expect(maxProbeInFlight).toBe(TRACKED_POLL_PROBE_CONCURRENCY);
+    // Only the 1 thread whose longpoll reported `changed` triggered a refresh refetch
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.objectContaining({ articleId: 'M.699.A.001', refresh: true }),
+    );
+    expect(trackedThreadsStore.getThread('alice', 'Test', 'M.699.A.001')).toMatchObject({
+      lastHtmlOffset: 420,
+      lastHtmlOffsetSig: 'sig420',
+    });
+
+    // recordOwnPush preserves lastHtmlOffset / lastHtmlOffsetSig, and storage reloads it cleanly
+    trackedThreadsStore.recordOwnPush(
+      'alice',
+      {
+        board: 'Test',
+        articleId: 'M.699.A.001',
+        title: 'Recent 1h',
+        author: 'op',
+        committedFloors: [2],
+        currentMaxFloor: 2,
+      },
+      now + 2000,
+    );
+    const reloaded = loadPersistedTrackedMap(now + 2000).alice.find(
+      (t) => t.articleId === 'M.699.A.001',
+    );
+    expect(reloaded?.lastHtmlOffset).toBe(420);
+    expect(reloaded?.lastHtmlOffsetSig).toBe('sig420');
+
+    // Stage B is skipped completely for `scope: 'inactive'`
+    trackedThreadsStore.toggleMuted('alice', 'Test', 'M.601.A.001', now + 2000);
+    probeMock.mockClear();
+    await trackedThreadsStore.checkForUpdates('alice', {
+      over18Confirmed: true,
+      force: true,
+      scope: 'inactive',
+      now: now + TRACKED_MANUAL_THREAD_COOLDOWN_MS + 5000,
+      deps: {
+        fetchDetail: fetchMock,
+        pollOnce: vi.fn(async () => ({ status: 'idle' as const })),
+        hasPollingSession: () => false,
+        checkHtml: checkHtmlMock,
+        probeLongPoll: probeMock,
+        isNative: () => true,
+        isDemo: () => false,
+      },
+    });
+    expect(probeMock).not.toHaveBeenCalled();
+  });
+
+  it('aborts remaining requests immediately on HTTP 429/503, enforces 60s cooldown, and leaves lastCheckedAt untouched', async () => {
+    const now = 1_800_000_000_000;
+    for (let i = 1; i <= 6; i++) {
+      trackedThreadsStore.upsert('alice', {
+        board: 'Test',
+        articleId: `M.${700 + i}.A.001`,
+        title: `T${i}`,
+        author: 'op',
+        source: 'manual',
+        now: now - i * 1000,
+      });
+    }
+
+    let abortedSiblings = 0;
+    const fetchMock = vi.fn(({ articleId, signal }: { articleId: string; signal?: AbortSignal }) => {
+      if (articleId === 'M.701.A.001') {
+        const err = new Error('PTT 回傳錯誤狀態碼 (429)') as Error & { status?: number };
+        err.status = 429;
+        return Promise.reject(err);
+      }
+      return new Promise<ArticleDetail>((_resolve, reject) => {
+        signal?.addEventListener(
+          'abort',
+          () => {
+            abortedSiblings++;
+            const err = new Error('Aborted');
+            err.name = 'AbortError';
+            reject(err);
+          },
+          { once: true },
+        );
+      });
+    });
+
+    const res = await trackedThreadsStore.checkForUpdates('alice', {
+      over18Confirmed: true,
+      force: true,
+      now: now + 1000,
+      deps: {
+        fetchDetail: fetchMock,
+        pollOnce: vi.fn(async () => ({ status: 'idle' as const })),
+        hasPollingSession: () => false,
+        isNative: () => true,
+        isDemo: () => false,
+      },
+    });
+    expect(res.rateLimited).toBe(true);
+    expect(res.checkedCount).toBe(0);
+    expect(abortedSiblings).toBeGreaterThanOrEqual(1);
+    expect(fetchMock).toHaveBeenCalledTimes(TRACKED_MANUAL_CONCURRENCY); // M.705 & M.706 never started
+    expect(trackedThreadsStore.getSnapshot('alice').lastCheckedAt).toBe(0);
+
+    // Immediate retry is blocked for TRACKED_RATE_LIMIT_COOLDOWN_MS without calling fetch
+    fetchMock.mockClear();
+    const blocked = await trackedThreadsStore.checkForUpdates('alice', {
+      over18Confirmed: true,
+      force: true,
+      now: now + 5_000,
+      deps: {
+        fetchDetail: fetchMock,
+        pollOnce: vi.fn(async () => ({ status: 'idle' as const })),
+        hasPollingSession: () => false,
+        isNative: () => true,
+        isDemo: () => false,
+      },
+    });
+    expect(blocked).toMatchObject({ checkedCount: 0, skippedByCooldown: true, rateLimited: true });
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    // After 60s cooldown, Stage B probe 503 also trips the breaker
+    const poll503 = vi.fn(async () => ({ status: 'error' as const, httpStatus: 503 }));
+    const res503 = await trackedThreadsStore.checkForUpdates('alice', {
+      over18Confirmed: true,
+      force: true,
+      now: now + 1000 + TRACKED_RATE_LIMIT_COOLDOWN_MS + 100,
+      deps: {
+        fetchDetail: vi.fn(async ({ board, articleId }) => makeDetail(board, articleId, [])),
+        pollOnce: poll503,
+        hasPollingSession: () => true,
+        isNative: () => true,
+        isDemo: () => false,
+      },
+    });
+    expect(res503.rateLimited).toBe(true);
+    expect(formatTrackedManualCheckNotice(res503, 'active')).toEqual({
+      kind: 'err',
+      message: expect.stringContaining('限流'),
+    });
+    expect(
+      formatTrackedManualCheckNotice({
+        checkedCount: 0,
+        updatedCount: 0,
+        skippedByCooldown: false,
+        skippedInactiveCount: 2,
+      }),
+    ).toEqual({
+      kind: 'ok',
+      message: expect.stringContaining('2 篇'),
+    });
+  });
+
+  it('drops half-missing or malformed html offset stamps during loadPersistedTrackedMap sanitization', () => {
+    const now = 1_800_000_000_000;
+    window.localStorage.setItem(
+      TRACKED_THREADS_STORAGE_KEY,
+      JSON.stringify({
+        version: 1,
+        byOwner: {
+          alice: {
+            touchedAt: now,
+            threads: [
+              {
+                board: 'Test',
+                articleId: 'M.801.A.001',
+                title: 'Bad sig',
+                author: 'op',
+                date: '',
+                source: 'manual',
+                lastSeenFloor: 0,
+                latestKnownFloor: 0,
+                lastHtmlOffset: 100,
+                lastHtmlOffsetSig: 'bad sig with spaces!',
+                unreadCount: 0,
+                myFloors: [],
+                hasReplyToMe: false,
+                firstReplyFloor: null,
+                hasOpReply: false,
+                firstOpReplyFloor: null,
+                createdAt: now,
+                updatedAt: now,
+                lastCheckedAt: 0,
+              },
+            ],
+          },
+        },
+      }),
+    );
+    const loaded = loadPersistedTrackedMap(now).alice[0]!;
+    expect(loaded.lastHtmlOffset).toBeUndefined();
+    expect(loaded.lastHtmlOffsetSig).toBeUndefined();
+  });
+
+  it('does not coalesce onto a synchronously aborted in-flight check, omits skippedInactiveCount on all-failed runs, and aborts superseded auto scopes', async () => {
+    const now = 1_800_000_000_000;
+    trackedThreadsStore.upsert('alice', {
+      board: 'Test',
+      articleId: 'M.810.A.001',
+      title: 'Active',
+      author: 'op',
+      source: 'manual',
+      now,
+    });
+    trackedThreadsStore.upsert('alice', {
+      board: 'Test',
+      articleId: 'M.811.A.001',
+      title: 'Muted',
+      author: 'op',
+      source: 'manual',
+      now,
+    });
+    trackedThreadsStore.toggleMuted('alice', 'Test', 'M.811.A.001', now);
+
+    // 1. Same-turn abort + restart must launch a fresh check instead of returning the aborted promise
+    const ac1 = new AbortController();
+    const fetch1 = vi.fn(
+      ({ signal }: { signal?: AbortSignal }) =>
+        new Promise<ArticleDetail>((_resolve, reject) => {
+          signal?.addEventListener('abort', () => {
+            const err = new Error('Aborted');
+            err.name = 'AbortError';
+            reject(err);
+          });
+        }),
+    );
+    const fetch2 = vi.fn(async ({ board, articleId }: { board: string; articleId: string }) =>
+      makeDetail(board, articleId, [makePush({ floor: 1, userId: 'bob' })]),
+    );
+    const p1 = trackedThreadsStore.checkForUpdates('alice', {
+      over18Confirmed: true,
+      force: true,
+      signal: ac1.signal,
+      now: now + 100,
+      deps: {
+        fetchDetail: fetch1,
+        pollOnce: vi.fn(async () => ({ status: 'idle' as const })),
+        hasPollingSession: () => false,
+        isNative: () => true,
+        isDemo: () => false,
+      },
+    });
+    ac1.abort();
+    const p2 = trackedThreadsStore.checkForUpdates('alice', {
+      over18Confirmed: true,
+      force: true,
+      now: now + 100,
+      deps: {
+        fetchDetail: fetch2,
+        pollOnce: vi.fn(async () => ({ status: 'idle' as const })),
+        hasPollingSession: () => false,
+        isNative: () => true,
+        isDemo: () => false,
+      },
+    });
+    const [r1, r2] = await Promise.all([p1, p2]);
+    expect(r1.checkedCount).toBe(0);
+    expect(r2.checkedCount).toBe(1);
+    expect(fetch2).toHaveBeenCalledTimes(1);
+
+    // 2. When all active candidates fail transiently, do NOT emit skippedInactiveCount (avoids false "no active" toast)
+    const failRes = await trackedThreadsStore.checkForUpdates('alice', {
+      over18Confirmed: true,
+      force: true,
+      now: now + TRACKED_MANUAL_THREAD_COOLDOWN_MS + 500,
+      deps: {
+        fetchDetail: vi.fn(async () => {
+          throw new Error('Network offline');
+        }),
+        pollOnce: vi.fn(async () => ({ status: 'idle' as const })),
+        hasPollingSession: () => false,
+        isNative: () => true,
+        isDemo: () => false,
+      },
+    });
+    expect(failRes.checkedCount).toBe(0);
+    expect(failRes.skippedInactiveCount).toBeUndefined();
+    expect(formatTrackedManualCheckNotice(failRes, 'active')).toBeNull();
+
+    // 3. Auto-check with a different scope aborts the prior auto-check instead of leaving it orphaned
+    let firstAutoAborted = false;
+    const auto1 = trackedThreadsStore.checkForUpdates('alice', {
+      over18Confirmed: true,
+      force: false,
+      scope: 'active',
+      now: now + TRACKED_GLOBAL_COOLDOWN_MS * 2,
+      deps: {
+        fetchDetail: vi.fn(
+          ({ signal }: { signal?: AbortSignal }) =>
+            new Promise<ArticleDetail>((_resolve, reject) => {
+              signal?.addEventListener('abort', () => {
+                firstAutoAborted = true;
+                const err = new Error('Aborted');
+                err.name = 'AbortError';
+                reject(err);
+              });
+            }),
+        ),
+        pollOnce: vi.fn(async () => ({ status: 'idle' as const })),
+        hasPollingSession: () => false,
+        isNative: () => true,
+        isDemo: () => false,
+      },
+    });
+    const auto2 = trackedThreadsStore.checkForUpdates('alice', {
+      over18Confirmed: true,
+      force: false,
+      scope: 'inactive',
+      now: now + TRACKED_GLOBAL_COOLDOWN_MS * 2,
+      deps: {
+        fetchDetail: fetch2,
+        pollOnce: vi.fn(async () => ({ status: 'idle' as const })),
+        hasPollingSession: () => false,
+        isNative: () => true,
+        isDemo: () => false,
+      },
+    });
+    expect(firstAutoAborted).toBe(true);
+    await Promise.all([auto1, auto2]);
   });
 });

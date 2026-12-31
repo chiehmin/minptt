@@ -118,7 +118,7 @@ interface RawCommentDraft {
   removalReason?: string;
 }
 
-function isHardOver18Html(html: string): boolean {
+export function isHardOver18Html(html: string): boolean {
   return html.includes('class="over18-notice"') || html.includes('name="yes" value="yes"');
 }
 

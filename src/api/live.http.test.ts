@@ -4,8 +4,9 @@
 // Runs in Node environment (native fetch + Cookie header) and mounts a lightweight
 // happy-dom DOMParser only for the DOMParser === Cheerio parity check.
 import { Window } from 'happy-dom';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { selectUnifiedHotScanBoards } from '../../shared/hotRank';
+import { extractPollOffsetSig } from '../../shared/polling';
 import {
   getArticleDetail,
   getBoardArticles,
@@ -15,10 +16,79 @@ import {
 } from '../../server/pttClient';
 import { parseArticle, parseBoardPage } from '../../server/pttParser';
 import { parseArticleDom, parseBoardPageDom } from '../lib/pttHtmlParser';
+import {
+  clearPttApiCacheForTests,
+  extractArticlePollingMeta,
+  fetchArticleDetail,
+  fetchTrackedArticleHtml,
+  probeArticleLongPollOnce,
+} from './pttApi';
+import {
+  TRACKED_MANUAL_THREAD_COOLDOWN_MS,
+  trackedThreadsStore,
+} from '../lib/trackedThreadsStore';
 
 const RUN_LIVE_HTTP = process.env.PTT_LIVE_HTTP === '1';
 const POLITE_DELAY_MS = 300;
 let httpBlockedReason: string | null = null;
+let liveNativeBridgeEnabled = false;
+const activeLiveRequests = new Map<string, AbortController>();
+
+vi.mock('../native/pttNative', () => ({
+  isNativeApp: () => liveNativeBridgeEnabled,
+  cancelNativeHttpRequest: (requestId: string) => {
+    const ac = activeLiveRequests.get(requestId);
+    if (ac) {
+      activeLiveRequests.delete(requestId);
+      ac.abort();
+    }
+  },
+  PttNative: {
+    httpGet: async (opts: {
+      url: string;
+      headers?: Record<string, string>;
+      timeoutMs?: number;
+      requestId?: string;
+    }) => {
+      if (httpBlockedReason) {
+        throw new Error(`[live-http] Aborted — earlier HTTP block: ${httpBlockedReason}`);
+      }
+      const ac = new AbortController();
+      if (opts.requestId) activeLiveRequests.set(opts.requestId, ac);
+      const timeoutMs = Math.max(1_000, Math.min(opts.timeoutMs ?? 12_000, 30_000));
+      let timedOut = false;
+      const timer = setTimeout(() => {
+        timedOut = true;
+        ac.abort();
+      }, timeoutMs);
+      try {
+        const res = await fetch(opts.url, {
+          headers: opts.headers,
+          signal: ac.signal,
+        });
+        if (res.status === 403 || res.status === 429 || res.status === 503) {
+          httpBlockedReason = `HTTP ${res.status} on ${opts.url}`;
+        }
+        const body = res.status === 304 ? '' : await res.text();
+        return {
+          status: res.status,
+          body,
+          url: opts.url,
+          lastModified: res.headers.get('last-modified'),
+          etag: res.headers.get('etag'),
+        };
+      } catch (err) {
+        if (timedOut) {
+          throw new Error(`HTTP request timeout (${timeoutMs}ms)`);
+        }
+        throw err;
+      } finally {
+        clearTimeout(timer);
+        if (opts.requestId) activeLiveRequests.delete(opts.requestId);
+      }
+    },
+  },
+}));
 
 async function politeDelay(): Promise<void> {
   await new Promise((r) => setTimeout(r, POLITE_DELAY_MS));
@@ -155,5 +225,214 @@ describe.skipIf(!RUN_LIVE_HTTP)('Live www.ptt.cc HTTPS-only smoke (0 BBS logins,
       expect(['idle', 'updated', 'timeout', 'refetch']).toContain(pollRes.status);
     },
     45_000,
+  );
+
+  it(
+    'verifies tracked-thread offset-sig skip-parse, single-pass refresh DOMParser, bounded dormant longpoll probe, and batch refresh against live www.ptt.cc',
+    async () => {
+      assertNotHttpBlocked();
+      const targetBoard = 'NBA';
+      const targetId = 'M.1798265140.A.C62';
+
+      // Verify raw HTML exposes stable `#article-polling` offset + offset-sig across reads
+      const rawHtml = await fetchPublicPttHtml(`/bbs/${targetBoard}/${targetId}.html`, true);
+      const meta = extractArticlePollingMeta(rawHtml);
+      expect(meta).not.toBeNull();
+      const offsetSig = extractPollOffsetSig(meta!.pollUrl);
+      expect(offsetSig).toBeTruthy();
+      await politeDelay();
+
+      const mem = new Map<string, string>();
+      try {
+        vi.stubGlobal('localStorage', {
+          get length() {
+            return mem.size;
+          },
+          clear: () => mem.clear(),
+          getItem: (k: string) => mem.get(k) ?? null,
+          key: (i: number) => Array.from(mem.keys())[i] ?? null,
+          removeItem: (k: string) => mem.delete(k),
+          setItem: (k: string, v: string) => mem.set(k, String(v)),
+        });
+
+        liveNativeBridgeEnabled = true;
+        clearPttApiCacheForTests();
+        trackedThreadsStore.resetForTests();
+        const parseSpy = vi.spyOn(domWindow!.DOMParser.prototype, 'parseFromString');
+        try {
+        // 1. First fetchTrackedArticleHtml parses once and captures offset + offset-sig
+        const first = await fetchTrackedArticleHtml({
+          board: targetBoard,
+          articleId: targetId,
+          over18: true,
+          timeoutMs: 5_000,
+        });
+        expect(first.status).toBe('detail');
+        if (first.status !== 'detail') throw new Error('expected detail');
+        expect(first.htmlOffset).toBe(meta!.offset);
+        expect(first.htmlOffsetSig).toBe(offsetSig);
+        expect(parseSpy).toHaveBeenCalledTimes(1);
+        await politeDelay();
+
+        // 2. Second fetchTrackedArticleHtml with matching offset + offset-sig skips DOMParser completely (0 calls)
+        parseSpy.mockClear();
+        const second = await fetchTrackedArticleHtml({
+          board: targetBoard,
+          articleId: targetId,
+          over18: true,
+          knownHtmlOffset: first.htmlOffset,
+          knownHtmlOffsetSig: first.htmlOffsetSig,
+          timeoutMs: 5_000,
+        });
+        expect(second.status).toBe('unchanged');
+        expect(parseSpy).not.toHaveBeenCalled();
+        await politeDelay();
+
+        // 3. Dormant /v1/longpoll probe terminates cleanly within bounded timeout (never hangs)
+        const probeStart = Date.now();
+        const probeRes = await probeArticleLongPollOnce({
+          longPollUrl: meta!.longPollUrl,
+          offset: meta!.offset,
+          over18: true,
+          timeoutMs: 1_000,
+        });
+        const probeElapsed = Date.now() - probeStart;
+        expect(['idle', 'timeout', 'changed']).toContain(probeRes.status);
+        expect(probeElapsed).toBeLessThan(4_000);
+        await politeDelay();
+
+        // 4. fetchArticleDetail({ refresh: true }) invokes DOMParser at most once
+        clearPttApiCacheForTests();
+        parseSpy.mockClear();
+        const refreshed = await fetchArticleDetail({
+          board: targetBoard,
+          articleId: targetId,
+          over18: true,
+          refresh: true,
+          timeoutMs: 5_000,
+          retryOnTransient5xx: false,
+        });
+        expect(refreshed.pushes.length).toBeGreaterThan(0);
+        expect(parseSpy).toHaveBeenCalledTimes(1);
+        await politeDelay();
+
+        // 5. End-to-end trackedThreadsStore batch refresh on 3 real public articles + 1 muted skipped
+        assertNotHttpBlocked();
+        const boyGirl = await getBoardArticles({ board: 'Boy-Girl', over18: true, refresh: false });
+        // Pick older non-deleted posts near the bottom of the page to avoid churn/deletion flakes.
+        const boyGirlArt = [...boyGirl.articles]
+          .reverse()
+          .find((a) => !a.isDeleted && /^M\.\d+\.A\./.test(a.id));
+        expect(boyGirlArt).toBeDefined();
+        await politeDelay();
+        assertNotHttpBlocked();
+        const gossip = await getBoardArticles({ board: 'Gossiping', over18: true, refresh: false });
+        const gossipArt = [...gossip.articles]
+          .reverse()
+          .find((a) => !a.isDeleted && /^M\.\d+\.A\./.test(a.id));
+        expect(gossipArt).toBeDefined();
+        await politeDelay();
+
+        const now = Date.now();
+        clearPttApiCacheForTests();
+        trackedThreadsStore.resetForTests();
+        trackedThreadsStore.upsert('live_user', {
+          board: targetBoard,
+          articleId: targetId,
+          title: 'NBA live',
+          author: 'op',
+          source: 'manual',
+          now: now - 3 * 24 * 3600_000,
+        });
+        trackedThreadsStore.upsert('live_user', {
+          board: 'Boy-Girl',
+          articleId: boyGirlArt!.id,
+          title: boyGirlArt!.title,
+          author: boyGirlArt!.author,
+          source: 'manual',
+          now: now - 2 * 3600_000,
+        });
+        trackedThreadsStore.upsert('live_user', {
+          board: 'Gossiping',
+          articleId: gossipArt!.id,
+          title: gossipArt!.title,
+          author: gossipArt!.author,
+          source: 'manual',
+          now: now - 5 * 60_000,
+        });
+        trackedThreadsStore.upsert('live_user', {
+          board: targetBoard,
+          articleId: 'M.1.A.001',
+          title: 'Muted skipped',
+          author: 'op',
+          source: 'manual',
+          now,
+        });
+        trackedThreadsStore.toggleMuted('live_user', targetBoard, 'M.1.A.001', now);
+
+        parseSpy.mockClear();
+        const pass1Start = Date.now();
+        const pass1 = await trackedThreadsStore.checkForUpdates('live_user', {
+          over18Confirmed: true,
+          force: true,
+          now: now + 1000,
+        });
+        const pass1Ms = Date.now() - pass1Start;
+        const pass1Parses = parseSpy.mock.calls.length;
+        expect(pass1.checkedCount).toBe(3);
+        expect(pass1.rateLimited).toBeFalsy();
+        expect(pass1.skippedInactiveCount).toBe(1);
+        expect(pass1Ms).toBeLessThan(15_000);
+        const nbaThread = trackedThreadsStore.getThread('live_user', targetBoard, targetId)!;
+        expect(nbaThread.lastHtmlOffset).toBe(meta!.offset);
+        expect(nbaThread.lastHtmlOffsetSig).toBe(offsetSig);
+        await politeDelay();
+
+        // Pass 2 after 15s manual cooldown skips DOMParser on unchanged articles (strictly fewer parses)
+        const expectedPass2Count = trackedThreadsStore
+          .getSnapshot('live_user')
+          .threads.filter((t) => !t.muted && !t.deleted).length;
+        const pass1Offsets = new Map(
+          trackedThreadsStore
+            .getSnapshot('live_user')
+            .threads.filter((t) => !t.muted && !t.deleted)
+            .map((t) => [`${t.board}:${t.articleId}`, `${t.lastHtmlOffset}:${t.lastHtmlOffsetSig}`]),
+        );
+        parseSpy.mockClear();
+        const pass2Start = Date.now();
+        const pass2 = await trackedThreadsStore.checkForUpdates('live_user', {
+          over18Confirmed: true,
+          force: true,
+          now: now + TRACKED_MANUAL_THREAD_COOLDOWN_MS + 2000,
+        });
+        const pass2Ms = Date.now() - pass2Start;
+        const pass2Parses = parseSpy.mock.calls.length;
+        expect(pass2.checkedCount).toBe(expectedPass2Count);
+        expect(pass2.rateLimited).toBeFalsy();
+        const unchangedCount = trackedThreadsStore
+          .getSnapshot('live_user')
+          .threads.filter(
+            (t) =>
+              !t.muted &&
+              !t.deleted &&
+              pass1Offsets.get(`${t.board}:${t.articleId}`) ===
+                `${t.lastHtmlOffset}:${t.lastHtmlOffsetSig}`,
+          ).length;
+        expect(unchangedCount).toBeGreaterThanOrEqual(1);
+        expect(pass2Parses).toBeLessThan(pass1Parses + Math.max(0, expectedPass2Count - unchangedCount));
+        expect(pass2Ms).toBeLessThan(12_000);
+        } finally {
+          parseSpy.mockRestore();
+        }
+      } finally {
+        liveNativeBridgeEnabled = false;
+        for (const ac of activeLiveRequests.values()) ac.abort();
+        activeLiveRequests.clear();
+        clearPttApiCacheForTests();
+        trackedThreadsStore.resetForTests();
+        vi.unstubAllGlobals();
+      }
+    },
+    60_000,
   );
 });

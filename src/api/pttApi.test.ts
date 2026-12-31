@@ -39,11 +39,14 @@ import {
   fetchBoardClass,
   fetchBoardPage,
   fetchHotBoards,
+  fetchTrackedArticleHtml,
+  getNativePollingHtmlStamp,
   getStaleHotBoards,
   hasNativePollingSession,
   invalidateArticleCache,
   invalidateBoardCache,
   pollArticlePushesOnce,
+  probeArticleLongPollOnce,
   splicePollingContentHtml,
   syncCachedArticleDetail,
 } from './pttApi';
@@ -1861,5 +1864,199 @@ describe('transient www.ptt.cc 5xx HTML GET retry (#63)', () => {
     } finally {
       globalThis.fetch = origFetch;
     }
+  });
+
+  it('runs DOMParser strictly once on fetchArticleDetail({ refresh: true }) with delta hydration and respects timeoutMs/retryOnTransient5xx', async () => {
+    mockNativeState.isNative = true;
+    const parseSpy = vi.spyOn(DOMParser.prototype, 'parseFromString');
+    mockNativeState.httpGet.mockImplementation(async (opts) => {
+      if (opts.url.includes('/bbs/Test/M.1798303652.A.D8E.html')) {
+        return { status: 200, body: SAMPLE_ARTICLE_HTML, url: opts.url };
+      }
+      if (opts.url.includes('/v1/longpoll?id=deadbeef')) {
+        return {
+          status: 200,
+          body: JSON.stringify({ size: 512, sig: 'sig512' }),
+          url: opts.url,
+        };
+      }
+      if (opts.url.includes('/poll/Test/M.1798303652.A.D8E.html')) {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            success: true,
+            contentHtml:
+              '<div class="push"><span class="push-tag">推 </span><span class="push-userid">bob</span><span class="push-content">: single parse</span><span class="push-ipdatetime"> 12/31 14:00</span></div>',
+          }),
+          url: opts.url,
+        };
+      }
+      throw new Error(`Unexpected URL: ${opts.url}`);
+    });
+
+    const detail = await fetchArticleDetail({
+      board: 'Test',
+      articleId: 'M.1798303652.A.D8E',
+      over18: true,
+      refresh: true,
+      timeoutMs: 4_500,
+      retryOnTransient5xx: false,
+    });
+    expect(detail.pushes).toHaveLength(1);
+    expect(parseSpy).toHaveBeenCalledTimes(1);
+    expect(mockNativeState.httpGet.mock.calls[0]?.[0]).toMatchObject({ timeoutMs: 4_500 });
+
+    // retryOnTransient5xx: false must not retry HTTP 503
+    mockNativeState.httpGet.mockReset();
+    mockNativeState.httpGet.mockResolvedValue({
+      status: 503,
+      body: 'Service Unavailable',
+      url: 'https://www.ptt.cc/bbs/Test/M.1798303652.A.D8F.html',
+    });
+    await expect(
+      fetchArticleDetail({
+        board: 'Test',
+        articleId: 'M.1798303652.A.D8F',
+        retryOnTransient5xx: false,
+      }),
+    ).rejects.toThrow('503');
+    expect(mockNativeState.httpGet).toHaveBeenCalledTimes(1);
+  });
+
+  it('skips DOMParser in fetchTrackedArticleHtml when offset + offset-sig match and reports 429/503 on probe/poll', async () => {
+    mockNativeState.isNative = true;
+    const parseSpy = vi.spyOn(DOMParser.prototype, 'parseFromString');
+    mockNativeState.httpGet.mockResolvedValue({
+      status: 200,
+      body: SAMPLE_ARTICLE_HTML,
+      url: 'https://www.ptt.cc/bbs/Test/M.1798303652.A.D8E.html',
+    });
+
+    // First call parses once and exposes htmlOffset + htmlOffsetSig
+    const first = await fetchTrackedArticleHtml({
+      board: 'Test',
+      articleId: 'M.1798303652.A.D8E',
+      over18: true,
+      timeoutMs: 5_000,
+    });
+    expect(first.status).toBe('detail');
+    if (first.status !== 'detail') throw new Error('expected detail');
+    expect(first.htmlOffset).toBe(296);
+    expect(first.htmlOffsetSig).toBe('abc');
+    expect(parseSpy).toHaveBeenCalledTimes(1);
+    expect(mockNativeState.httpGet.mock.calls[0]?.[0]?.url).toBe(
+      'https://www.ptt.cc/bbs/Test/M.1798303652.A.D8E.html',
+    );
+    expect(getNativePollingHtmlStamp('Test', 'M.1798303652.A.D8E')).toEqual({
+      offset: 296,
+      offsetSig: 'abc',
+    });
+
+    // Second call with matching offset + offset-sig skips DOMParser completely
+    parseSpy.mockClear();
+    const second = await fetchTrackedArticleHtml({
+      board: 'Test',
+      articleId: 'M.1798303652.A.D8E',
+      over18: true,
+      knownHtmlOffset: 296,
+      knownHtmlOffsetSig: 'abc',
+    });
+    expect(second).toMatchObject({
+      status: 'unchanged',
+      htmlOffset: 296,
+      htmlOffsetSig: 'abc',
+      longPollUrl: '/v1/longpoll?id=deadbeef',
+    });
+    expect(parseSpy).not.toHaveBeenCalled();
+
+    // Changed signature re-parses once
+    const third = await fetchTrackedArticleHtml({
+      board: 'Test',
+      articleId: 'M.1798303652.A.D8E',
+      over18: true,
+      knownHtmlOffset: 296,
+      knownHtmlOffsetSig: 'differentSig',
+    });
+    expect(third.status).toBe('detail');
+    expect(parseSpy).toHaveBeenCalledTimes(1);
+
+    // pollArticlePushesOnce surfaces httpStatus on 429
+    mockNativeState.httpGet.mockResolvedValueOnce({
+      status: 429,
+      body: 'Too Many Requests',
+      url: 'https://www.ptt.cc/v1/longpoll?id=deadbeef',
+    });
+    expect(
+      await pollArticlePushesOnce({
+        board: 'Test',
+        articleId: 'M.1798303652.A.D8E',
+        over18: true,
+        longPoll: false,
+      }),
+    ).toEqual({ status: 'error', httpStatus: 429 });
+
+    // probeArticleLongPollOnce returns idle, changed, and 503 httpStatus
+    mockNativeState.httpGet.mockResolvedValueOnce({
+      status: 200,
+      body: JSON.stringify({ size: 296 }),
+      url: 'https://www.ptt.cc/v1/longpoll?id=deadbeef',
+    });
+    expect(
+      await probeArticleLongPollOnce({ longPollUrl: '/v1/longpoll?id=deadbeef', offset: 296 }),
+    ).toEqual({ status: 'idle' });
+
+    mockNativeState.httpGet.mockResolvedValueOnce({
+      status: 200,
+      body: JSON.stringify({ size: 512 }),
+      url: 'https://www.ptt.cc/v1/longpoll?id=deadbeef',
+    });
+    expect(
+      await probeArticleLongPollOnce({ longPollUrl: '/v1/longpoll?id=deadbeef', offset: 296 }),
+    ).toEqual({ status: 'changed', size: 512 });
+
+    mockNativeState.httpGet.mockResolvedValueOnce({
+      status: 503,
+      body: 'Service Unavailable',
+      url: 'https://www.ptt.cc/v1/longpoll?id=deadbeef',
+    });
+    expect(
+      await probeArticleLongPollOnce({ longPollUrl: '/v1/longpoll?id=deadbeef', offset: 296 }),
+    ).toEqual({ status: 'error', httpStatus: 503 });
+
+    // getNativePollingHtmlStamp isolates over18 sessions and rejects pendingRefetch sessions
+    const altHtml = SAMPLE_ARTICLE_HTML.replace('offset=296&amp;offset-sig=abc', 'offset=296&amp;offset-sig=over18off');
+    mockNativeState.httpGet.mockResolvedValueOnce({
+      status: 200,
+      body: altHtml,
+      url: 'https://www.ptt.cc/bbs/Test/M.1798303652.A.D8E.html',
+    });
+    await fetchTrackedArticleHtml({
+      board: 'Test',
+      articleId: 'M.1798303652.A.D8E',
+      over18: false,
+    });
+    expect(getNativePollingHtmlStamp('Test', 'M.1798303652.A.D8E', true)).toEqual({
+      offset: 296,
+      offsetSig: 'abc',
+    });
+    expect(getNativePollingHtmlStamp('Test', 'M.1798303652.A.D8E', false)).toEqual({
+      offset: 296,
+      offsetSig: 'over18off',
+    });
+    // Trigger pendingRefetch via longpoll shrink (size < offset) -> stamp must return null
+    mockNativeState.httpGet.mockResolvedValueOnce({
+      status: 200,
+      body: JSON.stringify({ size: 200, sig: 'shrinksig', cacheKey: '2117-1' }),
+      url: 'https://www.ptt.cc/v1/longpoll?id=deadbeef',
+    });
+    expect(
+      await pollArticlePushesOnce({
+        board: 'Test',
+        articleId: 'M.1798303652.A.D8E',
+        over18: true,
+        longPoll: false,
+      }),
+    ).toEqual({ status: 'refetch' });
+    expect(getNativePollingHtmlStamp('Test', 'M.1798303652.A.D8E', true)).toBeNull();
   });
 });

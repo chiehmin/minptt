@@ -23,7 +23,13 @@ import {
   type TrackedThread,
   type TrackedThreadSource,
 } from '../../lib/trackedThreads';
-import { trackedThreadsStore, useTrackedThreads } from '../../lib/trackedThreadsStore';
+import {
+  formatTrackedManualCheckNotice,
+  isTrackedThreadInactiveOrMuted,
+  trackedThreadsStore,
+  useTrackedThreads,
+  type TrackedCheckScope,
+} from '../../lib/trackedThreadsStore';
 import { usePullToRefresh } from '../../hooks/useMobileGestures';
 import { useSheetSwipeDismiss } from '../../hooks/useSheetSwipeDismiss';
 import {
@@ -310,7 +316,7 @@ export function TrackedThreadsView({
   onOpenArticle,
   onNotify,
 }: TrackedThreadsViewProps) {
-  const { threads, checking, checkingManual, lastCheckedAt } = useTrackedThreads(ownerKey);
+  const { threads, checking, checkingManual, progress, lastCheckedAt } = useTrackedThreads(ownerKey);
   const [filter, setFilter] = useState<TrackedFilter>('all');
   const [actionThreadKey, setActionThreadKey] = useState<string | null>(null);
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
@@ -318,6 +324,8 @@ export function TrackedThreadsView({
   const pendingRestoreTopRef = useRef<number | null>(null);
   const prevOwnerKeyRef = useRef(ownerKey);
   const manualRefreshAbortRef = useRef<AbortController | null>(null);
+  const isVisibleRef = useRef(isVisible);
+  isVisibleRef.current = isVisible;
   const demoReadOnly = shouldUseDemoSnapshot(isNativeApp());
   const ghostGuard = useGhostClickGuard();
 
@@ -404,28 +412,41 @@ export function TrackedThreadsView({
     return () => ac.abort();
   }, [ownerKey, over18Confirmed, demoReadOnly, activeArticleKey, hasThreads, isVisible]);
 
-  const handleForceRefresh = useCallback(async () => {
-    if (demoReadOnly) {
-      onNotify?.('ok', '試用版已停用自動檢查新推文');
-      return;
-    }
-    if (threads.length === 0) return;
-    manualRefreshAbortRef.current?.abort();
-    const ac = new AbortController();
-    manualRefreshAbortRef.current = ac;
-    try {
-      await trackedThreadsStore.checkForUpdates(ownerKey, {
-        over18Confirmed,
-        force: true,
-        activeArticleKey,
-        signal: ac.signal,
-      });
-    } finally {
-      if (manualRefreshAbortRef.current === ac) {
-        manualRefreshAbortRef.current = null;
+  const runManualCheck = useCallback(
+    async (scope: TrackedCheckScope) => {
+      if (demoReadOnly) {
+        onNotify?.('ok', '試用版已停用自動檢查新推文');
+        return;
       }
-    }
-  }, [demoReadOnly, threads.length, ownerKey, over18Confirmed, activeArticleKey, onNotify]);
+      if (threads.length === 0) return;
+      manualRefreshAbortRef.current?.abort();
+      const ac = new AbortController();
+      manualRefreshAbortRef.current = ac;
+      try {
+        const res = await trackedThreadsStore.checkForUpdates(ownerKey, {
+          over18Confirmed,
+          force: true,
+          scope,
+          activeArticleKey,
+          signal: ac.signal,
+        });
+        if (ac.signal.aborted || !isVisibleRef.current) return;
+        const notice = formatTrackedManualCheckNotice(res, scope);
+        if (notice) onNotify?.(notice.kind, notice.message);
+      } finally {
+        if (manualRefreshAbortRef.current === ac) {
+          manualRefreshAbortRef.current = null;
+        }
+      }
+    },
+    [demoReadOnly, threads.length, ownerKey, over18Confirmed, activeArticleKey, onNotify],
+  );
+
+  const handleForceRefresh = useCallback(() => runManualCheck('active'), [runManualCheck]);
+
+  const handleCheckInactive = useCallback(() => {
+    void runManualCheck('inactive');
+  }, [runManualCheck]);
 
   const ptr = usePullToRefresh({
     target: scrollEl,
@@ -487,6 +508,25 @@ export function TrackedThreadsView({
     if (filter === 'auto_post') return threads.filter((t) => t.source === 'auto_post');
     return threads;
   }, [threads, filter]);
+
+  const inactiveOrMutedCount = useMemo(() => {
+    if (demoReadOnly) return 0;
+    const now = Date.now();
+    const activeSep = activeArticleKey ? activeArticleKey.indexOf(':') : -1;
+    const activeNormalized =
+      activeArticleKey && activeSep > 0
+        ? getTrackedThreadKey(activeArticleKey.slice(0, activeSep), activeArticleKey.slice(activeSep + 1))
+        : null;
+    let count = 0;
+    for (let i = 0; i < threads.length; i++) {
+      const t = threads[i];
+      if (t.deleted) continue;
+      if (t.requiresOver18 && !over18Confirmed) continue;
+      if (activeNormalized && getTrackedThreadKey(t.board, t.articleId) === activeNormalized) continue;
+      if (isTrackedThreadInactiveOrMuted(t, now)) count++;
+    }
+    return count;
+  }, [threads, over18Confirmed, demoReadOnly, activeArticleKey, lastCheckedAt, isVisible, checking]);
 
   const checkedLabel = useMemo(() => formatCheckedAtLabel(lastCheckedAt), [lastCheckedAt, checking]);
   const handleLongPressTouchEnd = useCallback(() => {
@@ -566,8 +606,17 @@ export function TrackedThreadsView({
                 })}
               </div>
               {(checking || checkedLabel) && (
-                <span className="text-[0.6875rem] text-[var(--text-muted)]">
-                  {checking ? '檢查新推文中…' : checkedLabel}
+                <span
+                  data-testid="tracked-check-status"
+                  className="font-mono-num text-[0.6875rem] text-[var(--text-muted)]"
+                >
+                  {checking
+                    ? progress?.phase === 'tail'
+                      ? '同步即時推文…'
+                      : progress && progress.total > 0
+                        ? `檢查中 ${Math.min(progress.done, progress.total)}/${progress.total}…`
+                        : '檢查新推文中…'
+                    : checkedLabel}
                 </span>
               )}
             </div>
@@ -603,20 +652,35 @@ export function TrackedThreadsView({
               </button>
             </div>
           ) : (
-            <div className="divide-y divide-[var(--border-subtle)]">
-              {visibleThreads.map((thread) => (
-                <TrackedThreadRow
-                  key={getTrackedThreadKey(thread.board, thread.articleId)}
-                  thread={thread}
-                  over18Confirmed={over18Confirmed}
-                  onOpen={handleOpenThread}
-                  onJumpFloor={handleJumpFloor}
-                  onOpenActions={handleOpenActions}
-                  onLongPressTouchEnd={handleLongPressTouchEnd}
-                  isGhostClickSuppressed={ghostGuard.isSuppressed}
-                />
-              ))}
-            </div>
+            <>
+              <div className="divide-y divide-[var(--border-subtle)]">
+                {visibleThreads.map((thread) => (
+                  <TrackedThreadRow
+                    key={getTrackedThreadKey(thread.board, thread.articleId)}
+                    thread={thread}
+                    over18Confirmed={over18Confirmed}
+                    onOpen={handleOpenThread}
+                    onJumpFloor={handleJumpFloor}
+                    onOpenActions={handleOpenActions}
+                    onLongPressTouchEnd={handleLongPressTouchEnd}
+                    isGhostClickSuppressed={ghostGuard.isSuppressed}
+                  />
+                ))}
+              </div>
+              {filter === 'all' && !demoReadOnly && inactiveOrMutedCount > 0 && (
+                <div className="mt-4 flex justify-center px-3 sm:px-4">
+                  <button
+                    type="button"
+                    data-testid="tracked-check-inactive-btn"
+                    disabled={checkingManual}
+                    onClick={handleCheckInactive}
+                    className="font-mono-num inline-flex min-h-[2.25rem] items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-1.5 text-[0.75rem] font-medium text-[var(--text-secondary)] transition-[background-color,color,opacity,transform] active:scale-[0.98] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:pointer-events-none disabled:opacity-50"
+                  >
+                    檢查較舊／已靜音（{inactiveOrMutedCount} 篇）
+                  </button>
+                </div>
+              )}
+            </>
           )}
         </div>
       </div>

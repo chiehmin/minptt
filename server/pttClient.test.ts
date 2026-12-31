@@ -225,10 +225,12 @@ describe('server/pttClient polling coalescing, cursor, shrink-guard & caching (#
       status: 'error',
     });
 
-    // Phase 2: delta 503 -> 'error', and Last-Modified MUST NOT be committed yet
+    // Phase 2: delta 503 -> 'error' with httpStatus 503 (for batch rate-limit/overload breakers),
+    // and Last-Modified MUST NOT be committed yet
     phase = 2;
     expect(await pollArticlePushes({ board: 'Test', articleId: 'M.1798303652.A.D8E', longPoll: true })).toEqual({
       status: 'error',
+      httpStatus: 503,
     });
 
     // Phase 3: delta throws -> caught, returns 'error', Last-Modified still not sent

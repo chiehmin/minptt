@@ -183,6 +183,9 @@ vi.mock('./api/pttApi', () => ({
     mocks.invalidateArticleCache(board, articleId, opts),
   invalidateBoardCache: (board: string) => mocks.invalidateBoardCache(board),
   pollArticlePushesOnce: (params: unknown) => mocks.pollArticlePushesOnce(params),
+  fetchTrackedArticleHtml: vi.fn(),
+  probeArticleLongPollOnce: vi.fn(async () => ({ status: 'idle' as const })),
+  getNativePollingHtmlStamp: () => null,
   hasNativePollingSession: () => false,
   syncCachedArticleDetail: (...args: unknown[]) => mocks.syncCachedArticleDetail(...args),
 }));

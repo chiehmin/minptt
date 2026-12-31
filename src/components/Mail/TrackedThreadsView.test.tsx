@@ -5,7 +5,10 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearAllBackHandlers } from '../../lib/backButton';
 import { getTrackedThreadKey } from '../../lib/trackedThreads';
-import { trackedThreadsStore } from '../../lib/trackedThreadsStore';
+import {
+  TRACKED_AUTO_ACTIVE_WINDOW_MS,
+  trackedThreadsStore,
+} from '../../lib/trackedThreadsStore';
 import { TrackedThreadsView } from './TrackedThreadsView';
 
 vi.mock('../../native/pttNative', () => ({
@@ -37,7 +40,10 @@ vi.mock('../../api/pttApi', () => ({
     media: [],
     stats: { total: 0, push: 0, boo: 0, arrow: 0, score: 0 },
   })),
+  fetchTrackedArticleHtml: vi.fn(),
+  getNativePollingHtmlStamp: () => null,
   pollArticlePushesOnce: vi.fn(async () => ({ status: 'idle' as const })),
+  probeArticleLongPollOnce: vi.fn(async () => ({ status: 'idle' as const })),
   hasNativePollingSession: () => true,
 }));
 
@@ -223,6 +229,161 @@ describe('TrackedThreadsView', () => {
     });
     expect(trackedThreadsStore.isTracked('alice', 'MobileComm', 'M.1.A.001')).toBe(false);
     } finally {
+      checkSpy.mockRestore();
+    }
+  });
+
+  it('displays progressive check status, shows inactive/muted footer button on all filter, and surfaces rate-limit toast', async () => {
+    const now = Date.now();
+    trackedThreadsStore.upsert('alice', {
+      board: 'Test',
+      articleId: 'M.901.A.001',
+      title: '活躍串',
+      author: 'op',
+      source: 'manual',
+      now,
+    });
+    trackedThreadsStore.upsert('alice', {
+      board: 'Test',
+      articleId: 'M.902.A.001',
+      title: '已靜音串',
+      author: 'op',
+      source: 'manual',
+      now,
+    });
+    trackedThreadsStore.toggleMuted('alice', 'Test', 'M.902.A.001', now);
+    trackedThreadsStore.upsert('alice', {
+      board: 'Test',
+      articleId: 'M.903.A.001',
+      title: '十天前冷文',
+      author: 'op',
+      source: 'manual',
+      now: now - TRACKED_AUTO_ACTIVE_WINDOW_MS - 3 * 24 * 3600_000,
+    });
+
+    const onNotify = vi.fn();
+    let resolveInactive!: (v: { checkedCount: number; updatedCount: number; skippedByCooldown: boolean; rateLimited?: boolean }) => void;
+    const checkSpy = vi
+      .spyOn(trackedThreadsStore, 'checkForUpdates')
+      .mockImplementationOnce(async () => ({ checkedCount: 0, updatedCount: 0, skippedByCooldown: true }))
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveInactive = resolve;
+          }),
+      );
+    const origGetSnapshot = trackedThreadsStore.getSnapshot.bind(trackedThreadsStore);
+    const snapSpy = vi.spyOn(trackedThreadsStore, 'getSnapshot');
+    let overrideProgress: { done: number; total: number; phase: 'checking' | 'tail' } | null = null;
+    let overrideChecking = false;
+    let cachedBase: ReturnType<typeof origGetSnapshot> | null = null;
+    let cachedOverride: ReturnType<typeof origGetSnapshot> | null = null;
+    snapSpy.mockImplementation((owner) => {
+      const base = origGetSnapshot(owner);
+      if (!overrideChecking) return base;
+      if (cachedBase === base && cachedOverride && cachedOverride.progress === overrideProgress) {
+        return cachedOverride;
+      }
+      cachedBase = base;
+      cachedOverride = { ...base, checking: true, checkingManual: true, progress: overrideProgress };
+      return cachedOverride;
+    });
+
+    try {
+      act(() => {
+        root.render(
+          <TrackedThreadsView
+            ownerKey="alice"
+            over18Confirmed={true}
+            onOpenArticle={vi.fn()}
+            onNotify={onNotify}
+          />,
+        );
+      });
+
+      const inactiveBtn = container.querySelector<HTMLButtonElement>(
+        '[data-testid="tracked-check-inactive-btn"]',
+      );
+      expect(inactiveBtn?.textContent).toContain('檢查較舊／已靜音（2 篇）');
+
+      // Hidden when switching away from `all` filter
+      act(() => {
+        container.querySelector<HTMLButtonElement>('[data-testid="tracked-filter-auto_post"]')!.click();
+      });
+      expect(container.querySelector('[data-testid="tracked-check-inactive-btn"]')).toBeNull();
+      act(() => {
+        container.querySelector<HTMLButtonElement>('[data-testid="tracked-filter-all"]')!.click();
+      });
+
+      // Stage A & Stage B progress labels + disabled button while checkingManual
+      overrideChecking = true;
+      overrideProgress = { done: 3, total: 10, phase: 'checking' };
+      act(() => {
+        root.render(
+          <TrackedThreadsView
+            ownerKey="alice"
+            over18Confirmed={true}
+            onOpenArticle={vi.fn()}
+            onNotify={onNotify}
+          />,
+        );
+      });
+      expect(container.querySelector('[data-testid="tracked-check-status"]')?.textContent).toBe(
+        '檢查中 3/10…',
+      );
+      expect(
+        container.querySelector<HTMLButtonElement>('[data-testid="tracked-check-inactive-btn"]')?.disabled,
+      ).toBe(true);
+
+      overrideProgress = { done: 10, total: 10, phase: 'tail' };
+      act(() => {
+        root.render(
+          <TrackedThreadsView
+            ownerKey="alice"
+            over18Confirmed={true}
+            onOpenArticle={vi.fn()}
+            onNotify={onNotify}
+          />,
+        );
+      });
+      expect(container.querySelector('[data-testid="tracked-check-status"]')?.textContent).toBe(
+        '同步即時推文…',
+      );
+
+      // Re-enable, click inactive check button, and verify rateLimited toast
+      overrideChecking = false;
+      overrideProgress = null;
+      act(() => {
+        root.render(
+          <TrackedThreadsView
+            ownerKey="alice"
+            over18Confirmed={true}
+            onOpenArticle={vi.fn()}
+            onNotify={onNotify}
+          />,
+        );
+      });
+      await act(async () => {
+        container
+          .querySelector<HTMLButtonElement>('[data-testid="tracked-check-inactive-btn"]')!
+          .click();
+      });
+      expect(checkSpy).toHaveBeenLastCalledWith(
+        'alice',
+        expect.objectContaining({ force: true, scope: 'inactive' }),
+      );
+      await act(async () => {
+        resolveInactive({
+          checkedCount: 0,
+          updatedCount: 0,
+          skippedByCooldown: false,
+          rateLimited: true,
+        });
+        await Promise.resolve();
+      });
+      expect(onNotify).toHaveBeenCalledWith('err', expect.stringContaining('限流'));
+    } finally {
+      snapSpy.mockRestore();
       checkSpy.mockRestore();
     }
   });

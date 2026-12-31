@@ -46,7 +46,11 @@ import { PullToRefreshIndicator } from '../Layout/PullToRefreshIndicator';
 import { isNativeApp } from '../../native/pttNative';
 import { useHorizontalSwipe, useTabSlideAnimation } from '../../hooks/useHorizontalSwipe';
 import { resolveTrackedOwnerKey } from '../../lib/trackedThreads';
-import { trackedThreadsStore, useTrackedThreads } from '../../lib/trackedThreadsStore';
+import {
+  formatTrackedManualCheckNotice,
+  trackedThreadsStore,
+  useTrackedThreads,
+} from '../../lib/trackedThreadsStore';
 import { TrackedThreadsView, type OpenTrackedArticleHandler } from './TrackedThreadsView';
 import {
   clearMailDraft,
@@ -145,6 +149,8 @@ export const MailPanel = React.memo(function MailPanel({
     [onTabChange],
   );
   const isTrackedTab = activeTab === 'tracked';
+  const isTrackedVisibleRef = useRef(isVisible && isTrackedTab);
+  isTrackedVisibleRef.current = isVisible && isTrackedTab;
   const trackedAnyUnreadCount = useMemo(
     () => trackedSnap.threads.filter((t) => !t.deleted && t.unreadCount > 0).length,
     [trackedSnap.threads],
@@ -387,10 +393,14 @@ export const MailPanel = React.memo(function MailPanel({
   );
 
   const handleTrackedNotify = useCallback(
-    (_kind: 'ok' | 'err', msg: string) => {
-      showToast(msg);
+    (kind: 'ok' | 'err', msg: string) => {
+      if (kind === 'ok') {
+        showToast(msg);
+        return;
+      }
+      showScopedToast({ kind: 'err', text: msg, durationMs: 3600 });
     },
-    [showToast],
+    [showToast, showScopedToast],
   );
 
   const handleManualTrackedRefresh = useCallback(() => {
@@ -404,12 +414,17 @@ export const MailPanel = React.memo(function MailPanel({
         activeArticleKey,
         signal: ac.signal,
       })
+      .then((res) => {
+        if (ac.signal.aborted || !isTrackedVisibleRef.current) return;
+        const notice = formatTrackedManualCheckNotice(res, 'active');
+        if (notice) handleTrackedNotify(notice.kind, notice.message);
+      })
       .finally(() => {
         if (trackedManualAbortRef.current === ac) {
           trackedManualAbortRef.current = null;
         }
       });
-  }, [trackedOwnerKey, over18Confirmed, activeArticleKey]);
+  }, [trackedOwnerKey, over18Confirmed, activeArticleKey, handleTrackedNotify]);
 
   useEffect(() => {
     return () => {

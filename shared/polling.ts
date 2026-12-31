@@ -79,6 +79,18 @@ export function extractPollCacheKey(pollUrl: string): string | null {
   }
 }
 
+export function extractPollOffsetSig(pollUrl: string): string | null {
+  const m = /(?:[?&])offset-sig=([^&#]+)/i.exec(pollUrl);
+  if (!m) return null;
+  try {
+    const decoded = decodeURIComponent(m[1]).trim();
+    return /^[A-Za-z0-9_-]{3,128}$/.test(decoded) ? decoded : null;
+  } catch {
+    const raw = m[1].trim();
+    return /^[A-Za-z0-9_-]{3,128}$/.test(raw) ? raw : null;
+  }
+}
+
 export function replacePollCacheKey(pollUrl: string, cacheKey: string): string {
   if (!cacheKey) return pollUrl;
   const encoded = encodeURIComponent(cacheKey);

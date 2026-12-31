@@ -6,16 +6,21 @@ import type {
   PushItem,
 } from '../../shared/types';
 import { isValidArticleId, isValidBoardName } from '../../shared/aid';
-import { isValidClassId, PTT_ROOT_CLASS_ID } from '../../shared/pttParserCore';
+import { isOver18Html, isValidClassId, PTT_ROOT_CLASS_ID } from '../../shared/pttParserCore';
+import { isHardOver18Html } from '../../shared/pttHtmlParser';
 import { withTransientHttpRetry } from '../../shared/httpRetry';
 import { LruTtlCache } from '../../shared/ttlCache';
 import {
   appendCacheBuster,
   ARTICLE_PREVIEW_MAX_BYTES,
+  buildLongPollHeaders,
   extractArticlePollingMeta,
+  extractPollOffsetSig,
   isArticleLikelyStale,
   isNestCommentArticle,
+  isSafePttRelativePath,
   splicePollingContentHtml,
+  type LongPollPayload,
 } from '../../shared/polling';
 import {
   createPttPollingClient,
@@ -151,6 +156,37 @@ export function hasNativePollingSession(
     nativePolling.getSession(nativePolling.getSessionKey(board, cleanId, true)) ||
       nativePolling.getSession(nativePolling.getSessionKey(board, cleanId, false)),
   );
+}
+
+/**
+ * Returns the static HTML `#article-polling` offset & signature from an active native polling
+ * session when `pollUrl` still references `htmlOffset` (not a refollowed delta offset).
+ */
+export function getNativePollingHtmlStamp(
+  board: string,
+  articleId: string,
+  over18?: boolean,
+): { offset: number; offsetSig: string } | null {
+  if (!isNativeApp()) return null;
+  const cleanId = articleId.replace(/\.html$/i, '').trim();
+  if (!isValidBoardName(board) || !isValidArticleId(cleanId)) return null;
+  const session =
+    over18 !== undefined
+      ? nativePolling.getSession(nativePolling.getSessionKey(board, cleanId, over18))
+      : (() => {
+          const s1 = nativePolling.getSession(nativePolling.getSessionKey(board, cleanId, true));
+          const s0 = nativePolling.getSession(nativePolling.getSessionKey(board, cleanId, false));
+          if (s1 && s0) return s1.updatedAt >= s0.updatedAt ? s1 : s0;
+          return s1 || s0;
+        })();
+  if (!session || session.htmlOffset < 0 || session.pendingRefetch || !session.hydratedDetail) {
+    return null;
+  }
+  const urlOffsetMatch = /(?:[?&])offset=(\d+)/i.exec(session.pollUrl);
+  if (!urlOffsetMatch || Number(urlOffsetMatch[1]) !== session.htmlOffset) return null;
+  const offsetSig = extractPollOffsetSig(session.pollUrl);
+  if (!offsetSig) return null;
+  return { offset: session.htmlOffset, offsetSig };
 }
 
 interface InFlightBoardPageEntry {
@@ -708,9 +744,20 @@ export async function fetchArticleDetail(params: {
   over18?: boolean;
   refresh?: boolean;
   expectedPushScore?: number;
+  timeoutMs?: number;
+  retryOnTransient5xx?: boolean;
   signal?: AbortSignal;
 }): Promise<ArticleDetail> {
-  const { board, articleId, over18 = true, refresh = false, expectedPushScore, signal } = params;
+  const {
+    board,
+    articleId,
+    over18 = true,
+    refresh = false,
+    expectedPushScore,
+    timeoutMs,
+    retryOnTransient5xx = true,
+    signal,
+  } = params;
   throwIfAborted(signal);
 
   if (CAN_USE_DEMO_SNAPSHOT && shouldUseDemoSnapshot(isNativeApp())) {
@@ -738,7 +785,8 @@ export async function fetchArticleDetail(params: {
     const { status, body } = await nativeFetchHtml(path, over18, {
       noCache: refresh,
       signal,
-      retryOnTransient5xx: true,
+      retryOnTransient5xx,
+      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
     });
     if (status === 404) {
       invalidateArticleCache(board, cleanId, { evictHotFeed: true });
@@ -752,15 +800,11 @@ export async function fetchArticleDetail(params: {
       throw err;
     }
 
-    const preParsed = parseArticleDom(body, board, cleanId, over18);
-    if (preParsed.requiresOver18) {
-      return preParsed;
+    if (isHardOver18Html(body) || (!over18 && isOver18Html(body))) {
+      return parseArticleDom(body, board, cleanId, over18);
     }
 
-    const needsInlineHydration =
-      refresh || isArticleLikelyStale(preParsed, expectedPushScore);
-
-    let detail = preParsed;
+    let detail: ArticleDetail;
     let pollUrl: string | null = null;
     let longPollUrl: string | null = null;
     let offset = 0;
@@ -770,13 +814,13 @@ export async function fetchArticleDetail(params: {
     let lastModified: string | null = null;
     let etag: string | null = null;
 
-    if (needsInlineHydration) {
+    if (refresh) {
+      // Hydrate before parsing on explicit refresh so large articles only run `DOMParser` once.
       const hydrated = await nativePolling.hydrateArticleHtml(body, over18, {
         timeoutMs: 2_500,
         signal,
       });
-      detail =
-        hydrated.html !== body ? parseArticleDom(hydrated.html, board, cleanId, over18) : preParsed;
+      detail = parseArticleDom(hydrated.html, board, cleanId, over18);
       pollUrl = hydrated.pollUrl;
       longPollUrl = hydrated.longPollUrl;
       offset = hydrated.offset;
@@ -786,12 +830,33 @@ export async function fetchArticleDetail(params: {
       lastModified = hydrated.lastModified;
       etag = hydrated.etag;
     } else {
-      const meta = extractArticlePollingMeta(body);
-      if (meta) {
-        pollUrl = meta.pollUrl;
-        longPollUrl = meta.longPollUrl;
-        offset = meta.offset;
-        htmlOffset = meta.offset;
+      const preParsed = parseArticleDom(body, board, cleanId, over18);
+      if (isArticleLikelyStale(preParsed, expectedPushScore)) {
+        const hydrated = await nativePolling.hydrateArticleHtml(body, over18, {
+          timeoutMs: 2_500,
+          signal,
+        });
+        detail =
+          hydrated.html !== body
+            ? parseArticleDom(hydrated.html, board, cleanId, over18)
+            : preParsed;
+        pollUrl = hydrated.pollUrl;
+        longPollUrl = hydrated.longPollUrl;
+        offset = hydrated.offset;
+        htmlOffset = hydrated.htmlOffset;
+        hydratedLiveSize = hydrated.liveSize;
+        hydratedRewritten = hydrated.rewritten;
+        lastModified = hydrated.lastModified;
+        etag = hydrated.etag;
+      } else {
+        detail = preParsed;
+        const meta = extractArticlePollingMeta(body);
+        if (meta) {
+          pollUrl = meta.pollUrl;
+          longPollUrl = meta.longPollUrl;
+          offset = meta.offset;
+          htmlOffset = meta.offset;
+        }
       }
     }
 
@@ -827,13 +892,34 @@ export async function fetchArticleDetail(params: {
     qs.set('_t', String(Date.now()));
   }
 
+  const timeoutController =
+    timeoutMs !== undefined && Number.isFinite(timeoutMs) && timeoutMs > 0
+      ? new AbortController()
+      : null;
+  let timedOut = false;
+  let timeoutTimer: ReturnType<typeof setTimeout> | null = null;
+  let onOuterAbort: (() => void) | null = null;
+  if (timeoutController) {
+    if (signal) {
+      onOuterAbort = () => timeoutController.abort();
+      signal.addEventListener('abort', onOuterAbort, { once: true });
+    }
+    timeoutTimer = setTimeout(() => {
+      timedOut = true;
+      timeoutController.abort();
+    }, timeoutMs);
+  }
+
   try {
     return await fetchJson<ArticleDetail>(
       `/api/boards/${encodeURIComponent(board)}/articles/${encodeURIComponent(articleId)}?${qs.toString()}`,
       refresh,
-      signal,
+      timeoutController ? timeoutController.signal : signal,
     );
   } catch (err) {
+    if (timedOut && isAbortError(err) && !signal?.aborted) {
+      throw new Error('請求逾時');
+    }
     if (!isAbortError(err)) {
       const msg = err instanceof Error ? err.message : '';
       if (msg.includes('文章不存在') || msg.includes('404')) {
@@ -841,6 +927,220 @@ export async function fetchArticleDetail(params: {
       }
     }
     throw err;
+  } finally {
+    if (timeoutTimer !== null) clearTimeout(timeoutTimer);
+    if (signal && onOuterAbort) signal.removeEventListener('abort', onOuterAbort);
+  }
+}
+
+export type TrackedArticleHtmlCheckResult =
+  | { status: 'over18' }
+  | {
+      status: 'unchanged';
+      htmlOffset: number;
+      htmlOffsetSig: string;
+      longPollUrl: string;
+      pollOffset: number;
+    }
+  | {
+      status: 'detail';
+      detail: ArticleDetail;
+      htmlOffset?: number;
+      htmlOffsetSig?: string;
+      longPollUrl?: string;
+      pollOffset?: number;
+    };
+
+export type ProbeArticleLongPollResult =
+  | { status: 'idle' }
+  | { status: 'timeout' }
+  | { status: 'changed'; size: number }
+  | { status: 'error'; httpStatus?: number };
+
+/**
+ * Lightweight article HTML check for tracked-thread refresh passes.
+ * Because `www.ptt.cc` omits `Last-Modified`/`ETag` on `.html` (no `304`), compares the
+ * `#article-polling` `data-offset` + `offset-sig` token via a single regex before invoking
+ * `DOMParser`, skipping parsing and object allocation entirely when the static HTML is unchanged.
+ */
+export async function fetchTrackedArticleHtml(params: {
+  board: string;
+  articleId: string;
+  over18?: boolean;
+  knownHtmlOffset?: number;
+  knownHtmlOffsetSig?: string;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}): Promise<TrackedArticleHtmlCheckResult> {
+  const {
+    board,
+    articleId,
+    over18 = true,
+    knownHtmlOffset,
+    knownHtmlOffsetSig,
+    timeoutMs = 5_000,
+    signal,
+  } = params;
+  throwIfAborted(signal);
+
+  if (CAN_USE_DEMO_SNAPSHOT && shouldUseDemoSnapshot(isNativeApp())) {
+    const detail = await fetchArticleDetail({ board, articleId, over18, signal });
+    return detail.requiresOver18 ? { status: 'over18' } : { status: 'detail', detail };
+  }
+
+  if (!isNativeApp()) {
+    const detail = await fetchArticleDetail({
+      board,
+      articleId,
+      over18,
+      refresh: true,
+      timeoutMs,
+      retryOnTransient5xx: false,
+      signal,
+    });
+    return detail.requiresOver18 ? { status: 'over18' } : { status: 'detail', detail };
+  }
+
+  if (!isValidBoardName(board)) throw new Error('無效的看板名稱');
+  const cleanId = articleId.replace(/\.html$/i, '').trim();
+  if (!isValidArticleId(cleanId)) throw new Error('無效的文章編號');
+
+  const path = `/bbs/${encodeURIComponent(board)}/${encodeURIComponent(cleanId)}.html`;
+  const key = getNativeArticleCacheKey(board, cleanId, over18);
+  const sessionKey = nativePolling.getSessionKey(board, cleanId, over18);
+  const startGen = nativePolling.getSessionGen(sessionKey);
+
+  const { status, body } = await nativeFetchHtml(path, over18, {
+    noCache: false,
+    cacheBust: false,
+    timeoutMs,
+    retryOnTransient5xx: false,
+    signal,
+  });
+  if (status === 404) {
+    invalidateArticleCache(board, cleanId, { evictHotFeed: true });
+    const err = new Error('文章不存在或已被刪除') as Error & { status?: number };
+    err.status = 404;
+    throw err;
+  }
+  if (status >= 400) {
+    const err = new Error(`PTT 回傳錯誤狀態碼 (${status})`) as Error & { status?: number };
+    err.status = status;
+    throw err;
+  }
+  if (isHardOver18Html(body) || (!over18 && isOver18Html(body))) {
+    return { status: 'over18' };
+  }
+
+  const meta = extractArticlePollingMeta(body);
+  const offsetSig = meta ? extractPollOffsetSig(meta.pollUrl) : null;
+  if (
+    meta &&
+    offsetSig &&
+    knownHtmlOffset !== undefined &&
+    knownHtmlOffsetSig &&
+    meta.offset === knownHtmlOffset &&
+    offsetSig === knownHtmlOffsetSig
+  ) {
+    const existing = nativePolling.getSession(sessionKey);
+    if (existing) {
+      nativePolling.touchSession(sessionKey, existing);
+    }
+    return {
+      status: 'unchanged',
+      htmlOffset: meta.offset,
+      htmlOffsetSig: offsetSig,
+      longPollUrl: meta.longPollUrl,
+      pollOffset: Math.max(meta.offset, existing?.offset ?? 0),
+    };
+  }
+
+  let detail = parseArticleDom(body, board, cleanId, over18);
+  const isFreshGen = nativePolling.getSessionGen(sessionKey) === startGen;
+  if (isFreshGen) {
+    detail = nativePolling.reconcileAndStoreSession({
+      sessionKey,
+      detail,
+      pollUrl: meta?.pollUrl ?? null,
+      longPollUrl: meta?.longPollUrl ?? null,
+      offset: meta?.offset ?? 0,
+      htmlOffset: meta?.offset ?? 0,
+      liveSize: null,
+      rewritten: false,
+      lastModified: null,
+      etag: null,
+      refresh: false,
+    });
+    cacheSet(key, detail, 15_000);
+  }
+  return {
+    status: 'detail',
+    detail,
+    ...(meta
+      ? {
+          longPollUrl: meta.longPollUrl,
+          pollOffset: meta.offset,
+          ...(isFreshGen ? { htmlOffset: meta.offset } : {}),
+        }
+      : {}),
+    ...(isFreshGen && offsetSig ? { htmlOffsetSig: offsetSig } : {}),
+  };
+}
+
+/**
+ * Single non-blocking `/v1/longpoll` probe without requiring a full parsed `ArticleDetail`
+ * session. Used after `fetchTrackedArticleHtml` returns `'unchanged'` on cold start:
+ * - Responds in ~150ms when nchan holds a push from the last ~2–3 minutes.
+ * - Times out cleanly at `timeoutMs` (min 1,000ms) when the channel is dormant.
+ */
+export async function probeArticleLongPollOnce(params: {
+  longPollUrl: string;
+  offset: number;
+  over18?: boolean;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}): Promise<ProbeArticleLongPollResult> {
+  const { longPollUrl, offset, over18 = true, timeoutMs = 1_000, signal } = params;
+  throwIfAborted(signal);
+  if (!isNativeApp() || !isSafePttRelativePath(longPollUrl)) {
+    return { status: 'idle' };
+  }
+  const safeTimeout = Number.isFinite(timeoutMs) ? timeoutMs : 1_000;
+  const clampedTimeoutMs = Math.max(1_000, Math.min(safeTimeout, 10_000));
+  try {
+    const res = await nativeFetchHtml(longPollUrl, over18, {
+      noCache: false,
+      cacheBust: false,
+      headers: buildLongPollHeaders(),
+      timeoutMs: clampedTimeoutMs,
+      retryOnTransient5xx: false,
+      signal,
+    });
+    if (res.status === 429 || res.status === 503) {
+      return { status: 'error', httpStatus: res.status };
+    }
+    if (res.status >= 500) {
+      return { status: 'error' };
+    }
+    if (res.status !== 200) {
+      return { status: 'idle' };
+    }
+    let lp: LongPollPayload;
+    try {
+      lp = JSON.parse(res.body) as LongPollPayload;
+    } catch {
+      return { status: 'idle' };
+    }
+    if (!lp || typeof lp !== 'object' || typeof lp.size !== 'number' || !Number.isFinite(lp.size)) {
+      return { status: 'idle' };
+    }
+    if (lp.size !== offset) {
+      return { status: 'changed', size: lp.size };
+    }
+    return { status: 'idle' };
+  } catch (err) {
+    if (isAbortError(err) || signal?.aborted) throw err;
+    return isLikelyTimeoutError(err) ? { status: 'timeout' } : { status: 'error' };
   }
 }
 
@@ -914,6 +1214,10 @@ export async function pollArticlePushesOnce(params: {
     );
   } catch (err) {
     if (isAbortError(err) || signal?.aborted) throw err;
+    const errStatus = (err as { status?: unknown })?.status;
+    if (errStatus === 429 || errStatus === 503) {
+      return { status: 'error', httpStatus: errStatus };
+    }
     return isLikelyTimeoutError(err) ? { status: 'timeout' } : { status: 'error' };
   }
 }

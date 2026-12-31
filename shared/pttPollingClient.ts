@@ -44,6 +44,8 @@ export interface PollArticlePushesResult {
   pushes?: PushItem[];
   media?: MediaItem[];
   totalPushes?: number;
+  /** Set only on HTTP 429 / 503 rate-limit or overload responses so batch callers can trip a breaker. */
+  httpStatus?: number;
 }
 
 export interface PollingHttpResponse {
@@ -225,7 +227,7 @@ export function createPttPollingClient(config: PttPollingClientConfig): PttPolli
     over18: boolean,
     longPollCacheKey?: string,
     signal?: AbortSignal,
-  ): Promise<{ payload: PollDeltaPayload | null; serverError: boolean }> => {
+  ): Promise<{ payload: PollDeltaPayload | null; serverError: boolean; httpStatus?: number }> => {
     const candidates = buildPollingDeltaCandidates(pollUrl, size, sig, longPollCacheKey);
     let serverError = false;
     for (const deltaPath of candidates) {
@@ -234,6 +236,9 @@ export function createPttPollingClient(config: PttPollingClientConfig): PttPolli
         timeoutMs: 4_000,
         signal,
       });
+      if (pollRes.status === 429 || pollRes.status === 503) {
+        return { payload: null, serverError: true, httpStatus: pollRes.status };
+      }
       if (pollRes.status >= 500) {
         serverError = true;
         continue;
@@ -500,6 +505,9 @@ export function createPttPollingClient(config: PttPollingClientConfig): PttPolli
       session.etag = null;
       return { status: 'idle' };
     }
+    if (lpRes.status === 429 || lpRes.status === 503) {
+      return { status: 'error', httpStatus: lpRes.status };
+    }
     if (lpRes.status >= 500) {
       return { status: 'error' };
     }
@@ -533,6 +541,7 @@ export function createPttPollingClient(config: PttPollingClientConfig): PttPolli
 
     let payload: PollDeltaPayload | null;
     let deltaServerError = false;
+    let deltaHttpStatus: number | undefined;
     try {
       const deltaRes = await fetchDeltaPayload(
         session.pollUrl,
@@ -544,6 +553,7 @@ export function createPttPollingClient(config: PttPollingClientConfig): PttPolli
       );
       payload = deltaRes.payload;
       deltaServerError = deltaRes.serverError;
+      deltaHttpStatus = deltaRes.httpStatus;
     } catch (err) {
       if (signal.aborted) return { status: 'idle' };
       return { status: config.classifyPollError(err) };
@@ -558,6 +568,9 @@ export function createPttPollingClient(config: PttPollingClientConfig): PttPolli
     }
 
     if (!payload) {
+      if (deltaHttpStatus === 429 || deltaHttpStatus === 503) {
+        return { status: 'error', httpStatus: deltaHttpStatus };
+      }
       return { status: deltaServerError ? 'error' : 'idle' };
     }
     if (payload.success === false) {

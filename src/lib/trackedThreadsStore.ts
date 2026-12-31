@@ -3,11 +3,17 @@ import type { ArticleDetail } from '../../shared/types';
 import { isValidArticleId, isValidBoardName } from '../../shared/aid';
 import {
   fetchArticleDetail,
+  fetchTrackedArticleHtml,
+  getNativePollingHtmlStamp,
   hasNativePollingSession,
   pollArticlePushesOnce,
+  probeArticleLongPollOnce,
   type PollArticlePushesResult,
+  type ProbeArticleLongPollResult,
+  type TrackedArticleHtmlCheckResult,
 } from '../api/pttApi';
 import { isAbortError } from '../api/http';
+import { isRateLimitOrOverloadError } from './boardUnreadPrefetch';
 import { isDemoMode } from './demoMode';
 import { isNativeApp } from '../native/pttNative';
 import {
@@ -31,18 +37,38 @@ import {
 
 export const TRACKED_GLOBAL_COOLDOWN_MS = 10 * 60 * 1000;
 export const TRACKED_THREAD_COOLDOWN_MS = 5 * 60 * 1000;
+export const TRACKED_MANUAL_THREAD_COOLDOWN_MS = 15 * 1000;
+export const TRACKED_RATE_LIMIT_COOLDOWN_MS = 60 * 1000;
 export const TRACKED_AUTO_CONCURRENCY = 1;
-export const TRACKED_MANUAL_CONCURRENCY = 2;
+export const TRACKED_MANUAL_CONCURRENCY = 4;
+/** Concurrency for Stage B `/v1/longpoll` tail probes (dormant nchan channels block until timeout). */
+export const TRACKED_POLL_PROBE_CONCURRENCY = 6;
 export const TRACKED_MAX_AUTO_CHECK = 10;
 export const TRACKED_MAX_MANUAL_CHECK = 30;
+export const TRACKED_MAX_AUTO_TAIL_PROBES = 5;
+export const TRACKED_MAX_MANUAL_TAIL_PROBES = 12;
 export const TRACKED_AUTO_ACTIVE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+export const TRACKED_TAIL_RECENT_WINDOW_MS = 24 * 60 * 60 * 1000;
 export const TRACKED_AUTO_YIELD_MS = 150;
 export const TRACKED_RESUME_DELAY_MS = 2_500;
+export const TRACKED_FETCH_TIMEOUT_MS = 5_000;
+/** Matches native `httpGet` 1,000ms floor (>6x typical ~150ms buffered nchan hit, 2.5x less stall on dormant channels). */
+export const TRACKED_POLL_TIMEOUT_MS = 1_000;
+export const TRACKED_PROGRESS_EMIT_INTERVAL_MS = 250;
+
+export type TrackedCheckScope = 'active' | 'inactive' | 'all';
+
+export interface TrackedCheckProgress {
+  done: number;
+  total: number;
+  phase?: 'checking' | 'tail';
+}
 
 export interface TrackedThreadsSnapshot {
   threads: readonly TrackedThread[];
   checking: boolean;
   checkingManual: boolean;
+  progress: TrackedCheckProgress | null;
   lastCheckedAt: number;
   badge: TrackedThreadsBadgeSummary;
 }
@@ -50,8 +76,11 @@ export interface TrackedThreadsSnapshot {
 interface InFlightCheckEntry {
   promise: Promise<CheckTrackedResult>;
   force: boolean;
+  scope: TrackedCheckScope;
   over18Confirmed: boolean;
+  progress: TrackedCheckProgress;
   controller: AbortController;
+  clearEmitTimer?: () => void;
 }
 
 export interface UpsertTrackedInput {
@@ -71,6 +100,13 @@ export interface UpsertTrackedInput {
 export interface CheckTrackedOptions {
   over18Confirmed: boolean;
   force?: boolean;
+  /**
+   * Which tier of tracked threads to check:
+   * - `'active'` (default): pinned (unless muted) and unmuted threads updated within 7 days.
+   * - `'inactive'`: muted threads or non-pinned threads older than 7 days.
+   * - `'all'`: both tiers (active prioritized ahead of inactive).
+   */
+  scope?: TrackedCheckScope;
   activeArticleKey?: string | null;
   signal?: AbortSignal;
   now?: number;
@@ -81,6 +117,13 @@ export interface CheckTrackedOptions {
     fetchDetail: typeof fetchArticleDetail;
     pollOnce: (params: Parameters<typeof pollArticlePushesOnce>[0]) => Promise<PollArticlePushesResult>;
     hasPollingSession: (board: string, articleId: string, over18?: boolean) => boolean;
+    checkHtml?: (
+      params: Parameters<typeof fetchTrackedArticleHtml>[0],
+    ) => Promise<TrackedArticleHtmlCheckResult>;
+    probeLongPoll?: (
+      params: Parameters<typeof probeArticleLongPollOnce>[0],
+    ) => Promise<ProbeArticleLongPollResult>;
+    getHtmlStamp?: typeof getNativePollingHtmlStamp;
     isNative: () => boolean;
     isDemo: () => boolean;
     sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
@@ -91,6 +134,54 @@ export interface CheckTrackedResult {
   checkedCount: number;
   updatedCount: number;
   skippedByCooldown: boolean;
+  rateLimited?: boolean;
+  skippedInactiveCount?: number;
+}
+
+/**
+ * Returns true when a tracked thread belongs to the secondary cold/muted tier
+ * skipped by default background & manual refresh passes.
+ */
+export function isTrackedThreadInactiveOrMuted(
+  thread: Pick<TrackedThread, 'muted' | 'pinned' | 'updatedAt'>,
+  now = Date.now(),
+): boolean {
+  if (thread.muted) return true;
+  if (!thread.pinned && now - thread.updatedAt > TRACKED_AUTO_ACTIVE_WINDOW_MS) return true;
+  return false;
+}
+
+/**
+ * Formats an optional user-facing toast for a completed manual tracked-thread refresh.
+ */
+export function formatTrackedManualCheckNotice(
+  result: CheckTrackedResult,
+  scope: TrackedCheckScope = 'active',
+): { kind: 'ok' | 'err'; message: string } | null {
+  if (result.rateLimited) {
+    return {
+      kind: 'err',
+      message: 'PTT 目前連線忙碌或限流，已暫停檢查剩餘文章，請稍後再試',
+    };
+  }
+  if (
+    result.checkedCount === 0 &&
+    !result.skippedByCooldown &&
+    scope === 'active' &&
+    (result.skippedInactiveCount ?? 0) > 0
+  ) {
+    return {
+      kind: 'ok',
+      message: `無近期活躍追蹤，可點底部按鈕檢查 ${result.skippedInactiveCount} 篇較舊／已靜音文章`,
+    };
+  }
+  if (result.skippedByCooldown) {
+    return {
+      kind: 'ok',
+      message: '剛剛已檢查過，請稍後再試',
+    };
+  }
+  return null;
 }
 
 const EMPTY_THREADS: readonly TrackedThread[] = Object.freeze([]);
@@ -126,6 +217,24 @@ function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
+function isRateLimitPollResult(
+  res: PollArticlePushesResult | ProbeArticleLongPollResult | null | undefined,
+): boolean {
+  return Boolean(
+    res && res.status === 'error' && (res.httpStatus === 429 || res.httpStatus === 503),
+  );
+}
+
+function didSortKeyChange(prev: TrackedThread, next: TrackedThread): boolean {
+  return (
+    prev.unreadCount !== next.unreadCount ||
+    prev.updatedAt !== next.updatedAt ||
+    Boolean(prev.pinned) !== Boolean(next.pinned) ||
+    Boolean(prev.muted) !== Boolean(next.muted) ||
+    Boolean(prev.deleted) !== Boolean(next.deleted)
+  );
+}
+
 class TrackedThreadsStore {
   private hydrated = false;
   private epoch = 0;
@@ -135,7 +244,9 @@ class TrackedThreadsStore {
     TrackedThread[]
   >;
   private checkingOwners = new Set<string>();
+  private pendingSortOwners = new Set<string>();
   private lastGlobalCheckByOwner = new Map<string, number>();
+  private rateLimitUntilByOwner = new Map<string, number>();
   private inFlightByOwner = new Map<string, InFlightCheckEntry>();
   private snapshotCache = new Map<string, TrackedThreadsSnapshot>();
   private badgeCache = new Map<string, TrackedThreadsBadgeSummary>();
@@ -183,6 +294,7 @@ class TrackedThreadsStore {
 
   private commitOwner(ownerKey: string, nextList: TrackedThread[], now: number): void {
     const sorted = sortTrackedThreads(pruneTrackedThreads(nextList, now));
+    this.pendingSortOwners.delete(ownerKey);
     if (sorted.length === 0) {
       delete this.byOwner[ownerKey];
     } else {
@@ -242,6 +354,7 @@ class TrackedThreadsStore {
       threads,
       checking: this.checkingOwners.has(ownerKey),
       checkingManual: Boolean(inFlight?.force),
+      progress: inFlight ? inFlight.progress : null,
       lastCheckedAt: this.lastGlobalCheckByOwner.get(ownerKey) ?? 0,
       badge,
     };
@@ -310,6 +423,9 @@ class TrackedThreadsStore {
       lastSeenFloor,
       latestKnownFloor,
       ...(latestKnownPushCount !== undefined ? { latestKnownPushCount } : {}),
+      ...(prev?.lastHtmlOffset !== undefined && prev?.lastHtmlOffsetSig
+        ? { lastHtmlOffset: prev.lastHtmlOffset, lastHtmlOffsetSig: prev.lastHtmlOffsetSig }
+        : {}),
       unreadCount,
       myFloors,
       hasReplyToMe: unreadCount > 0 ? Boolean(prev?.hasReplyToMe) : false,
@@ -406,14 +522,23 @@ class TrackedThreadsStore {
     const idx = list.findIndex((t) => getTrackedThreadKey(t.board, t.articleId) === key);
     if (idx < 0) return false;
     const prev = list[idx];
-    const next = applyDetailToTrackedThread(prev, detail, ownerKeyToUsernameLower(ownerKey), {
+    const nextBase = applyDetailToTrackedThread(prev, detail, ownerKeyToUsernameLower(ownerKey), {
       markRead: true,
       now,
     });
+    const htmlStamp =
+      !detail.requiresOver18 && isNativeApp()
+        ? getNativePollingHtmlStamp(detail.board, detail.id)
+        : null;
+    const next: TrackedThread = htmlStamp
+      ? { ...nextBase, lastHtmlOffset: htmlStamp.offset, lastHtmlOffsetSig: htmlStamp.offsetSig }
+      : nextBase;
     if (
       prev.lastSeenFloor === next.lastSeenFloor &&
       prev.latestKnownFloor === next.latestKnownFloor &&
       prev.latestKnownPushCount === next.latestKnownPushCount &&
+      prev.lastHtmlOffset === next.lastHtmlOffset &&
+      prev.lastHtmlOffsetSig === next.lastHtmlOffsetSig &&
       prev.unreadCount === next.unreadCount &&
       prev.title === next.title &&
       prev.author === next.author &&
@@ -540,6 +665,9 @@ class TrackedThreadsStore {
       fetchDetail: fetchArticleDetail,
       pollOnce: pollArticlePushesOnce,
       hasPollingSession: hasNativePollingSession,
+      checkHtml: fetchTrackedArticleHtml,
+      probeLongPoll: probeArticleLongPollOnce,
+      getHtmlStamp: getNativePollingHtmlStamp,
       isNative: isNativeApp,
       isDemo: isDemoMode,
     };
@@ -550,11 +678,14 @@ class TrackedThreadsStore {
       return { checkedCount: 0, updatedCount: 0, skippedByCooldown: false };
     }
     const force = Boolean(opts.force);
+    const scope: TrackedCheckScope = opts.scope ?? 'active';
     const existing = this.inFlightByOwner.get(ownerKey);
     if (
       existing &&
-      (!force || existing.force) &&
-      existing.over18Confirmed === opts.over18Confirmed
+      !existing.controller.signal.aborted &&
+      existing.over18Confirmed === opts.over18Confirmed &&
+      ((!force && existing.force) ||
+        ((!force || existing.force) && (existing.scope === scope || existing.scope === 'all')))
     ) {
       return existing.promise;
     }
@@ -565,6 +696,10 @@ class TrackedThreadsStore {
     }
 
     const now = opts.now ?? Date.now();
+    const rateLimitUntil = this.rateLimitUntilByOwner.get(ownerKey) ?? 0;
+    if (rateLimitUntil > 0 && now < rateLimitUntil) {
+      return { checkedCount: 0, updatedCount: 0, skippedByCooldown: true, rateLimited: true };
+    }
     const lastGlobal = this.lastGlobalCheckByOwner.get(ownerKey) ?? 0;
     if (!force && lastGlobal > 0 && now - lastGlobal < TRACKED_GLOBAL_COOLDOWN_MS) {
       return { checkedCount: 0, updatedCount: 0, skippedByCooldown: true };
@@ -573,31 +708,52 @@ class TrackedThreadsStore {
     const activeKey = normalizeActiveKey(opts.activeArticleKey);
     const limit = force ? TRACKED_MAX_MANUAL_CHECK : TRACKED_MAX_AUTO_CHECK;
     const ordered = sortTrackedThreads(list);
-    const candidates: TrackedThread[] = [];
+    const threadCooldownMs = force ? TRACKED_MANUAL_THREAD_COOLDOWN_MS : TRACKED_THREAD_COOLDOWN_MS;
+    const activeCandidates: TrackedThread[] = [];
+    const inactiveCandidates: TrackedThread[] = [];
+    let skippedInactiveCount = 0;
+    let skippedRecentCount = 0;
     for (const t of ordered) {
-      if (candidates.length >= limit) break;
       if (t.deleted) continue;
       if (t.requiresOver18 && !opts.over18Confirmed) continue;
       const key = getTrackedThreadKey(t.board, t.articleId);
       if (activeKey && key === activeKey) continue;
-      if (!force && !t.pinned && now - t.updatedAt > TRACKED_AUTO_ACTIVE_WINDOW_MS) {
+      const inactive = isTrackedThreadInactiveOrMuted(t, now);
+      if (scope === 'active' && inactive) {
+        skippedInactiveCount++;
         continue;
       }
-      if (!force && t.lastCheckedAt > 0 && now - t.lastCheckedAt < TRACKED_THREAD_COOLDOWN_MS) {
+      if (scope === 'inactive' && !inactive) {
         continue;
       }
-      candidates.push(t);
+      if (t.lastCheckedAt > 0 && now - t.lastCheckedAt < threadCooldownMs) {
+        skippedRecentCount++;
+        continue;
+      }
+      if (inactive) {
+        inactiveCandidates.push(t);
+      } else {
+        activeCandidates.push(t);
+      }
     }
+    const candidates =
+      scope === 'all'
+        ? [...activeCandidates, ...inactiveCandidates].slice(0, limit)
+        : (scope === 'inactive' ? inactiveCandidates : activeCandidates).slice(0, limit);
 
     if (candidates.length === 0) {
-      return { checkedCount: 0, updatedCount: 0, skippedByCooldown: !force };
+      return {
+        checkedCount: 0,
+        updatedCount: 0,
+        skippedByCooldown: skippedRecentCount > 0,
+        ...(skippedInactiveCount > 0 ? { skippedInactiveCount } : {}),
+      };
     }
 
-    if (
-      existing &&
-      ((force && !existing.force) || existing.over18Confirmed !== opts.over18Confirmed)
-    ) {
-      // Upgrade an in-flight background auto-check or replace a check with mismatched over18 mode.
+    if (existing) {
+      // Unconditionally retire any superseded entry (upgrade, over18 switch, scope change, or
+      // already-aborted entry waiting on its `.finally()` cleanup) before replacing `inFlightByOwner`.
+      existing.clearEmitTimer?.();
       existing.controller.abort();
     }
 
@@ -613,22 +769,103 @@ class TrackedThreadsStore {
     const yieldMs = opts.yieldMs !== undefined ? opts.yieldMs : force ? 0 : TRACKED_AUTO_YIELD_MS;
     const sleepFn = deps.sleep ?? abortableSleep;
     let dirty = false;
+    let rateLimited = false;
+    let emitTimer: ReturnType<typeof setTimeout> | null = null;
+    const clearEmitTimer = () => {
+      if (emitTimer !== null) {
+        clearTimeout(emitTimer);
+        emitTimer = null;
+      }
+    };
 
     const entry: InFlightCheckEntry = {
       promise: Promise.resolve({ checkedCount: 0, updatedCount: 0, skippedByCooldown: false }),
       force,
+      scope,
       over18Confirmed: opts.over18Confirmed,
+      progress: { done: 0, total: candidates.length, phase: 'checking' },
       controller,
+      clearEmitTimer,
     };
     this.inFlightByOwner.set(ownerKey, entry);
     this.checkingOwners.add(ownerKey);
     this.emit(ownerKey);
+    let lastEmitAt = Date.now();
+
+    interface TailProbeTask {
+      key: string;
+      board: string;
+      articleId: string;
+      hasFullSession: boolean;
+      sincePushCount: number;
+      longPollUrl?: string;
+      pollOffset?: number;
+      htmlChanged: boolean;
+      updatedWithin24h: boolean;
+      pinned: boolean;
+      orderIndex: number;
+    }
 
     const run = (async (): Promise<CheckTrackedResult> => {
       let cursor = 0;
       let checkedCount = 0;
       let updatedCount = 0;
+      let completedCount = 0;
+      let inTailPhase = false;
+      const updatedKeys = new Set<string>();
+      const tailQueue: TailProbeTask[] = [];
 
+      const markKeyUpdated = (key: string): void => {
+        if (!updatedKeys.has(key)) {
+          updatedKeys.add(key);
+          updatedCount++;
+        }
+      };
+
+      const scheduleProgressEmit = (): void => {
+        if (this.epoch !== runEpoch || signal.aborted) return;
+        if (this.inFlightByOwner.get(ownerKey) !== entry) return;
+        if (!inTailPhase && completedCount >= candidates.length) {
+          // Stage B (or `finally` if no tail probes) emits immediately once Stage A settles.
+          clearEmitTimer();
+          return;
+        }
+        const elapsed = Date.now() - lastEmitAt;
+        if (elapsed < 0 || elapsed >= TRACKED_PROGRESS_EMIT_INTERVAL_MS) {
+          clearEmitTimer();
+          lastEmitAt = Date.now();
+          this.emit(ownerKey);
+          return;
+        }
+        if (emitTimer === null) {
+          emitTimer = setTimeout(() => {
+            emitTimer = null;
+            if (
+              this.epoch !== runEpoch ||
+              signal.aborted ||
+              this.inFlightByOwner.get(ownerKey) !== entry
+            ) {
+              return;
+            }
+            lastEmitAt = Date.now();
+            this.emit(ownerKey);
+          }, TRACKED_PROGRESS_EMIT_INTERVAL_MS - elapsed);
+        }
+      };
+
+      const tripRateLimit = (): void => {
+        if (rateLimited) return;
+        rateLimited = true;
+        this.rateLimitUntilByOwner.set(
+          ownerKey,
+          (opts.now ?? Date.now()) + TRACKED_RATE_LIMIT_COOLDOWN_MS,
+        );
+        clearEmitTimer();
+        controller.abort();
+      };
+
+      // Update in place during the check so progressive emits never jump rows under the user's
+      // finger; sorting & pruning run once in `finally` after the batch finishes.
       const updateOne = (
         key: string,
         updater: (cur: TrackedThread) => TrackedThread,
@@ -641,20 +878,70 @@ class TrackedThreadsStore {
         const cur = curList[idx];
         const next = updater(cur);
         if (next === cur) return;
-        const stamp = opts.now ?? Date.now();
-        const sorted = sortTrackedThreads(
-          pruneTrackedThreads(
-            curList.map((t, i) => (i === idx ? next : t)),
-            stamp,
-          ),
-        );
-        if (sorted.length === 0) {
-          delete this.byOwner[ownerKey];
-        } else {
-          this.byOwner[ownerKey] = sorted;
+        const nextList = curList.map((t, i) => (i === idx ? next : t));
+        this.byOwner[ownerKey] = nextList;
+        if (didSortKeyChange(cur, next)) {
+          this.pendingSortOwners.add(ownerKey);
         }
         this.snapshotCache.delete(ownerKey);
         dirty = true;
+        scheduleProgressEmit();
+      };
+
+      const enqueueTailProbe = (
+        target: TrackedThread,
+        orderIndex: number,
+        info: {
+          hasFullSession: boolean;
+          sincePushCount: number;
+          longPollUrl?: string;
+          pollOffset?: number;
+          htmlChanged: boolean;
+        },
+      ): void => {
+        if (scope === 'inactive') return;
+        if (!info.hasFullSession && (!info.longPollUrl || info.pollOffset === undefined || !deps.probeLongPoll)) {
+          return;
+        }
+        tailQueue.push({
+          key: getTrackedThreadKey(target.board, target.articleId),
+          board: target.board,
+          articleId: target.articleId,
+          hasFullSession: info.hasFullSession,
+          sincePushCount: info.sincePushCount,
+          longPollUrl: info.longPollUrl,
+          pollOffset: info.pollOffset,
+          htmlChanged: info.htmlChanged,
+          updatedWithin24h: info.htmlChanged || now - target.updatedAt <= TRACKED_TAIL_RECENT_WINDOW_MS,
+          pinned: Boolean(target.pinned),
+          orderIndex,
+        });
+      };
+
+      const applyDetailResult = (
+        key: string,
+        detail: ArticleDetail,
+        stamp: number,
+        htmlOffset?: number,
+        htmlOffsetSig?: string,
+      ): boolean => {
+        let itemUpdated = false;
+        updateOne(key, (cur) => {
+          const nextBase = applyDetailToTrackedThread(cur, detail, ownerUserLower, {
+            markRead: false,
+            now: stamp,
+          });
+          if (nextBase.latestKnownFloor > cur.latestKnownFloor) {
+            itemUpdated = true;
+          }
+          return htmlOffset !== undefined && htmlOffsetSig && !detail.requiresOver18
+            ? { ...nextBase, lastHtmlOffset: htmlOffset, lastHtmlOffsetSig: htmlOffsetSig }
+            : nextBase;
+        });
+        if (itemUpdated) {
+          markKeyUpdated(key);
+        }
+        return itemUpdated;
       };
 
       const worker = async () => {
@@ -665,30 +952,110 @@ class TrackedThreadsStore {
             await sleepFn(yieldMs, signal);
             if (signal.aborted || this.epoch !== runEpoch) return;
           }
-          const target = candidates[cursor++];
+          const orderIndex = cursor++;
+          const target = candidates[orderIndex];
           processedInWorker++;
           const key = getTrackedThreadKey(target.board, target.articleId);
           const stamp = opts.now ?? Date.now();
+          const isNative = deps.isNative();
           try {
+            const latestBefore = this.getThread(ownerKey, target.board, target.articleId);
+            if (!latestBefore || latestBefore.deleted) continue;
+
+            // Fast-path native Stage A: fetch static HTML (~150-200ms) and compare
+            // `#article-polling` `offset` + `offset-sig` before calling `DOMParser`.
+            // This both skips DOM parsing when unchanged and catches pushes older than
+            // nchan's ~3-minute buffer (where `/v1/longpoll` alone blocks until timeout).
+            // Live 0-3 minute pushes are probed separately in Stage B so dormant channels
+            // never stall the HTML worker pool.
+            if (isNative && deps.checkHtml) {
+              const checkRes = await deps.checkHtml({
+                board: target.board,
+                articleId: target.articleId,
+                over18: opts.over18Confirmed,
+                knownHtmlOffset: latestBefore.lastHtmlOffset,
+                knownHtmlOffsetSig: latestBefore.lastHtmlOffsetSig,
+                timeoutMs: TRACKED_FETCH_TIMEOUT_MS,
+                signal,
+              });
+              if (signal.aborted || this.epoch !== runEpoch) return;
+              if (checkRes.status === 'over18') {
+                checkedCount++;
+                updateOne(key, (cur) => ({ ...cur, requiresOver18: true, lastCheckedAt: stamp }));
+                continue;
+              }
+              if (checkRes.status === 'unchanged') {
+                checkedCount++;
+                updateOne(key, (cur) => ({
+                  ...cur,
+                  lastCheckedAt: stamp,
+                  lastHtmlOffset: checkRes.htmlOffset,
+                  lastHtmlOffsetSig: checkRes.htmlOffsetSig,
+                }));
+                const hasFullSession = deps.hasPollingSession(
+                  target.board,
+                  target.articleId,
+                  opts.over18Confirmed,
+                );
+                const knownPushCount =
+                  latestBefore.latestKnownPushCount ?? latestBefore.latestKnownFloor;
+                enqueueTailProbe(target, orderIndex, {
+                  hasFullSession,
+                  sincePushCount: knownPushCount,
+                  longPollUrl: checkRes.longPollUrl,
+                  pollOffset: checkRes.pollOffset,
+                  htmlChanged: false,
+                });
+                continue;
+              }
+              checkedCount++;
+              const itemUpdated = applyDetailResult(
+                key,
+                checkRes.detail,
+                stamp,
+                checkRes.htmlOffset,
+                checkRes.htmlOffsetSig,
+              );
+              if (!checkRes.detail.requiresOver18) {
+                const hasFullSession = deps.hasPollingSession(
+                  target.board,
+                  target.articleId,
+                  opts.over18Confirmed,
+                );
+                enqueueTailProbe(target, orderIndex, {
+                  hasFullSession,
+                  sincePushCount: checkRes.detail.pushes.length,
+                  longPollUrl: checkRes.longPollUrl,
+                  pollOffset: checkRes.pollOffset,
+                  htmlChanged: itemUpdated,
+                });
+              }
+              continue;
+            }
+
+            // Fallback path (Web/PWA or custom test `deps` without `checkHtml`).
             const hadPollingSession =
-              deps.isNative() &&
+              isNative &&
               deps.hasPollingSession(target.board, target.articleId, opts.over18Confirmed);
             let handledByPoll = false;
             let needsRefetch = false;
             if (hadPollingSession) {
-              const latestSnapshot = this.getThread(ownerKey, target.board, target.articleId);
-              if (!latestSnapshot || latestSnapshot.deleted) continue;
               const knownPushCount =
-                latestSnapshot.latestKnownPushCount ?? latestSnapshot.latestKnownFloor;
+                latestBefore.latestKnownPushCount ?? latestBefore.latestKnownFloor;
               const pollRes = await deps.pollOnce({
                 board: target.board,
                 articleId: target.articleId,
                 over18: opts.over18Confirmed,
                 longPoll: false,
                 sincePushCount: knownPushCount,
+                timeoutMs: TRACKED_POLL_TIMEOUT_MS,
                 signal,
               });
               if (signal.aborted || this.epoch !== runEpoch) return;
+              if (isRateLimitPollResult(pollRes)) {
+                tripRateLimit();
+                return;
+              }
               if (pollRes && pollRes.status === 'refetch') {
                 needsRefetch = true;
               } else if (pollRes && (pollRes.status === 'idle' || pollRes.status === 'timeout')) {
@@ -701,7 +1068,7 @@ class TrackedThreadsStore {
                 const deltaPushes = pollRes.pushes ?? [];
                 const totalPushes = pollRes.totalPushes ?? knownPushCount + deltaPushes.length;
                 if (deltaPushes.length > 0 || totalPushes > knownPushCount) {
-                  updatedCount++;
+                  markKeyUpdated(key);
                 }
                 updateOne(key, (cur) =>
                   applyDeltaToTrackedThread(cur, deltaPushes, totalPushes, ownerUserLower, stamp),
@@ -710,55 +1077,127 @@ class TrackedThreadsStore {
             }
             if (handledByPoll) continue;
 
+            // On native cold start (no polling session), reuse CDN-cached HTML (`refresh: false`)
+            // and queue the non-blocking `pollOnce` tail catch-up into Stage B, falling back to
+            // `refresh: true` only when `/poll` explicitly returns `refetch`.
+            const shouldRefreshDetail = needsRefetch || (force && !isNative);
             const detail = await deps.fetchDetail({
               board: target.board,
               articleId: target.articleId,
               over18: opts.over18Confirmed,
-              refresh: force || needsRefetch,
+              refresh: shouldRefreshDetail,
+              timeoutMs: TRACKED_FETCH_TIMEOUT_MS,
+              retryOnTransient5xx: false,
               signal,
             });
             if (signal.aborted || this.epoch !== runEpoch) return;
             checkedCount++;
-            let itemUpdated = false;
-            updateOne(key, (cur) => {
-              const next = applyDetailToTrackedThread(cur, detail, ownerUserLower, {
-                markRead: false,
-                now: stamp,
-              });
-              if (next.latestKnownFloor > cur.latestKnownFloor) {
-                itemUpdated = true;
-              }
-              return next;
-            });
+            const itemUpdated = applyDetailResult(key, detail, stamp);
 
-            // On native cold start (no prior polling session), `fetchDetail({ refresh: false })`
-            // parses static HTML which can lag PTT's nchan `/poll` stream by up to ~15 minutes.
-            // Follow up with a single non-blocking delta poll using the newly registered session.
             if (
-              !force &&
-              !needsRefetch &&
+              !shouldRefreshDetail &&
               !hadPollingSession &&
               !detail.requiresOver18 &&
               !signal.aborted &&
               this.epoch === runEpoch &&
-              deps.isNative() &&
+              isNative &&
               deps.hasPollingSession(target.board, target.articleId, opts.over18Confirmed)
             ) {
-              try {
+              enqueueTailProbe(target, orderIndex, {
+                hasFullSession: true,
+                sincePushCount: detail.pushes.length,
+                htmlChanged: itemUpdated,
+              });
+            }
+          } catch (err) {
+            if (signal.aborted || this.epoch !== runEpoch) return;
+            if (isRateLimitOrOverloadError(err)) {
+              tripRateLimit();
+              return;
+            }
+            if (isArticleNotFoundError(err)) {
+              checkedCount++;
+              updateOne(key, (cur) => ({ ...cur, deleted: true, lastCheckedAt: stamp }));
+            }
+            if (isAbortError(err)) {
+              // Per-request timeout abort while batch signal is still active: move on to next item.
+            }
+            // Leave `checkedCount` and `lastCheckedAt` untouched on transient network errors so a
+            // brief offline resume does not stamp a bogus "just updated" / 10m global cooldown.
+          } finally {
+            if (!signal.aborted && this.epoch === runEpoch) {
+              completedCount++;
+              entry.progress = { done: completedCount, total: candidates.length, phase: 'checking' };
+              this.snapshotCache.delete(ownerKey);
+              scheduleProgressEmit();
+            }
+          }
+        }
+      };
+
+      const maxConcurrency = force ? TRACKED_MANUAL_CONCURRENCY : TRACKED_AUTO_CONCURRENCY;
+      const workerCount = Math.min(maxConcurrency, candidates.length);
+      await Promise.all(Array.from({ length: workerCount }, () => worker()));
+
+      // Stage B: decoupled `/v1/longpoll` live-tail probe for prioritized active threads.
+      // PTT's nchan buffer retains only ~2-3 minutes of pushes (responding in ~150ms on hit,
+      // blocking until `timeoutMs` when dormant), so probing with tighter timeout and higher
+      // HTTP/2 concurrency after Stage A keeps manual refresh fast while still catching fresh
+      // pushes that haven't flushed to static HTML yet.
+      if (
+        !signal.aborted &&
+        !rateLimited &&
+        this.epoch === runEpoch &&
+        tailQueue.length > 0 &&
+        scope !== 'inactive'
+      ) {
+        tailQueue.sort((a, b) => {
+          const changedDiff = Number(b.htmlChanged) - Number(a.htmlChanged);
+          if (changedDiff !== 0) return changedDiff;
+          const recentDiff = Number(b.updatedWithin24h) - Number(a.updatedWithin24h);
+          if (recentDiff !== 0) return recentDiff;
+          const pinDiff = Number(b.pinned) - Number(a.pinned);
+          if (pinDiff !== 0) return pinDiff;
+          return a.orderIndex - b.orderIndex;
+        });
+        const maxTail = force ? TRACKED_MAX_MANUAL_TAIL_PROBES : TRACKED_MAX_AUTO_TAIL_PROBES;
+        const tailTargets = tailQueue.slice(0, maxTail);
+        inTailPhase = true;
+        entry.progress = { done: candidates.length, total: candidates.length, phase: 'tail' };
+        if (this.inFlightByOwner.get(ownerKey) === entry) {
+          clearEmitTimer();
+          lastEmitAt = Date.now();
+          this.emit(ownerKey);
+        }
+
+        let tailCursor = 0;
+        const tailWorker = async () => {
+          while (tailCursor < tailTargets.length) {
+            if (signal.aborted || this.epoch !== runEpoch) return;
+            const item = tailTargets[tailCursor++];
+            const stamp = opts.now ?? Date.now();
+            try {
+              if (item.hasFullSession) {
                 const tailRes = await deps.pollOnce({
-                  board: target.board,
-                  articleId: target.articleId,
+                  board: item.board,
+                  articleId: item.articleId,
                   over18: opts.over18Confirmed,
                   longPoll: false,
-                  sincePushCount: detail.pushes.length,
+                  sincePushCount: item.sincePushCount,
+                  timeoutMs: TRACKED_POLL_TIMEOUT_MS,
                   signal,
                 });
                 if (signal.aborted || this.epoch !== runEpoch) return;
+                if (isRateLimitPollResult(tailRes)) {
+                  tripRateLimit();
+                  return;
+                }
                 if (tailRes && tailRes.status === 'updated') {
                   const deltaPushes = tailRes.pushes ?? [];
                   const totalPushes =
-                    tailRes.totalPushes ?? detail.pushes.length + deltaPushes.length;
-                  updateOne(key, (cur) => {
+                    tailRes.totalPushes ?? item.sincePushCount + deltaPushes.length;
+                  let grew = false;
+                  updateOne(item.key, (cur) => {
                     const next = applyDeltaToTrackedThread(
                       cur,
                       deltaPushes,
@@ -767,50 +1206,122 @@ class TrackedThreadsStore {
                       stamp,
                     );
                     if (next.latestKnownFloor > cur.latestKnownFloor) {
-                      itemUpdated = true;
+                      grew = true;
                     }
                     return next;
                   });
+                  if (grew) markKeyUpdated(item.key);
+                } else if (tailRes && tailRes.status === 'refetch') {
+                  const freshDetail = await deps.fetchDetail({
+                    board: item.board,
+                    articleId: item.articleId,
+                    over18: opts.over18Confirmed,
+                    refresh: true,
+                    timeoutMs: TRACKED_FETCH_TIMEOUT_MS,
+                    retryOnTransient5xx: false,
+                    signal,
+                  });
+                  if (signal.aborted || this.epoch !== runEpoch) return;
+                  const refreshedStamp =
+                    deps.getHtmlStamp?.(item.board, item.articleId, opts.over18Confirmed) ?? null;
+                  applyDetailResult(
+                    item.key,
+                    freshDetail,
+                    stamp,
+                    refreshedStamp?.offset,
+                    refreshedStamp?.offsetSig,
+                  );
                 }
-              } catch (pollErr) {
-                if (isAbortError(pollErr) || signal.aborted) return;
+              } else if (item.longPollUrl && item.pollOffset !== undefined && deps.probeLongPoll) {
+                const probeRes = await deps.probeLongPoll({
+                  longPollUrl: item.longPollUrl,
+                  offset: item.pollOffset,
+                  over18: opts.over18Confirmed,
+                  timeoutMs: TRACKED_POLL_TIMEOUT_MS,
+                  signal,
+                });
+                if (signal.aborted || this.epoch !== runEpoch) return;
+                if (isRateLimitPollResult(probeRes)) {
+                  tripRateLimit();
+                  return;
+                }
+                if (probeRes.status === 'changed') {
+                  const freshDetail = await deps.fetchDetail({
+                    board: item.board,
+                    articleId: item.articleId,
+                    over18: opts.over18Confirmed,
+                    refresh: true,
+                    timeoutMs: TRACKED_FETCH_TIMEOUT_MS,
+                    retryOnTransient5xx: false,
+                    signal,
+                  });
+                  if (signal.aborted || this.epoch !== runEpoch) return;
+                  const refreshedStamp =
+                    deps.getHtmlStamp?.(item.board, item.articleId, opts.over18Confirmed) ?? null;
+                  applyDetailResult(
+                    item.key,
+                    freshDetail,
+                    stamp,
+                    refreshedStamp?.offset,
+                    refreshedStamp?.offsetSig,
+                  );
+                }
+              }
+            } catch (pollErr) {
+              if (signal.aborted || this.epoch !== runEpoch) return;
+              if (isRateLimitOrOverloadError(pollErr)) {
+                tripRateLimit();
+                return;
+              }
+              if (isArticleNotFoundError(pollErr)) {
+                updateOne(item.key, (cur) => ({ ...cur, deleted: true, lastCheckedAt: stamp }));
               }
             }
-
-            if (itemUpdated) {
-              updatedCount++;
-            }
-          } catch (err) {
-            if (isAbortError(err) || signal.aborted) return;
-            if (isArticleNotFoundError(err)) {
-              checkedCount++;
-              updateOne(key, (cur) => ({ ...cur, deleted: true, lastCheckedAt: stamp }));
-            }
-            // Leave `checkedCount` and `lastCheckedAt` untouched on transient network errors so a
-            // brief offline resume does not stamp a bogus "just updated" / 10m global cooldown.
           }
-        }
-      };
+        };
 
-      const maxConcurrency = force ? TRACKED_MANUAL_CONCURRENCY : TRACKED_AUTO_CONCURRENCY;
-      const workerCount = Math.min(maxConcurrency, candidates.length);
-      await Promise.all(Array.from({ length: workerCount }, () => worker()));
-      if (checkedCount > 0 && !signal.aborted && this.epoch === runEpoch) {
+        const tailConcurrency = force
+          ? Math.min(TRACKED_POLL_PROBE_CONCURRENCY, tailTargets.length)
+          : 1;
+        await Promise.all(Array.from({ length: tailConcurrency }, () => tailWorker()));
+      }
+      if (checkedCount > 0 && !signal.aborted && !rateLimited && scope !== 'inactive' && this.epoch === runEpoch) {
         this.lastGlobalCheckByOwner.set(ownerKey, opts.now ?? Date.now());
       }
-      return { checkedCount, updatedCount, skippedByCooldown: false };
+      return {
+        checkedCount,
+        updatedCount,
+        skippedByCooldown: false,
+        ...(rateLimited ? { rateLimited: true } : {}),
+        ...(checkedCount > 0 && !signal.aborted && skippedInactiveCount > 0
+          ? { skippedInactiveCount }
+          : {}),
+      };
     })().finally(() => {
+      clearEmitTimer();
       if (opts.signal) {
         opts.signal.removeEventListener('abort', onExternalAbort);
       }
       if (this.epoch !== runEpoch) return;
-      if (dirty) {
-        this.persistIfAllowed(ownerKey, opts.now ?? Date.now());
-      }
+      const stamp = opts.now ?? Date.now();
       const isCurrent = this.inFlightByOwner.get(ownerKey) === entry;
       if (isCurrent) {
         this.checkingOwners.delete(ownerKey);
         this.inFlightByOwner.delete(ownerKey);
+        if (this.pendingSortOwners.delete(ownerKey)) {
+          const curList = this.byOwner[ownerKey];
+          if (curList) {
+            const sorted = sortTrackedThreads(pruneTrackedThreads(curList, stamp));
+            if (sorted.length === 0) {
+              delete this.byOwner[ownerKey];
+            } else {
+              this.byOwner[ownerKey] = sorted;
+            }
+          }
+        }
+      }
+      if (dirty) {
+        this.persistIfAllowed(ownerKey, stamp);
       }
       if (dirty || isCurrent) {
         this.emit(ownerKey);
@@ -824,13 +1335,16 @@ class TrackedThreadsStore {
   resetForTests(): void {
     this.epoch++;
     for (const entry of this.inFlightByOwner.values()) {
+      entry.clearEmitTimer?.();
       entry.controller.abort();
     }
     this.hydrated = false;
     this.seededDemoOwners.clear();
     this.byOwner = Object.create(null) as Record<string, TrackedThread[]>;
     this.checkingOwners.clear();
+    this.pendingSortOwners.clear();
     this.lastGlobalCheckByOwner.clear();
+    this.rateLimitUntilByOwner.clear();
     this.inFlightByOwner.clear();
     this.snapshotCache.clear();
     this.badgeCache.clear();

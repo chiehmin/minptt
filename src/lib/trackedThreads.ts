@@ -24,6 +24,10 @@ export interface TrackedThread {
   latestKnownFloor: number;
   /** Actual `ArticleDetail.pushes.length` observed (may be `< latestKnownFloor` on Nest articles with deleted floors). */
   latestKnownPushCount?: number;
+  /** `#article-polling[data-offset]` from the last fetched static HTML; paired with `lastHtmlOffsetSig` to skip `DOMParser` when unchanged. */
+  lastHtmlOffset?: number;
+  /** `offset-sig` token paired with `lastHtmlOffset` from `#article-polling[data-pollurl]`. */
+  lastHtmlOffsetSig?: string;
   unreadCount: number;
   /** Sorted unique positive floor numbers authored by the current owner. */
   myFloors: number[];
@@ -588,6 +592,17 @@ function sanitizeTrackedThread(raw: unknown, now: number): TrackedThread | null 
     r.latestKnownPushCount >= 0
       ? Math.floor(r.latestKnownPushCount)
       : undefined;
+  const rawHtmlOffset =
+    typeof r.lastHtmlOffset === 'number' &&
+    Number.isInteger(r.lastHtmlOffset) &&
+    r.lastHtmlOffset >= 0
+      ? r.lastHtmlOffset
+      : undefined;
+  const rawHtmlOffsetSig =
+    typeof r.lastHtmlOffsetSig === 'string' && /^[A-Za-z0-9_-]{3,128}$/.test(r.lastHtmlOffsetSig)
+      ? r.lastHtmlOffsetSig
+      : undefined;
+  const hasHtmlStamp = rawHtmlOffset !== undefined && rawHtmlOffsetSig !== undefined;
   const unreadCount = Math.max(0, latestKnownFloor - lastSeenFloor);
   const myFloors = Array.isArray(r.myFloors)
     ? normalizeMyFloors(r.myFloors.filter((v): v is number => typeof v === 'number'))
@@ -629,6 +644,9 @@ function sanitizeTrackedThread(raw: unknown, now: number): TrackedThread | null 
     lastSeenFloor,
     latestKnownFloor,
     ...(latestKnownPushCount !== undefined ? { latestKnownPushCount } : {}),
+    ...(hasHtmlStamp
+      ? { lastHtmlOffset: rawHtmlOffset, lastHtmlOffsetSig: rawHtmlOffsetSig }
+      : {}),
     unreadCount,
     myFloors,
     hasReplyToMe: unreadCount > 0 && Boolean(r.hasReplyToMe || firstReplyFloor !== null),

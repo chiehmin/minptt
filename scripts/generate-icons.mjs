@@ -77,6 +77,26 @@ async function renderSvgToPng(cdp, svg, size, outRelPath, opts = {}) {
   console.log(`  ✓ ${outRelPath} (${size}x${size})`);
 }
 
+async function renderSplashToPng(cdp, svg, width, height, outRelPath) {
+  await setViewport(cdp, width, height, 1, false);
+  await cdp.send('Emulation.setDefaultBackgroundColorOverride', { color: BG_RGBA });
+  const iconSize = Math.round(Math.min(width, height) * 0.34);
+  const html = `<!doctype html><html><body style="margin:0;width:${width}px;height:${height}px;display:grid;place-items:center;background:${BG_HEX};overflow:hidden;">${svg.replace('<svg ', `<svg width="${iconSize}" height="${iconSize}" style="display:block;" `)}</body></html>`;
+  await cdp.send('Page.setDocumentContent', {
+    frameId: (await cdp.send('Page.getFrameTree')).frameTree.frame.id,
+    html,
+  });
+  await sleep(60);
+  const { data } = await cdp.send('Page.captureScreenshot', {
+    format: 'png',
+    omitBackground: false,
+  });
+  const outPath = join(ROOT, outRelPath);
+  mkdirSync(dirname(outPath), { recursive: true });
+  writeFileSync(outPath, Buffer.from(data, 'base64'));
+  console.log(`  ✓ ${outRelPath} (${width}x${height})`);
+}
+
 let cdp = null;
 try {
   const target = await waitForDebugger(port);
@@ -145,6 +165,24 @@ try {
       `android/app/src/main/res/mipmap-${d}/ic_launcher_monochrome.png`,
       { transparent: true },
     );
+  }
+
+  // Android dark splash screens (replaces default Capacitor white/blue template)
+  const androidSplashes = [
+    ['android/app/src/main/res/drawable/splash.png', 480, 320],
+    ['android/app/src/main/res/drawable-port-mdpi/splash.png', 320, 480],
+    ['android/app/src/main/res/drawable-port-hdpi/splash.png', 480, 800],
+    ['android/app/src/main/res/drawable-port-xhdpi/splash.png', 720, 1280],
+    ['android/app/src/main/res/drawable-port-xxhdpi/splash.png', 960, 1600],
+    ['android/app/src/main/res/drawable-port-xxxhdpi/splash.png', 1280, 1920],
+    ['android/app/src/main/res/drawable-land-mdpi/splash.png', 480, 320],
+    ['android/app/src/main/res/drawable-land-hdpi/splash.png', 800, 480],
+    ['android/app/src/main/res/drawable-land-xhdpi/splash.png', 1280, 720],
+    ['android/app/src/main/res/drawable-land-xxhdpi/splash.png', 1600, 960],
+    ['android/app/src/main/res/drawable-land-xxxhdpi/splash.png', 1920, 1280],
+  ];
+  for (const [relPath, w, h] of androidSplashes) {
+    await renderSplashToPng(cdp, foregroundSvg, w, h, relPath);
   }
 
   console.log('Done!');

@@ -298,12 +298,19 @@ extension PttNativePlugin {
             call.reject("Missing image data", "INVALID_IMAGE_DATA")
             return
         }
+        let maxCleanBase64Len = ((Self.maxImageUploadBytes * 4) / 3) + 64
+        // Reject grossly oversized payloads before allocating a whitespace-stripped copy
+        // (still allows CRLF line wrapping every 64 chars).
+        if rawBase64.utf8.count > maxCleanBase64Len + (Self.maxImageUploadBytes / 24) {
+            call.reject("圖片超過 10 MB 上限", "IMAGE_TOO_LARGE")
+            return
+        }
         let cleanedBase64 = rawBase64.components(separatedBy: .whitespacesAndNewlines).joined()
         if cleanedBase64.isEmpty {
             call.reject("Empty image data", "INVALID_IMAGE_DATA")
             return
         }
-        if cleanedBase64.count > ((Self.maxImageUploadBytes * 4) / 3) + 64 {
+        if cleanedBase64.count > maxCleanBase64Len {
             call.reject("圖片超過 10 MB 上限", "IMAGE_TOO_LARGE")
             return
         }

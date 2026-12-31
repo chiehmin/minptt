@@ -362,12 +362,19 @@ final class PttNativeMediaManager {
                 call.reject("Missing image data", "INVALID_IMAGE_DATA");
                 return;
             }
+            int maxCleanBase64Len = ((MAX_IMAGE_UPLOAD_BYTES * 4) / 3) + 64;
+            // Reject grossly oversized payloads before allocating a whitespace-stripped copy
+            // (still allows CRLF line wrapping every 64 chars).
+            if (rawBase64.length() > maxCleanBase64Len + (MAX_IMAGE_UPLOAD_BYTES / 24)) {
+                call.reject("圖片超過 10 MB 上限", "IMAGE_TOO_LARGE");
+                return;
+            }
             String cleanedBase64 = rawBase64.replaceAll("\\s+", "");
             if (cleanedBase64.isEmpty()) {
                 call.reject("Empty image data", "INVALID_IMAGE_DATA");
                 return;
             }
-            if (cleanedBase64.length() > ((MAX_IMAGE_UPLOAD_BYTES * 4) / 3) + 64) {
+            if (cleanedBase64.length() > maxCleanBase64Len) {
                 call.reject("圖片超過 10 MB 上限", "IMAGE_TOO_LARGE");
                 return;
             }
@@ -899,6 +906,8 @@ final class PttNativeMediaManager {
                             ? "Image download timed out"
                             : "Image download failed";
                     call.reject(message, code, ex);
+                } catch (Exception ex) {
+                    call.reject("Image download failed", "SAVE_FAILED", ex);
                 } finally {
                     activeImageDownloads.remove(callRef);
                 }

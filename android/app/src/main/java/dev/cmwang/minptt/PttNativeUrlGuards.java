@@ -605,12 +605,24 @@ final class PttNativeUrlGuards {
     ) throws IOException {
         if (body == null) return new byte[0];
         int limit = Math.max(1024, Math.min(maxBytes, hardCapBytes));
-        if (!truncateAtLimit && body.contentLength() > limit) {
+        long contentLength = body.contentLength();
+        if (!truncateAtLimit && contentLength > limit) {
             httpCall.cancel();
             throw new ResponseTooLargeException("Response exceeds size safety limit");
         }
+        int initialCapacity = (contentLength > 0 && contentLength <= limit)
+            ? (int) contentLength
+            : Math.min(limit, 32 * 1024);
         InputStream in = body.byteStream();
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        final class ExactByteArrayOutputStream extends ByteArrayOutputStream {
+            ExactByteArrayOutputStream(int size) {
+                super(size);
+            }
+            byte[] toExactByteArray() {
+                return (count == buf.length) ? buf : toByteArray();
+            }
+        }
+        ExactByteArrayOutputStream out = new ExactByteArrayOutputStream(initialCapacity);
         boolean cancelledEarly = false;
         try {
             byte[] buf = new byte[8192];
@@ -634,7 +646,7 @@ final class PttNativeUrlGuards {
                 out.write(buf, 0, read);
                 total += read;
             }
-            return out.toByteArray();
+            return out.toExactByteArray();
         } finally {
             try {
                 in.close();

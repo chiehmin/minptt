@@ -88,11 +88,9 @@ export function useLongPress({
   }, []);
 
   useEffect(() => {
-    if (disabled || touchDisabled) {
-      touchActiveRef.current = false;
-      clearTimer();
-      startPosRef.current = null;
-    }
+    touchActiveRef.current = false;
+    clearTimer();
+    startPosRef.current = null;
   }, [disabled, touchDisabled, clearTimer]);
 
   useEffect(() => clearTimer, [clearTimer]);
@@ -218,6 +216,9 @@ export function useLongPress({
           startPosRef.current = null;
         }
         return;
+      }
+      if ((e.nativeEvent as { pointerType?: string }).pointerType === 'mouse') {
+        touchActiveRef.current = false;
       }
       const isTouch = touchActiveRef.current;
       const hadActiveTouchGesture = isTouch && startPosRef.current !== null;

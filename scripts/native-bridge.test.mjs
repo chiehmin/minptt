@@ -228,7 +228,8 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     expect(androidReadVault).toContain('InvalidKeyException');
     expect(androidReadVault).toContain('UnrecoverableKeyException');
     expect(androidReadVault).toContain('InvalidAlgorithmParameterException');
-    expect(androidReadVault).toContain('IllegalBlockSizeException');
+    expect(androidReadVault).toContain('encrypted.length < 16');
+    expect(androidReadVault).not.toMatch(/catch\s*\([^)]*IllegalBlockSizeException/);
     expect(androidReadVault).toContain('deleteSecretKeyLocked();');
     expect(androidReadVault).not.toContain('.apply()');
     // writeCredentialVaultLocked retries once on key invalidation and uses checked .commit()
@@ -898,7 +899,7 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     expect(tfWorkflow).toContain('testflight-nightly-noop-{0}');
     expect(tfWorkflow).toContain("vars.AUTO_TESTFLIGHT_NIGHTLY == 'true'");
     expect(tfWorkflow).toContain('github.event.workflow_run.head_repository.full_name == github.repository');
-    expect(tfWorkflow).toContain('mobile.yml/runs?branch=main&event=push&status=completed&per_page=1');
+    expect(tfWorkflow).toContain('mobile.yml/runs?branch=main&event=push&status=success&per_page=1');
     expect(tfWorkflow).toContain('UPSTREAM_RUN_ATTEMPT');
     expect(tfWorkflow).toContain('RELEASE_TAG_AT_SHA');
 

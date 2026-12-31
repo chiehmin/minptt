@@ -503,5 +503,34 @@ describe('Nest deleted-floor gap polling deltas', () => {
       4,
     );
     expect(multi.pushes.map((p) => p.floor)).toEqual([7, 8]);
+
+    // Duplicate explicit floors inside the same delta keep their floor for dedup (no phantom floor)
+    const dupDelta = parsePushDelta(
+      '<div class="comment" data-comment-floor="3"><span class="comment-userid">c</span><span class="comment-content">f3</span></div>' +
+        '<div class="comment" data-comment-floor="3"><span class="comment-userid">c</span><span class="comment-content">f3 dup</span></div>',
+      base.authorId,
+      3,
+    );
+    expect(dupDelta.pushes.map((p) => p.floor)).toEqual([3, 3]);
+    expect(dedupeNestPushesByFloor(base.pushes, dupDelta.pushes, dupDelta.media, true).pushes).toHaveLength(0);
+
+    // First migrated Nest delta on a legacy article preserves monotonic floor order for trailing .push
+    const legacyBase = makeDetail({
+      commentMode: undefined,
+      pushes: [
+        { floor: 1, tag: '推', userId: 'a', content: 'f1', segments: [], ipDatetime: '12/31 01:00', isOp: false, media: [] },
+        { floor: 2, tag: '推', userId: 'b', content: 'f2', segments: [], ipDatetime: '12/31 01:01', isOp: false, media: [] },
+      ],
+      stats: { total: 2, push: 2, boo: 0, arrow: 0, score: 2 },
+    });
+    const migratedDelta = parsePushDelta(
+      '<div class="comment" data-comment-floor="5"><span class="comment-userid">e</span><span class="comment-content">f5</span></div>' +
+        '<div class="push"><span class="hl push-tag">推 </span><span class="f3 hl push-userid">f</span><span class="f3 push-content">: f6</span><span class="push-ipdatetime"> 12/31 01:06</span></div>',
+      legacyBase.authorId,
+      2,
+    );
+    const migratedUpdated = appendPushesToArticleDetail(legacyBase, migratedDelta.pushes, migratedDelta.media);
+    expect(migratedUpdated.commentMode).toBe('nest');
+    expect(migratedUpdated.pushes.map((p) => p.floor)).toEqual([1, 2, 5, 6]);
   });
 });

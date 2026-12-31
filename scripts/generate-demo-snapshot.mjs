@@ -79,6 +79,7 @@ export function stripOver18FromSnapshot(snapshot) {
     scannedBoards: Array.isArray(rawHot.scannedBoards)
       ? rawHot.scannedBoards.filter((b) => !isExcluded(b))
       : [],
+    skippedOver18Boards: [],
   };
   const boards = {};
   if (snapshot.boards && typeof snapshot.boards === 'object') {

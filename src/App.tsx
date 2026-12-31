@@ -3037,8 +3037,8 @@ function MinPttAppShell() {
         openLoginModal('default');
         return;
       }
+      setMobileView('list');
       if (!isDesktopViewportRef.current) {
-        setMobileView('list');
         clearArticleSelection();
       }
       setMailPrefill({ to: userId, subject: subjectHint, nonce: Date.now() });
@@ -3306,10 +3306,13 @@ function MinPttAppShell() {
   const showMobileBottomNav =
     shellLayout.navPlacement === 'bottom' && (!isMobileReader || isReaderPeeking);
 
-  // If the user unfolds a foldable into 2-pane mode while reading a tracked article inside 信箱,
-  // hand the open article off to the 2-pane board+reader workspace so it stays visible.
+  // If the user unfolds a foldable into 2-pane mode (false -> true transition) while reading
+  // a tracked article inside 信箱, hand the open article off to the 2-pane workspace so it stays visible.
+  const prevIsDesktopForUnfoldRef = useRef(isDesktopViewport);
   useEffect(() => {
-    if (isDesktopViewport && activeSection === 'mail' && mobileView === 'reader' && selectedArticle) {
+    const wasDesktop = prevIsDesktopForUnfoldRef.current;
+    prevIsDesktopForUnfoldRef.current = isDesktopViewport;
+    if (!wasDesktop && isDesktopViewport && activeSection === 'mail' && mobileView === 'reader' && selectedArticle) {
       handleSelectBookmark(selectedArticle.board, selectedArticle.id, { keepPendingJump: true });
     }
   }, [isDesktopViewport, activeSection, mobileView, selectedArticle, handleSelectBookmark]);

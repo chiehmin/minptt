@@ -24,7 +24,6 @@ import java.util.Locale;
 import java.util.Set;
 import javax.crypto.AEADBadTagException;
 import javax.crypto.Cipher;
-import javax.crypto.IllegalBlockSizeException;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
@@ -131,6 +130,12 @@ final class PttNativeCredentialVault {
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             byte[] iv = Base64.decode(ivB64, Base64.NO_WRAP);
             byte[] encrypted = Base64.decode(dataB64, Base64.NO_WRAP);
+            // AES-GCM with a 128-bit auth tag requires at least 16 bytes of ciphertext.
+            // Reject truncated payloads explicitly instead of wiping on IllegalBlockSizeException,
+            // which AOSP AndroidKeyStore can throw as a wrapper around transient KeyStore errors.
+            if (encrypted.length < 16) {
+                throw new IllegalArgumentException("Truncated AES-GCM credential payload");
+            }
             cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(128, iv));
             String jsonStr = new String(cipher.doFinal(encrypted), StandardCharsets.UTF_8);
             JSONObject payload = new JSONObject(jsonStr);
@@ -189,7 +194,7 @@ final class PttNativeCredentialVault {
             deleteSecretKeyLocked();
             deleteVaultLocked();
             return new CredentialVault(null, new ArrayList<>());
-        } catch (AEADBadTagException | IllegalBlockSizeException | InvalidAlgorithmParameterException | JSONException | IllegalArgumentException ex) {
+        } catch (AEADBadTagException | InvalidAlgorithmParameterException | JSONException | IllegalArgumentException ex) {
             // Ciphertext tampered or payload permanently corrupted: wipe vault cleanly
             deleteVaultLocked();
             return new CredentialVault(null, new ArrayList<>());

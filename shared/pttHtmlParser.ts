@@ -1171,12 +1171,9 @@ export function createPttHtmlParser<TNode, TEl extends TNode>(
     let nextFloor = Math.max(0, startFloor);
     const usedDeltaFloors = new Set<number>();
     const allocateDeltaFloor = (explicitFloor?: number): number => {
-      if (
-        explicitFloor !== undefined &&
-        Number.isInteger(explicitFloor) &&
-        explicitFloor > 0 &&
-        !usedDeltaFloors.has(explicitFloor)
-      ) {
+      if (explicitFloor !== undefined && Number.isInteger(explicitFloor) && explicitFloor > 0) {
+        // Preserve duplicate explicit floors so downstream `dedupeNestPushesByFloor` drops them
+        // instead of turning a duplicated delta node into a phantom new floor.
         usedDeltaFloors.add(explicitFloor);
         if (explicitFloor > nextFloor) nextFloor = explicitFloor;
         return explicitFloor;

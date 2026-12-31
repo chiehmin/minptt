@@ -86,18 +86,27 @@ jobs:
               exit 1
             fi
             if [[ "${UPSTREAM_RUN_ATTEMPT}" =~ ^[0-9]+$ ]] && [ "${UPSTREAM_RUN_ATTEMPT}" -gt 1 ]; then
-              BUILD_NUMBER="${UPSTREAM_RUN_NUMBER}.0.${UPSTREAM_RUN_ATTEMPT}"
+              # Use GITHUB_RUN_NUMBER (same monotonic segment space as workflow_dispatch) so
+              # re-running mobile.yml #N after a manual dispatch stays strictly higher than N.<prev_tf>.
+              BUILD_NUMBER="${UPSTREAM_RUN_NUMBER}.${GITHUB_RUN_NUMBER}"
             else
               BUILD_NUMBER="${UPSTREAM_RUN_NUMBER}"
             fi
           else
-            MOBILE_RUN_NUMBER="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/mobile.yml/runs?branch=main&event=push&status=completed&per_page=1" --jq '.workflow_runs[0].run_number // 0')"
+            MOBILE_RUN_NUMBER="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/mobile.yml/runs?branch=main&event=push&status=success&per_page=1" --jq '.workflow_runs[0].run_number // 0')"
             if [[ ! "${MOBILE_RUN_NUMBER}" =~ ^[0-9]+$ ]]; then
               echo "::error::Failed to resolve latest mobile.yml run_number (got '${MOBILE_RUN_NUMBER}')."
               exit 1
             fi
             # Strictly ordered between mobile.yml #N and #(N+1) so manual runs stay monotonic.
             BUILD_NUMBER="${MOBILE_RUN_NUMBER}.${GITHUB_RUN_NUMBER}"
+          fi
+          if [[ "${GITHUB_RUN_ATTEMPT:-1}" =~ ^[0-9]+$ ]] && [ "${GITHUB_RUN_ATTEMPT}" -gt 1 ]; then
+            if [[ "${BUILD_NUMBER}" == *.* ]]; then
+              BUILD_NUMBER="${BUILD_NUMBER}.${GITHUB_RUN_ATTEMPT}"
+            else
+              BUILD_NUMBER="${BUILD_NUMBER}.0.${GITHUB_RUN_ATTEMPT}"
+            fi
           fi
           SKIP_UPLOAD="false"
           TAG_EXACT_MATCH="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/v${IOS_MARKETING_VERSION}" --jq "type == \"object\" and .ref == \"refs/tags/v${IOS_MARKETING_VERSION}\"" 2>/dev/null || echo "false")"

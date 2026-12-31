@@ -13,33 +13,34 @@ installKeyboardInsetSync();
 // Register PWA Service Worker only on Web (not inside Capacitor native WebView or Demo builds)
 if (import.meta.env.PROD && !isNativeApp() && !isDemoMode() && 'serviceWorker' in navigator) {
   const SW_RELOAD_GUARD_KEY = 'minptt_sw_chunk_reload_ts';
-  const triggerGuardedReload = () => {
+  let hadController = Boolean(navigator.serviceWorker.controller);
+  let reloading = false;
+  const triggerGuardedReload = (): boolean => {
+    if (reloading) return false;
     try {
       const now = Date.now();
       const prev = Number(window.sessionStorage.getItem(SW_RELOAD_GUARD_KEY) || '0');
-      if (Number.isFinite(prev) && now - prev < 10_000) return;
+      if (Number.isFinite(prev) && now - prev < 10_000) return false;
       window.sessionStorage.setItem(SW_RELOAD_GUARD_KEY, String(now));
     } catch {
-      // sessionStorage may throw in restricted contexts; still allow reload once per page load
+      // Without sessionStorage we cannot guard against an infinite reload loop; skip auto-reload.
+      return false;
     }
+    reloading = true;
     window.location.reload();
+    return true;
   };
-  let hadController = Boolean(navigator.serviceWorker.controller);
-  let reloading = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (!hadController) {
       hadController = true;
       return;
     }
-    if (reloading) return;
-    reloading = true;
     triggerGuardedReload();
   });
   window.addEventListener('vite:preloadError', (event) => {
-    event.preventDefault();
-    if (reloading) return;
-    reloading = true;
-    triggerGuardedReload();
+    if (triggerGuardedReload()) {
+      event.preventDefault();
+    }
   });
   window.addEventListener('load', () => {
     navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch(() => {});

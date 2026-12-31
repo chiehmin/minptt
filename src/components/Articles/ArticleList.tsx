@@ -696,10 +696,12 @@ export const ArticleList = React.memo(function ArticleList({
       }
       if (reversedAutoLoadTokenRef.current === token) return false;
       if (Date.now() < reversedAutoLoadCooldownUntilRef.current) return false;
+      let prevZeroGrowthState: { key: string; count: number; lastVisibleCount: number } | null = null;
       if (!opts?.force && !opts?.countAsAutoFill) {
         const curKey = normalAutoFillKeyRef.current;
         const curVisible = visibleArticlesLengthRef.current;
         const prev = reversedZeroGrowthRef.current;
+        prevZeroGrowthState = { ...prev };
         if (prev.key !== curKey || prev.lastVisibleCount < 0 || curVisible > prev.lastVisibleCount) {
           reversedZeroGrowthRef.current = { key: curKey, count: 0, lastVisibleCount: curVisible };
         } else if (prev.count >= 2) {
@@ -758,6 +760,13 @@ export const ArticleList = React.memo(function ArticleList({
               autoFillCountRef.current.lastAttemptArticleCount === startArticleCount
             ) {
               autoFillCountRef.current = prevAutoFillState;
+            }
+            if (
+              prevZeroGrowthState &&
+              reversedZeroGrowthRef.current.key === normalAutoFillKeyRef.current
+            ) {
+              reversedZeroGrowthRef.current = prevZeroGrowthState;
+              if (mountedRef.current) setReversedZeroGrowthCapped(false);
             }
             if (
               pendingAutoFillAnchorRef.current?.scrollKey === scrollKey &&
@@ -1154,6 +1163,14 @@ export const ArticleList = React.memo(function ArticleList({
   // Auto-fill short initial pages in reversed mode (e.g. newly rolled-over index page with 2 articles)
   useEffect(() => {
     if (!isReversedBoardList || loading) {
+      if (loading) {
+        reversedZeroGrowthRef.current = {
+          key: normalAutoFillKeyRef.current,
+          count: 0,
+          lastVisibleCount: -1,
+        };
+        setReversedZeroGrowthCapped(false);
+      }
       if (autoFillCountRef.current.scrollKey !== scrollKey || loading) {
         autoFillCountRef.current = {
           scrollKey,

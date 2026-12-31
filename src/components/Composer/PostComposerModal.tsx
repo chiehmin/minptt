@@ -1122,7 +1122,7 @@ export function PostComposerModal({
           {/* Top Bar */}
           <div
             {...(keyboardOpen ? {} : sheetSwipe.handleProps)}
-            className={`flex shrink-0 items-center justify-between gap-2 px-3.5 pt-0.5 pb-2.5 select-none sm:py-2.5 ${
+            className={`flex shrink-0 items-center justify-between gap-2 pt-0.5 pr-3 pb-2.5 pl-2 select-none sm:py-2.5 sm:pr-4 sm:pl-3 ${
               keyboardOpen ? '' : 'cursor-grab active:cursor-grabbing'
             }`}
           >
@@ -1188,7 +1188,7 @@ export function PostComposerModal({
                   onClick={handleClearDraft}
                   title={isEdit ? '還原修改' : '清除草稿'}
                   aria-label={isEdit ? '還原修改' : '清除草稿'}
-                  className="flex h-10 w-10 items-center justify-center rounded-xl text-[var(--text-muted)] transition active:scale-95 hover:bg-rose-500/10 hover:text-rose-400"
+                  className="flex h-9 w-9 items-center justify-center rounded-xl text-[var(--text-muted)] transition active:scale-95 hover:bg-rose-500/10 hover:text-rose-400"
                 >
                   <Trash2 className="h-4 w-4" />
                 </button>
@@ -1227,7 +1227,7 @@ export function PostComposerModal({
 
         {/* Unsaved Draft Close Confirmation Guard */}
         {confirmCloseDraft && (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-300">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/10 px-3 py-2.5 text-xs text-amber-300 sm:px-4">
             <span className="font-medium">
               {isEdit ? '修改草稿已暫存於本機，確定離開編輯？' : '草稿已暫存於本機，確定離開撰文？'}
             </span>
@@ -1264,10 +1264,10 @@ export function PostComposerModal({
         {/* Body Area */}
         <div
           ref={sheetSwipe.scrollRef}
-          className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto overscroll-contain px-4 py-3"
+          className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto overscroll-contain px-3 py-2.5 sm:px-4 sm:py-3"
         >
           {demoMode && (
-            <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-200">
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2.5 text-xs text-emerald-200">
               <span>{DEMO_READONLY_NOTICE}</span>
               <a
                 href={DEMO_APP_DOWNLOAD_URL}
@@ -1282,7 +1282,7 @@ export function PostComposerModal({
           )}
 
           {needsLogin && (
-            <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2.5 text-xs text-amber-200">
               <span>{isEdit ? '編輯文章需要先登入 PTT 帳號' : '發表或回覆文章需要先登入 PTT 帳號'}</span>
               <button
                 type="button"
@@ -1299,7 +1299,7 @@ export function PostComposerModal({
             <div
               role="status"
               data-testid="composer-submitting-status"
-              className={`flex items-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-medium ${
+              className={`flex items-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-medium ${
                 !bbs.isAuthenticated
                   ? 'border-amber-500/25 bg-amber-500/10 text-amber-300'
                   : 'border-emerald-500/25 bg-emerald-500/10 text-emerald-400'
@@ -1324,7 +1324,7 @@ export function PostComposerModal({
             <div
               role="alert"
               data-testid="composer-anonymous-prompt"
-              className="space-y-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200"
+              className="space-y-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2.5 text-xs text-amber-200"
             >
               <div className="flex items-start gap-2">
                 <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
@@ -1359,7 +1359,7 @@ export function PostComposerModal({
           )}
 
           {error && (
-            <div className="flex items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-300">
+            <div className="flex items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-xs text-rose-300">
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
               <span>{error}</span>
             </div>
@@ -1368,7 +1368,7 @@ export function PostComposerModal({
           {/* Category Quick Chips (New Post only) */}
           {!isReply && !isEdit && (
             <div>
-              <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5 text-[0.75rem]">
+              <div className="no-scrollbar -mx-3 flex items-center gap-1.5 overflow-x-auto overscroll-x-contain px-3 pb-0.5 text-[0.75rem] sm:-mx-4 sm:px-4">
                 {QUICK_CATEGORIES.map((cat) => (
                   <button
                     key={cat}
@@ -1379,7 +1379,7 @@ export function PostComposerModal({
                       skipFlushOnUnmountRef.current = false;
                       setCategory((cur) => (cur === cat ? '' : cat));
                     }}
-                    className={`inline-flex min-h-[2.125rem] shrink-0 items-center rounded-full px-3 py-1.5 font-medium transition disabled:opacity-50 ${
+                    className={`inline-flex min-h-[2.125rem] shrink-0 items-center rounded-full px-2.5 py-1 font-medium transition disabled:opacity-50 ${
                       category === cat
                         ? 'bg-[var(--accent)] font-semibold text-[var(--accent-fg)]'
                         : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -1440,7 +1440,7 @@ export function PostComposerModal({
                 skipFlushOnUnmountRef.current = false;
                 setQuoteOriginal((v) => !v);
               }}
-              className={`flex items-center justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-app)]/70 px-3.5 py-2.5 transition ${
+              className={`flex items-center justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-app)]/70 px-3 py-2.5 transition ${
                 submitting ? 'cursor-default opacity-60' : 'cursor-pointer active:bg-[var(--bg-hover)]'
               }`}
             >
@@ -1465,7 +1465,7 @@ export function PostComposerModal({
             <div
               role="alert"
               data-testid="edit-body-load-error"
-              className="flex items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-300"
+              className="flex items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-300"
             >
               <span className="min-w-0 flex-1">
                 內文載入失敗（{bodyLoadError}），仍可單獨修改標題
@@ -1502,7 +1502,7 @@ export function PostComposerModal({
                     : '輸入文章內文（支援自動保存草稿）...'
               }
               disabled={submitting || (isEdit && !bodyReady)}
-              className="min-h-[8rem] flex-1 resize-none rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-app)] p-3.5 text-[0.9375rem] leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none disabled:opacity-60"
+              className="min-h-[8rem] flex-1 resize-none rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-app)] p-3 text-[0.9375rem] leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none disabled:opacity-60"
             />
             {isEdit && loadingBody && (
               <div
@@ -1569,7 +1569,7 @@ export function PostComposerModal({
             <div
               role={mediaFeedback.kind === 'error' ? 'alert' : 'status'}
               data-testid="composer-media-feedback"
-              className={`flex items-center gap-1.5 border-b border-[var(--border-subtle)] px-4 py-1.5 text-xs ${
+              className={`flex items-center gap-1.5 border-b border-[var(--border-subtle)] px-3 py-1.5 text-xs sm:px-4 ${
                 mediaFeedback.kind === 'error'
                   ? 'bg-rose-500/10 text-rose-300'
                   : mediaFeedback.kind === 'success'
@@ -1583,7 +1583,7 @@ export function PostComposerModal({
               <span className="min-w-0 flex-1 truncate">{mediaFeedback.message}</span>
             </div>
           )}
-          <div className="flex items-center justify-between gap-2 px-3.5 py-1.5">
+          <div className="flex items-center justify-between gap-2 px-3 py-1.5 sm:px-4">
             <div className="flex min-w-0 items-center gap-1.5">
               <button
                 type="button"

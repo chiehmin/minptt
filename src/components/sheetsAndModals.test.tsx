@@ -4595,4 +4595,72 @@ describe('Bottom sheets, modals & UI audit regression tests', () => {
     expect(enabledReconnectBtn.disabled).toBe(false);
     view8.unmount();
   });
+
+  it('PostComposerModal aligns mobile full-screen px-3 margins, edge-bleed category chips, p-3 textarea axis, and h-9 trash icon', () => {
+    mocks.bbsSnapshot = {
+      ...mocks.bbsSnapshot,
+      status: 'logged_in',
+      isAuthenticated: true,
+      username: 'tester',
+      lastError: null,
+      ddosBlockedUntil: null,
+      autoLoginBlockedUntil: null,
+    };
+    const view = renderWithStore(
+      <PostComposerModal
+        target={{ kind: 'post', board: 'Test' }}
+        onClose={() => {}}
+        onOpenLogin={() => {}}
+        onPublished={() => {}}
+      />,
+    );
+    const dialog = view.container.querySelector('[role="dialog"]') as HTMLElement;
+    expect(dialog).not.toBeNull();
+
+    const closeBtn = dialog.querySelector('button[aria-label="關閉撰文視窗"]') as HTMLButtonElement;
+    const submitBtn = dialog.querySelector('button[type="submit"]') as HTMLButtonElement;
+    const topBar = closeBtn.parentElement?.parentElement as HTMLElement;
+    expect(topBar.className).toContain('pl-2');
+    expect(topBar.className).toContain('pr-3');
+    expect(topBar.className).toContain('sm:pl-3');
+    expect(topBar.className).toContain('sm:pr-4');
+    expect(closeBtn.className).toContain('h-9');
+    expect(closeBtn.className).toContain('w-9');
+    expect(submitBtn.className).toContain('h-10');
+
+    const titleInput = dialog.querySelector('input[type="text"]') as HTMLInputElement;
+    const titleBox = titleInput.parentElement as HTMLElement;
+    const bodyScroll = titleBox.parentElement as HTMLElement;
+    expect(bodyScroll.className).toContain('px-3');
+    expect(bodyScroll.className).toContain('sm:px-4');
+    expect(bodyScroll.className).not.toContain(' px-4 ');
+
+    const firstChip = Array.from(dialog.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === '[閒聊]',
+    ) as HTMLButtonElement;
+    const chipStrip = firstChip.parentElement as HTMLElement;
+    expect(chipStrip.className).toContain('-mx-3');
+    expect(chipStrip.className).toContain('px-3');
+    expect(chipStrip.className).toContain('sm:-mx-4');
+    expect(chipStrip.className).toContain('sm:px-4');
+    expect(chipStrip.className).toContain('overscroll-x-contain');
+
+    const textarea = dialog.querySelector('textarea') as HTMLTextAreaElement;
+    expect(textarea.classList.contains('p-3')).toBe(true);
+    expect(textarea.classList.contains('p-3.5')).toBe(false);
+
+    const uploadBtn = dialog.querySelector(
+      '[data-testid="composer-upload-image-btn"]',
+    ) as HTMLButtonElement;
+    const footerBar = uploadBtn.parentElement?.parentElement as HTMLElement;
+    expect(footerBar.className).toContain('px-3');
+    expect(footerBar.className).toContain('sm:px-4');
+
+    act(() => setNativeInputValue(textarea, '草稿測試'));
+    const clearBtn = dialog.querySelector('button[aria-label="清除草稿"]') as HTMLButtonElement;
+    expect(clearBtn).not.toBeNull();
+    expect(clearBtn.className).toContain('h-9');
+    expect(clearBtn.className).toContain('w-9');
+    view.unmount();
+  });
 });

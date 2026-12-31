@@ -20,6 +20,10 @@
 #undef CPULIMIT_PER_DAY
 #define CPULIMIT_PER_DAY (300)
 
+/* Match production PTT1/PTT2 pager (pmore) instead of legacy minimore. */
+#undef USE_PMORE
+#define USE_PMORE
+
 #undef CONFIG_DEBUGSLEEP
 #undef CONFIG_HUGEPAGES
 #undef NOFLOODING

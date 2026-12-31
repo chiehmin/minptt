@@ -65,6 +65,30 @@ static const seed_board_t kSeedBoards[] = {
         0,
         0,
     },
+#if IS_ENABLED(CONFIG_NEST)
+    /* BRDNAME_SIZE is 13 (max 12 ASCII chars + NUL). */
+    {
+        "TestNest",
+        "TEST",
+        "Nest Multiline & Rating Board",
+        BRD_SCORE,
+        0,
+    },
+    {
+        "TestNestUp",
+        "TEST",
+        "Nest Rating Upvote-Only Board",
+        BRD_SCORE | BRD_NO_DOWNVOTE,
+        0,
+    },
+    {
+        "TestNestRO",
+        "TEST",
+        "Nest Read-Only Comments Board",
+        BRD_SCORE | BRD_COMMENT_READONLY,
+        0,
+    },
+#endif
 };
 
 static int gem_answers(void) {

@@ -9162,7 +9162,7 @@ export class PttBbsSession {
           // Started directly in vtextarea multiline mode: clear existing rows with bounded ^Y loop
           // and verify the editable area is actually blank before writing the replacement text.
           for (let i = 0; i < NEST_COMMENT_MAX_ROWS + 2; i++) {
-            if (isNewCommentMultilineEditorEmpty(this.getScreenLines())) {
+            if (isNewCommentMultilineEditorEmpty(this.getScreenLines(), this.screen.getRows())) {
               break;
             }
             const beforeDel = this.screen.getPlainText();
@@ -9176,7 +9176,7 @@ export class PttBbsSession {
             if (afterDel === beforeDel) break;
           }
 
-          if (!isNewCommentMultilineEditorEmpty(this.getScreenLines())) {
+          if (!isNewCommentMultilineEditorEmpty(this.getScreenLines(), this.screen.getRows())) {
             this.sendRaw(KEY_CTRL_C, opEpoch);
             const afterAbort = await this.waitForLines(
               (l) =>

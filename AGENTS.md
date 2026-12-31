@@ -53,9 +53,11 @@ npm run test:live     # Human-only readonly PTT BBS smoke (1 WS, 24h cooldown, 1
 npm run test:live:http # Stateless www.ptt.cc HTTPS-only smoke (0 BBS logins, 0 credentials, 0 writes)
 npm run test:live:dry # Dry-run liveGuard lockfile/cooldown/budget check (0 network calls)
 npm run test:live:status # Print current PTT live cooldown/lockout state and rolling budget
-npm run bbs:docker:up # Build & start isolated self-hosted Docker pttbbs on 127.0.0.1:3023 (0 PTT hits)
+npm run bbs:docker:up # Pull & start isolated Docker pttbbs (classic) on 127.0.0.1:3023 (0 PTT hits)
+npm run bbs:docker:up:nest # Pull & start isolated Docker pttbbs (CONFIG_NEST) on 127.0.0.1:3023 (0 PTT hits)
+npm run bbs:docker:build # Build from source & start classic Docker pttbbs (also bbs:docker:build:nest)
 npm run bbs:docker:down # Stop & remove disposable Docker pttbbs container (resets seeded state)
-npm run test:bbs:docker # Run full read/write BBS E2E suite against local Docker pttbbs (0 PTT hits; also in CI bbs-e2e.yml)
+npm run test:bbs:docker # Run classic read/write BBS E2E suite against local Docker pttbbs (0 PTT hits; also test:bbs:docker:nest & CI bbs-e2e.yml)
 npm run build:mobile  # Build standalone mobile web bundle (VITE_MOBILE_BUILD=1)
 npm run build:mobile:appstore  # Build App Store mobile bundle (disables in-app self-update)
 npm run build:mobile:playstore # Build Play Store mobile bundle (disables in-app self-update)

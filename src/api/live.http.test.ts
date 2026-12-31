@@ -4,7 +4,7 @@
 // Runs in Node environment (native fetch + Cookie header) and mounts a lightweight
 // happy-dom DOMParser only for the DOMParser === Cheerio parity check.
 import { Window } from 'happy-dom';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi, type TestContext } from 'vitest';
 import { selectUnifiedHotScanBoards } from '../../shared/hotRank';
 import { extractPollOffsetSig } from '../../shared/polling';
 import {
@@ -29,10 +29,62 @@ import {
 } from '../lib/trackedThreadsStore';
 
 const RUN_LIVE_HTTP = process.env.PTT_LIVE_HTTP === '1';
+const WARN_ON_HTTP_BLOCK = process.env.PTT_LIVE_HTTP_WARN_ON_BLOCK === '1';
 const POLITE_DELAY_MS = 300;
 let httpBlockedReason: string | null = null;
+let warnedHttpBlock = false;
 let liveNativeBridgeEnabled = false;
 const activeLiveRequests = new Map<string, AbortController>();
+
+function isHttpBlockStatus(status: number): boolean {
+  return status === 403 || status === 429 || status === 503 || (status >= 520 && status <= 526);
+}
+
+const HTTP_BLOCK_ERROR_RE =
+  /(?:HTTP\s+(403|429|503|52[0-6])\b|PTT 回傳錯誤狀態碼\s*\((403|429|503|52[0-6])\))/;
+
+function extractHttpBlockReason(err: unknown): string | null {
+  const msg = err instanceof Error ? err.message : String(err);
+  if (msg.includes('[live-http] Aborted — earlier HTTP block:')) {
+    return httpBlockedReason ?? msg;
+  }
+  const match = HTTP_BLOCK_ERROR_RE.exec(msg);
+  if (!match) return null;
+  const code = match[1] || match[2];
+  return `HTTP ${code} (${msg})`;
+}
+
+function skipIfHttpBlocked(ctx: TestContext): void {
+  if (!httpBlockedReason) return;
+  if (!WARN_ON_HTTP_BLOCK) {
+    throw new Error(`[live-http] Aborted — earlier HTTP block: ${httpBlockedReason}`);
+  }
+  if (!warnedHttpBlock) {
+    warnedHttpBlock = true;
+    const notice = `[live-http] Skipping remaining www.ptt.cc HTTPS smoke checks due to upstream/WAF block: ${httpBlockedReason}`;
+    console.warn(notice);
+    if (process.env.GITHUB_ACTIONS === 'true') {
+      console.log(`::warning::${notice.replace(/\r?\n/g, ' ')}`);
+    }
+  }
+  ctx.skip();
+}
+
+async function runOrWarnOnHttpBlock(ctx: TestContext, fn: () => Promise<void>): Promise<void> {
+  skipIfHttpBlocked(ctx);
+  try {
+    await fn();
+  } catch (err) {
+    const reason = extractHttpBlockReason(err);
+    if (reason) {
+      if (!httpBlockedReason) {
+        httpBlockedReason = reason;
+      }
+      skipIfHttpBlocked(ctx);
+    }
+    throw err;
+  }
+}
 
 vi.mock('../native/pttNative', () => ({
   isNativeApp: () => liveNativeBridgeEnabled,
@@ -66,7 +118,7 @@ vi.mock('../native/pttNative', () => ({
           headers: opts.headers,
           signal: ac.signal,
         });
-        if (res.status === 403 || res.status === 429 || res.status === 503) {
+        if (isHttpBlockStatus(res.status)) {
           httpBlockedReason = `HTTP ${res.status} on ${opts.url}`;
         }
         const body = res.status === 304 ? '' : await res.text();
@@ -112,7 +164,7 @@ async function fetchPublicPttHtml(path: string, over18 = true): Promise<string> 
     headers,
     signal: AbortSignal.timeout(12_000),
   });
-  if (res.status === 403 || res.status === 429 || res.status === 503) {
+  if (isHttpBlockStatus(res.status)) {
     httpBlockedReason = `HTTP ${res.status} on ${path}`;
     throw new Error(httpBlockedReason);
   }
@@ -150,86 +202,90 @@ describe.skipIf(!RUN_LIVE_HTTP)('Live www.ptt.cc HTTPS-only smoke (0 BBS logins,
   });
   it(
     'loads hot boards, over18 gate, Boy-Girl hyphenated index, and unified hot feed',
-    async () => {
-      assertNotHttpBlocked();
-      const hotBoards = await getHotBoards(true);
-      expect(hotBoards.length).toBeGreaterThan(20);
-      await politeDelay();
+    async (ctx) =>
+      runOrWarnOnHttpBlock(ctx, async () => {
+        assertNotHttpBlocked();
+        const hotBoards = await getHotBoards(true);
+        expect(hotBoards.length).toBeGreaterThan(20);
+        await politeDelay();
 
-      const gated = await getBoardArticles({ board: 'Gossiping', over18: false, refresh: true });
-      expect(gated.requiresOver18).toBe(true);
-      await politeDelay();
+        const gated = await getBoardArticles({ board: 'Gossiping', over18: false, refresh: true });
+        expect(gated.requiresOver18).toBe(true);
+        await politeDelay();
 
-      const boyGirl = await getBoardArticles({ board: 'Boy-Girl', over18: true, refresh: true });
-      expect(boyGirl.requiresOver18).toBeFalsy();
-      expect(boyGirl.articles.length).toBeGreaterThan(0);
-      await politeDelay();
+        const boyGirl = await getBoardArticles({ board: 'Boy-Girl', over18: true, refresh: true });
+        expect(boyGirl.requiresOver18).toBeFalsy();
+        expect(boyGirl.articles.length).toBeGreaterThan(0);
+        await politeDelay();
 
-      const sampleFavs = ['NBA', 'Stock', 'Gossiping', 'C_Chat', 'Baseball', 'MobileComm'];
-      const selected = selectUnifiedHotScanBoards({ hotBoards, favorites: sampleFavs });
-      expect(selected.length).toBeGreaterThanOrEqual(16);
+        const sampleFavs = ['NBA', 'Stock', 'Gossiping', 'C_Chat', 'Baseball', 'MobileComm'];
+        const selected = selectUnifiedHotScanBoards({ hotBoards, favorites: sampleFavs });
+        expect(selected.length).toBeGreaterThanOrEqual(16);
 
-      const hotRes = await getHotArticles({
-        mode: 'unified',
-        favorites: sampleFavs,
-        over18: true,
-        refresh: true,
-      });
-      expect(hotRes.articles.length).toBeGreaterThanOrEqual(20);
-    },
+        const hotRes = await getHotArticles({
+          mode: 'unified',
+          favorites: sampleFavs,
+          over18: true,
+          refresh: true,
+        });
+        expect(hotRes.articles.length).toBeGreaterThanOrEqual(20);
+      }),
     60_000,
   );
 
   it(
     'parses live NBA metaline-stripped boxscore with hasAnsiArt === true and no 閱讀文章 leak',
-    async () => {
-      const targetId = 'M.1798265140.A.C62';
-      const detail = await getArticleDetail({
-        board: 'NBA',
-        articleId: targetId,
-        over18: true,
-        refresh: false,
-      });
-      expect(detail.title).not.toContain('閱讀文章');
-      expect(detail.author.trim().length).toBeGreaterThan(0);
-      expect(detail.date.trim().length).toBeGreaterThan(0);
-      expect(detail.lines.length).toBeGreaterThan(50);
-      expect(detail.hasAnsiArt).toBe(true);
-      expect(detail.pushes.length).toBeGreaterThan(0);
-    },
+    async (ctx) =>
+      runOrWarnOnHttpBlock(ctx, async () => {
+        const targetId = 'M.1798265140.A.C62';
+        const detail = await getArticleDetail({
+          board: 'NBA',
+          articleId: targetId,
+          over18: true,
+          refresh: false,
+        });
+        expect(detail.title).not.toContain('閱讀文章');
+        expect(detail.author.trim().length).toBeGreaterThan(0);
+        expect(detail.date.trim().length).toBeGreaterThan(0);
+        expect(detail.lines.length).toBeGreaterThan(50);
+        expect(detail.hasAnsiArt).toBe(true);
+        expect(detail.pushes.length).toBeGreaterThan(0);
+      }),
     30_000,
   );
 
   it(
     'preserves exact client DOMParser === server Cheerio parity on live HTML pages and non-blocking /poll',
-    async () => {
-      const boardHtml = await fetchPublicPttHtml('/bbs/Boy-Girl/index.html', true);
-      expect(parseBoardPageDom(boardHtml, 'Boy-Girl', null, null, true)).toEqual(
-        parseBoardPage(boardHtml, 'Boy-Girl', null, null, true),
-      );
-      await politeDelay();
+    async (ctx) =>
+      runOrWarnOnHttpBlock(ctx, async () => {
+        const boardHtml = await fetchPublicPttHtml('/bbs/Boy-Girl/index.html', true);
+        expect(parseBoardPageDom(boardHtml, 'Boy-Girl', null, null, true)).toEqual(
+          parseBoardPage(boardHtml, 'Boy-Girl', null, null, true),
+        );
+        await politeDelay();
 
-      const nbaHtml = await fetchPublicPttHtml('/bbs/NBA/M.1798265140.A.C62.html', true);
-      expect(parseArticleDom(nbaHtml, 'NBA', 'M.1798265140.A.C62', true)).toEqual(
-        parseArticle(nbaHtml, 'NBA', 'M.1798265140.A.C62', true),
-      );
-      await politeDelay();
+        const nbaHtml = await fetchPublicPttHtml('/bbs/NBA/M.1798265140.A.C62.html', true);
+        expect(parseArticleDom(nbaHtml, 'NBA', 'M.1798265140.A.C62', true)).toEqual(
+          parseArticle(nbaHtml, 'NBA', 'M.1798265140.A.C62', true),
+        );
+        await politeDelay();
 
-      const pollRes = await pollArticlePushes({
-        board: 'NBA',
-        articleId: 'M.1798265140.A.C62',
-        over18: true,
-        longPoll: false,
-        timeoutMs: 3_000,
-      });
-      expect(['idle', 'updated', 'timeout', 'refetch']).toContain(pollRes.status);
-    },
+        const pollRes = await pollArticlePushes({
+          board: 'NBA',
+          articleId: 'M.1798265140.A.C62',
+          over18: true,
+          longPoll: false,
+          timeoutMs: 3_000,
+        });
+        expect(['idle', 'updated', 'timeout', 'refetch']).toContain(pollRes.status);
+      }),
     45_000,
   );
 
   it(
     'verifies tracked-thread offset-sig skip-parse, single-pass refresh DOMParser, bounded dormant longpoll probe, and batch refresh against live www.ptt.cc',
-    async () => {
+    async (ctx) =>
+      runOrWarnOnHttpBlock(ctx, async () => {
       assertNotHttpBlocked();
       const targetBoard = 'NBA';
       const targetId = 'M.1798265140.A.C62';
@@ -432,7 +488,7 @@ describe.skipIf(!RUN_LIVE_HTTP)('Live www.ptt.cc HTTPS-only smoke (0 BBS logins,
         trackedThreadsStore.resetForTests();
         vi.unstubAllGlobals();
       }
-    },
+      }),
     60_000,
   );
 });

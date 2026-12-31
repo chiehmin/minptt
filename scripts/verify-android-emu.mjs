@@ -25,9 +25,11 @@ import { join, resolve } from 'node:path';
 import {
   extractSmokeMarker,
   prepareNativeSmokeBundle,
+  printNativeSmokeChecks,
   REPO_ROOT,
   restoreNativeSmokeBundle,
   slugifyDeviceName,
+  summarizeNativeSmokeReport,
 } from './lib/native-smoke-bundle.mjs';
 import { prepareGuardedLiveBbsSession } from './lib/native-live-guard.mjs';
 
@@ -84,6 +86,7 @@ function parseArgs(argv) {
     buildOnly: false,
     skipTypecheck: process.env.MINPTT_SKIP_TSC === '1',
     keepBooted: false,
+    warnOnIpBlock: false,
     liveHttp: false,
     liveBbs: false,
     dryRun: false,
@@ -99,6 +102,7 @@ function parseArgs(argv) {
     else if (a === '--build-only') opts.buildOnly = true;
     else if (a === '--skip-typecheck') opts.skipTypecheck = true;
     else if (a === '--keep-booted') opts.keepBooted = true;
+    else if (a === '--warn-on-ip-block') opts.warnOnIpBlock = true;
     else if (a === '--window') opts.headless = false;
     else if (a === '--live-http') opts.liveHttp = true;
     else if (a === '--live-bbs') opts.liveBbs = true;
@@ -215,6 +219,8 @@ function captureScreenshot(adb, serial, outPath, env) {
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
   const mode = opts.liveBbs ? 'live-bbs' : opts.liveHttp ? 'live-http' : 'offline';
+  // Only --live-http (never offline or --live-bbs) may downgrade verified IP/upstream blocks to warnings.
+  const warnOnIpBlock = opts.warnOnIpBlock && mode === 'live-http';
   if (mode === 'live-bbs' && (opts.skipBuild || opts.buildOnly)) {
     throw new Error('--skip-build / --build-only cannot be combined with --live-bbs (needs fresh single-use handoff URL).');
   }
@@ -537,13 +543,13 @@ async function main() {
 
     runCmd(tc.adb, ['-s', serial, 'shell', 'am', 'force-stop', APP_ID], { env, allowFail: true });
 
+    const summary = summarizeNativeSmokeReport(report, { warnOnIpBlock });
+    const warnSuffix = summary.warned > 0 ? `, ${summary.warned} warned (IP/upstream block)` : '';
     console.log(
-      `[verify:android] ${deviceLabel}: ${report.passed}/${report.checks.length} passed (${report.viewport.width}×${report.viewport.height}@${report.viewport.dpr}x)`,
+      `[verify:android] ${deviceLabel}: ${summary.passed}/${summary.total} passed${warnSuffix} (${report.viewport.width}×${report.viewport.height}@${report.viewport.dpr}x)`,
     );
-    for (const c of report.checks) {
-      console.log(`  ${c.ok ? 'PASS' : 'FAIL'}  ${c.name} (${c.ms}ms)${c.detail ? ` — ${c.detail}` : ''}`);
-    }
-    if (report.failed > 0) {
+    printNativeSmokeChecks('verify:android', report.checks, { warnOnIpBlock });
+    if (summary.hardFailed > 0) {
       process.exitCode = 1;
     } else {
       console.log(`\n[verify:android] ALL PASSED. Artifacts: ${outDir}`);

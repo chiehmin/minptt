@@ -62,6 +62,64 @@ final class PttNativeMediaManager {
         Call activeCall = null;
     }
 
+    private static final class UploadFailureDiag {
+        final String provider;
+        final String reason;
+        @Nullable
+        final Integer httpStatus;
+
+        UploadFailureDiag(@NonNull String provider, @NonNull String reason, @Nullable Integer httpStatus) {
+            this.provider = provider;
+            this.reason = reason;
+            this.httpStatus = httpStatus;
+        }
+    }
+
+    private interface UploadFallback {
+        void run(@NonNull UploadFailureDiag primaryDiag);
+    }
+
+    private static String classifyUploadException(@NonNull Exception ex, @Nullable Call httpCall) {
+        if (ex instanceof JSONException) {
+            return "invalid_response";
+        }
+        String code = classifyIoErrorCode(ex, httpCall);
+        if (ERR_RESPONSE_TOO_LARGE.equals(code)) {
+            return "response_too_large";
+        }
+        if (ERR_REQUEST_TIMEOUT.equals(code)) {
+            return "timeout";
+        }
+        return "network_error";
+    }
+
+    private static JSObject buildUploadFailureData(
+        @NonNull UploadFailureDiag primary,
+        @NonNull UploadFailureDiag fallback
+    ) {
+        JSObject data = new JSObject();
+        data.put("primaryProvider", primary.provider);
+        data.put("primaryReason", primary.reason);
+        if (primary.httpStatus != null) {
+            data.put("primaryStatus", primary.httpStatus.intValue());
+        }
+        data.put("fallbackProvider", fallback.provider);
+        data.put("fallbackReason", fallback.reason);
+        if (fallback.httpStatus != null) {
+            data.put("fallbackStatus", fallback.httpStatus.intValue());
+        }
+        return data;
+    }
+
+    private static void rejectUploadFailed(
+        @NonNull PluginCall call,
+        @Nullable Exception ex,
+        @NonNull UploadFailureDiag primary,
+        @NonNull UploadFailureDiag fallback
+    ) {
+        call.reject("圖片上傳失敗，請稍後再試", "UPLOAD_FAILED", ex, buildUploadFailureData(primary, fallback));
+    }
+
     private static final int MAX_PENDING_CANCELLED_UPLOADS = 64;
     private final Object uploadLock = new Object();
     private final Object saveImageLock = new Object();
@@ -344,7 +402,7 @@ final class PttNativeMediaManager {
             final String safeFilename = sanitizeUploadFilename(call.getString("filename"), ext);
             final MediaType mediaType = MediaType.parse(finalMime);
 
-            Runnable tryCatbox = () -> {
+            UploadFallback tryCatbox = primaryDiag -> {
                 if (isUploadCancelled(handle)) {
                     finishUpload(requestId, handle);
                     call.reject("已取消圖片上傳", "UPLOAD_CANCELLED");
@@ -376,13 +434,20 @@ final class PttNativeMediaManager {
                         if (cancelled) {
                             call.reject("已取消圖片上傳", "UPLOAD_CANCELLED");
                         } else {
-                            call.reject("圖片上傳失敗，請稍後再試", "UPLOAD_FAILED", e);
+                            rejectUploadFailed(
+                                call,
+                                e,
+                                primaryDiag,
+                                new UploadFailureDiag("catbox.moe", classifyUploadException(e, httpCall), null)
+                            );
                         }
                     }
 
                     @Override
                     public void onResponse(@NonNull Call httpCall, @NonNull Response response) {
+                        int httpStatus = 0;
                         try (Response res = response) {
+                            httpStatus = res.code();
                             if (isUploadCancelled(handle)) {
                                 finishUpload(requestId, handle);
                                 call.reject("已取消圖片上傳", "UPLOAD_CANCELLED");
@@ -390,14 +455,34 @@ final class PttNativeMediaManager {
                             }
                             if (!res.isSuccessful()) {
                                 finishUpload(requestId, handle);
-                                call.reject("圖片上傳失敗，請稍後再試", "UPLOAD_FAILED");
+                                rejectUploadFailed(
+                                    call,
+                                    null,
+                                    primaryDiag,
+                                    new UploadFailureDiag("catbox.moe", "http_" + httpStatus, httpStatus)
+                                );
                                 return;
                             }
                             byte[] raw = readBoundedBytes(httpCall, res.body(), MAX_MEDIA_RESPONSE_BYTES, false);
                             String text = new String(raw, StandardCharsets.UTF_8).trim();
+                            if (text.isEmpty()) {
+                                finishUpload(requestId, handle);
+                                rejectUploadFailed(
+                                    call,
+                                    null,
+                                    primaryDiag,
+                                    new UploadFailureDiag("catbox.moe", "invalid_response", httpStatus)
+                                );
+                                return;
+                            }
                             if (!isValidReturnedHttpsUrl(text, "catbox.moe")) {
                                 finishUpload(requestId, handle);
-                                call.reject("圖片上傳失敗，請稍後再試", "UPLOAD_FAILED");
+                                rejectUploadFailed(
+                                    call,
+                                    null,
+                                    primaryDiag,
+                                    new UploadFailureDiag("catbox.moe", "invalid_url", httpStatus)
+                                );
                                 return;
                             }
                             if (isUploadCancelled(handle)) {
@@ -416,7 +501,16 @@ final class PttNativeMediaManager {
                             if (cancelled) {
                                 call.reject("已取消圖片上傳", "UPLOAD_CANCELLED");
                             } else {
-                                call.reject("圖片上傳失敗，請稍後再試", "UPLOAD_FAILED", ex);
+                                rejectUploadFailed(
+                                    call,
+                                    ex,
+                                    primaryDiag,
+                                    new UploadFailureDiag(
+                                        "catbox.moe",
+                                        classifyUploadException(ex, httpCall),
+                                        httpStatus > 0 ? httpStatus : null
+                                    )
+                                );
                             }
                         }
                     }
@@ -452,47 +546,63 @@ final class PttNativeMediaManager {
                         call.reject("已取消圖片上傳", "UPLOAD_CANCELLED");
                         return;
                     }
-                    tryCatbox.run();
+                    tryCatbox.run(new UploadFailureDiag("freeimage.host", classifyUploadException(e, httpCall), null));
                 }
 
                 @Override
                 public void onResponse(@NonNull Call httpCall, @NonNull Response response) {
+                    UploadFailureDiag primaryDiag;
                     try (Response res = response) {
                         if (isUploadCancelled(handle)) {
                             finishUpload(requestId, handle);
                             call.reject("已取消圖片上傳", "UPLOAD_CANCELLED");
                             return;
                         }
-                        if (res.isSuccessful()) {
-                            byte[] raw = readBoundedBytes(httpCall, res.body(), MAX_MEDIA_RESPONSE_BYTES, false);
-                            JSONObject json = new JSONObject(new String(raw, StandardCharsets.UTF_8));
-                            if (json.optInt("status_code", 0) == 200) {
-                                JSONObject imageObj = json.optJSONObject("image");
-                                String url = imageObj != null ? imageObj.optString("url", "").trim() : "";
-                                if (isValidReturnedHttpsUrl(url, "iili.io", "freeimage.host")) {
-                                    if (isUploadCancelled(handle)) {
+                        int httpStatus = res.code();
+                        if (!res.isSuccessful()) {
+                            primaryDiag = new UploadFailureDiag("freeimage.host", "http_" + httpStatus, httpStatus);
+                        } else {
+                            try {
+                                byte[] raw = readBoundedBytes(httpCall, res.body(), MAX_MEDIA_RESPONSE_BYTES, false);
+                                JSONObject json = new JSONObject(new String(raw, StandardCharsets.UTF_8));
+                                int statusCode = json.optInt("status_code", 0);
+                                if (statusCode != 200) {
+                                    String reason = statusCode > 0 ? "api_" + statusCode : "invalid_response";
+                                    primaryDiag = new UploadFailureDiag("freeimage.host", reason, httpStatus);
+                                } else {
+                                    JSONObject imageObj = json.optJSONObject("image");
+                                    String url = imageObj != null ? imageObj.optString("url", "").trim() : "";
+                                    if (isValidReturnedHttpsUrl(url, "iili.io", "freeimage.host")) {
+                                        if (isUploadCancelled(handle)) {
+                                            finishUpload(requestId, handle);
+                                            call.reject("已取消圖片上傳", "UPLOAD_CANCELLED");
+                                            return;
+                                        }
                                         finishUpload(requestId, handle);
-                                        call.reject("已取消圖片上傳", "UPLOAD_CANCELLED");
+                                        JSObject out = new JSObject();
+                                        out.put("url", url);
+                                        out.put("provider", "freeimage.host");
+                                        call.resolve(out);
                                         return;
                                     }
-                                    finishUpload(requestId, handle);
-                                    JSObject out = new JSObject();
-                                    out.put("url", url);
-                                    out.put("provider", "freeimage.host");
-                                    call.resolve(out);
-                                    return;
+                                    primaryDiag = new UploadFailureDiag("freeimage.host", "invalid_url", httpStatus);
                                 }
+                            } catch (Exception ex) {
+                                // Fall through to catbox.moe unless cancelled
+                                primaryDiag = new UploadFailureDiag(
+                                    "freeimage.host",
+                                    classifyUploadException(ex, httpCall),
+                                    httpStatus
+                                );
                             }
                         }
-                    } catch (Exception ignored) {
-                        // Fall through to catbox.moe unless cancelled
                     }
                     if (isUploadCancelled(handle)) {
                         finishUpload(requestId, handle);
                         call.reject("已取消圖片上傳", "UPLOAD_CANCELLED");
                         return;
                     }
-                    tryCatbox.run();
+                    tryCatbox.run(primaryDiag);
                 }
             });
         } finally {

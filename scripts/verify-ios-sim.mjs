@@ -24,9 +24,11 @@ import { join, resolve } from 'node:path';
 import {
   extractSmokeMarker,
   prepareNativeSmokeBundle,
+  printNativeSmokeChecks,
   REPO_ROOT,
   restoreNativeSmokeBundle,
   slugifyDeviceName,
+  summarizeNativeSmokeReport,
 } from './lib/native-smoke-bundle.mjs';
 import { prepareGuardedLiveBbsSession } from './lib/native-live-guard.mjs';
 
@@ -43,6 +45,7 @@ function parseArgs(argv) {
     skipTypecheck: process.env.MINPTT_SKIP_TSC === '1',
     skipShots: false,
     keepBooted: false,
+    warnOnIpBlock: false,
     allDevices: false,
     liveHttp: false,
     liveBbs: false,
@@ -57,6 +60,7 @@ function parseArgs(argv) {
     else if (a === '--skip-typecheck') opts.skipTypecheck = true;
     else if (a === '--skip-shots') opts.skipShots = true;
     else if (a === '--keep-booted') opts.keepBooted = true;
+    else if (a === '--warn-on-ip-block') opts.warnOnIpBlock = true;
     else if (a === '--all-devices') opts.allDevices = true;
     else if (a === '--live-http') opts.liveHttp = true;
     else if (a === '--live-bbs') opts.liveBbs = true;
@@ -175,7 +179,7 @@ function stripAnsi(s) {
   return s.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\r/g, '');
 }
 
-function runSmokeOnDevice(sim, appPath, outDir, xcodeEnv, { keepBooted, skipShots, grantPhotos, timeoutMs, redact, recordIfBlocked }) {
+function runSmokeOnDevice(sim, appPath, outDir, xcodeEnv, { keepBooted, skipShots, warnOnIpBlock, grantPhotos, timeoutMs, redact, recordIfBlocked }) {
   const deviceOutDir = join(outDir, slugifyDeviceName(sim.name));
   mkdirSync(deviceOutDir, { recursive: true });
   const wasBooted = sim.state === 'Booted';
@@ -226,10 +230,16 @@ function runSmokeOnDevice(sim, appPath, outDir, xcodeEnv, { keepBooted, skipShot
   runCmd('xcrun', ['simctl', 'install', sim.udid, appPath], { env: xcodeEnv });
   console.log(`[verify:ios]   simctl install done in ${Date.now() - tInstall}ms`);
   if (grantPhotos) {
-    runCmd('xcrun', ['simctl', 'privacy', sim.udid, 'grant', 'photos-add', BUNDLE_ID], {
+    const tPriv = Date.now();
+    const privRes = runCmd('xcrun', ['simctl', 'privacy', sim.udid, 'grant', 'photos-add', BUNDLE_ID], {
       env: xcodeEnv,
       allowFail: true,
+      timeoutMs: 15_000,
     });
+    const privErr = (privRes.stderr || '').trim().replace(/\s+/g, ' ');
+    console.log(
+      `[verify:ios]   simctl privacy grant photos-add status=${privRes.status ?? 'timeout'} in ${Date.now() - tPriv}ms${privErr ? ` (${privErr})` : ''}`,
+    );
   }
 
   return new Promise((resolvePromise, rejectPromise) => {
@@ -309,7 +319,7 @@ function runSmokeOnDevice(sim, appPath, outDir, xcodeEnv, { keepBooted, skipShot
       if (resultJson && !result) {
         try {
           result = JSON.parse(resultJson);
-          if (skipShots && result.failed > 0) {
+          if (skipShots && summarizeNativeSmokeReport(result, { warnOnIpBlock }).hardFailed > 0) {
             captureScreenshot(sim.udid, join(deviceOutDir, 'failure.png'), xcodeEnv);
           }
           writeFileSync(join(deviceOutDir, 'report.json'), `${JSON.stringify(result, null, 2)}\n`, 'utf8');
@@ -433,6 +443,8 @@ async function main() {
   }
 
   const mode = opts.liveBbs ? 'live-bbs' : opts.liveHttp ? 'live-http' : 'offline';
+  // Only --live-http (never offline or --live-bbs) may downgrade verified IP/upstream blocks to warnings.
+  const warnOnIpBlock = opts.warnOnIpBlock && mode === 'live-http';
   if (mode === 'live-bbs' && opts.skipBuild) {
     throw new Error('--skip-build cannot be combined with --live-bbs (needs fresh single-use handoff URL).');
   }
@@ -526,6 +538,7 @@ async function main() {
         {
           keepBooted: opts.keepBooted,
           skipShots: opts.skipShots,
+          warnOnIpBlock,
           grantPhotos: mode !== 'offline',
           timeoutMs,
           redact: liveBbsGuard?.redact,
@@ -541,16 +554,15 @@ async function main() {
           totalFailed += 1;
         }
       }
+      const summary = summarizeNativeSmokeReport(report, { warnOnIpBlock });
+      const warnSuffix = summary.warned > 0 ? `, ${summary.warned} warned (IP/upstream block)` : '';
       console.log(
-        `[verify:ios] ${sim.name} [${mode}${mode === 'live-bbs' ? `/${opts.scope}` : ''}]: ${report.passed}/${report.checks.length} passed (${report.viewport.width}×${report.viewport.height}@${report.viewport.dpr}x, rootFont=${report.rootFontSizePx}px)`,
+        `[verify:ios] ${sim.name} [${mode}${mode === 'live-bbs' ? `/${opts.scope}` : ''}]: ${summary.passed}/${summary.total} passed${warnSuffix} (${report.viewport.width}×${report.viewport.height}@${report.viewport.dpr}x, rootFont=${report.rootFontSizePx}px)`,
       );
-      for (const c of report.checks) {
-        const mark = c.ok ? 'PASS' : 'FAIL';
-        console.log(`  ${mark}  ${c.name} (${c.ms}ms)${c.detail ? ` — ${c.detail}` : ''}`);
-      }
-      if (report.failed > 0) {
-        totalFailed += report.failed;
-        console.error(`[verify:ios] ${sim.name} had ${report.failed} failure(s). Artifacts: ${deviceOutDir}`);
+      printNativeSmokeChecks('verify:ios', report.checks, { warnOnIpBlock });
+      if (summary.hardFailed > 0) {
+        totalFailed += summary.hardFailed;
+        console.error(`[verify:ios] ${sim.name} had ${summary.hardFailed} failure(s). Artifacts: ${deviceOutDir}`);
       }
     }
 

@@ -29,6 +29,42 @@ extension PttNativePlugin {
         return task
     }
 
+    private struct UploadFailureDiag {
+        let provider: String
+        let reason: String
+        let httpStatus: Int?
+    }
+
+    private static func classifyUploadError(_ error: Error) -> String {
+        let nsError = error as NSError
+        if nsError.domain == "MinPttMediaTools" && nsError.code == -1 {
+            return "response_too_large"
+        }
+        if nsError.domain == NSURLErrorDomain && nsError.code == URLError.timedOut.rawValue {
+            return "timeout"
+        }
+        return "network_error"
+    }
+
+    private static func buildUploadFailureData(
+        primary: UploadFailureDiag,
+        fallback: UploadFailureDiag
+    ) -> PluginCallResultData {
+        var data: PluginCallResultData = [
+            "primaryProvider": primary.provider,
+            "primaryReason": primary.reason,
+            "fallbackProvider": fallback.provider,
+            "fallbackReason": fallback.reason
+        ]
+        if let status = primary.httpStatus {
+            data["primaryStatus"] = status
+        }
+        if let status = fallback.httpStatus {
+            data["fallbackStatus"] = status
+        }
+        return data
+    }
+
     private static func sanitizeUploadFilename(_ raw: String?, ext: String) -> String {
         let lastComponent = (raw ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -292,7 +328,7 @@ extension PttNativePlugin {
             return
         }
 
-        let tryCatbox: () -> Void = { [weak self] in
+        let tryCatbox: (UploadFailureDiag) -> Void = { [weak self] primaryDiag in
             guard let self = self else {
                 call.reject("Plugin deallocated")
                 return
@@ -330,20 +366,61 @@ extension PttNativePlugin {
                     call.reject("已取消圖片上傳", "UPLOAD_CANCELLED")
                     return
                 }
-                guard error == nil,
-                      let http = http,
-                      (200...299).contains(http.statusCode),
-                      let data = data,
-                      data.count <= Self.maxMediaResponseBytes,
-                      let text = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
-                      Self.isValidReturnedHttpsUrl(text, allowedHosts: ["catbox.moe"]) else {
-                    call.reject("圖片上傳失敗，請稍後再試", "UPLOAD_FAILED")
-                    return
+                let fallbackDiag: UploadFailureDiag
+                if let error = error {
+                    fallbackDiag = UploadFailureDiag(
+                        provider: "catbox.moe",
+                        reason: Self.classifyUploadError(error),
+                        httpStatus: http?.statusCode
+                    )
+                } else if let http = http {
+                    if !(200...299).contains(http.statusCode) {
+                        fallbackDiag = UploadFailureDiag(
+                            provider: "catbox.moe",
+                            reason: "http_\(http.statusCode)",
+                            httpStatus: http.statusCode
+                        )
+                    } else if let data = data, data.count > Self.maxMediaResponseBytes {
+                        fallbackDiag = UploadFailureDiag(
+                            provider: "catbox.moe",
+                            reason: "response_too_large",
+                            httpStatus: http.statusCode
+                        )
+                    } else if let data = data,
+                              let text = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                              !text.isEmpty {
+                        if Self.isValidReturnedHttpsUrl(text, allowedHosts: ["catbox.moe"]) {
+                            call.resolve([
+                                "url": text,
+                                "provider": "catbox.moe"
+                            ])
+                            return
+                        }
+                        fallbackDiag = UploadFailureDiag(
+                            provider: "catbox.moe",
+                            reason: "invalid_url",
+                            httpStatus: http.statusCode
+                        )
+                    } else {
+                        fallbackDiag = UploadFailureDiag(
+                            provider: "catbox.moe",
+                            reason: "invalid_response",
+                            httpStatus: http.statusCode
+                        )
+                    }
+                } else {
+                    fallbackDiag = UploadFailureDiag(
+                        provider: "catbox.moe",
+                        reason: "network_error",
+                        httpStatus: nil
+                    )
                 }
-                call.resolve([
-                    "url": text,
-                    "provider": "catbox.moe"
-                ])
+                call.reject(
+                    "圖片上傳失敗，請稍後再試",
+                    "UPLOAD_FAILED",
+                    nil,
+                    Self.buildUploadFailureData(primary: primaryDiag, fallback: fallbackDiag)
+                )
             }
             guard attachTask(fallbackTask) else {
                 self.mediaToolsDelegate?.unregister(taskId: fallbackTask.taskIdentifier)
@@ -385,23 +462,65 @@ extension PttNativePlugin {
                 call.reject("已取消圖片上傳", "UPLOAD_CANCELLED")
                 return
             }
-            if error == nil,
-               let http = http,
-               (200...299).contains(http.statusCode),
-               let data = data,
-               data.count <= Self.maxMediaResponseBytes,
-               let json = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any],
-               let statusCode = (json["status_code"] as? NSNumber)?.intValue,
-               statusCode == 200,
-               let imageObj = json["image"] as? [String: Any],
-               let rawUrl = (imageObj["url"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-               Self.isValidReturnedHttpsUrl(rawUrl, allowedHosts: ["iili.io", "freeimage.host"]) {
-                finishUpload()
-                call.resolve([
-                    "url": rawUrl,
-                    "provider": "freeimage.host"
-                ])
-                return
+            let primaryDiag: UploadFailureDiag
+            if let error = error {
+                primaryDiag = UploadFailureDiag(
+                    provider: "freeimage.host",
+                    reason: Self.classifyUploadError(error),
+                    httpStatus: http?.statusCode
+                )
+            } else if let http = http {
+                if !(200...299).contains(http.statusCode) {
+                    primaryDiag = UploadFailureDiag(
+                        provider: "freeimage.host",
+                        reason: "http_\(http.statusCode)",
+                        httpStatus: http.statusCode
+                    )
+                } else if let data = data, data.count > Self.maxMediaResponseBytes {
+                    primaryDiag = UploadFailureDiag(
+                        provider: "freeimage.host",
+                        reason: "response_too_large",
+                        httpStatus: http.statusCode
+                    )
+                } else if let data = data,
+                          let json = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any],
+                          let statusCode = (json["status_code"] as? NSNumber)?.intValue {
+                    if statusCode != 200 {
+                        let reason = statusCode > 0 ? "api_\(statusCode)" : "invalid_response"
+                        primaryDiag = UploadFailureDiag(
+                            provider: "freeimage.host",
+                            reason: reason,
+                            httpStatus: http.statusCode
+                        )
+                    } else if let imageObj = json["image"] as? [String: Any],
+                              let rawUrl = (imageObj["url"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                              Self.isValidReturnedHttpsUrl(rawUrl, allowedHosts: ["iili.io", "freeimage.host"]) {
+                        finishUpload()
+                        call.resolve([
+                            "url": rawUrl,
+                            "provider": "freeimage.host"
+                        ])
+                        return
+                    } else {
+                        primaryDiag = UploadFailureDiag(
+                            provider: "freeimage.host",
+                            reason: "invalid_url",
+                            httpStatus: http.statusCode
+                        )
+                    }
+                } else {
+                    primaryDiag = UploadFailureDiag(
+                        provider: "freeimage.host",
+                        reason: "invalid_response",
+                        httpStatus: http.statusCode
+                    )
+                }
+            } else {
+                primaryDiag = UploadFailureDiag(
+                    provider: "freeimage.host",
+                    reason: "network_error",
+                    httpStatus: nil
+                )
             }
             if self == nil {
                 call.reject("Plugin deallocated")
@@ -412,7 +531,7 @@ extension PttNativePlugin {
                 call.reject("已取消圖片上傳", "UPLOAD_CANCELLED")
                 return
             }
-            tryCatbox()
+            tryCatbox(primaryDiag)
         }
         guard attachTask(primaryTask) else {
             mediaToolsDelegate?.unregister(taskId: primaryTask.taskIdentifier)

@@ -123,6 +123,17 @@ function resolveSimulator(preferredNames, inventory) {
   return null;
 }
 
+function resolveFirstAvailableIphone(inventory) {
+  for (const rt of inventory.runtimes) {
+    const list = inventory.devicesByRuntime[rt.identifier] || [];
+    const hit = list.find((d) => d.isAvailable && /^iPhone\b/i.test(d.name || ''));
+    if (hit) {
+      return { udid: hit.udid, name: hit.name, runtime: rt.name, state: hit.state };
+    }
+  }
+  return null;
+}
+
 function captureScreenshot(udid, outPath, xcodeEnv) {
   const candidates = [[], ['--display=internal'], ['--display=primary'], ['--display=1']];
   for (const extra of candidates) {
@@ -340,10 +351,18 @@ async function main() {
       targets.push(sim);
     }
   } else {
-    const sim = resolveSimulator(DEFAULT_DEVICES, inventory);
+    let sim = resolveSimulator(DEFAULT_DEVICES, inventory);
+    if (!sim) {
+      sim = resolveFirstAvailableIphone(inventory);
+      if (sim) {
+        console.log(
+          `[verify:ios] Default simulators (${DEFAULT_DEVICES.join(', ')}) unavailable; auto-selected "${sim.name}" (${sim.runtime}).`,
+        );
+      }
+    }
     if (!sim) {
       throw new Error(
-        `None of the default simulators (${DEFAULT_DEVICES.join(', ')}) were found. Pass --device "<name>".`,
+        `No available iPhone simulators found (preferred: ${DEFAULT_DEVICES.join(', ')}). Pass --device "<name>".`,
       );
     }
     targets.push(sim);

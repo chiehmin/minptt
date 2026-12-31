@@ -1,0 +1,791 @@
+#!/usr/bin/env node
+// Full-stack Chrome CDP + real Docker `pttbbs` + stale-cache mock `www.ptt.cc` E2E verifier.
+//
+// Exercises the exact end-to-end T0-3 / T0-4 user journey in a real headless browser
+// against the production Web PWA bundle (`dist/`):
+//   1. Log in to the real isolated Docker `pttbbs` container (127.0.0.1:3023) via the UI.
+//   2. Publish a brand-new article on `TestClassic` and confirm immediate optimistic list
+//      insertion above the pinned notice while `/api/boards/TestClassic/articles` is still stale.
+//   3. Immediately open the article while `/api/boards/TestClassic/articles/:id` returns HTTP 404
+//      and confirm the optimistic body renders without showing a "not found" error.
+//   4. Immediately send a push through the quick-push bar into real Docker `pttbbs`.
+//   5. Flip the mock article endpoint to HTTP 200 (with the synced push), refresh, and assert
+//      zero duplicate pushes.
+//   6. Delete the article via Reader More -> 2-step confirmation in real Docker `pttbbs`.
+//   7. While `/api/boards/TestClassic/articles` remains STALE (still returning the original
+//      non-deleted row), confirm `(本文已被刪除)` appears immediately, survives manual refresh,
+//      survives a full page reload (`localStorage` persistence), and does not duplicate once the
+//      mock server catches up with a deleted row.
+//
+// Security invariants:
+// - Strictly opt-in (`PTT_DOCKER_BBS_TEST=1`) and strictly loopback-only.
+// - Never modifies `server/wsRelay.ts`, `src/bbs/liveGuard.ts`, or native allowlists.
+// - Blocks every non-loopback network request via CDP `Fetch` interception (0 PTT hits).
+//
+// Usage:
+//   PTT_DOCKER_BBS_TEST=1 node scripts/verify-fullstack-bbs.mjs
+//   PTT_DOCKER_BBS_TEST=1 node scripts/verify-fullstack-bbs.mjs --skip-build
+
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import http from 'node:http';
+import net from 'node:net';
+import { tmpdir } from 'node:os';
+import { dirname, extname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import NodeWebSocket, { WebSocketServer } from 'ws';
+import {
+  CdpClient,
+  DEFAULT_MIME_TYPES,
+  delay,
+  evalJs,
+  findChrome,
+  launchChrome,
+  screenshotPng,
+  setViewport,
+  waitForDebugger,
+  waitUntil,
+} from './lib/cdp.mjs';
+
+const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = resolve(SCRIPT_DIR, '..');
+const DIST_DIR = join(REPO_ROOT, 'dist');
+
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
+const TCP_HOST = (process.env.PTT_DOCKER_BBS_HOST || '127.0.0.1').trim();
+const TCP_PORT = Number(process.env.PTT_DOCKER_BBS_PORT || '3023');
+const USER1 = (process.env.PTT_TEST_USER1 || 'tester12char').trim();
+const PASS1 = process.env.PTT_TEST_PASS1 || 'ptt1234';
+
+const PINNED_NOTICE = {
+  id: 'M.1700000001.A.001',
+  board: 'TestClassic',
+  title: '[公告] 置底公告對照（不可誤抓）',
+  category: '公告',
+  cleanTitle: '置底公告對照（不可誤抓）',
+  isReply: false,
+  author: 'SYSOP',
+  date: '12/01',
+  pushRaw: 'M',
+  pushScore: 0,
+  url: 'https://www.ptt.cc/bbs/TestClassic/M.1700000001.A.001.html',
+  aid: '#1bPin001',
+  isPinned: true,
+  isDeleted: false,
+};
+
+function assert(cond, message) {
+  if (!cond) throw new Error(message);
+}
+
+function assertLoopbackHost(host) {
+  if (!LOOPBACK_HOSTS.has(host.toLowerCase())) {
+    throw new Error(`Refusing non-loopback host "${host}" in full-stack Docker E2E.`);
+  }
+}
+
+function parseArgs(argv) {
+  const opts = {
+    skipBuild: false,
+    outDir: join(REPO_ROOT, 'artifacts/fullstack-bbs'),
+    chrome: process.env.CHROME_PATH || null,
+  };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--skip-build') opts.skipBuild = true;
+    else if (a === '--out-dir' && i + 1 < argv.length) opts.outDir = resolve(argv[++i]);
+    else if (a === '--chrome' && i + 1 < argv.length) opts.chrome = argv[++i];
+  }
+  return opts;
+}
+
+async function waitForTcpReady(host, port, timeoutMs = 15_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const ok = await new Promise((resolveReady) => {
+      const sock = net.createConnection({ host, port });
+      sock.once('connect', () => {
+        sock.destroy();
+        resolveReady(true);
+      });
+      sock.once('error', () => {
+        sock.destroy();
+        resolveReady(false);
+      });
+    });
+    if (ok) return;
+    await delay(250);
+  }
+  throw new Error(`Docker pttbbs TCP endpoint ${host}:${port} is not reachable after ${timeoutMs}ms.`);
+}
+
+function sendJson(res, status, payload) {
+  const body = JSON.stringify(payload);
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+  });
+  res.end(body);
+}
+
+async function startFullStackServer(state) {
+  const activeTcp = new Set();
+  const wss = new WebSocketServer({ noServer: true });
+
+  wss.on('connection', (ws) => {
+    const tcp = net.createConnection({ host: TCP_HOST, port: TCP_PORT });
+    activeTcp.add(tcp);
+    tcp.setNoDelay(true);
+    const pending = [];
+    let ready = false;
+
+    tcp.on('connect', () => {
+      ready = true;
+      for (const chunk of pending.splice(0, pending.length)) tcp.write(chunk);
+    });
+    tcp.on('data', (chunk) => {
+      if (ws.readyState === NodeWebSocket.OPEN) ws.send(chunk);
+    });
+    const closeWs = () => {
+      activeTcp.delete(tcp);
+      if (ws.readyState === NodeWebSocket.OPEN || ws.readyState === NodeWebSocket.CONNECTING) {
+        ws.close();
+      }
+    };
+    tcp.on('close', closeWs);
+    tcp.on('error', closeWs);
+
+    ws.on('message', (data) => {
+      const buf = Buffer.isBuffer(data)
+        ? data
+        : data instanceof ArrayBuffer
+          ? Buffer.from(data)
+          : Array.isArray(data)
+            ? Buffer.concat(data)
+            : Buffer.from(String(data), 'utf8');
+      if (ready && !tcp.destroyed) tcp.write(buf);
+      else if (!tcp.destroyed) pending.push(buf);
+    });
+    ws.on('close', () => {
+      if (!tcp.destroyed) tcp.end();
+    });
+    ws.on('error', () => {
+      if (!tcp.destroyed) tcp.destroy();
+    });
+  });
+
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url || '/', 'http://127.0.0.1');
+    const pathname = url.pathname;
+
+    if (pathname === '/api/health') {
+      sendJson(res, 200, { ok: true, name: 'MinPtt Full-Stack Test Relay' });
+      return;
+    }
+    if (pathname === '/api/boards/hot') {
+      sendJson(res, 200, {
+        boards: [
+          { name: 'TestClassic', nuser: 1, nuserRaw: '1', className: 'TEST', title: 'Classic E2E' },
+        ],
+      });
+      return;
+    }
+    if (pathname === '/api/articles/hot') {
+      sendJson(res, 200, {
+        mode: 'all',
+        articles: [],
+        scannedBoards: ['TestClassic'],
+        skippedOver18Boards: [],
+        failedBoards: [],
+        updatedAt: Date.now(),
+      });
+      return;
+    }
+
+    const pollMatch = /^\/api\/boards\/([^/]+)\/articles\/([^/]+)\/poll$/.exec(pathname);
+    if (pollMatch) {
+      sendJson(res, 200, { status: 'idle', totalPushes: state.syncedPushes.length });
+      return;
+    }
+
+    const articleMatch = /^\/api\/boards\/([^/]+)\/articles\/([^/]+)$/.exec(pathname);
+    if (articleMatch) {
+      const board = decodeURIComponent(articleMatch[1]);
+      const articleId = decodeURIComponent(articleMatch[2]);
+      if (board.toLowerCase() === 'testclassic' && articleId === state.publishedId) {
+        state.articleFetches += 1;
+        if (state.articleMode === '404') {
+          sendJson(res, 404, { error: '文章不存在或已被刪除' });
+          return;
+        }
+        sendJson(res, 200, {
+          id: articleId,
+          board: 'TestClassic',
+          aid: state.publishedAid,
+          author: `${USER1} (Tester12)`,
+          authorId: USER1,
+          title: state.publishedTitle,
+          category: null,
+          cleanTitle: state.publishedTitle,
+          date: 'Thu Dec 31 18:30:00 2026',
+          url: `https://www.ptt.cc/bbs/TestClassic/${articleId}.html`,
+          lines: [
+            { segments: [{ type: 'text', text: state.bodyLine1 }] },
+            { segments: [{ type: 'text', text: state.bodyLine2 }] },
+          ],
+          pushes: state.syncedPushes,
+          media: [],
+          stats: {
+            total: state.syncedPushes.length,
+            push: 0,
+            boo: 0,
+            arrow: state.syncedPushes.length,
+            score: 0,
+          },
+          hasAnsiArt: false,
+          commentMode: 'legacy',
+        });
+        return;
+      }
+      sendJson(res, 404, { error: '文章不存在或已被刪除' });
+      return;
+    }
+
+    const boardMatch = /^\/api\/boards\/([^/]+)\/articles$/.exec(pathname);
+    if (boardMatch) {
+      const board = decodeURIComponent(boardMatch[1]);
+      if (board.toLowerCase() === 'testclassic') {
+        state.boardFetches += 1;
+        sendJson(res, 200, {
+          board: 'TestClassic',
+          page: 1,
+          prevPage: null,
+          nextPage: null,
+          query: null,
+          articles: state.boardArticles,
+          pinnedArticles: [PINNED_NOTICE],
+        });
+        return;
+      }
+      sendJson(res, 200, {
+        board,
+        page: 1,
+        prevPage: null,
+        nextPage: null,
+        query: null,
+        articles: [],
+        pinnedArticles: [],
+      });
+      return;
+    }
+
+    if (pathname.startsWith('/api/')) {
+      sendJson(res, 404, { error: 'Not found in full-stack E2E mock' });
+      return;
+    }
+
+    // Static PWA files with SPA fallback to dist/index.html.
+    const rel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
+    let filePath = resolve(DIST_DIR, rel);
+    if (!filePath.startsWith(DIST_DIR) || !existsSync(filePath) || statSync(filePath).isDirectory()) {
+      filePath = join(DIST_DIR, 'index.html');
+    }
+    const ext = extname(filePath);
+    res.writeHead(200, {
+      'Content-Type': DEFAULT_MIME_TYPES[ext] || 'application/octet-stream',
+      'Cache-Control': ext === '.html' || rel === 'sw.js' ? 'no-store' : 'public, max-age=60',
+    });
+    res.end(readFileSync(filePath));
+  });
+
+  server.on('upgrade', (req, socket, head) => {
+    const url = new URL(req.url || '/', 'http://127.0.0.1');
+    if (url.pathname === '/api/ws/bbs') {
+      wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
+      return;
+    }
+    socket.destroy();
+  });
+
+  await new Promise((resolveListen, rejectListen) => {
+    server.once('error', rejectListen);
+    server.listen(0, '127.0.0.1', resolveListen);
+  });
+  const addr = server.address();
+  return {
+    origin: `http://127.0.0.1:${addr.port}`,
+    close: async () => {
+      for (const client of wss.clients) {
+        try {
+          client.terminate();
+        } catch {
+          // ignore
+        }
+      }
+      for (const tcp of activeTcp) {
+        try {
+          tcp.destroy();
+        } catch {
+          // ignore
+        }
+      }
+      await new Promise((r) => server.close(() => r()));
+    },
+  };
+}
+
+async function setInputValue(cdp, selector, value) {
+  const ok = await evalJs(
+    cdp,
+    `(() => {
+      const el = document.querySelector(${JSON.stringify(selector)});
+      if (!el) return false;
+      const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      const setter = Object.getOwnPropertyDescriptor(proto, 'value').set;
+      el.focus();
+      setter.call(el, ${JSON.stringify(value)});
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    })()`,
+  );
+  assert(ok, `Input selector not found: ${selector}`);
+}
+
+async function clickSelector(cdp, selector) {
+  const ok = await evalJs(
+    cdp,
+    `(() => {
+      const el = document.querySelector(${JSON.stringify(selector)});
+      if (!el) return false;
+      el.click();
+      return true;
+    })()`,
+  );
+  assert(ok, `Click selector not found: ${selector}`);
+}
+
+async function clickButtonByText(cdp, rootSelector, text, { exact = false } = {}) {
+  const ok = await evalJs(
+    cdp,
+    `(() => {
+      const root = ${rootSelector ? `document.querySelector(${JSON.stringify(rootSelector)})` : 'document'};
+      if (!root) return false;
+      const target = ${JSON.stringify(text)};
+      const btn = Array.from(root.querySelectorAll('button')).find((b) => {
+        const t = (b.textContent || '').trim();
+        return ${exact ? 't === target' : 't.includes(target)'};
+      });
+      if (!btn || btn.disabled) return false;
+      btn.click();
+      return true;
+    })()`,
+  );
+  assert(ok, `Button "${text}" not found or disabled (root=${rootSelector || 'document'})`);
+}
+
+async function saveShot(cdp, outDir, name) {
+  try {
+    mkdirSync(outDir, { recursive: true });
+    const buf = await screenshotPng(cdp);
+    writeFileSync(join(outDir, name), buf);
+  } catch {
+    // best effort
+  }
+}
+
+async function waitForPoll(fn, timeoutMs, label) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (fn()) return;
+    await delay(100);
+  }
+  throw new Error(`Timed out after ${timeoutMs}ms waiting for ${label}`);
+}
+
+async function main() {
+  if (process.env.PTT_DOCKER_BBS_TEST !== '1') {
+    console.log('[verify:fullstack] Skipped (set PTT_DOCKER_BBS_TEST=1 with Docker pttbbs running).');
+    return;
+  }
+  assertLoopbackHost(TCP_HOST);
+  const opts = parseArgs(process.argv.slice(2));
+  const chromeBin = findChrome(opts.chrome);
+  assert(chromeBin, 'Chrome/Chromium binary not found. Set CHROME_PATH.');
+
+  if (!opts.skipBuild) {
+    console.log('[verify:fullstack] Building Web PWA bundle (`npm run build:web`)...');
+    execFileSync('npm', ['run', 'build:web'], {
+      cwd: REPO_ROOT,
+      env: { ...process.env, VITE_DISABLE_ANALYTICS: 'true' },
+      stdio: 'inherit',
+    });
+  }
+  assert(existsSync(join(DIST_DIR, 'index.html')), `Missing ${join(DIST_DIR, 'index.html')}`);
+
+  await waitForTcpReady(TCP_HOST, TCP_PORT);
+  mkdirSync(opts.outDir, { recursive: true });
+
+  const state = {
+    publishedId: null,
+    publishedAid: null,
+    publishedTitle: '全端樂觀同步測試',
+    bodyLine1: '全端第一行內文',
+    bodyLine2: '全端第二行內文',
+    pushText: '全端即時推文一',
+    boardArticles: [],
+    syncedPushes: [],
+    articleMode: '404',
+    boardFetches: 0,
+    articleFetches: 0,
+  };
+
+  const server = await startFullStackServer(state);
+  const userDataDir = mkdtempSync(join(tmpdir(), 'minptt-fullstack-chrome-'));
+  let chromeProc = null;
+  let cdp = null;
+  const consoleErrors = [];
+  const pageErrors = [];
+
+  try {
+    const launched = await launchChrome(chromeBin, userDataDir);
+    chromeProc = launched.proc;
+    const pageTarget = await waitForDebugger(launched.port);
+    cdp = new CdpClient(pageTarget.webSocketDebuggerUrl);
+    await cdp.connect();
+    await cdp.send('Page.enable');
+    await cdp.send('Page.bringToFront');
+    await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+    await cdp.send('Runtime.enable');
+    await cdp.send('Network.enable');
+    await cdp.send('Fetch.enable', {
+      patterns: [{ urlPattern: 'http://*' }, { urlPattern: 'https://*' }],
+    });
+    await setViewport(cdp, 390, 844, 2, true);
+
+    cdp.on('Fetch.requestPaused', async (ev) => {
+      const reqUrl = ev.request?.url || '';
+      const allowed = reqUrl.startsWith(`${server.origin}/`) || reqUrl === server.origin;
+      try {
+        if (allowed) {
+          await cdp.send('Fetch.continueRequest', { requestId: ev.requestId });
+        } else {
+          await cdp.send('Fetch.failRequest', { requestId: ev.requestId, errorReason: 'BlockedByClient' });
+        }
+      } catch {
+        // ignore closed target races
+      }
+    });
+
+    cdp.on('Runtime.consoleAPICalled', (ev) => {
+      if (ev.type !== 'error') return;
+      const text = (ev.args || []).map((a) => a.value ?? a.description ?? '').join(' ');
+      if (state.articleMode === '404' && text.includes('404')) return;
+      consoleErrors.push(text);
+    });
+    cdp.on('Runtime.exceptionThrown', (ev) => {
+      pageErrors.push(ev.exceptionDetails?.text || 'uncaught exception');
+    });
+
+    await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
+      source: `try { localStorage.setItem('minptt_analytics_opt_out', '1'); } catch {}`,
+    });
+
+    const step = async (name, fn) => {
+      const t0 = Date.now();
+      await fn();
+      console.log(`  PASS  ${name} (${Date.now() - t0}ms)`);
+    };
+
+    console.log(`[verify:fullstack] Running Chrome CDP against ${server.origin} -> ${TCP_HOST}:${TCP_PORT}`);
+
+    await step('1. Load PWA and log in to real Docker pttbbs via UI', async () => {
+      await cdp.send('Page.navigate', { url: `${server.origin}/#/TestClassic` });
+      await waitUntil(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="mobile-bottom-nav"]'))`,
+        15_000,
+        'mobile bottom nav',
+      );
+      await clickButtonByText(cdp, '[data-testid="mobile-bottom-nav"]', '設定');
+      await waitUntil(
+        cdp,
+        `(document.body.textContent || '').includes('尚未登入 PTT')`,
+        10_000,
+        'SettingsPanel logged-out card',
+      );
+      await clickButtonByText(cdp, null, '登入', { exact: true });
+      await waitUntil(
+        cdp,
+        `Boolean(document.querySelector('input[placeholder="輸入你的 PTT 帳號"]'))`,
+        10_000,
+        'LoginModal username input',
+      );
+      await setInputValue(cdp, 'input[placeholder="輸入你的 PTT 帳號"]', USER1);
+      await setInputValue(cdp, 'input[placeholder="輸入密碼"]', PASS1);
+      await clickButtonByText(cdp, null, '登入 PTT');
+      await waitUntil(
+        cdp,
+        `!document.querySelector('input[placeholder="輸入你的 PTT 帳號"]') && (document.body.textContent || '').includes(${JSON.stringify(USER1)})`,
+        15_000,
+        'authenticated UI state',
+      );
+    });
+
+    await step('2. Publish post on TestClassic & verify immediate optimistic list row (stale board API)', async () => {
+      await evalJs(cdp, `window.location.hash = '#/TestClassic'; true`);
+      await waitUntil(
+        cdp,
+        `Boolean(document.querySelector('button[aria-label="發表文章"]'))`,
+        10_000,
+        'TestClassic compose button',
+      );
+      await clickSelector(cdp, 'button[aria-label="發表文章"]');
+      await waitUntil(
+        cdp,
+        `Boolean(document.querySelector('input[placeholder="輸入文章標題..."]'))`,
+        10_000,
+        'PostComposerModal title input',
+      );
+      await setInputValue(cdp, 'input[placeholder="輸入文章標題..."]', state.publishedTitle);
+      await setInputValue(
+        cdp,
+        'textarea[placeholder^="輸入文章內文"]',
+        `${state.bodyLine1}\n${state.bodyLine2}`,
+      );
+      await clickButtonByText(cdp, '[role="dialog"]', '發表');
+      await waitUntil(
+        cdp,
+        `(() => {
+          if (document.querySelector('input[placeholder="輸入文章標題..."]')) return false;
+          const rows = Array.from(document.querySelectorAll('[data-article-key^="TestClassic:"]'));
+          return rows.some((r) => (r.textContent || '').includes(${JSON.stringify(state.publishedTitle)}));
+        })()`,
+        20_000,
+        'optimistic post row in TestClassic',
+      );
+
+      assert(state.boardArticles.length === 0, 'Mock board API must still be empty when optimistic row appears');
+      const captured = await evalJs(
+        cdp,
+        `(() => {
+          const row = Array.from(document.querySelectorAll('[data-article-key^="TestClassic:"]')).find((r) =>
+            (r.textContent || '').includes(${JSON.stringify(state.publishedTitle)}),
+          );
+          if (!row) return null;
+          const key = row.getAttribute('data-article-key') || '';
+          return { key, id: key.replace(/^TestClassic:/, '') };
+        })()`,
+      );
+      assert(captured && /^M\.\d+\.A\.[0-9A-F]{3}$/.test(captured.id), `Unexpected captured article id: ${JSON.stringify(captured)}`);
+      state.publishedId = captured.id;
+    });
+
+    await step('3. Open newly published post while article API returns HTTP 404 (optimistic body renders)', async () => {
+      await clickSelector(cdp, `[data-article-key="TestClassic:${state.publishedId}"]`);
+      await waitUntil(
+        cdp,
+        `(() => {
+          const art = document.querySelector('article');
+          return Boolean(art && (art.textContent || '').includes(${JSON.stringify(state.bodyLine1)}));
+        })()`,
+        10_000,
+        'optimistic article body rendered',
+      );
+      await waitForPoll(() => state.articleFetches >= 1, 8_000, 'HTTP 404 article fetch');
+      await delay(300);
+      const readerText = await evalJs(cdp, `document.body.textContent || ''`);
+      assert(readerText.includes(state.bodyLine1), 'Optimistic body vanished after HTTP 404');
+      assert(!readerText.includes('文章不存在或已被刪除'), 'False 404 error shown for freshly published post');
+      await saveShot(cdp, opts.outDir, '01-optimistic-404.png');
+    });
+
+    await step('4. Send push immediately on brand-new post against real Docker pttbbs', async () => {
+      const inputSel = '[data-testid="quick-push-input"], [data-testid="nest-comment-input"]';
+      const submitSel = '[data-testid="quick-push-submit"], [data-testid="nest-comment-submit"]';
+      await waitUntil(cdp, `Boolean(document.querySelector(${JSON.stringify(inputSel)}))`, 8_000, 'quick push input');
+      await setInputValue(cdp, inputSel, state.pushText);
+      await delay(100);
+      await clickSelector(cdp, submitSel);
+      await waitUntil(
+        cdp,
+        `(() => {
+          const input = document.querySelector(${JSON.stringify(inputSel)});
+          const container = document.querySelector('[data-testid="push-list-container"]');
+          return Boolean(input && input.value === '' && container && (container.textContent || '').includes(${JSON.stringify(state.pushText)}));
+        })()`,
+        20_000,
+        'immediate push rendered & input cleared',
+      );
+    });
+
+    await step('5. HTTP 200 catch-up refresh keeps body & does not duplicate push', async () => {
+      const summary = {
+        id: state.publishedId,
+        board: 'TestClassic',
+        title: state.publishedTitle,
+        category: null,
+        cleanTitle: state.publishedTitle,
+        isReply: false,
+        author: USER1,
+        date: '12/31',
+        pushRaw: '1',
+        pushScore: 0,
+        url: `https://www.ptt.cc/bbs/TestClassic/${state.publishedId}.html`,
+        aid: state.publishedAid,
+        isPinned: false,
+        isDeleted: false,
+      };
+      state.boardArticles = [summary];
+      state.syncedPushes = [
+        {
+          floor: 1,
+          tag: '→',
+          userId: USER1,
+          content: state.pushText,
+          segments: [{ type: 'text', text: state.pushText }],
+          ipDatetime: '12/31 18:30',
+          isOp: true,
+          media: [],
+          mode: 'legacy',
+        },
+      ];
+      state.articleMode = '200';
+
+      const prevFetches = state.articleFetches;
+      await clickSelector(cdp, '[data-testid="reader-bottom-refresh"]');
+      await waitForPoll(() => state.articleFetches > prevFetches, 8_000, 'HTTP 200 article refresh');
+      await delay(400);
+      const counts = await evalJs(
+        cdp,
+        `(() => {
+          const art = document.querySelector('article')?.textContent || '';
+          const pushes = document.querySelector('[data-testid="push-list-container"]')?.textContent || '';
+          const pushMatches = pushes.split(${JSON.stringify(state.pushText)}).length - 1;
+          return { hasBody: art.includes(${JSON.stringify(state.bodyLine1)}), pushMatches };
+        })()`,
+      );
+      assert(counts.hasBody, 'Body missing after HTTP 200 refresh');
+      assert(counts.pushMatches === 1, `Expected push exactly once after refresh, got ${counts.pushMatches}`);
+    });
+
+    await step('6. Delete post via Reader More 2-step confirmation in real Docker pttbbs', async () => {
+      await clickSelector(cdp, '[data-testid="reader-bottom-more"]');
+      await waitUntil(
+        cdp,
+        `Array.from(document.querySelectorAll('button')).some((b) => (b.textContent || '').trim() === '刪除文章')`,
+        6_000,
+        'Reader More 刪除文章 button',
+      );
+      await clickButtonByText(cdp, null, '刪除文章', { exact: true });
+      await waitUntil(
+        cdp,
+        `Array.from(document.querySelectorAll('button')).some((b) => (b.textContent || '').trim() === '確認刪除')`,
+        6_000,
+        '確認刪除 button',
+      );
+      await clickButtonByText(cdp, null, '確認刪除', { exact: true });
+      await waitUntil(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="article-list-scroll"]')) && !document.querySelector('article')`,
+        20_000,
+        'return to TestClassic list after delete',
+      );
+    });
+
+    await step('7. Tombstone persists across stale refresh, full Page.reload, and server catch-up without duplicates', async () => {
+      const checkTombstone = async (label) => {
+        const res = await evalJs(
+          cdp,
+          `(() => {
+            const text = document.querySelector('[data-testid="article-list-scroll"]')?.textContent || '';
+            return {
+              tombstones: text.split('(本文已被刪除)').length - 1,
+              hasAuthor: text.includes(${JSON.stringify(USER1)}),
+              hasOriginal: text.includes(${JSON.stringify(state.publishedTitle)}),
+            };
+          })()`,
+        );
+        assert(
+          res.tombstones === 1 && !res.hasOriginal,
+          `[${label}] Expected exactly 1 tombstone and no resurrected title, got ${JSON.stringify(res)}`,
+        );
+      };
+
+      // Immediately after delete (mock still returns stale non-deleted article).
+      await delay(300);
+      await checkTombstone('immediate');
+
+      // Manual refresh while mock still returns stale non-deleted article.
+      const bf1 = state.boardFetches;
+      await clickSelector(cdp, 'button[aria-label="重新整理文章列表"]');
+      await waitForPoll(() => state.boardFetches > bf1, 8_000, 'stale board refresh');
+      await delay(400);
+      await checkTombstone('after-stale-refresh');
+
+      // Full page reload (simulates app restart within 15m TTL) while mock is still stale.
+      const bf2 = state.boardFetches;
+      await cdp.send('Page.reload', { ignoreCache: true });
+      await waitUntil(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="article-list-scroll"]'))`,
+        15_000,
+        'TestClassic list after reload',
+      );
+      await waitForPoll(() => state.boardFetches > bf2, 10_000, 'board fetch after reload');
+      await delay(500);
+      await checkTombstone('after-reload');
+      await saveShot(cdp, opts.outDir, '02-tombstone-after-reload.png');
+
+      // Mock catches up to server-side deleted row -> still exactly 1 tombstone (no duplicate).
+      state.boardArticles = [
+        {
+          id: state.publishedId,
+          board: 'TestClassic',
+          title: `(本文已被刪除) [${USER1}]`,
+          category: null,
+          cleanTitle: `(本文已被刪除) [${USER1}]`,
+          isReply: false,
+          author: '-',
+          date: '12/31',
+          pushRaw: '',
+          pushScore: 0,
+          url: '',
+          aid: null,
+          isPinned: false,
+          isDeleted: true,
+        },
+      ];
+      const bf3 = state.boardFetches;
+      await clickSelector(cdp, 'button[aria-label="重新整理文章列表"]');
+      await waitForPoll(() => state.boardFetches > bf3, 8_000, 'synced deleted board refresh');
+      await delay(400);
+      await checkTombstone('after-server-catchup');
+    });
+
+    assert(consoleErrors.length === 0, `Unexpected console.error: ${consoleErrors.join(' | ')}`);
+    assert(pageErrors.length === 0, `Uncaught page errors: ${pageErrors.join(' | ')}`);
+    console.log('\n[verify:fullstack] ALL 7 STEPS PASSED.');
+  } catch (err) {
+    if (cdp) await saveShot(cdp, opts.outDir, 'failure.png');
+    throw err;
+  } finally {
+    try {
+      cdp?.close();
+    } catch {
+      // ignore
+    }
+    try {
+      chromeProc?.kill('SIGTERM');
+    } catch {
+      // ignore
+    }
+    await server.close();
+    rmSync(userDataDir, { recursive: true, force: true });
+  }
+}
+
+main().catch((err) => {
+  console.error(`[verify:fullstack] ERROR: ${err instanceof Error ? err.stack || err.message : err}`);
+  process.exit(1);
+});

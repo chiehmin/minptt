@@ -22,6 +22,7 @@ import {
   fetchCorsImageBlob,
   isNonHttpOrigin,
 } from './corsImageBlob';
+import { stripGifMetadata, stripImageMetadata } from './imageMetadataStrip';
 
 export type NativeSmokeMode = 'offline' | 'live-http' | 'live-bbs';
 export type NativeBbsScope = 'readonly' | 'standard' | 'full';
@@ -44,6 +45,7 @@ export interface NativeSmokeReport {
   passed: number;
   failed: number;
   savedImageFilename?: string | null;
+  presentedNativeSheet?: boolean;
   bbsBlockedError?: string | null;
   checks: NativeSmokeCheck[];
   uncaughtErrors: string[];
@@ -57,6 +59,55 @@ const LIVE_TEST_HTML_URL = 'https://cmwang.dev/minptt/';
 // Valid 1x1 emerald RGB PNG (69 bytes) for native uploadImage round-trip verification in --live-http.
 const TINY_PNG_BASE64 =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMQ2NkIAAInAUtFCRdxAAAAAElFTkSuQmCC';
+
+function concatBytes(...parts: readonly Uint8Array[]): Uint8Array {
+  const total = parts.reduce((sum, p) => sum + p.byteLength, 0);
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const p of parts) {
+    out.set(p, offset);
+    offset += p.byteLength;
+  }
+  return out;
+}
+
+function buildDirtyTwoFrameGif(): Uint8Array {
+  const enc = new TextEncoder();
+  const commentPayload = enc.encode('SECRET_SMOKE_EXIF');
+  const frame0 = new Uint8Array([
+    0x21, 0xf9, 0x04, 0x04, 0x0a, 0x00, 0x00, 0x00,
+    0x2c, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00,
+    0x02, 0x02, 0x44, 0x01, 0x00,
+  ]);
+  const frame1 = new Uint8Array([
+    0x21, 0xf9, 0x04, 0x04, 0x0a, 0x00, 0x00, 0x00,
+    0x2c, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00,
+    0x02, 0x02, 0x4c, 0x01, 0x00,
+  ]);
+  return concatBytes(
+    enc.encode('GIF89a'),
+    new Uint8Array([0x01, 0x00, 0x01, 0x00, 0x80, 0x00, 0x00]),
+    new Uint8Array([0x10, 0xb9, 0x81, 0x38, 0xbd, 0xf8]),
+    new Uint8Array([0x21, 0xff, 0x0b]),
+    enc.encode('NETSCAPE2.0'),
+    new Uint8Array([0x03, 0x01, 0x00, 0x00, 0x00]),
+    new Uint8Array([0x21, 0xfe, commentPayload.byteLength]),
+    commentPayload,
+    new Uint8Array([0x00]),
+    frame0,
+    frame1,
+    new Uint8Array([0x3b]),
+    enc.encode('TRAILING_SMOKE_BYTES'),
+  );
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  for (let i = 0; i < bytes.byteLength; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
 const BBS_PACE_MS = 1_200;
 const TELNET_NOP = new Uint8Array([0xff, 0xf1]);
 
@@ -219,6 +270,7 @@ export async function runNativeSmokeSuite(): Promise<void> {
   const isLiveHttp = mode === 'live-http' || mode === 'live-bbs';
   const secretsToRedact: string[] = [];
   let savedImageFilename: string | null = null;
+  let presentedNativeSheet = false;
   let bbsBlockedError: string | null = null;
 
   const uncaughtErrors: string[] = [];
@@ -398,6 +450,23 @@ export async function runNativeSmokeSuite(): Promise<void> {
         'uploadImage empty base64',
         ['INVALID_IMAGE_DATA'],
       );
+      for (const url of ['javascript:alert(1)', 'file:///etc/passwd', 'ftp://example.com/']) {
+        await expectReject(
+          () => PttNative.openBrowser({ url }),
+          `openBrowser(${url})`,
+          ['INVALID_URL'],
+        );
+      }
+      await expectReject(
+        () => PttNative.share({ title: '', text: '', url: '' }),
+        'share empty payload',
+        ['INVALID_ARGUMENT'],
+      );
+      await expectReject(
+        () => PttNative.share({ url: 'javascript:alert(1)' }),
+        'share unsafe URL only',
+        ['INVALID_ARGUMENT'],
+      );
       await expectReject(
         () =>
           PttNative.uploadImage({
@@ -432,6 +501,33 @@ export async function runNativeSmokeSuite(): Promise<void> {
       } finally {
         await PttNative.clearCredentials({ username: SMOKE_ACCOUNT }).catch(() => {});
       }
+    });
+
+    await runCheck('gif-metadata-strip-animated-and-reject-fake', () => {
+      const dirty = buildDirtyTwoFrameGif();
+      const stripped = stripGifMetadata(dirty);
+      assert(stripped !== null, 'stripGifMetadata returned null for valid 2-frame GIF89a');
+      const ascii = new TextDecoder('latin1').decode(stripped);
+      assert(ascii.startsWith('GIF89a'), 'Stripped GIF lost GIF89a header');
+      assert(ascii.includes('NETSCAPE2.0'), 'Stripped GIF lost NETSCAPE2.0 animation loop block');
+      assert(!ascii.includes('SECRET_SMOKE_EXIF'), 'Stripped GIF retained Comment metadata');
+      assert(!ascii.includes('TRAILING_SMOKE_BYTES'), 'Stripped GIF retained trailing payload');
+      assert(stripped[stripped.byteLength - 1] === 0x3b, 'Stripped GIF missing trailer 0x3b');
+      let frameCount = 0;
+      for (let i = 0; i < stripped.byteLength; i++) {
+        if (stripped[i] === 0x2c) frameCount += 1;
+      }
+      assert(frameCount === 2, `Expected 2 animated GIF frames preserved, got ${frameCount}`);
+
+      const fakeJpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0xff, 0xd9]);
+      let rejectedFake = false;
+      try {
+        stripImageMetadata(fakeJpeg, 'image/gif');
+      } catch {
+        rejectedFake = true;
+      }
+      assert(rejectedFake, 'Expected stripImageMetadata to reject JPEG masquerading as image/gif');
+      return `${dirty.byteLength}B -> ${stripped.byteLength}B (2 frames)`;
     });
 
     if (isLiveHttp) {
@@ -539,6 +635,38 @@ export async function runNativeSmokeSuite(): Promise<void> {
         );
         return `provider=${provider} url=${uploadedUrl}`;
       });
+
+      await runCheck('live-http-uploadImage-gif', async () => {
+        const stripped = stripGifMetadata(buildDirtyTwoFrameGif());
+        assert(stripped !== null, 'Failed to build stripped 2-frame GIF');
+        const requestId = `smoke-gif-${Date.now().toString(36)}`;
+        const res = await PttNative.uploadImage({
+          dataBase64: bytesToBase64(stripped),
+          filename: 'minptt-smoke-anim.gif',
+          mimeType: 'image/gif',
+          requestId,
+        });
+        const uploadedUrl = typeof res?.url === 'string' ? res.url.trim() : '';
+        const provider = typeof res?.provider === 'string' ? res.provider.trim() : '';
+        assert(uploadedUrl.startsWith('https://'), `Expected https uploaded GIF url, got ${uploadedUrl}`);
+        const host = new URL(uploadedUrl).hostname.toLowerCase();
+        const allowedHosts = ['iili.io', 'freeimage.host', 'catbox.moe'];
+        assert(
+          allowedHosts.some((h) => host === h || host.endsWith(`.${h}`)),
+          `Unexpected GIF upload host "${host}" (${uploadedUrl})`,
+        );
+        return `provider=${provider} bytes=${stripped.byteLength} url=${uploadedUrl}`;
+      });
+
+      await runCheck('live-http-fetchLinkPreview', async () => {
+        const res = await PttNative.fetchLinkPreview({ url: LIVE_TEST_HTML_URL });
+        assert(res.status === 200, `Expected HTTP 200, got ${res.status}`);
+        assert(
+          typeof res.body === 'string' && res.body.includes('MinPtt'),
+          `Expected MinPtt metadata in fetchLinkPreview body (len=${res.body?.length ?? 0})`,
+        );
+        return `status=200 bytes=${res.body.length}`;
+      });
     }
 
     await runCheck('ui-hot-articles-dark', async () => {
@@ -567,6 +695,27 @@ export async function runNativeSmokeSuite(): Promise<void> {
         'BoardsPanel content',
       );
       return checkNoOverflow('boards-dark');
+    });
+
+    await runCheck('ui-input-focus-no-zoom', async () => {
+      const input = document.querySelector(
+        '[data-testid="boards-pane"] input[type="text"]',
+      ) as HTMLInputElement | null;
+      assert(input, 'Missing BoardsPanel search input');
+      input.focus();
+      await delay(350);
+      const scaleFocused = window.visualViewport?.scale ?? 1;
+      const scrollYFocused = window.scrollY;
+      assert(scaleFocused <= 1.02, `Expected no WebView auto-zoom on focus, got scale=${scaleFocused}`);
+      if (getNativePlatform() === 'ios') {
+        assert(scrollYFocused === 0, `Expected locked outer WKWebView scrollY=0, got ${scrollYFocused}`);
+      }
+      const overflowFocused = checkNoOverflow('boards-input-focused');
+      input.blur();
+      await delay(200);
+      const scaleBlurred = window.visualViewport?.scale ?? 1;
+      assert(scaleBlurred <= 1.02, `Expected scale <= 1.02 after blur, got ${scaleBlurred}`);
+      return `scale=${scaleFocused.toFixed(2)} scrollY=${scrollYFocused} ${overflowFocused}`;
     });
 
     await runCheck('ui-nba-auto-board-mode', async () => {
@@ -615,6 +764,14 @@ export async function runNativeSmokeSuite(): Promise<void> {
         'light theme applied',
       );
       const overflowSettings = checkNoOverflow('settings-light');
+      const expectedVersion = (import.meta.env.VITE_APP_VERSION || '').trim();
+      if (expectedVersion) {
+        const footerText = document.body.textContent || '';
+        assert(
+          footerText.includes(`v${expectedVersion}`),
+          `Settings footer missing expected version v${expectedVersion}`,
+        );
+      }
       await requestScreenshot('03-settings-light');
 
       const reportBtn = document.querySelector(
@@ -643,13 +800,20 @@ export async function runNativeSmokeSuite(): Promise<void> {
       }
       await requestScreenshot('04-bug-report-light');
 
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      if (getNativePlatform() === 'android') {
+        // Exercise the real Android hardware KEYCODE_BACK -> LIFO BottomSheet dismiss stack.
+        console.log('MINPTT_NATIVE_SMOKE_ACTION:back-bug-report');
+      } else {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      }
       await waitUntil(
         () =>
           !document.querySelector('[data-testid="bug-report-sheet"]') &&
           (document.documentElement.dataset.sheetOpen || '') === '',
-        4_000,
-        'bug-report-sheet Escape close',
+        5_000,
+        getNativePlatform() === 'android'
+          ? 'bug-report-sheet Android KEYCODE_BACK close'
+          : 'bug-report-sheet Escape close',
       );
 
       const darkBtn = Array.from(document.querySelectorAll('button')).find((b) =>
@@ -899,6 +1063,21 @@ export async function runNativeSmokeSuite(): Promise<void> {
       }
     }
 
+    if (mode === 'offline') {
+      // Text-only share sheet presentation (0 external network requests); run after all UI screenshots.
+      await runCheck('ptt-native-share-present', async () => {
+        await PttNative.share({ title: 'MinPtt', text: 'MinPtt native smoke test' });
+        presentedNativeSheet = true;
+        return 'presented OK';
+      });
+    } else if (mode === 'live-http') {
+      await runCheck('live-http-openBrowser-present', async () => {
+        await PttNative.openBrowser({ url: LIVE_TEST_HTML_URL });
+        presentedNativeSheet = true;
+        return `presented ${LIVE_TEST_HTML_URL}`;
+      });
+    }
+
     await runCheck('zero-uncaught-errors', () => {
       assert(uncaughtErrors.length === 0, uncaughtErrors.join(' | '));
       return '0 errors';
@@ -925,6 +1104,7 @@ export async function runNativeSmokeSuite(): Promise<void> {
     passed,
     failed,
     ...(savedImageFilename ? { savedImageFilename } : {}),
+    ...(presentedNativeSheet ? { presentedNativeSheet: true } : {}),
     ...(bbsBlockedError ? { bbsBlockedError: redactSecrets(bbsBlockedError, secretsToRedact) } : {}),
     checks,
     uncaughtErrors: uncaughtErrors.map((e) => redactSecrets(e, secretsToRedact)),

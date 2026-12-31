@@ -27,16 +27,20 @@ on:
       - 'v*'
     paths:
       - 'src/bbs/**'
+      - 'src/app/appOptimistic.ts'
       - 'shared/aid.ts'
       - 'shared/nestComments.ts'
       - 'docker/pttbbs/**'
+      - 'scripts/verify-fullstack-bbs.mjs'
       - '.github/workflows/bbs-e2e.yml'
   pull_request:
     paths:
       - 'src/bbs/**'
+      - 'src/app/appOptimistic.ts'
       - 'shared/aid.ts'
       - 'shared/nestComments.ts'
       - 'docker/pttbbs/**'
+      - 'scripts/verify-fullstack-bbs.mjs'
       - '.github/workflows/bbs-e2e.yml'
 
 concurrency:
@@ -230,6 +234,16 @@ jobs:
           PTT_DOCKER_BBS_PROFILE: ${{ env.PTTBBS_PROFILE }}
         run: npx vitest run src/bbs/docker.integration.test.ts
 
+      - name: Run full-stack Chrome CDP + Docker pttbbs optimistic/tombstone E2E
+        env:
+          VITE_DISABLE_ANALYTICS: 'true'
+          PTT_DOCKER_BBS_TEST: '1'
+          PTT_DOCKER_BBS_HOST: '127.0.0.1'
+          PTT_DOCKER_BBS_PROFILE: ${{ env.PTTBBS_PROFILE }}
+        run: |
+          npm run build:web
+          node scripts/verify-fullstack-bbs.mjs --skip-build
+
       - name: Collect container diagnostics on failure
         if: failure()
         run: |
@@ -244,7 +258,9 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: bbs-e2e-logs-${{ env.PTTBBS_PROFILE }}
-          path: artifacts/bbs-e2e
+          path: |
+            artifacts/bbs-e2e
+            artifacts/fullstack-bbs
           retention-days: 7
 
       - name: Tear down pttbbs container

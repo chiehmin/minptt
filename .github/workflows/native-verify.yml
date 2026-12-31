@@ -1,0 +1,230 @@
+name: Native Simulator & Emulator E2E
+
+on:
+  workflow_dispatch:
+    inputs:
+      live_http:
+        description: "Also run stateless --live-http checks (www.ptt.cc HTTPS, saveImage, shortenUrl, PNG/GIF upload, fetchLinkPreview; 0 BBS logins)"
+        type: boolean
+        default: false
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+    paths:
+      - 'ios/**'
+      - 'android/**'
+      - 'src/native/**'
+      - 'src/lib/nativeSmoke.ts'
+      - 'src/lib/imageMetadataStrip.ts'
+      - 'src/lib/backButton.ts'
+      - 'src/lib/keyboardInset.ts'
+      - 'src/api/mediaTools.ts'
+      - 'capacitor.config.ts'
+      - 'scripts/verify-ios-sim.mjs'
+      - 'scripts/verify-android-emu.mjs'
+      - 'scripts/lib/native-smoke-bundle.mjs'
+      - '.github/workflows/native-verify.yml'
+  pull_request:
+    paths:
+      - 'ios/**'
+      - 'android/**'
+      - 'src/native/**'
+      - 'src/lib/nativeSmoke.ts'
+      - 'src/lib/imageMetadataStrip.ts'
+      - 'src/lib/backButton.ts'
+      - 'src/lib/keyboardInset.ts'
+      - 'src/api/mediaTools.ts'
+      - 'capacitor.config.ts'
+      - 'scripts/verify-ios-sim.mjs'
+      - 'scripts/verify-android-emu.mjs'
+      - 'scripts/lib/native-smoke-bundle.mjs'
+      - '.github/workflows/native-verify.yml'
+
+concurrency:
+  group: native-verify-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+permissions:
+  contents: read
+
+# Safety invariant: this workflow builds disposable debug binaries strictly for
+# simulator/emulator smoke checks and NEVER uploads compiled binaries or shares
+# build artifacts with release workflows (mobile.yml / testflight-nightly / playstore-nightly).
+jobs:
+  ios-sim:
+    name: iOS Simulator Smoke (Offline)
+    runs-on: xcode-27
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/setup-ios-spm
+
+      - name: Run offline iOS Simulator smoke suite
+        run: npm run verify:ios
+
+      - name: Upload iOS Simulator logs & screenshots on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: verify-ios-offline
+          path: artifacts/verify-ios
+          retention-days: 7
+
+  android-emu:
+    name: Android Emulator Smoke (Offline)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: "temurin"
+          java-version: "21"
+
+      - name: Setup Gradle cache
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-home-cache-cleanup: true
+
+      - name: Ensure Android SDK 36 & build-tools 36.0.0
+        run: |
+          if [ -d "${ANDROID_HOME}/platforms/android-36" ] && [ -d "${ANDROID_HOME}/build-tools/36.0.0" ]; then
+            echo "Android SDK 36 already present."
+          else
+            SDKMANAGER="$(find "${ANDROID_HOME}/cmdline-tools" -maxdepth 3 -name sdkmanager 2>/dev/null | sort -V | tail -n 1 || command -v sdkmanager)"
+            yes | "$SDKMANAGER" --licenses >/dev/null || true
+            "$SDKMANAGER" "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+          fi
+
+      - name: Enable KVM permissions
+        run: |
+          if [ -e /dev/kvm ]; then
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
+            sudo udevadm control --reload-rules || true
+            sudo udevadm trigger --name-match=kvm || true
+          fi
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run offline Android Emulator smoke suite
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_8
+          force-avd-creation: false
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -memory 4096
+          disable-animations: true
+          script: npm run verify:android
+
+      - name: Upload Android Emulator logs & screenshots on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: verify-android-offline
+          path: artifacts/verify-android
+          retention-days: 7
+
+  live-http-ios:
+    name: iOS Simulator Live HTTPS (0 BBS logins)
+    needs: [ios-sim]
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.live_http == true) ||
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
+    runs-on: xcode-27
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/setup-ios-spm
+
+      - name: Run stateless live HTTPS smoke (0 BBS logins)
+        run: |
+          npm run test:live:http
+          npm run verify:ios:live
+
+      - name: Upload iOS Live HTTPS logs & screenshots on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: verify-ios-live-http
+          path: artifacts/verify-ios
+          retention-days: 7
+
+  live-http-android:
+    name: Android Emulator Live HTTPS (0 BBS logins)
+    needs: [android-emu]
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.live_http == true) ||
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: "temurin"
+          java-version: "21"
+
+      - name: Setup Gradle cache
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-home-cache-cleanup: true
+
+      - name: Ensure Android SDK 36 & build-tools 36.0.0
+        run: |
+          if [ -d "${ANDROID_HOME}/platforms/android-36" ] && [ -d "${ANDROID_HOME}/build-tools/36.0.0" ]; then
+            echo "Android SDK 36 already present."
+          else
+            SDKMANAGER="$(find "${ANDROID_HOME}/cmdline-tools" -maxdepth 3 -name sdkmanager 2>/dev/null | sort -V | tail -n 1 || command -v sdkmanager)"
+            yes | "$SDKMANAGER" --licenses >/dev/null || true
+            "$SDKMANAGER" "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+          fi
+
+      - name: Enable KVM permissions
+        run: |
+          if [ -e /dev/kvm ]; then
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
+            sudo udevadm control --reload-rules || true
+            sudo udevadm trigger --name-match=kvm || true
+          fi
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run stateless Android Live HTTPS smoke (0 BBS logins)
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_8
+          force-avd-creation: false
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -memory 4096
+          disable-animations: true
+          script: npm run verify:android:live
+
+      - name: Upload Android Live HTTPS logs & screenshots on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: verify-android-live-http
+          path: artifacts/verify-android
+          retention-days: 7

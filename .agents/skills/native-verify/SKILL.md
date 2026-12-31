@@ -76,7 +76,7 @@ npm run verify:android:live-bbs -- --scope=readonly   # same on Android Emulator
 
 ## 4. Safety Invariants
 
-- **Zero leakage into release builds**: `src/main.tsx` dynamically imports `./lib/nativeSmoke` strictly behind `if (import.meta.env.VITE_NATIVE_SMOKE === '1')`. Never set `VITE_NATIVE_SMOKE*` in release scripts, `.github/workflows/`, or `.env*`. `android/app/src/main/AndroidManifest.xml` MUST stay free of `usesCleartextTraffic` / `networkSecurityConfig`.
+- **Zero leakage into release builds**: `src/main.tsx` dynamically imports `./lib/nativeSmoke` strictly behind `if (import.meta.env.VITE_NATIVE_SMOKE === '1')`. Never set `VITE_NATIVE_SMOKE*` in release scripts, `mobile.yml`, `testflight-nightly.yml`, `playstore-nightly.yml`, `pages.yml`, `export-appstore-ipa`, or `.env*` (enforced by `scripts/native-bridge.test.mjs`). The dedicated `.github/workflows/native-verify.yml` workflow builds disposable simulator/debug binaries strictly for testing and never uploads compiled `.apk`/`.ipa`/`.aab`/`.app` artifacts. `android/app/src/main/AndroidManifest.xml` MUST stay free of `usesCleartextTraffic` / `networkSecurityConfig`.
 - **Single-device & anti-DDoS**: `--live-bbs` refuses `process.env.CI`, refuses `--all-devices` (`deviceCount !== 1`), refuses `--skip-build`, and shares the exact same `minptt-ptt-live.lock` and `minptt-ptt-live-cooldown.json` as `npm run test:live`.
 - **Real iOS device**: `xcrun simctl` targets iOS Simulators; for physical iPhones without local Xcode signing profiles, verify on the latest `TestFlight` Nightly using `docs/manual-qa.md`.
 

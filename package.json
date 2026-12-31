@@ -48,6 +48,7 @@
     "perf:update": "node scripts/perf/run-perf.mjs --update-baseline",
     "perf:compare": "node scripts/perf/run-perf.mjs --compare",
     "verify:ui": "node scripts/verify-ui-snapshot.mjs",
+    "verify:fullstack:docker": "PTT_DOCKER_BBS_TEST=1 node scripts/verify-fullstack-bbs.mjs",
     "verify:ios": "node scripts/verify-ios-sim.mjs",
     "verify:ios:live": "node scripts/verify-ios-sim.mjs --live-http",
     "verify:ios:live-bbs": "node scripts/verify-ios-sim.mjs --live-bbs",

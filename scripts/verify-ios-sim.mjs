@@ -83,6 +83,7 @@ function runCmd(cmd, args, opts = {}) {
     env: opts.env ?? getXcodeEnv(),
     encoding: 'utf8',
     stdio: opts.inherit ? 'inherit' : ['ignore', 'pipe', 'pipe'],
+    ...(opts.timeoutMs ? { timeout: opts.timeoutMs } : {}),
   });
   if (res.status !== 0 && !opts.allowFail) {
     const detail = [res.stdout, res.stderr].filter(Boolean).join('\n').trim();
@@ -176,6 +177,7 @@ function runSmokeOnDevice(sim, appPath, outDir, xcodeEnv, { keepBooted, grantPho
   const deviceOutDir = join(outDir, slugifyDeviceName(sim.name));
   mkdirSync(deviceOutDir, { recursive: true });
   const wasBooted = sim.state === 'Booted';
+  const isCi = Boolean(process.env.CI);
   const bootStart = Date.now();
 
   console.log(`\n[verify:ios] Booting ${sim.name} (${sim.runtime}, ${sim.udid})...`);
@@ -189,12 +191,35 @@ function runSmokeOnDevice(sim, appPath, outDir, xcodeEnv, { keepBooted, grantPho
   console.log(
     `[verify:ios]   simctl bootstatus ready in ${Date.now() - tStatus}ms (since phase start ${Date.now() - bootStart}ms)`,
   );
-  runCmd('xcrun', ['simctl', 'ui', sim.udid, 'appearance', 'dark'], {
-    env: xcodeEnv,
-    allowFail: true,
-  });
-  runCmd('xcrun', ['simctl', 'terminate', sim.udid, BUNDLE_ID], { env: xcodeEnv, allowFail: true });
-  runCmd('xcrun', ['simctl', 'uninstall', sim.udid, BUNDLE_ID], { env: xcodeEnv, allowFail: true });
+  // On fresh cold-booted CI simulators (iOS 27.x), `simctl ui appearance` + `terminate` +
+  // `uninstall` stall 105-135s waiting on SpringBoard/Installd before the app is even installed.
+  // MinPtt sets its own theme/status-bar without reading prefers-color-scheme, and ephemeral CI
+  // simulators have no prior install unless reused (`wasBooted`, e.g. the --live-http pass).
+  if (!isCi) {
+    const tUi = Date.now();
+    runCmd('xcrun', ['simctl', 'ui', sim.udid, 'appearance', 'dark'], {
+      env: xcodeEnv,
+      allowFail: true,
+      timeoutMs: 8_000,
+    });
+    console.log(`[verify:ios]   simctl ui appearance dark in ${Date.now() - tUi}ms`);
+  }
+  if (wasBooted || !isCi) {
+    const tTerm = Date.now();
+    runCmd('xcrun', ['simctl', 'terminate', sim.udid, BUNDLE_ID], {
+      env: xcodeEnv,
+      allowFail: true,
+      timeoutMs: 15_000,
+    });
+    runCmd('xcrun', ['simctl', 'uninstall', sim.udid, BUNDLE_ID], {
+      env: xcodeEnv,
+      allowFail: true,
+      timeoutMs: 15_000,
+    });
+    console.log(`[verify:ios]   simctl terminate+uninstall done in ${Date.now() - tTerm}ms`);
+  } else {
+    console.log('[verify:ios]   skipping ui appearance & terminate/uninstall on fresh CI simulator');
+  }
   const tInstall = Date.now();
   runCmd('xcrun', ['simctl', 'install', sim.udid, appPath], { env: xcodeEnv });
   console.log(`[verify:ios]   simctl install done in ${Date.now() - tInstall}ms`);
@@ -229,6 +254,7 @@ function runSmokeOnDevice(sim, appPath, outDir, xcodeEnv, { keepBooted, grantPho
       runCmd('xcrun', ['simctl', 'terminate', sim.udid, BUNDLE_ID], {
         env: xcodeEnv,
         allowFail: true,
+        timeoutMs: 10_000,
       });
       if (!wasBooted && !keepBooted) {
         runCmd('xcrun', ['simctl', 'shutdown', sim.udid], { env: xcodeEnv, allowFail: true });
@@ -246,23 +272,31 @@ function runSmokeOnDevice(sim, appPath, outDir, xcodeEnv, { keepBooted, grantPho
       }
     };
 
+    let firstOutputLogged = false;
+    const launchStart = Date.now();
     const handleLine = (rawLine) => {
       const line = stripAnsi(rawLine);
       if (!line.trim()) return;
+      if (!firstOutputLogged) {
+        firstOutputLogged = true;
+        console.log(`[verify:ios]   first app output in ${Date.now() - launchStart}ms`);
+      }
       logLines.push(line);
 
       const shotName = extractSmokeMarker(line, SHOT_MARKER);
       if (shotName && /^[a-z0-9_-]+$/i.test(shotName) && !takenShots.has(shotName)) {
         takenShots.add(shotName);
-        if (shotName.includes('light')) {
+        if (!isCi && shotName.includes('light')) {
           runCmd('xcrun', ['simctl', 'ui', sim.udid, 'appearance', 'light'], {
             env: xcodeEnv,
             allowFail: true,
+            timeoutMs: 8_000,
           });
         }
+        const tShot = Date.now();
         const shotPath = join(deviceOutDir, `${shotName}.png`);
         const ok = captureScreenshot(sim.udid, shotPath, xcodeEnv);
-        console.log(`[verify:ios]   shot: ${shotName}.png${ok ? '' : ' (FAILED)'}`);
+        console.log(`[verify:ios]   shot: ${shotName}.png${ok ? '' : ' (FAILED)'} (${Date.now() - tShot}ms)`);
       }
 
       const resultJson = extractSmokeMarker(line, RESULT_MARKER);
@@ -465,7 +499,14 @@ async function main() {
       throw new Error(`Compiled App.app not found at ${appPath} (re-run without --skip-build).`);
     }
 
-    const timeoutMs = mode === 'live-bbs' ? 240_000 : mode === 'live-http' ? 150_000 : 90_000;
+    const timeoutMs =
+      mode === 'live-bbs'
+        ? 240_000
+        : mode === 'live-http'
+          ? 180_000
+          : process.env.CI
+            ? 180_000
+            : 120_000;
     let totalFailed = 0;
     for (const sim of targets) {
       const { report, deviceOutDir, logsText } = await runSmokeOnDevice(

@@ -733,12 +733,16 @@ async function main() {
     await cdp.send('Runtime.enable');
     await cdp.send('Emulation.setScrollbarsHidden', { hidden: true });
 
-    const saveShot = (name, pngBuf, { copyPngToSite = false } = {}) => {
+    const saveShot = (name, pngBuf, { copyPngToSite = false, skipWebp = false } = {}) => {
       const tmpPng = join(tempAssetsDir, `${name}.png`);
       writeFileSync(tmpPng, pngBuf);
       writeFileSync(join(DOCS_SHOTS_DIR, `${name}.png`), pngBuf);
       if (copyPngToSite) {
         writeFileSync(join(SITE_SHOTS_DIR, `${name}.png`), pngBuf);
+      }
+      if (skipWebp) {
+        console.log(`  ✓ ${name} (PNG only)`);
+        return;
       }
       const webpPath = join(SITE_SHOTS_DIR, `${name}.webp`);
       encodeWebp(encoder, tmpPng, webpPath, opts.quality);
@@ -752,7 +756,7 @@ async function main() {
         cdp,
         `(() => {
           localStorage.setItem('minptt_state_v1', JSON.stringify({
-            favorites: ['Gossiping','C_Chat','Stock','Soft_Job','Tech_Job','Lifeismoney','NBA','Baseball','iOS','MobileComm','Beauty'],
+            favorites: ['NBA','Baseball','Lifeismoney','iOS','PC_Shopping','MobileComm','Tech_Job','Soft_Job','Steam','Coffee'],
             bookmarks: [],
             history: ${JSON.stringify(extraHistory)},
             readIds: {},
@@ -764,7 +768,7 @@ async function main() {
               fontSize: 'md',
               autoLoadImages: true,
               compactList: false,
-              over18Confirmed: true,
+              over18Confirmed: false,
               pwaBannerDismissed: true
             }
           }));
@@ -811,7 +815,7 @@ async function main() {
       15_000,
     );
     await sleep(550);
-    saveShot('desktop-light', await screenshotPng(cdp));
+    saveShot('desktop-light', await screenshotPng(cdp), { skipWebp: true });
 
     // Switch to iPhone mobile UA so mobile screenshots reflect iOS Dynamic Type comfort scale
     await cdp.send('Emulation.setUserAgentOverride', {

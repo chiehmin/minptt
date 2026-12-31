@@ -45,6 +45,16 @@ describe('refresh-board-category-seeds', () => {
       { category: '已刪', isDeleted: true },
     ];
     expect(extractBoardCategorySeeds(articles)).toEqual(['討論', '情報', '心得']);
+
+    // Case-insensitive deduplication preserves the most frequent casing
+    const mixed = [
+      { category: 'Live' },
+      { category: 'Live' },
+      { category: 'LIVE' },
+      { category: '討論' },
+      { category: '討論' },
+    ];
+    expect(extractBoardCategorySeeds(mixed)).toEqual(['Live', '討論']);
   });
 
   it('round-trips formatted seed output through parseExistingSeeds and parses repo seed file', () => {

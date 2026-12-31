@@ -3307,7 +3307,7 @@ function MinPttAppShell() {
   const showMobileBottomNav =
     shellLayout.navPlacement === 'bottom' && (!isMobileReader || isReaderPeeking);
   const hasMobileBoardFilterDock =
-    shellLayout.navPlacement === 'bottom' &&
+    !isMdViewport &&
     showArticleList &&
     !isHotFeed &&
     !requiresOver18 &&

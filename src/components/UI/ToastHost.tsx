@@ -206,7 +206,9 @@ export const ToastHost = React.memo(function ToastHost({
         : 'border-emerald-500/35 text-emerald-300';
 
   const bottomOffsetClass = hasSideRail
-    ? 'bottom-[calc(var(--safe-area-bottom,env(safe-area-inset-bottom,0px))+var(--keyboard-height,0px)+1.5rem)]'
+    ? extraBottomOffset
+      ? 'bottom-[calc(var(--safe-area-bottom,env(safe-area-inset-bottom,0px))+var(--keyboard-height,0px)+4.75rem)] md:bottom-[calc(var(--safe-area-bottom,env(safe-area-inset-bottom,0px))+var(--keyboard-height,0px)+1.5rem)]'
+      : 'bottom-[calc(var(--safe-area-bottom,env(safe-area-inset-bottom,0px))+var(--keyboard-height,0px)+1.5rem)]'
     : extraBottomOffset
       ? 'bottom-[calc(var(--safe-area-bottom,env(safe-area-inset-bottom,0px))+var(--keyboard-height,0px)+8.25rem)]'
       : 'bottom-[calc(var(--safe-area-bottom,env(safe-area-inset-bottom,0px))+var(--keyboard-height,0px)+5rem)]';

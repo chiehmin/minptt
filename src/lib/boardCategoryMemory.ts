@@ -1,9 +1,10 @@
-import { parseArticleTimestamp } from '../../shared/aid';
+import { isValidArticleId, parseArticleTimestamp } from '../../shared/aid';
 import { HOT_ARTICLES_BOARD, type ArticleSummary } from '../../shared/types';
 import {
   BOARD_CATEGORY_SEEDS_UPDATED_AT,
   getBoardCategorySeed,
 } from '../data/pttBoardCategorySeeds';
+import { isDemoMode } from './demoMode';
 import { safeStorageGet, safeStorageSet } from './safeStorage';
 
 export const BOARD_CATEGORY_MEMORY_STORAGE_KEY = 'minptt_board_categories_v1';
@@ -44,8 +45,81 @@ interface BoardCategoryStore {
   boards: Record<string, BoardCategoryRecord>;
 }
 
-type CategoryArticleLike = Pick<ArticleSummary, 'category' | 'isDeleted'>;
-type TimestampArticleLike = Pick<ArticleSummary, 'id' | 'isDeleted'>;
+type CategoryArticleLike = Pick<ArticleSummary, 'category' | 'isDeleted'> & {
+  title?: string;
+};
+type TimestampArticleLike = Pick<ArticleSummary, 'id' | 'isDeleted'> & {
+  category?: string | null;
+};
+
+let cachedStoreRaw: string | null | undefined = undefined;
+let cachedStoreValue: BoardCategoryStore | null = null;
+
+/** Case-insensitive category label equality (e.g. `Live` vs `LIVE`). */
+export function categoriesMatch(
+  a: string | null | undefined,
+  b: string | null | undefined,
+): boolean {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  return a.trim().toLowerCase() === b.trim().toLowerCase();
+}
+
+/**
+ * Builds the `www.ptt.cc` board search query for a silent category chip click.
+ * Uses an unclosed prefix (`[BOX`) for classic 3-letter ASCII categories or categories observed
+ * with padded brackets (`[BOX ]`) because `extractTitleParts` trims whitespace inside `[...]`,
+ * while `www.ptt.cc/bbs/.../search?q=[BOX]` misses padded `[BOX ]` titles. CJK and all other
+ * categories keep the closing `]` so short tags like `[問]` never collide with `[問卦]`.
+ */
+export function buildCategorySearchQuery(
+  category: string,
+  articles?: ReadonlyArray<Pick<ArticleSummary, 'title' | 'isDeleted'>>,
+): string {
+  const trimmed = category.trim();
+  if (!trimmed) return '';
+  const targetLower = trimmed.toLowerCase();
+  if (articles && articles.length > 0) {
+    for (const a of articles) {
+      if (a.isDeleted || typeof a.title !== 'string') continue;
+      const withoutPrefix = a.title.trim().replace(/^(?:(?:Re|Fw|R)\s*:\s*)+/i, '');
+      const m = /^\[([^\]]{1,12})\]/.exec(withoutPrefix);
+      if (m && m[1].trim().toLowerCase() === targetLower && m[1] !== m[1].trim()) {
+        return `[${trimmed}`;
+      }
+    }
+  }
+  if (/^[A-Za-z]{3}$/.test(trimmed)) {
+    return `[${trimmed}`;
+  }
+  return `[${trimmed}]`;
+}
+
+function findMatchingCategoryKey(
+  entries: Record<string, BoardCategoryEntry>,
+  targetLower: string,
+): string | null {
+  for (const key of Object.keys(entries)) {
+    if (key.toLowerCase() === targetLower) return key;
+  }
+  return null;
+}
+
+function cloneStore(store: BoardCategoryStore): BoardCategoryStore {
+  const boards: Record<string, BoardCategoryRecord> = Object.create(null);
+  for (const key of Object.keys(store.boards)) {
+    const rec = store.boards[key];
+    const categories: Record<string, BoardCategoryEntry> = Object.create(null);
+    for (const cat of Object.keys(rec.categories)) {
+      categories[cat] = { ...rec.categories[cat] };
+    }
+    boards[key] = {
+      updatedAt: rec.updatedAt,
+      ...(rec.lastSig !== undefined ? { lastSig: rec.lastSig } : {}),
+      categories,
+    };
+  }
+  return { version: 1, boards };
+}
 
 function sanitizeBoardKey(board: string): string | null {
   const key = board.trim().toLowerCase();
@@ -70,12 +144,21 @@ function sanitizeCategoryLabel(raw: string | null | undefined): string | null {
 }
 
 function readStore(): BoardCategoryStore {
-  const empty: BoardCategoryStore = { version: 1, boards: Object.create(null) };
   const raw = safeStorageGet(BOARD_CATEGORY_MEMORY_STORAGE_KEY);
-  if (!raw) return empty;
+  if (raw === cachedStoreRaw && cachedStoreValue) {
+    return cachedStoreValue;
+  }
+  const empty: BoardCategoryStore = { version: 1, boards: Object.create(null) };
+  if (!raw) {
+    cachedStoreRaw = raw;
+    cachedStoreValue = empty;
+    return empty;
+  }
   try {
     const parsed = JSON.parse(raw) as Partial<BoardCategoryStore> | null;
     if (!parsed || parsed.version !== 1 || !parsed.boards || typeof parsed.boards !== 'object') {
+      cachedStoreRaw = raw;
+      cachedStoreValue = empty;
       return empty;
     }
     const boards: Record<string, BoardCategoryRecord> = Object.create(null);
@@ -86,9 +169,11 @@ function readStore(): BoardCategoryStore {
       if (!rec || typeof rec !== 'object' || typeof rec.updatedAt !== 'number' || !Number.isFinite(rec.updatedAt)) {
         continue;
       }
-      if (!rec.categories || typeof rec.categories !== 'object') continue;
+      if (!rec.categories || typeof rec.categories !== 'object' || Array.isArray(rec.categories)) {
+        continue;
+      }
       const categories: Record<string, BoardCategoryEntry> = Object.create(null);
-      let count = 0;
+      const labelByLower = new Map<string, string>();
       for (const catKey of Object.keys(rec.categories)) {
         const safeCat = sanitizeCategoryLabel(catKey);
         if (!safeCat) continue;
@@ -103,24 +188,46 @@ function readStore(): BoardCategoryStore {
         ) {
           continue;
         }
-        categories[safeCat] = { score: entry.score, lastSeenAt: entry.lastSeenAt };
-        count += 1;
+        const lower = safeCat.toLowerCase();
+        const existingLabel = labelByLower.get(lower);
+        if (existingLabel) {
+          const prev = categories[existingLabel];
+          const keepNew = entry.lastSeenAt > prev.lastSeenAt || (entry.lastSeenAt === prev.lastSeenAt && entry.score > prev.score);
+          const merged: BoardCategoryEntry = {
+            score: Number((prev.score + entry.score).toFixed(4)),
+            lastSeenAt: Math.max(prev.lastSeenAt, entry.lastSeenAt),
+          };
+          if (keepNew) {
+            delete categories[existingLabel];
+            categories[safeCat] = merged;
+            labelByLower.set(lower, safeCat);
+          } else {
+            categories[existingLabel] = merged;
+          }
+        } else {
+          categories[safeCat] = { score: entry.score, lastSeenAt: entry.lastSeenAt };
+          labelByLower.set(lower, safeCat);
+        }
       }
-      if (count > 0) {
-        boards[safeKey] = {
-          updatedAt: rec.updatedAt,
-          ...(typeof rec.lastSig === 'string' ? { lastSig: rec.lastSig } : {}),
-          categories,
-        };
-      }
+      boards[safeKey] = {
+        updatedAt: rec.updatedAt,
+        ...(typeof rec.lastSig === 'string' ? { lastSig: rec.lastSig } : {}),
+        categories,
+      };
     }
-    return { version: 1, boards };
+    const result: BoardCategoryStore = { version: 1, boards };
+    cachedStoreRaw = raw;
+    cachedStoreValue = result;
+    return result;
   } catch {
+    cachedStoreRaw = raw;
+    cachedStoreValue = empty;
     return empty;
   }
 }
 
 function writeStore(store: BoardCategoryStore): void {
+  if (isDemoMode()) return;
   const keys = Object.keys(store.boards);
   if (keys.length > BOARD_CATEGORY_MAX_BOARDS) {
     keys.sort((a, b) => store.boards[b].updatedAt - store.boards[a].updatedAt);
@@ -142,16 +249,34 @@ function writeStore(store: BoardCategoryStore): void {
       categories: plainCats,
     };
   }
-  safeStorageSet(BOARD_CATEGORY_MEMORY_STORAGE_KEY, JSON.stringify({ version: 1, boards: plainBoards }));
+  const serialized = JSON.stringify({ version: 1, boards: plainBoards });
+  safeStorageSet(BOARD_CATEGORY_MEMORY_STORAGE_KEY, serialized);
+  cachedStoreRaw = serialized;
+  cachedStoreValue = store;
 }
 
-function countArticleCategories(articles: ReadonlyArray<CategoryArticleLike>): Map<string, number> {
-  const counts = new Map<string, number>();
+function countArticleCategories(
+  articles: ReadonlyArray<CategoryArticleLike & { id?: string }>,
+): Map<string, number> {
+  const countsByLower = new Map<string, { label: string; count: number }>();
   for (const a of articles) {
     if (a.isDeleted) continue;
+    if (typeof a.id === 'string' && a.id.startsWith('optimistic-') && !isValidArticleId(a.id)) {
+      continue;
+    }
     const cat = sanitizeCategoryLabel(a.category);
     if (!cat) continue;
-    counts.set(cat, (counts.get(cat) ?? 0) + 1);
+    const lower = cat.toLowerCase();
+    const prev = countsByLower.get(lower);
+    if (prev) {
+      prev.count += 1;
+    } else {
+      countsByLower.set(lower, { label: cat, count: 1 });
+    }
+  }
+  const counts = new Map<string, number>();
+  for (const { label, count } of countsByLower.values()) {
+    counts.set(label, count);
   }
   return counts;
 }
@@ -231,7 +356,14 @@ function shouldReseedFromBundle(
   if (getBoardCategorySeed(boardKey).length === 0) return false;
   // All prior entries decayed/expired after long inactivity -> start fresh from the bundled seed
   // rather than leaving an empty record that loses initial chips on sparse index pages.
-  if (decayed !== null && Object.keys(decayed).length === 0) return true;
+  // Explicitly emptied records (all seeds evicted recently) stay empty until full idle expiry.
+  if (
+    decayed !== null &&
+    Object.keys(decayed).length === 0 &&
+    now - existing.updatedAt >= BOARD_CATEGORY_MAX_IDLE_MS
+  ) {
+    return true;
+  }
   // Infrequent visitor (>= 1 half-life / 14d since last visit) whose record predates a newer
   // release's rebuilt seed table -> adopt the fresher release seed instead of stale local memory.
   if (
@@ -257,7 +389,11 @@ function mergeObservedEntries(
     ? createSeedEntries(boardKey, now)
     : decayed ?? Object.create(null);
   for (const [cat, count] of counts.entries()) {
-    const prev = base[cat];
+    const matchedKey = findMatchingCategoryKey(base, cat.toLowerCase());
+    const prev = matchedKey ? base[matchedKey] : undefined;
+    if (matchedKey && matchedKey !== cat) {
+      delete base[matchedKey];
+    }
     base[cat] = {
       score: Number(((prev?.score ?? 0) + count).toFixed(4)),
       lastSeenAt: now,
@@ -273,8 +409,15 @@ function mergeObservedEntries(
  */
 export function previewBoardCategories(
   board: string,
-  articles: ReadonlyArray<CategoryArticleLike>,
-  opts?: { now?: number; limit?: number; includeArticles?: boolean; seedUpdatedAtMs?: number },
+  articles: ReadonlyArray<CategoryArticleLike & { id?: string }>,
+  opts?: {
+    now?: number;
+    limit?: number;
+    includeArticles?: boolean;
+    applyVisitDecay?: boolean;
+    batchSig?: string;
+    seedUpdatedAtMs?: number;
+  },
 ): string[] {
   const now = opts?.now ?? Date.now();
   const limit = opts?.limit ?? BOARD_CATEGORY_DISPLAY_LIMIT;
@@ -292,7 +435,16 @@ export function previewBoardCategories(
   const existing = Object.prototype.hasOwnProperty.call(store.boards, boardKey)
     ? store.boards[boardKey]
     : undefined;
-  const merged = mergeObservedEntries(boardKey, existing, counts, now, false, seedUpdatedAtMs);
+  const applyVisitDecay = opts?.applyVisitDecay ?? false;
+  if (applyVisitDecay && counts.size > 0 && existing) {
+    const sig = opts?.batchSig ?? buildBatchSignature(articles);
+    const decayedCheck = decayEntries(existing, now, false);
+    const needsReseed = shouldReseedFromBundle(boardKey, existing, decayedCheck, now, seedUpdatedAtMs);
+    if (!needsReseed && sig && existing.lastSig === sig) {
+      return rankCategories(decayedCheck, limit);
+    }
+  }
+  const merged = mergeObservedEntries(boardKey, existing, counts, now, applyVisitDecay && counts.size > 0, seedUpdatedAtMs);
   return rankCategories(merged, limit);
 }
 
@@ -346,48 +498,79 @@ export function recordBoardCategories(
     mergeObservedEntries(boardKey, existing, counts, now, applyVisitDecay, seedUpdatedAtMs),
     BOARD_CATEGORY_MAX_PER_BOARD,
   );
-  store.boards[boardKey] = {
+  const nextStore = cloneStore(store);
+  nextStore.boards[boardKey] = {
     updatedAt: now,
     ...(sig ? { lastSig: sig } : {}),
     categories: merged,
   };
-  writeStore(store);
+  writeStore(nextStore);
   return rankCategories(merged, limit);
 }
 
 /**
  * Immediately removes a retired/renamed category from a board's persisted memory (e.g. after a
  * server search returns 0 posts or only stale archived posts older than 90 days).
+ * Keeps an empty board record when the last entry is removed so bundled seeds are not immediately
+ * resurrected before `BOARD_CATEGORY_MAX_IDLE_MS` (30 days).
  */
-export function evictRememberedBoardCategory(board: string, category: string): boolean {
+export function evictRememberedBoardCategory(
+  board: string,
+  category: string,
+  now = Date.now(),
+): boolean {
+  if (isDemoMode()) return false;
   const boardKey = sanitizeBoardKey(board);
   const safeCat = sanitizeCategoryLabel(category);
   if (!boardKey || !safeCat) return false;
+  const targetLower = safeCat.toLowerCase();
   const store = readStore();
-  if (!Object.prototype.hasOwnProperty.call(store.boards, boardKey)) return false;
-  const rec = store.boards[boardKey];
-  if (!Object.prototype.hasOwnProperty.call(rec.categories, safeCat)) return false;
-  delete rec.categories[safeCat];
-  if (Object.keys(rec.categories).length === 0) {
-    delete store.boards[boardKey];
+  const hasExisting = Object.prototype.hasOwnProperty.call(store.boards, boardKey);
+  if (!hasExisting) {
+    const seeds = createSeedEntries(boardKey, now);
+    const matched = findMatchingCategoryKey(seeds, targetLower);
+    if (!matched) return false;
+    delete seeds[matched];
+    const nextStore = cloneStore(store);
+    nextStore.boards[boardKey] = { updatedAt: now, categories: seeds };
+    writeStore(nextStore);
+    return true;
   }
-  writeStore(store);
+  const existingRec = store.boards[boardKey];
+  const matched = findMatchingCategoryKey(existingRec.categories, targetLower);
+  if (!matched) return false;
+  const nextStore = cloneStore(store);
+  const rec = nextStore.boards[boardKey];
+  delete rec.categories[matched];
+  rec.updatedAt = now;
+  writeStore(nextStore);
   return true;
 }
 
 /**
- * Returns true when a server category search yielded zero non-deleted posts, or when every post
- * with a parseable PTT timestamp is older than `BOARD_CATEGORY_STALE_RESULT_AGE_MS` (90 days).
+ * Returns true when a server category search yielded zero non-deleted matching posts, or when
+ * every matching post with a parseable PTT timestamp is older than `BOARD_CATEGORY_STALE_RESULT_AGE_MS`
+ * (90 days). When `category` is given and a prefix query (e.g. `[BOX`) is saturated on page 1 by
+ * longer unrelated categories, returns `false` so valid categories are never falsely evicted.
  */
 export function areSearchResultsStaleOrEmpty(
   articles: ReadonlyArray<TimestampArticleLike>,
   now = Date.now(),
+  category?: string,
 ): boolean {
-  let nonDeletedCount = 0;
+  const targetLower = typeof category === 'string' && category.trim() ? category.trim().toLowerCase() : null;
+  let totalNonDeleted = 0;
+  let matchedCount = 0;
   let newestTsMs: number | null = null;
   for (const a of articles) {
     if (a.isDeleted) continue;
-    nonDeletedCount += 1;
+    totalNonDeleted += 1;
+    if (targetLower !== null && typeof a.category === 'string') {
+      if (a.category.trim().toLowerCase() !== targetLower) continue;
+    } else if (targetLower !== null && a.category === null) {
+      continue;
+    }
+    matchedCount += 1;
     const tsSec = parseArticleTimestamp(a.id);
     if (tsSec !== null) {
       const tsMs = tsSec * 1000;
@@ -396,7 +579,10 @@ export function areSearchResultsStaleOrEmpty(
       }
     }
   }
-  if (nonDeletedCount === 0) return true;
+  if (matchedCount === 0) {
+    if (targetLower !== null && totalNonDeleted >= 15) return false;
+    return true;
+  }
   if (newestTsMs === null) return false;
   return now - newestTsMs > BOARD_CATEGORY_STALE_RESULT_AGE_MS;
 }

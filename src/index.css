@@ -1157,19 +1157,23 @@
   .board-filter-capsule {
     position: relative;
     z-index: 1;
+    visibility: visible;
     transform: translate3d(0, 0, 0) scale(1);
     opacity: 1;
     transition:
       transform 300ms cubic-bezier(0.22, 1, 0.36, 1),
-      opacity 210ms ease-out;
+      opacity 210ms ease-out,
+      visibility 0s linear 0s;
   }
 
   .board-filter-dock[data-dock-hidden="true"] .board-filter-capsule {
+    visibility: hidden;
     transform: translate3d(0, calc(100% + 18px), 0) scale(0.95);
     opacity: 0;
     transition:
       transform 260ms cubic-bezier(0.32, 0.72, 0, 1),
-      opacity 190ms cubic-bezier(0.4, 0, 0.2, 1);
+      opacity 190ms cubic-bezier(0.4, 0, 0.2, 1),
+      visibility 0s linear 260ms;
   }
 
   .board-filter-dock[data-dock-hidden="true"][data-has-bottom-nav="false"] .board-filter-capsule {

@@ -96,7 +96,7 @@ export function shouldSkipDynamicCategoryBoard(articles) {
 
 export function extractBoardCategorySeeds(articles, limit = MAX_CATEGORIES_PER_BOARD) {
   if (shouldSkipDynamicCategoryBoard(articles)) return [];
-  const counts = new Map();
+  const countsByLower = new Map();
   for (const a of articles) {
     if (a?.isDeleted || typeof a?.category !== 'string') continue;
     const cat = a.category.trim();
@@ -111,9 +111,28 @@ export function extractBoardCategorySeeds(articles, limit = MAX_CATEGORIES_PER_B
     ) {
       continue;
     }
-    counts.set(cat, (counts.get(cat) ?? 0) + 1);
+    const lower = cat.toLowerCase();
+    let bucket = countsByLower.get(lower);
+    if (!bucket) {
+      bucket = { total: 0, forms: new Map() };
+      countsByLower.set(lower, bucket);
+    }
+    bucket.total += 1;
+    bucket.forms.set(cat, (bucket.forms.get(cat) ?? 0) + 1);
   }
-  const sorted = Array.from(counts.entries()).sort((a, b) => {
+  const counts = [];
+  for (const bucket of countsByLower.values()) {
+    let bestLabel = '';
+    let bestCount = -1;
+    for (const [label, c] of bucket.forms.entries()) {
+      if (c > bestCount || (c === bestCount && label.localeCompare(bestLabel, 'zh-Hant') < 0)) {
+        bestLabel = label;
+        bestCount = c;
+      }
+    }
+    counts.push([bestLabel, bucket.total]);
+  }
+  const sorted = counts.sort((a, b) => {
     if (b[1] !== a[1]) return b[1] - a[1];
     return a[0].localeCompare(b[0], 'zh-Hant');
   });
@@ -317,7 +336,7 @@ async function main() {
 
   await Promise.all(Array.from({ length: opts.concurrency }, () => worker()));
 
-  if (failed / targetBoards.length > MAX_FAILURE_RATIO) {
+  if (targetBoards.length === 0 || failed / targetBoards.length > MAX_FAILURE_RATIO) {
     throw new Error(
       `Too many failures (${failed}/${targetBoards.length}); aborting without overwriting ${SEEDS_FILE_PATH}.`,
     );

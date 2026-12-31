@@ -1920,4 +1920,142 @@ describe('ArticleList filters, search presets, #AID/URL jump, Escape, Over-18 & 
     expect(getChipLabels(gView2.container)).not.toContain('協尋');
     gView2.unmount();
   });
+
+  it('keeps floating capsule anchored across same-board chip reloads, cached board switches, reversed prepend compensation, and SWR head rollovers', () => {
+    const iosArticles = Array.from({ length: 12 }, (_, i) =>
+      makeArticle({
+        id: `M.${1798761100 - i}.A.001`,
+        board: 'iOS',
+        category: i < 8 ? '討論' : '情報',
+        title: `[${i < 8 ? '討論' : '情報'}] #${i}`,
+      }),
+    );
+    const onSearch = vi.fn();
+    const view = renderWithStore(
+      <ArticleList {...makeDefaultProps({ board: 'iOS', articles: iosArticles, onSearch })} />,
+    );
+    const dock = view.container.querySelector<HTMLElement>('[data-testid="board-category-dock"]')!;
+    const capsule = dock.querySelector<HTMLElement>('.board-filter-capsule')!;
+    expect(dock.getAttribute('data-dock-hidden')).toBe('false');
+    expect(capsule.getAttribute('data-no-swipe')).toBe('true');
+
+    // 1. Background SWR head rollover (1 new post without manual refresh) does NOT reshuffle locked chips
+    const getChipLabels = () =>
+      Array.from(
+        view.container.querySelectorAll<HTMLButtonElement>('[data-testid="board-category-strip"] button'),
+      )
+        .map((b) => b.textContent?.trim() || '')
+        .filter((t) => t && t !== '全部' && t !== '爆' && !t.endsWith('推+'));
+    const initialLabels = getChipLabels();
+    const swrRolled = [
+      ...Array.from({ length: 12 }, (_, i) =>
+        makeArticle({
+          id: `M.${1798762000 - i}.A.001`,
+          board: 'iOS',
+          category: '新爆量',
+          title: `[新爆量] #${i}`,
+        }),
+      ),
+    ];
+    view.rerender(
+      <ArticleList {...makeDefaultProps({ board: 'iOS', articles: swrRolled, onSearch })} />,
+    );
+    expect(getChipLabels()).toEqual(initialLabels);
+
+    // 2. Tapping 爆 while board dock is ready keeps the dock mounted and visible during the empty loading frame
+    const boomBtn = Array.from(dock.querySelectorAll('button')).find((b) => b.textContent?.trim() === '爆')!;
+    act(() => boomBtn.click());
+    view.rerender(
+      <ArticleList
+        {...makeDefaultProps({
+          board: 'iOS',
+          articles: [],
+          loading: true,
+          activeQuery: 'recommend:100',
+          onSearch,
+        })}
+      />,
+    );
+    expect(dock.getAttribute('data-dock-hidden')).toBe('false');
+
+    // 3. Cached board switch (iOS -> NBA with articles already loaded) stays visible on frame 0
+    const nbaArticles = Array.from({ length: 6 }, (_, i) =>
+      makeArticle({
+        id: `M.${1798761500 - i}.A.001`,
+        board: 'NBA',
+        category: i === 0 ? 'Live' : '情報',
+        title: i === 0 ? '[LIVE] 勇士 @ 火箭' : `[情報] #${i}`,
+      }),
+    );
+    view.rerender(
+      <ArticleList {...makeDefaultProps({ board: 'NBA', articles: nbaArticles, loading: false, onSearch })} />,
+    );
+    const nbaDock = view.container.querySelector<HTMLElement>('[data-testid="board-category-dock"]')!;
+    expect(nbaDock.getAttribute('data-dock-hidden')).toBe('false');
+
+    // 4. Tapping NBA BOX sends prefix query `[BOX` (matching padded `[BOX ]`), and Live/LIVE matches case-insensitively
+    const boxBtn = Array.from(nbaDock.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'BOX')!;
+    act(() => boxBtn.click());
+    expect(onSearch).toHaveBeenLastCalledWith('[BOX');
+    view.unmount();
+
+    // 5. Reversed-mode prepend scrollTop compensation does NOT pop a hidden dock back into view
+    const revInitial = Array.from({ length: 12 }, (_, i) =>
+      makeArticle({
+        id: `M.${1798761100 - i}.A.001`,
+        board: 'RevBoard',
+        category: '閒聊',
+        title: `[閒聊] #${i}`,
+      }),
+    );
+    window.localStorage.setItem(
+      'minptt_state_v1',
+      JSON.stringify({ settings: { reverseArticleList: true } }),
+    );
+    const revView = renderWithStore(
+      <ArticleList {...makeDefaultProps({ board: 'RevBoard', articles: revInitial })} />,
+    );
+    const revDock = revView.container.querySelector<HTMLElement>('[data-testid="board-category-dock"]')!;
+    const scroller = revView.container.querySelector<HTMLElement>('[data-testid="article-list-scroll"]')!;
+    let currentScrollTop = 900;
+    let currentScrollHeight = 1500;
+    Object.defineProperty(scroller, 'clientHeight', { value: 600, configurable: true });
+    Object.defineProperty(scroller, 'scrollHeight', { get: () => currentScrollHeight, configurable: true });
+    Object.defineProperty(scroller, 'scrollTop', {
+      get: () => currentScrollTop,
+      set: (v: number) => {
+        currentScrollTop = v;
+      },
+      configurable: true,
+    });
+    const scrollTo = (top: number) => {
+      currentScrollTop = top;
+      act(() => {
+        scroller.dispatchEvent(new Event('scroll'));
+      });
+    };
+    scrollTo(890);
+    scrollTo(180); // scroll upward away from newest bottom -> hides dock
+    expect(revDock.getAttribute('data-dock-hidden')).toBe('true');
+
+    // Simulate older page prepended at top: scrollHeight grows by 1000px, useLayoutEffect adjusts scrollTop
+    currentScrollHeight = 2500;
+    const revOlder = Array.from({ length: 8 }, (_, i) =>
+      makeArticle({
+        id: `M.${1798760900 - i}.A.001`,
+        board: 'RevBoard',
+        category: '閒聊',
+        title: `[閒聊] 舊 #${i}`,
+      }),
+    );
+    revView.rerender(
+      <ArticleList {...makeDefaultProps({ board: 'RevBoard', articles: [...revInitial, ...revOlder] })} />,
+    );
+    // Fire async browser scroll event at the compensated scrollTop
+    act(() => {
+      scroller.dispatchEvent(new Event('scroll'));
+    });
+    expect(revDock.getAttribute('data-dock-hidden')).toBe('true');
+    revView.unmount();
+  });
 });

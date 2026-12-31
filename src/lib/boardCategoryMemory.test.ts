@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   areSearchResultsStaleOrEmpty,
   BOARD_CATEGORY_HALF_LIFE_MS,
@@ -8,6 +8,8 @@ import {
   BOARD_CATEGORY_MAX_PER_BOARD,
   BOARD_CATEGORY_MEMORY_STORAGE_KEY,
   BOARD_CATEGORY_STALE_RESULT_AGE_MS,
+  buildCategorySearchQuery,
+  categoriesMatch,
   evictRememberedBoardCategory,
   previewBoardCategories,
   recordBoardCategories,
@@ -213,5 +215,102 @@ describe('boardCategoryMemory (Option 2+3)', () => {
     expect(
       recordBoardCategories('ColdUnseeded', [makeArt('M.1799999999.A.001', '全新')], { now: day45 }),
     ).toEqual(['全新']);
+  });
+
+  it('deduplicates categories case-insensitively and ignores optimistic IDs', () => {
+    expect(categoriesMatch('Live', 'LIVE')).toBe(true);
+    expect(categoriesMatch('BOX', ' box ')).toBe(true);
+    const cats = recordBoardCategories(
+      'CaseBoard',
+      [
+        makeArt('M.1798761000.A.001', 'Live'),
+        makeArt('M.1798761001.A.002', 'LIVE'),
+        makeArt('M.1798761002.A.003', 'live'),
+        makeArt('M.1798761003.A.004', '討論'),
+        makeArt('optimistic-12345', '臨時'),
+      ],
+      { now: BASE_NOW },
+    );
+    expect(cats).toEqual(['Live', '討論']);
+    expect(evictRememberedBoardCategory('CaseBoard', 'LIVE', BASE_NOW)).toBe(true);
+    expect(previewBoardCategories('CaseBoard', [], { now: BASE_NOW })).toEqual(['討論']);
+  });
+
+  it('builds prefix queries for padded/3-letter ASCII categories like [BOX ] and avoids false eviction on saturated prefix pages', () => {
+    expect(buildCategorySearchQuery('BOX')).toBe('[BOX');
+    expect(
+      buildCategorySearchQuery('Fw', [{ title: 'Re: [Fw ] 轉錄', isDeleted: false }]),
+    ).toBe('[Fw');
+    expect(buildCategorySearchQuery('協尋')).toBe('[協尋]');
+    expect(buildCategorySearchQuery('問')).toBe('[問]');
+    expect(buildCategorySearchQuery('Live')).toBe('[Live]');
+
+    const recentSec = Math.floor((BASE_NOW - 2 * DAY_MS) / 1000);
+    // Saturated with 16 unrelated [BOXING] posts must not evict BOX
+    const unrelated = Array.from({ length: 16 }, (_, i) => ({
+      id: `M.${recentSec - i}.A.001`,
+      isDeleted: false,
+      category: 'BOXING',
+    }));
+    expect(areSearchResultsStaleOrEmpty(unrelated, BASE_NOW, 'BOX')).toBe(false);
+    // Small non-matching result set IS empty for BOX
+    expect(areSearchResultsStaleOrEmpty(unrelated.slice(0, 3), BASE_NOW, 'BOX')).toBe(true);
+    // Case-insensitive match counts as fresh
+    expect(
+      areSearchResultsStaleOrEmpty(
+        [{ id: `M.${recentSec}.A.001`, isDeleted: false, category: 'box' }],
+        BASE_NOW,
+        'BOX',
+      ),
+    ).toBe(false);
+  });
+
+  it('does not resurrect evicted seeds when emptying the last category, and evicts seeds before first record', () => {
+    // Evicting before first recordBoardCategories still persists on seeded boards
+    expect(evictRememberedBoardCategory('Gossiping', '協尋', BASE_NOW)).toBe(true);
+    expect(evictRememberedBoardCategory('Gossiping', '協尋', BASE_NOW)).toBe(false);
+    expect(previewBoardCategories('Gossiping', [], { now: BASE_NOW })).not.toContain('協尋');
+
+    // Evicting the remaining seeds keeps the board empty until full 30-day idle expiry
+    for (const cat of ['問卦', '新聞', '爆卦']) {
+      expect(evictRememberedBoardCategory('Gossiping', cat, BASE_NOW)).toBe(true);
+    }
+    expect(previewBoardCategories('Gossiping', [], { now: BASE_NOW + DAY_MS })).toEqual([]);
+    expect(
+      previewBoardCategories('Gossiping', [], { now: BASE_NOW + BOARD_CATEGORY_MAX_IDLE_MS + DAY_MS }),
+    ).toEqual(['問卦', '新聞', '爆卦', '協尋']);
+  });
+
+  it('matches recordBoardCategories ranking when previewing with applyVisitDecay and caches parsed storage by raw string', () => {
+    recordBoardCategories(
+      'ParityBoard',
+      [
+        ...Array.from({ length: 5 }, (_, i) => makeArt(`M.${1798761000 + i}.A.001`, '舊分類')),
+        makeArt('M.1798761010.A.001', '新分類'),
+        makeArt('M.1798761011.A.002', '新分類'),
+      ],
+      { now: BASE_NOW },
+    );
+    const nextBatch = [
+      makeArt('M.1798762000.A.001', '新分類'),
+      makeArt('M.1798762001.A.002', '新分類'),
+      makeArt('M.1798762002.A.003', '新分類'),
+    ];
+    // 舊分類: 5 * 0.8 = 4.0 vs 新分類: 2 * 0.8 + 3 = 4.6 (without decay: 5 vs 5 tie)
+    const preview = previewBoardCategories('ParityBoard', nextBatch, {
+      now: BASE_NOW + 60_000,
+      applyVisitDecay: true,
+    });
+    const parseSpy = vi.spyOn(JSON, 'parse');
+    previewBoardCategories('ParityBoard', nextBatch, {
+      now: BASE_NOW + 60_000,
+      applyVisitDecay: true,
+    });
+    expect(parseSpy).not.toHaveBeenCalled();
+    parseSpy.mockRestore();
+
+    const recorded = recordBoardCategories('ParityBoard', nextBatch, { now: BASE_NOW + 60_000 });
+    expect(recorded).toEqual(preview);
+    expect(recorded[0]).toBe('新分類');
   });
 });

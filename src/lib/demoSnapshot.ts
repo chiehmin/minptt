@@ -151,6 +151,14 @@ function filterArticlesByQuery(articles: ArticleSummary[], rawQuery: string): Ar
         continue;
       }
       const q = token.toLowerCase();
+      const bracketCat = /^\[([^\]]+)\]$/.exec(q);
+      if (
+        bracketCat &&
+        a.category &&
+        a.category.trim().toLowerCase() === bracketCat[1].trim()
+      ) {
+        continue;
+      }
       if (!titleLower.includes(q) && !authorLower.includes(q)) {
         return false;
       }

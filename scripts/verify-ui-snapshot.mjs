@@ -2189,6 +2189,113 @@ async function main() {
       await delay(120);
     });
 
+    await runCheck('Mobile Dark: Regular board floating filter capsule hides on scroll & exposes reminder pill', async () => {
+      // Restore standard dark theme first (previous check ended on Settings in OLED)
+      await clickButtonByText(cdp, 'body', '深邃暗黑');
+      await delay(100);
+      await navigateHash(cdp, '#/C_Chat');
+      await waitUntil(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="board-category-dock"]')) && document.querySelectorAll('[data-article-key]').length >= 6`,
+        8_000,
+        'board category dock and rows',
+      );
+      await waitUntil(
+        cdp,
+        `document.querySelector('[data-testid="board-category-dock"]')?.getAttribute('data-dock-hidden') === 'false'`,
+        3_000,
+        'board category dock visible',
+      );
+      await delay(180);
+      await assertNoHorizontalOverflow(cdp, 'mobile-board-dock-dark');
+      const dockInfo = await evalJs(
+        cdp,
+        `(() => {
+          const strips = document.querySelectorAll('[data-testid="board-category-strip"]').length;
+          const capsule = document.querySelector('[data-testid="board-category-dock"] .board-filter-capsule');
+          const scroller = document.querySelector('[data-testid="article-list-scroll"]');
+          return {
+            strips,
+            noSwipe: capsule?.getAttribute('data-no-swipe'),
+            overflowPx: scroller ? scroller.scrollHeight - scroller.clientHeight : 0,
+          };
+        })()`,
+      );
+      assert(dockInfo.strips === 1, `Expected 1 board-category-strip DOM node, got ${dockInfo.strips}`);
+      assert(dockInfo.noSwipe === 'true', `Expected data-no-swipe="true" on capsule, got ${dockInfo.noSwipe}`);
+      await saveShot(cdp, opts.outDir, 'mobile-board-dock-visible-dark.png');
+
+      if (dockInfo.overflowPx >= 80) {
+        await clickButtonByText(cdp, '[data-testid="board-category-strip"]', '爆');
+        await waitUntil(
+          cdp,
+          `Boolean(document.querySelector('[data-article-key]'))`,
+          6_000,
+          'boom filtered rows',
+        );
+        await delay(150);
+        const filteredOverflow = await evalJs(
+          cdp,
+          `(() => {
+            const s = document.querySelector('[data-testid="article-list-scroll"]');
+            if (!s) return 0;
+            return s.scrollHeight - s.clientHeight;
+          })()`,
+        );
+        if (filteredOverflow < 80) {
+          await clickButtonByText(cdp, '[data-testid="board-category-strip"]', '全部');
+          await delay(150);
+        }
+        await evalJs(
+          cdp,
+          `(() => {
+            const s = document.querySelector('[data-testid="article-list-scroll"]');
+            if (!s) return;
+            s.scrollTop = 30;
+            s.dispatchEvent(new Event('scroll'));
+            s.scrollTop = Math.min(260, Math.max(120, s.scrollHeight - s.clientHeight));
+            s.dispatchEvent(new Event('scroll'));
+          })()`,
+        );
+        await waitUntil(
+          cdp,
+          `document.querySelector('[data-testid="board-category-dock"]')?.getAttribute('data-dock-hidden') === 'true'`,
+          3_000,
+          'board category dock hidden after scroll',
+        );
+        if (filteredOverflow >= 80) {
+          await waitUntil(
+            cdp,
+            `Boolean(document.querySelector('[data-testid="board-active-filter-pill"]'))`,
+            2_000,
+            'board active filter reminder pill',
+          );
+          await saveShot(cdp, opts.outDir, 'mobile-board-dock-hidden-dark.png');
+          await clickSelector(cdp, '[data-testid="board-active-filter-pill"]');
+        } else {
+          await evalJs(
+            cdp,
+            `(() => {
+              const s = document.querySelector('[data-testid="article-list-scroll"]');
+              if (!s) return;
+              s.scrollTop = 0;
+              s.dispatchEvent(new Event('scroll'));
+            })()`,
+          );
+        }
+        await waitUntil(
+          cdp,
+          `document.querySelector('[data-testid="board-category-dock"]')?.getAttribute('data-dock-hidden') === 'false'`,
+          3_000,
+          'board category dock revealed',
+        );
+        await clickButtonByText(cdp, '[data-testid="board-category-strip"]', '全部');
+        await delay(120);
+      }
+      await navigateHash(cdp, '#/_hot');
+      await delay(150);
+    });
+
     // =========================================================================
     // DESKTOP 1280x804 @ 1x (2-Pane Dark & Light)
     // =========================================================================

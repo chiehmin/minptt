@@ -368,8 +368,15 @@ export const PTT_BOARD_DIRECTORY: BoardInfo[] = RAW_PTT_BOARDS.map(([name, class
   title,
 }));
 
+const PTT_DIRECTORY_SEARCH_INDEX = PTT_BOARD_DIRECTORY.map((board) => ({
+  key: board.name.toLowerCase(),
+  titleL: board.title.toLowerCase(),
+  clsL: board.className.toLowerCase(),
+  board,
+}));
+
 const PTT_DIRECTORY_BY_LOWER = new Map<string, BoardInfo>(
-  PTT_BOARD_DIRECTORY.map((b) => [b.name.toLowerCase(), b]),
+  PTT_DIRECTORY_SEARCH_INDEX.map((entry) => [entry.key, entry.board]),
 );
 
 /**
@@ -384,6 +391,14 @@ export interface BoardSearchResult {
   matchedFavorites: BoardInfo[];
   matchedSiteBoards: BoardInfo[];
   hasExactMatch: boolean;
+}
+
+function scoreBoardFields(nameL: string, titleL: string, clsL: string, query: string): number {
+  if (nameL === query) return 400;
+  if (nameL.startsWith(query)) return 300;
+  if (nameL.includes(query)) return 200;
+  if (titleL.includes(query) || clsL.includes(query)) return 100;
+  return 0;
 }
 
 /**
@@ -401,58 +416,60 @@ export function searchAllBoards(
     return { matchedFavorites: [], matchedSiteBoards: [], hasExactMatch: false };
   }
 
-  const favSet = new Set(favorites.map((f) => f.toLowerCase()));
-  const byLower = new Map<string, BoardInfo>();
-
-  // 1. Live hotboards carry real-time popularity and up-to-date titles
-  for (const b of hotBoards) {
-    byLower.set(b.name.toLowerCase(), b);
-  }
-  // 2. Curated PTT directory fills out ~280+ non-hot essential boards
-  for (const b of PTT_BOARD_DIRECTORY) {
-    const key = b.name.toLowerCase();
-    if (!byLower.has(key)) {
-      byLower.set(key, b);
-    }
-  }
-  // 3. Any custom user favorites not in hotboards or directory
-  for (const fav of favorites) {
-    const key = fav.toLowerCase();
-    if (!byLower.has(key)) {
-      byLower.set(key, {
-        name: fav,
-        nuser: 0,
-        nuserRaw: '',
-        className: '',
-        title: '自訂最愛看板',
-      });
-    }
+  const favSet = new Set<string>();
+  for (let i = 0; i < favorites.length; i += 1) {
+    favSet.add(favorites[i].toLowerCase());
   }
 
-  const scoreBoard = (b: BoardInfo): number => {
-    const nameL = b.name.toLowerCase();
-    const titleL = b.title.toLowerCase();
-    const clsL = b.className.toLowerCase();
-    if (nameL === query) return 400;
-    if (nameL.startsWith(query)) return 300;
-    if (nameL.includes(query)) return 200;
-    if (titleL.includes(query) || clsL.includes(query)) return 100;
-    return 0;
-  };
-
+  const seenHot = new Set<string>();
   const matchedFavorites: Array<{ board: BoardInfo; score: number }> = [];
   const matchedSiteBoards: Array<{ board: BoardInfo; score: number }> = [];
   let hasExactMatch = false;
 
-  for (const [key, board] of byLower.entries()) {
-    const score = scoreBoard(board);
-    if (score === 0) continue;
+  const pushMatch = (key: string, board: BoardInfo, score: number) => {
+    if (score === 0) return;
     if (key === query) hasExactMatch = true;
     if (favSet.has(key)) {
       matchedFavorites.push({ board, score });
     } else {
       matchedSiteBoards.push({ board, score });
     }
+  };
+
+  // 1. Live hotboards carry real-time popularity and up-to-date titles
+  for (let i = 0; i < hotBoards.length; i += 1) {
+    const b = hotBoards[i];
+    const key = b.name.toLowerCase();
+    if (seenHot.has(key)) continue;
+    seenHot.add(key);
+    pushMatch(key, b, scoreBoardFields(key, b.title.toLowerCase(), b.className.toLowerCase(), query));
+  }
+  // 2. Curated PTT directory fills out ~280+ non-hot essential boards (pre-lowercased once)
+  for (let i = 0; i < PTT_DIRECTORY_SEARCH_INDEX.length; i += 1) {
+    const entry = PTT_DIRECTORY_SEARCH_INDEX[i];
+    if (seenHot.has(entry.key)) continue;
+    pushMatch(entry.key, entry.board, scoreBoardFields(entry.key, entry.titleL, entry.clsL, query));
+  }
+  // 3. Any custom user favorites not in hotboards or directory
+  const seenCustom = new Set<string>();
+  for (let i = 0; i < favorites.length; i += 1) {
+    const fav = favorites[i];
+    const key = fav.toLowerCase();
+    if (seenHot.has(key) || PTT_DIRECTORY_BY_LOWER.has(key) || seenCustom.has(key)) continue;
+    seenCustom.add(key);
+    const score = scoreBoardFields(key, '自訂最愛看板', '', query);
+    if (score === 0) continue;
+    if (key === query) hasExactMatch = true;
+    matchedFavorites.push({
+      board: {
+        name: fav,
+        nuser: 0,
+        nuserRaw: '',
+        className: '',
+        title: '自訂最愛看板',
+      },
+      score,
+    });
   }
 
   const cmp = (a: { board: BoardInfo; score: number }, b: { board: BoardInfo; score: number }) => {

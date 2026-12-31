@@ -61,6 +61,8 @@ import {
   hasEmptyFavoritesMarker,
   hasMailListChrome,
   isAddFavoritePrompt,
+  isAnonymousConfirmPrompt,
+  isAnonymousIdPrompt,
   isArticleReaderScreen,
   isBoardListScreen,
   isDeleteConfirmPrompt,
@@ -2649,6 +2651,20 @@ export class PttBbsSession {
     this.abortWaiters('與 PTT 的連線已中斷');
   }
 
+  private abortTrappedAnonymousSave(reason: string): void {
+    // pttbbs mbbsd/edit.c:write_header() loops `do { getdata_str; getdata("確定[y/N]?"); } while (1)`
+    // after `s` with no abort return path; closing the transport triggers `abort_bbs(0)` on EOF and
+    // discards the temp file without publishing while preserving saved credentials (`offline_ready`).
+    this.bumpAuthEpoch(reason);
+    this.authenticated = false;
+    this.username = null;
+    this.teardownTransportOnly();
+    this.setStatus(
+      'disconnected',
+      this.hasSavedCredentials ? STANDBY_STATUS_MESSAGE : '尚未連線至 PTT',
+    );
+  }
+
   disconnect(clearSavedCredentials = false): void {
     const versionBefore = this.version;
     const hadIdentityOrPending =
@@ -4156,6 +4172,9 @@ export class PttBbsSession {
 
       if (isEditorScreen(lines)) {
         this.sendRaw(`${KEY_CTRL_X}a\r`, startEpoch);
+      } else if (isAnonymousIdPrompt(lines) || isAnonymousConfirmPrompt(lines)) {
+        this.abortTrappedAnonymousSave('匿名板發文確認已中斷');
+        throw new Error('匿名板發文確認已中斷，已安全斷開連線以避免誤發文章');
       } else if (isVeditSaveMenuScreen(lines)) {
         this.sendRaw('a\r', startEpoch);
       } else if (!hasListChrome && (full.includes('互動式動畫') || bottom.includes('動畫播放中'))) {
@@ -6073,7 +6092,7 @@ export class PttBbsSession {
     let sentConfirm = false;
     let returned = false;
 
-    for (let step = 0; step < 12; step++) {
+    for (let step = 0; step < 16; step++) {
       const lines = this.getScreenLines();
       if (isReturned(lines)) {
         returned = true;
@@ -6101,7 +6120,8 @@ export class PttBbsSession {
               isReturned(l) ||
               Boolean(detectRejection(l)) ||
               isPushConfirmPrompt(l) ||
-              tb.includes('請輸入你想用的ID') ||
+              isAnonymousIdPrompt(l) ||
+              isAnonymousConfirmPrompt(l) ||
               tb.includes('選擇簽名檔') ||
               tb.includes('x=隨機') ||
               tb.includes('自存底稿') ||
@@ -6114,15 +6134,55 @@ export class PttBbsSession {
         ).catch(this.catchWaitTimeoutLines(this.authEpoch));
         continue;
       }
-      if (options.mode === 'post' && !sentAnon && topBottom.includes('請輸入你想用的ID')) {
+      if (options.mode === 'post' && !sentAnon && isAnonymousIdPrompt(lines)) {
         if (options.anonymous === undefined) {
           this.sendRaw(KEY_CTRL_C);
+          const afterCtrlC = await this.waitForLines(
+            (l) => !isAnonymousIdPrompt(l) && !isAnonymousConfirmPrompt(l),
+            250,
+          ).catch(() => this.getScreenLines());
+          if (isAnonymousIdPrompt(afterCtrlC) || isAnonymousConfirmPrompt(afterCtrlC)) {
+            this.abortTrappedAnonymousSave('匿名板需先選擇發表身分');
+          }
           throw new AnonymousBoardRequiredError();
         }
+        const promptArea = `${lines[3] ?? ''}\n${topBottom}`;
+        // mbbsd/edit.c:1870-1872: without BRD_DEFAULTANONYMOUS, blank Enter submits `cuser.userid`
+        // ("也可直接按[Enter]或[r]或[R]使用原ID："), so send `Anonymous\r` explicitly to avoid leaks.
+        const usesRealIdOnEnter =
+          promptArea.includes('使用原ID') &&
+          !promptArea.includes('暱名') &&
+          !promptArea.includes('匿名');
+        const reply = options.anonymous ? (usesRealIdOnEnter ? 'Anonymous\r' : '\r') : 'r\r';
         const snap = this.screen.getPlainText();
-        this.sendRaw(options.anonymous ? '\r' : 'r\r');
+        this.sendRaw(reply);
         sentAnon = true;
-        await this.waitForScreenUpdate(snap, 900);
+        await this.waitForLines(
+          (l) =>
+            isAnonymousConfirmPrompt(l) ||
+            isReturned(l) ||
+            Boolean(detectRejection(l)) ||
+            this.screen.getPlainText() !== snap,
+          1_200,
+        ).catch(this.catchWaitTimeoutLines(this.authEpoch));
+        continue;
+      }
+      if (options.mode === 'post' && sentAnon && !sentConfirm && isAnonymousConfirmPrompt(lines)) {
+        const nameMatch = /使用名稱\s*[:：]\s*(\S+)/.exec(lines[3] ?? '');
+        const shownName = nameMatch?.[1]?.trim().toLowerCase() ?? '';
+        const activeUser = (this.username || this.savedUsername || '').trim().toLowerCase();
+        if (options.anonymous === true && shownName && activeUser && shownName === activeUser) {
+          this.abortTrappedAnonymousSave('匿名板確認名稱與真實 ID 相同');
+          throw new Error('匿名板確認名稱與真實 ID 相同，已中止送出以避免身分外洩');
+        }
+        if (options.anonymous === false && shownName === 'anonymous') {
+          this.abortTrappedAnonymousSave('匿名板確認名稱為匿名');
+          throw new Error('匿名板確認名稱為匿名而非真實 ID，已中止送出');
+        }
+        const snap = this.screen.getPlainText();
+        this.sendRaw('y\r');
+        sentConfirm = true;
+        await this.waitForScreenUpdate(snap, 1_500);
         continue;
       }
       if (
@@ -6173,6 +6233,8 @@ export class PttBbsSession {
           isReturned(l) ||
           Boolean(detectRejection(l)) ||
           isPushConfirmPrompt(l) ||
+          isAnonymousIdPrompt(l) ||
+          isAnonymousConfirmPrompt(l) ||
           getBottomPromptText(l).includes('任意鍵') ||
           this.screen.getPlainText() !== snap,
         options.mode === 'edit' ? 800 : 250,

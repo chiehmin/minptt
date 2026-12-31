@@ -121,6 +121,30 @@ jobs:
           echo "android=${ANDROID}" >> "$GITHUB_OUTPUT"
           echo "Changed native targets: ios=${IOS}, android=${ANDROID}, live_http=${LIVE_HTTP}"
 
+  live-http:
+    name: Live PTT HTTPS & Parser Smoke
+    needs: [changes]
+    if: needs.changes.outputs.live_http == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run stateless www.ptt.cc HTTPS & parser parity smoke (0 BBS logins)
+        # Run on ubuntu-latest rather than MacCloud (whose egress IP receives HTTP 403 from
+        # www.ptt.cc) so iOS Simulator live checks are never short-circuited before starting.
+        env:
+          PTT_LIVE_HTTP_WARN_ON_BLOCK: "1"
+        run: npm run test:live:http
+
   ios-sim:
     name: iOS Simulator Smoke (Offline)
     needs: [changes]
@@ -140,9 +164,7 @@ jobs:
 
       - name: Run stateless live HTTPS smoke on booted iOS Simulator (0 BBS logins)
         if: needs.changes.outputs.live_http == 'true'
-        run: |
-          npm run test:live:http
-          node scripts/verify-ios-sim.mjs --live-http --skip-typecheck --keep-booted --skip-shots
+        run: node scripts/verify-ios-sim.mjs --live-http --skip-typecheck --keep-booted --skip-shots --warn-on-ip-block
 
       - name: Upload iOS Simulator logs & screenshots on failure
         if: failure()
@@ -246,7 +268,7 @@ jobs:
             adb shell settings put global hide_error_dialogs 1 || true
             adb shell settings put secure anr_show_background 0 || true
             node scripts/verify-android-emu.mjs --skip-build --keep-booted
-            test "${RUN_LIVE_HTTP}" != "true" || node scripts/verify-android-emu.mjs --live-http --skip-typecheck --keep-booted
+            test "${RUN_LIVE_HTTP}" != "true" || node scripts/verify-android-emu.mjs --live-http --skip-typecheck --keep-booted --warn-on-ip-block
 
       - name: Upload Android Emulator logs & screenshots on failure
         if: failure()

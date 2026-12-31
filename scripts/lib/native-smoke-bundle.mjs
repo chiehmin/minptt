@@ -264,3 +264,56 @@ export function slugifyDeviceName(name) {
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '');
 }
+
+const KNOWN_BLOCK_REASONS = new Set(['ptt_http', 'upload_host']);
+
+export function isWarnableBlockedCheck(check, warnOnIpBlock) {
+  return Boolean(
+    warnOnIpBlock &&
+      check &&
+      !check.ok &&
+      typeof check.blockedBy === 'string' &&
+      KNOWN_BLOCK_REASONS.has(check.blockedBy),
+  );
+}
+
+export function summarizeNativeSmokeReport(report, options = {}) {
+  const warnOnIpBlock = Boolean(options.warnOnIpBlock);
+  const checks = Array.isArray(report?.checks) ? report.checks : [];
+  let passed = 0;
+  let warned = 0;
+  let hardFailedChecks = 0;
+  for (const check of checks) {
+    if (check?.ok) {
+      passed += 1;
+    } else if (isWarnableBlockedCheck(check, warnOnIpBlock)) {
+      warned += 1;
+    } else {
+      hardFailedChecks += 1;
+    }
+  }
+  const reportedFailed = typeof report?.failed === 'number' && Number.isFinite(report.failed)
+    ? report.failed
+    : checks.length - passed;
+  const hardFailed = Math.max(hardFailedChecks, reportedFailed - warned);
+  return { total: checks.length, passed, warned, hardFailed };
+}
+
+export function printNativeSmokeChecks(prefix, checks, options = {}) {
+  const warnOnIpBlock = Boolean(options.warnOnIpBlock);
+  const emitAnnotations = process.env.GITHUB_ACTIONS === 'true';
+  for (const c of checks) {
+    const warned = isWarnableBlockedCheck(c, warnOnIpBlock);
+    const mark = c.ok ? 'PASS' : warned ? 'WARN' : 'FAIL';
+    const tag = warned ? ` [blockedBy=${c.blockedBy}]` : '';
+    const suffix = c.detail ? ` — ${c.detail}` : '';
+    console.log(`  ${mark}  ${c.name} (${c.ms}ms)${tag}${suffix}`);
+    if (warned && emitAnnotations) {
+      const msg = `[${prefix}] ${c.name} warned due to ${c.blockedBy}: ${c.detail || 'upstream block'}`.replace(
+        /\r?\n/g,
+        ' ',
+      );
+      console.log(`::warning::${msg}`);
+    }
+  }
+}

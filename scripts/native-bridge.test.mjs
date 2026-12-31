@@ -1493,4 +1493,88 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     expect(tipJarTs).toContain("channel === 'appstore' && platform === 'ios'");
     expect(tipJarTs).toContain("channel === 'playstore' && platform === 'android'");
   });
+
+  it('keeps uploadImage failure diagnostics in parity and isolates CI --live-http block handling', async () => {
+    const iosMedia = readIosPlugin('PttNativePlugin+Media.swift');
+    const androidMedia = readAndroidPlugin('PttNativeMediaManager.java');
+    for (const key of [
+      'primaryProvider',
+      'primaryReason',
+      'primaryStatus',
+      'fallbackProvider',
+      'fallbackReason',
+      'fallbackStatus',
+      '圖片上傳失敗，請稍後再試',
+      'UPLOAD_FAILED',
+    ]) {
+      expect(iosMedia, `iOS media missing ${key}`).toContain(key);
+      expect(androidMedia, `Android media missing ${key}`).toContain(key);
+    }
+
+    const wf = readFileSync(join(root, '.github/workflows/native-verify.yml'), 'utf8');
+    const liveHttpJob = sliceBetween(wf, '  live-http:\n', '  ios-sim:\n', 'live-http job');
+    const iosSimJob = sliceBetween(wf, '  ios-sim:\n', '  ios-sim-ipad:\n', 'ios-sim job');
+    const androidEmuJob = wf.slice(wf.indexOf('  android-emu:\n'));
+    expect(liveHttpJob).toContain('runs-on: ubuntu-latest');
+    expect(liveHttpJob).toContain('PTT_LIVE_HTTP_WARN_ON_BLOCK: "1"');
+    expect(liveHttpJob).toContain('npm run test:live:http');
+    expect(iosSimJob).not.toContain('npm run test:live:http');
+    expect(iosSimJob).toContain('--live-http --skip-typecheck --keep-booted --skip-shots --warn-on-ip-block');
+    expect(androidEmuJob).toContain('--live-http --skip-typecheck --keep-booted --warn-on-ip-block');
+    // Offline smoke invocations must stay strictly enforced without --warn-on-ip-block.
+    for (const line of wf.split('\n')) {
+      if (line.includes('--warn-on-ip-block')) {
+        expect(line).toContain('--live-http');
+      }
+    }
+
+    for (const scriptPath of ['scripts/verify-ios-sim.mjs', 'scripts/verify-android-emu.mjs']) {
+      const src = readFileSync(join(root, scriptPath), 'utf8');
+      expect(src).toContain("const warnOnIpBlock = opts.warnOnIpBlock && mode === 'live-http';");
+    }
+
+    const { summarizeNativeSmokeReport } = await import('./lib/native-smoke-bundle.mjs');
+    const sample = {
+      passed: 2,
+      failed: 3,
+      checks: [
+        { name: 'ok-1', ok: true, ms: 1 },
+        { name: 'ok-2', ok: true, ms: 1 },
+        { name: 'ptt', ok: false, ms: 10, blockedBy: 'ptt_http' },
+        { name: 'up', ok: false, ms: 10, blockedBy: 'upload_host' },
+        { name: 'real', ok: false, ms: 10 },
+      ],
+    };
+    expect(summarizeNativeSmokeReport(sample, { warnOnIpBlock: false })).toEqual({
+      total: 5,
+      passed: 2,
+      warned: 0,
+      hardFailed: 3,
+    });
+    expect(summarizeNativeSmokeReport(sample, { warnOnIpBlock: true })).toEqual({
+      total: 5,
+      passed: 2,
+      warned: 2,
+      hardFailed: 1,
+    });
+    // Preserves extra log-only failure counts (e.g. liveBbsGuard) and ignores unknown blockedBy values.
+    expect(
+      summarizeNativeSmokeReport(
+        {
+          passed: 1,
+          failed: 2,
+          checks: [
+            { name: 'ok-1', ok: true, ms: 1 },
+            { name: 'unknown', ok: false, ms: 1, blockedBy: 'something_else' },
+          ],
+        },
+        { warnOnIpBlock: true },
+      ),
+    ).toEqual({
+      total: 2,
+      passed: 1,
+      warned: 0,
+      hardFailed: 2,
+    });
+  });
 });

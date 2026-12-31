@@ -26,12 +26,14 @@ import { stripGifMetadata, stripImageMetadata } from './imageMetadataStrip';
 
 export type NativeSmokeMode = 'offline' | 'live-http' | 'live-bbs';
 export type NativeBbsScope = 'readonly' | 'standard' | 'full';
+export type NativeSmokeBlockReason = 'ptt_http' | 'upload_host';
 
 export interface NativeSmokeCheck {
   name: string;
   ok: boolean;
   ms: number;
   detail?: string;
+  blockedBy?: NativeSmokeBlockReason;
 }
 
 export interface NativeSmokeReport {
@@ -177,6 +179,94 @@ function getErrorMessage(err: unknown): string {
   return String(err);
 }
 
+function getErrorData(err: unknown): Record<string, unknown> | null {
+  if (!err || typeof err !== 'object' || !('data' in err)) return null;
+  const raw = (err as { data?: unknown }).data;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  return raw as Record<string, unknown>;
+}
+
+export class UpstreamBlockError extends Error {
+  readonly blockedBy: NativeSmokeBlockReason;
+
+  constructor(blockedBy: NativeSmokeBlockReason, message: string) {
+    super(message);
+    this.name = 'UpstreamBlockError';
+    this.blockedBy = blockedBy;
+  }
+}
+
+export function isPttHttpBlockStatus(status: number): boolean {
+  return status === 403 || status === 429 || status === 503 || (status >= 520 && status <= 526);
+}
+
+export function isUploadHttpBlockStatus(status: number): boolean {
+  return (
+    status === 403 ||
+    status === 412 ||
+    status === 429 ||
+    status === 451 ||
+    status === 502 ||
+    status === 503 ||
+    status === 504 ||
+    (status >= 520 && status <= 526)
+  );
+}
+
+function isUploadProviderBlockReason(reason: unknown, status: unknown): boolean {
+  if (typeof status === 'number' && Number.isFinite(status) && isUploadHttpBlockStatus(status)) {
+    return true;
+  }
+  if (typeof reason !== 'string') return false;
+  const match = /^(?:http|api)_(\d{3})$/.exec(reason.trim());
+  return Boolean(match && isUploadHttpBlockStatus(Number(match[1])));
+}
+
+function formatProviderDiag(provider: unknown, reason: unknown, status: unknown): string | null {
+  const p = typeof provider === 'string' && provider.trim() ? provider.trim() : '';
+  const r = typeof reason === 'string' && reason.trim() ? reason.trim() : '';
+  const s = typeof status === 'number' && Number.isFinite(status) ? status : null;
+  if (!p && !r && s === null) return null;
+  const label = p || 'provider';
+  if (r) {
+    if (s !== null && r !== `http_${s}`) {
+      return `${label}=${r} (HTTP ${s})`;
+    }
+    return `${label}=${r}`;
+  }
+  return `${label}=http_${s}`;
+}
+
+export function formatUploadErrorDiagnostics(err: unknown): string {
+  const data = getErrorData(err);
+  if (!data) return '';
+  const parts = [
+    formatProviderDiag(data.primaryProvider, data.primaryReason, data.primaryStatus),
+    formatProviderDiag(data.fallbackProvider, data.fallbackReason, data.fallbackStatus),
+  ].filter((part): part is string => Boolean(part));
+  return parts.join(', ');
+}
+
+export function isUploadHostBlockError(err: unknown): boolean {
+  if (getErrorCode(err) !== 'UPLOAD_FAILED') return false;
+  const data = getErrorData(err);
+  if (!data) return false;
+  return (
+    isUploadProviderBlockReason(data.primaryReason, data.primaryStatus) &&
+    isUploadProviderBlockReason(data.fallbackReason, data.fallbackStatus)
+  );
+}
+
+function rethrowUploadError(err: unknown): never {
+  const base = getErrorMessage(err);
+  const diag = formatUploadErrorDiagnostics(err);
+  const detail = diag ? `${base} [${diag}]` : base;
+  if (isUploadHostBlockError(err)) {
+    throw new UpstreamBlockError('upload_host', detail);
+  }
+  throw new Error(detail);
+}
+
 const HTTP_BLOCK_STATUS_RE =
   /(?:Unexpected server response|HTTP(?:\s+status)?|狀態碼)\s*:?\s*\(?\s*(403|429|503)\b/i;
 
@@ -272,6 +362,7 @@ export async function runNativeSmokeSuite(): Promise<void> {
   let savedImageFilename: string | null = null;
   let presentedNativeSheet = false;
   let bbsBlockedError: string | null = null;
+  let pttHttpBlockedStatus: number | null = null;
 
   const uncaughtErrors: string[] = [];
   const onError = (ev: ErrorEvent) => {
@@ -300,6 +391,7 @@ export async function runNativeSmokeSuite(): Promise<void> {
         ok: false,
         ms: Date.now() - start,
         detail: redactSecrets(getErrorMessage(err), secretsToRedact),
+        ...(err instanceof UpstreamBlockError ? { blockedBy: err.blockedBy } : {}),
       });
     }
   };
@@ -533,6 +625,13 @@ export async function runNativeSmokeSuite(): Promise<void> {
     if (isLiveHttp) {
       await runCheck('live-http-ptt-hotboards', async () => {
         const res = await PttNative.httpGet({ url: 'https://www.ptt.cc/bbs/hotboards.html' });
+        if (isPttHttpBlockStatus(res.status)) {
+          pttHttpBlockedStatus = res.status;
+          throw new UpstreamBlockError(
+            'ptt_http',
+            `www.ptt.cc returned HTTP ${res.status} (WAF/rate-limit/Cloudflare block)`,
+          );
+        }
         assert(res.status === 200, `Expected HTTP 200, got ${res.status}`);
         assert(
           res.body.includes('NBA') || res.body.includes('Gossiping'),
@@ -619,7 +718,7 @@ export async function runNativeSmokeSuite(): Promise<void> {
           filename: 'minptt-smoke.png',
           mimeType: 'image/png',
           requestId,
-        });
+        }).catch(rethrowUploadError);
         const uploadedUrl = typeof res?.url === 'string' ? res.url.trim() : '';
         const provider = typeof res?.provider === 'string' ? res.provider.trim() : '';
         assert(uploadedUrl.startsWith('https://'), `Expected https uploaded url, got ${uploadedUrl}`);
@@ -645,7 +744,7 @@ export async function runNativeSmokeSuite(): Promise<void> {
           filename: 'minptt-smoke-anim.gif',
           mimeType: 'image/gif',
           requestId,
-        });
+        }).catch(rethrowUploadError);
         const uploadedUrl = typeof res?.url === 'string' ? res.url.trim() : '';
         const provider = typeof res?.provider === 'string' ? res.provider.trim() : '';
         assert(uploadedUrl.startsWith('https://'), `Expected https uploaded GIF url, got ${uploadedUrl}`);
@@ -675,6 +774,12 @@ export async function runNativeSmokeSuite(): Promise<void> {
         10_000,
         '4-tab navigation',
       );
+      if (isLiveHttp && pttHttpBlockedStatus !== null) {
+        throw new UpstreamBlockError(
+          'ptt_http',
+          `skipped live hot articles wait (www.ptt.cc returned HTTP ${pttHttpBlockedStatus})`,
+        );
+      }
       await waitUntil(
         () => document.querySelectorAll('[data-testid="article-list-scroll"] button').length > 0,
         isLiveHttp ? 20_000 : 12_000,
@@ -719,6 +824,12 @@ export async function runNativeSmokeSuite(): Promise<void> {
     });
 
     await runCheck('ui-nba-auto-board-mode', async () => {
+      if (isLiveHttp && pttHttpBlockedStatus !== null) {
+        throw new UpstreamBlockError(
+          'ptt_http',
+          `skipped live NBA Board Mode wait (www.ptt.cc returned HTTP ${pttHttpBlockedStatus})`,
+        );
+      }
       window.location.hash = '#/_hot/NBA/M.1798265140.A.C62';
       await waitUntil(
         () => {

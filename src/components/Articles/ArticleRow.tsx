@@ -17,6 +17,7 @@ import {
 export interface ArticleRowProps {
   article: ArticleSummary;
   selected: boolean;
+  lastVisited?: boolean;
   read: boolean;
   sameThreadRole?: SameThreadRole | null;
   bookmarked?: boolean;
@@ -36,6 +37,7 @@ export interface ArticleRowProps {
 export const ArticleRow = React.memo(function ArticleRow({
   article: art,
   selected,
+  lastVisited = false,
   read,
   sameThreadRole = null,
   bookmarked = false,
@@ -87,6 +89,8 @@ export const ArticleRow = React.memo(function ArticleRow({
     }
   }, [thumbUrl, displayThumbSrc]);
 
+  const showLastVisited = lastVisited && !selected && !art.isDeleted;
+
   return (
     <button
       type="button"
@@ -95,6 +99,7 @@ export const ArticleRow = React.memo(function ArticleRow({
       data-density={listDensity}
       data-read={read ? 'true' : 'false'}
       data-same-thread={sameThreadRole ?? undefined}
+      data-last-visited={showLastVisited ? 'true' : undefined}
       {...pressHandlers}
       style={{
         ...(disableContentVisibility
@@ -115,7 +120,7 @@ export const ArticleRow = React.memo(function ArticleRow({
         WebkitUserSelect: 'none',
         userSelect: 'none',
       }}
-      className={`group no-touch-callout flex w-full select-none items-center text-left transition-[background-color,opacity] ${
+      className={`group no-touch-callout relative flex w-full select-none items-center text-left transition-[background-color,opacity] ${
         isUltra
           ? 'gap-1.5 py-1 pl-2 pr-2.5'
           : `gap-2 pl-2.5 pr-3 ${isHotFeed ? 'min-h-[4.875rem] py-2' : isCompact ? 'py-2' : 'py-3'}`
@@ -128,9 +133,24 @@ export const ArticleRow = React.memo(function ArticleRow({
               ? 'bg-[var(--thread-row-bg)] shadow-[inset_2px_0_0_var(--thread-root-bar)] active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]'
               : sameThreadRole === 'reply'
                 ? 'bg-[var(--thread-row-bg)] shadow-[inset_2px_0_0_var(--thread-reply-bar)] active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]'
-                : 'active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]'
+                : showLastVisited
+                  ? 'bg-[var(--last-visited-row-bg)] active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]'
+                  : 'active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]'
       }`}
     >
+      {showLastVisited && (
+        <span
+          aria-hidden="true"
+          data-testid="article-row-last-visited-bar"
+          className={`pointer-events-none absolute top-1/2 w-[3px] -translate-y-1/2 bg-[var(--last-visited-bar)] ${
+            isUltra && isHotFeed && !showBoardBadge
+              ? 'left-0.5 h-[52%] min-h-[0.75rem] max-h-[1rem] rounded-full'
+              : isUltra
+                ? 'left-0 h-[68%] min-h-[0.875rem] max-h-[1.375rem] rounded-r-full'
+                : 'left-0 h-[60%] min-h-[1rem] max-h-[1.75rem] rounded-r-full'
+          }`}
+        />
+      )}
       {/* Stacked Category + Push Count Gutter (keeps a single crisp title axis even without a category) */}
       <div
         data-testid="article-row-gutter"

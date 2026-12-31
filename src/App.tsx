@@ -3294,6 +3294,7 @@ function MinPttAppShell() {
       boardDrillOpen &&
       mobileView === 'list') ||
     isPeekingBoardsFromReader;
+  const isArticleListScope = isBrowsing && (activeSection === 'hot' || boardDrillOpen);
   const isPeekingArticleList =
     isReaderPeeking && !isPeekingBoardsFromReader && !isPeekingMailFromReader;
   // Keep BoardsPanel mounted (hidden) on mobile across the entire Boards section (including while
@@ -4172,7 +4173,13 @@ function MinPttAppShell() {
             boardTitle={activeBoardInfo?.title}
             articles={articles}
             pinnedArticles={pinnedArticles}
-            selectedArticleKey={isDesktopViewport || isPeekingArticleList ? selectedArticleKey : null}
+            isTwoPane={isDesktopViewport}
+            selectedArticleKey={
+              (isDesktopViewport && isArticleListScope) || isPeekingArticleList
+                ? selectedArticleKey
+                : null
+            }
+            activeReaderArticleKey={isMobileReader && isArticleListScope ? selectedArticleKey : null}
             loading={loadingBoard}
             loadingMore={loadingMore}
             loadMoreError={loadMoreError}

@@ -8,6 +8,7 @@ import {
   type HotArticleItem,
 } from '../../../shared/types';
 import { getArticleThreadKey, normalizeThreadTitleText } from './articleListUtils';
+import { areHotGroupedSectionPropsEqual, type HotGroupedSectionProps } from './HotGroupedSection';
 import { articleIdToAid } from '../../../shared/aid';
 import { clearAllBackHandlers } from '../../lib/backButton';
 
@@ -1352,5 +1353,283 @@ describe('ArticleList filters, search presets, #AID/URL jump, Escape, Over-18 & 
     expect(roleOf(hotView.container, reply2.id, 'NBA')).toBe('reply');
     expect(roleOf(hotView.container, reply1.id, 'Baseball')).toBeNull();
     hotView.unmount();
+  });
+
+  it('marks the just-visited article on single-pane return without affecting 2-pane selection, other rows, or cross-board navigation (#77)', () => {
+    const root = makeArticle({
+      id: 'M.1700003001.A.001',
+      board: 'Gossiping',
+      title: '[問卦] 測試主題',
+      cleanTitle: '測試主題',
+    });
+    const reply = makeArticle({
+      id: 'M.1700003002.A.002',
+      board: 'Gossiping',
+      title: 'Re: [問卦] 測試主題',
+      cleanTitle: '測試主題',
+      isReply: true,
+    });
+    const solo = makeArticle({
+      id: 'M.1700003003.A.003',
+      board: 'Gossiping',
+      title: '[新聞] 獨立新聞',
+      cleanTitle: '獨立新聞',
+    });
+    const deleted = makeArticle({
+      id: 'M.1700003004.A.004',
+      board: 'Gossiping',
+      title: '(本文已被刪除)',
+      cleanTitle: '(本文已被刪除)',
+      isDeleted: true,
+    });
+    const pinned = makeArticle({
+      id: 'M.1700003005.A.005',
+      board: 'Gossiping',
+      title: '[公告] 置底板規',
+      cleanTitle: '置底板規',
+    });
+    const props = makeDefaultProps({
+      board: 'Gossiping',
+      articles: [reply, root, solo, deleted],
+      pinnedArticles: [pinned],
+      onSelectArticle: vi.fn(),
+    });
+    const visitedKeys = (container: HTMLElement) =>
+      Array.from(container.querySelectorAll('[data-last-visited="true"]')).map((el) =>
+        el.getAttribute('data-article-key'),
+      );
+
+    // 1. Mobile solo article click -> return marks only solo with capsule bar and no same-thread attr
+    const view = renderWithStore(<ArticleList {...props} selectedArticleKey={null} />);
+    expect(visitedKeys(view.container)).toEqual([]);
+    act(() => {
+      view.container
+        .querySelector<HTMLButtonElement>(`[data-article-key="Gossiping:${solo.id}"]`)!
+        .click();
+    });
+    view.rerender(<ArticleList {...props} selectedArticleKey={null} />);
+    expect(visitedKeys(view.container)).toEqual([`Gossiping:${solo.id}`]);
+    const soloRow = view.container.querySelector(`[data-article-key="Gossiping:${solo.id}"]`)!;
+    expect(soloRow.getAttribute('data-same-thread')).toBeNull();
+    expect(soloRow.querySelector('[data-testid="article-row-last-visited-bar"]')).not.toBeNull();
+
+    // 2. Same-title thread click -> return keeps thread highlight on both, marker strictly on reply
+    act(() => {
+      view.container
+        .querySelector<HTMLButtonElement>(`[data-article-key="Gossiping:${reply.id}"]`)!
+        .click();
+    });
+    view.rerender(<ArticleList {...props} selectedArticleKey={null} />);
+    expect(visitedKeys(view.container)).toEqual([`Gossiping:${reply.id}`]);
+    expect(
+      view.container
+        .querySelector(`[data-article-key="Gossiping:${root.id}"]`)
+        ?.getAttribute('data-same-thread'),
+    ).toBe('root');
+    const replyRow = view.container.querySelector(`[data-article-key="Gossiping:${reply.id}"]`)!;
+    expect(replyRow.getAttribute('data-same-thread')).toBe('reply');
+    expect(replyRow.querySelector('[data-testid="article-row-last-visited-bar"]')).not.toBeNull();
+    // Same-thread row retains --thread-row-bg instead of switching to --last-visited-row-bg
+    expect(replyRow.className).toContain('bg-[var(--thread-row-bg)]');
+    expect(replyRow.className).not.toContain('bg-[var(--last-visited-row-bg)]');
+
+    // 3. Desktop 2-pane (both with active selection AND beside an empty reader) hides data-last-visited & bar
+    view.rerender(<ArticleList {...props} isTwoPane={true} selectedArticleKey={`Gossiping:${reply.id}`} />);
+    expect(visitedKeys(view.container)).toEqual([]);
+    expect(view.container.querySelectorAll('[data-testid="article-row-last-visited-bar"]')).toHaveLength(0);
+    view.rerender(<ArticleList {...props} isTwoPane={true} selectedArticleKey={null} />);
+    expect(visitedKeys(view.container)).toEqual([]);
+
+    // 4. External lowercase #AID jump while mobile reader is open syncs BOTH lastVisitedArticle and lastFocusedThread
+    view.rerender(
+      <ArticleList
+        {...props}
+        selectedArticleKey={null}
+        activeReaderArticleKey={`gossiping:${solo.id}`}
+      />,
+    );
+    view.rerender(
+      <ArticleList {...props} selectedArticleKey={null} activeReaderArticleKey={null} />,
+    );
+    expect(visitedKeys(view.container)).toEqual([`Gossiping:${solo.id}`]);
+    expect(view.container.querySelectorAll('[data-same-thread]')).toHaveLength(0);
+    view.rerender(
+      <ArticleList
+        {...props}
+        selectedArticleKey={null}
+        activeReaderArticleKey={`gossiping:${root.id}`}
+      />,
+    );
+    view.rerender(
+      <ArticleList {...props} selectedArticleKey={null} activeReaderArticleKey={null} />,
+    );
+    expect(visitedKeys(view.container)).toEqual([`Gossiping:${root.id}`]);
+    expect(
+      view.container
+        .querySelector(`[data-article-key="Gossiping:${reply.id}"]`)
+        ?.getAttribute('data-same-thread'),
+    ).toBe('reply');
+
+    // 4b. Optimistic unsent post ID is not marked on click
+    const optimistic = makeArticle({
+      id: 'optimistic-12345',
+      board: 'Gossiping',
+      title: '[測試] 剛送出',
+      cleanTitle: '剛送出',
+    });
+    view.rerender(
+      <ArticleList {...props} articles={[optimistic, reply, root, solo, deleted]} selectedArticleKey={null} />,
+    );
+    act(() => {
+      view.container
+        .querySelector<HTMLButtonElement>('[data-article-key="Gossiping:optimistic-12345"]')!
+        .click();
+    });
+    expect(visitedKeys(view.container)).toEqual([`Gossiping:${root.id}`]);
+
+    // 5. Deleted row is never marked even if synced
+    view.rerender(
+      <ArticleList
+        {...props}
+        selectedArticleKey={null}
+        activeReaderArticleKey={`Gossiping:${deleted.id}`}
+      />,
+    );
+    view.rerender(
+      <ArticleList {...props} selectedArticleKey={null} activeReaderArticleKey={null} />,
+    );
+    expect(visitedKeys(view.container)).toEqual([]);
+
+    // 6. Pinned article row receives data-last-visited="true" after returning
+    const pinnedToggle = view.container.querySelector<HTMLButtonElement>(
+      '[data-testid="pinned-articles-section"] button',
+    )!;
+    act(() => pinnedToggle.click());
+    const pinnedBtn = view.container.querySelectorAll<HTMLButtonElement>(
+      '[data-testid="pinned-articles-section"] button',
+    )[1]!;
+    act(() => pinnedBtn.click());
+    view.rerender(<ArticleList {...props} selectedArticleKey={null} />);
+    const pinnedBtnAfter = view.container.querySelectorAll<HTMLButtonElement>(
+      '[data-testid="pinned-articles-section"] button',
+    )[1]!;
+    expect(pinnedBtnAfter.getAttribute('data-last-visited')).toBe('true');
+
+    // 6b. Reversed mode bottom PinnedArticleRow also carries data-last-visited="true"
+    window.localStorage.setItem(
+      'minptt_state_v1',
+      JSON.stringify({ settings: { reverseArticleList: true } }),
+    );
+    const revView = renderWithStore(
+      <ArticleList {...props} selectedArticleKey={null} />,
+    );
+    act(() => {
+      revView.container
+        .querySelector<HTMLButtonElement>('[data-testid="pinned-articles-section"] button')!
+        .click();
+    });
+    act(() => {
+      revView.container
+        .querySelectorAll<HTMLButtonElement>('[data-testid="pinned-articles-section"] button')[1]!
+        .click();
+    });
+    expect(
+      revView.container
+        .querySelectorAll<HTMLButtonElement>('[data-testid="pinned-articles-section"] button')[1]!
+        .getAttribute('data-last-visited'),
+    ).toBe('true');
+    revView.unmount();
+
+    // 7. Switching boards clears marker and ignores stale cross-board selection
+    const nbaSolo = { ...solo, board: 'NBA' };
+    view.rerender(
+      <ArticleList
+        {...props}
+        board="NBA"
+        articles={[nbaSolo]}
+        pinnedArticles={[]}
+        selectedArticleKey={null}
+        activeReaderArticleKey={`gossiping:${solo.id}`}
+      />,
+    );
+    view.rerender(
+      <ArticleList
+        {...props}
+        board="NBA"
+        articles={[nbaSolo]}
+        pinnedArticles={[]}
+        selectedArticleKey={null}
+        activeReaderArticleKey={null}
+      />,
+    );
+    expect(view.container.querySelectorAll('[data-last-visited="true"]')).toHaveLength(0);
+    view.unmount();
+
+    // 8. HotGroupedSection scopes lastVisitedArticleKey per board & preserves memo equality for unrelated groups
+    const hotArticles: HotArticleItem[] = [
+      { ...solo, board: 'NBA', hotScore: 90, createdAt: Date.now(), ageHours: 1 },
+      { ...solo, board: 'Stock', hotScore: 80, createdAt: Date.now(), ageHours: 1 },
+    ];
+    window.localStorage.setItem(
+      'minptt_state_v1',
+      JSON.stringify({ settings: { hotFeedLayout: 'by-board' } }),
+    );
+    const hotView = renderWithStore(
+      <ArticleList
+        {...makeDefaultProps({
+          board: HOT_ARTICLES_BOARD,
+          isHotFeed: true,
+          hotMode: 'all',
+          articles: hotArticles,
+          selectedArticleKey: null,
+        })}
+      />,
+    );
+    act(() => {
+      hotView.container
+        .querySelector<HTMLButtonElement>(`[data-article-key="NBA:${solo.id}"]`)!
+        .click();
+    });
+    hotView.rerender(
+      <ArticleList
+        {...makeDefaultProps({
+          board: HOT_ARTICLES_BOARD,
+          isHotFeed: true,
+          hotMode: 'all',
+          articles: hotArticles,
+          selectedArticleKey: null,
+        })}
+      />,
+    );
+    expect(visitedKeys(hotView.container)).toEqual([`NBA:${solo.id}`]);
+    hotView.unmount();
+
+    const baseGroupProps: HotGroupedSectionProps = {
+      group: { key: 'nba', board: 'NBA', articles: [hotArticles[0]], maxHotScore: 90 },
+      isExpanded: false,
+      selectedArticleKey: null,
+      lastVisitedArticleKey: null,
+      activeThreadKey: null,
+      isRead: () => false,
+      isBookmarked: () => false,
+      listDensity: 'comfortable',
+      fontSize: 'md',
+      autoLoadImages: false,
+      hotThumbs: {},
+      brokenThumbs: {},
+      onOpenBoard: vi.fn(),
+      onToggleExpand: vi.fn(),
+      onSelect: vi.fn(),
+      onOpenActions: vi.fn(),
+      onLongPressTouchEnd: vi.fn(),
+      onThumbError: vi.fn(),
+    };
+    expect(areHotGroupedSectionPropsEqual(baseGroupProps, { ...baseGroupProps })).toBe(true);
+    expect(
+      areHotGroupedSectionPropsEqual(baseGroupProps, {
+        ...baseGroupProps,
+        lastVisitedArticleKey: `nba:${solo.id}`,
+      }),
+    ).toBe(false);
   });
 });

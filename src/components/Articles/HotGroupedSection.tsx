@@ -25,6 +25,7 @@ export interface HotGroupedSectionProps {
   group: HotBoardGroup;
   isExpanded: boolean;
   selectedArticleKey: string | null;
+  lastVisitedArticleKey?: string | null;
   activeThreadKey?: string | null;
   isRead: (board: string, id: string) => boolean;
   isBookmarked: (board: string, id: string) => boolean;
@@ -49,6 +50,7 @@ export function areHotGroupedSectionPropsEqual(
     prev.group !== next.group ||
     prev.isExpanded !== next.isExpanded ||
     prev.selectedArticleKey !== next.selectedArticleKey ||
+    prev.lastVisitedArticleKey !== next.lastVisitedArticleKey ||
     prev.activeThreadKey !== next.activeThreadKey ||
     prev.listDensity !== next.listDensity ||
     prev.fontSize !== next.fontSize ||
@@ -95,6 +97,7 @@ export const HotGroupedSection = React.memo(function HotGroupedSection({
   group,
   isExpanded,
   selectedArticleKey,
+  lastVisitedArticleKey = null,
   activeThreadKey = null,
   isRead,
   isBookmarked,
@@ -179,11 +182,16 @@ export const HotGroupedSection = React.memo(function HotGroupedSection({
   }, [isExpanded, remainingCount]);
 
   const normalizedSelectedKey = selectedArticleKey ? normalizeArticleKey(selectedArticleKey) : null;
+  const normalizedLastVisitedKey = lastVisitedArticleKey
+    ? normalizeArticleKey(lastVisitedArticleKey)
+    : null;
 
   const renderGroupRow = (art: ArticleSummary, disableContentVisibility = false) => {
     const rowKey = `${art.board}:${art.id}`;
-    const selected =
-      normalizedSelectedKey !== null && makeArticleKey(art.board, art.id) === normalizedSelectedKey;
+    const canonicalKey = makeArticleKey(art.board, art.id);
+    const selected = normalizedSelectedKey !== null && canonicalKey === normalizedSelectedKey;
+    const lastVisited =
+      !selected && normalizedLastVisitedKey !== null && canonicalKey === normalizedLastVisitedKey;
     const sameThreadRole = getSameThreadRole(art, selected, activeThreadKey);
     const read = isRead(art.board, art.id);
     const bookmarked = isBookmarked(art.board, art.id);
@@ -195,6 +203,7 @@ export const HotGroupedSection = React.memo(function HotGroupedSection({
         key={rowKey}
         article={art}
         selected={selected}
+        lastVisited={lastVisited}
         sameThreadRole={sameThreadRole}
         read={read}
         bookmarked={bookmarked}
@@ -285,6 +294,7 @@ export const HotGroupedSection = React.memo(function HotGroupedSection({
 export const PinnedArticleRow = React.memo(function PinnedArticleRow({
   article: art,
   selected,
+  lastVisited = false,
   read,
   listDensity,
   fontSize,
@@ -294,6 +304,7 @@ export const PinnedArticleRow = React.memo(function PinnedArticleRow({
 }: {
   article: ArticleSummary;
   selected: boolean;
+  lastVisited?: boolean;
   read: boolean;
   listDensity: ListDensity;
   fontSize: FontSizeScale;
@@ -304,6 +315,7 @@ export const PinnedArticleRow = React.memo(function PinnedArticleRow({
   const fontScale = getArticleFontScale(fontSize);
   const isUltra = listDensity === 'ultra';
   const pressHandlers = useRowLongPress(art, onSelect, onOpenActions, onLongPressTouchEnd);
+  const showLastVisited = lastVisited && !selected && !art.isDeleted;
 
   return (
     <button
@@ -311,16 +323,28 @@ export const PinnedArticleRow = React.memo(function PinnedArticleRow({
       disabled={art.isDeleted}
       data-density={listDensity}
       data-read={read ? 'true' : 'false'}
+      data-last-visited={showLastVisited ? 'true' : undefined}
       {...pressHandlers}
       style={{
         WebkitTouchCallout: 'none',
         WebkitUserSelect: 'none',
         userSelect: 'none',
       }}
-      className={`no-touch-callout flex w-full select-none items-center text-left transition-[background-color] hover:bg-[var(--bg-hover)] ${
+      className={`no-touch-callout relative flex w-full select-none items-center text-left transition-[background-color] hover:bg-[var(--bg-hover)] ${
         isUltra ? 'gap-2 px-2.5 py-1' : `gap-2.5 px-3.5 ${fontScale.pinnedPadding}`
-      } ${selected ? 'bg-[var(--bg-active)]' : ''}`}
+      } ${selected ? 'bg-[var(--bg-active)]' : showLastVisited ? 'bg-[var(--last-visited-row-bg)]' : ''}`}
     >
+      {showLastVisited && (
+        <span
+          aria-hidden="true"
+          data-testid="article-row-last-visited-bar"
+          className={`pointer-events-none absolute left-0 top-1/2 w-[3px] -translate-y-1/2 rounded-r-full bg-[var(--last-visited-bar)] ${
+            isUltra
+              ? 'h-[68%] min-h-[0.75rem] max-h-[1.25rem]'
+              : 'h-[60%] min-h-[0.875rem] max-h-[1.5rem]'
+          }`}
+        />
+      )}
       <span
         className={`shrink-0 rounded bg-amber-500/15 font-bold text-amber-400 ${
           isUltra ? 'px-1 py-0' : 'px-1.5 py-0.5'

@@ -1756,9 +1756,72 @@ async function main() {
         JSON.stringify(roles) === JSON.stringify(['root', 'reply', 'reply', null]),
         `Unexpected same-thread roles: ${JSON.stringify(roles)}`,
       );
+      // Issue #77: only the just-exited reply carries data-last-visited="true" & the left capsule bar with 0px shift
+      const darkVisited = await evalJs(
+        cdp,
+        `(() => {
+          const marked = Array.from(document.querySelectorAll('[data-last-visited="true"]')).map((el) => el.getAttribute('data-article-key'));
+          const row = document.querySelector('[data-article-key="Test:M.1798000601.A.002"]');
+          const other = document.querySelector('[data-article-key="Test:M.1798000599.A.000"]');
+          const bar = row?.querySelector('[data-testid="article-row-last-visited-bar"]');
+          const rowGutter = row?.querySelector('[data-testid="article-row-gutter"]')?.getBoundingClientRect();
+          const otherGutter = other?.querySelector('[data-testid="article-row-gutter"]')?.getBoundingClientRect();
+          const barRect = bar?.getBoundingClientRect();
+          return {
+            marked,
+            barW: barRect?.width ?? 0,
+            barH: barRect?.height ?? 0,
+            gutterDelta: rowGutter && otherGutter ? Math.abs(rowGutter.left - otherGutter.left) : -1,
+            sameThread: row?.getAttribute('data-same-thread') ?? null,
+          };
+        })()`,
+      );
+      assert(
+        JSON.stringify(darkVisited.marked) === JSON.stringify(['Test:M.1798000601.A.002']) &&
+          darkVisited.barW >= 2 &&
+          darkVisited.barH >= 12 &&
+          darkVisited.gutterDelta <= 0.5 &&
+          darkVisited.sameThread === 'reply',
+        `Expected last-visited marker on exited same-thread reply without shift, got ${JSON.stringify(darkVisited)}`,
+      );
       await delay(220);
       await assertNoHorizontalOverflow(cdp, 'mobile-same-thread-dark');
       await saveShot(cdp, opts.outDir, 'mobile-same-thread-dark.png');
+
+      // Tap a solo article & return: marker moves to the solo article and thread tint clears
+      await clickSelector(cdp, '[data-article-key="Test:M.1798000599.A.000"]');
+      await waitUntil(
+        cdp,
+        `Boolean(document.querySelector('[aria-label="返回列表"]'))`,
+        6_000,
+        'solo article reader back button visible',
+      );
+      await delay(180);
+      await clickSelector(cdp, '[aria-label="返回列表"]');
+      await waitUntil(
+        cdp,
+        `(() => {
+          const el = document.querySelector('[data-article-key="Test:M.1798000599.A.000"]');
+          return Boolean(el && el.getBoundingClientRect().height > 0 && el.getAttribute('data-last-visited') === 'true');
+        })()`,
+        6_000,
+        'last-visited marker moved to visible solo article',
+      );
+      const soloState = await evalJs(
+        cdp,
+        `({
+          marked: Array.from(document.querySelectorAll('[data-last-visited="true"]')).map((el) => el.getAttribute('data-article-key')),
+          sameThreadCount: document.querySelectorAll('[data-same-thread]').length,
+        })`,
+      );
+      assert(
+        JSON.stringify(soloState.marked) === JSON.stringify(['Test:M.1798000599.A.000']) &&
+          soloState.sameThreadCount === 0,
+        `Expected marker strictly on solo article with thread tint cleared, got ${JSON.stringify(soloState)}`,
+      );
+      await delay(220);
+      await assertNoHorizontalOverflow(cdp, 'mobile-last-visited-solo-dark');
+      await saveShot(cdp, opts.outDir, 'mobile-last-visited-solo-dark.png');
 
       // 4. Switch to Light theme to verify same-thread contrast, and restore autoLoadImages ON
       await clickButtonByText(cdp, '[data-testid="mobile-bottom-nav"]', '設定');
@@ -1821,16 +1884,23 @@ async function main() {
         `(() => {
           const root = document.querySelector('[data-article-key="Test:M.1798000600.A.001"]');
           const other = document.querySelector('[data-article-key="Test:M.1798000599.A.000"]');
+          const bar = root?.querySelector('[data-testid="article-row-last-visited-bar"]');
           return {
             theme: document.documentElement.getAttribute('data-theme'),
             rootBg: root ? getComputedStyle(root).backgroundColor : null,
             otherBg: other ? getComputedStyle(other).backgroundColor : null,
+            rootVisited: root?.getAttribute('data-last-visited') ?? null,
+            barBg: bar ? getComputedStyle(bar).backgroundColor : null,
           };
         })()`,
       );
       assert(
-        lightColors.theme === 'light' && lightColors.rootBg !== lightColors.otherBg,
-        `Expected Light theme same-thread tint, got ${JSON.stringify(lightColors)}`,
+        lightColors.theme === 'light' &&
+          lightColors.rootBg !== lightColors.otherBg &&
+          lightColors.rootVisited === 'true' &&
+          Boolean(lightColors.barBg) &&
+          lightColors.barBg !== lightColors.rootBg,
+        `Expected Light theme same-thread tint + last-visited bar, got ${JSON.stringify(lightColors)}`,
       );
       await delay(200);
       await assertNoHorizontalOverflow(cdp, 'mobile-same-thread-light');
@@ -1885,6 +1955,14 @@ async function main() {
       assert(layout.artLeft >= layout.listRight - 2, `Expected 2-pane side-by-side layout, got ${JSON.stringify(layout)}`);
       assert(layout.artW >= 500, `Expected reader pane width >= 500, got ${layout.artW}`);
       assert(layout.boardPressed === 'true', `Expected NBA auto board mode on desktop, got ${layout.boardPressed}`);
+      const desktopVisitedCount = await evalJs(
+        cdp,
+        `document.querySelectorAll('[data-last-visited="true"]').length`,
+      );
+      assert(
+        desktopVisitedCount === 0,
+        `Expected no data-last-visited marker while an article is actively selected in 2-pane desktop, got ${desktopVisitedCount}`,
+      );
       const desktopDock = await evalJs(
         cdp,
         `(() => {

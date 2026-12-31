@@ -28,6 +28,8 @@
   --thread-row-bg: rgba(245, 158, 11, 0.06);
   --thread-root-bar: rgba(245, 158, 11, 0.85);
   --thread-reply-bar: rgba(245, 158, 11, 0.4);
+  --last-visited-bar: #34d399;
+  --last-visited-row-bg: rgba(16, 185, 129, 0.035);
   --accent: #10b981;
   --accent-strong: #34d399;
   --accent-soft: rgba(16, 185, 129, 0.15);
@@ -89,6 +91,8 @@
   --thread-row-bg: rgba(245, 158, 11, 0.075);
   --thread-root-bar: rgba(245, 158, 11, 0.88);
   --thread-reply-bar: rgba(245, 158, 11, 0.42);
+  --last-visited-bar: #34d399;
+  --last-visited-row-bg: rgba(16, 185, 129, 0.05);
   --accent: #10b981;
   --accent-strong: #34d399;
   --accent-soft: rgba(16, 185, 129, 0.16);
@@ -150,6 +154,8 @@
   --thread-row-bg: rgba(217, 119, 6, 0.065);
   --thread-root-bar: rgba(180, 83, 9, 0.82);
   --thread-reply-bar: rgba(180, 83, 9, 0.36);
+  --last-visited-bar: #047857;
+  --last-visited-row-bg: rgba(4, 120, 87, 0.05);
   --accent: #047857;
   --accent-strong: #065f46;
   --accent-soft: rgba(4, 120, 87, 0.12);

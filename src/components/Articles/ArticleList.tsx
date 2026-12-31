@@ -98,6 +98,10 @@ interface ArticleListProps {
   articles: ArticleSummary[];
   pinnedArticles: ArticleSummary[];
   selectedArticleKey: string | null;
+  /** Currently open reader article belonging to this list scope (including while hidden on mobile). */
+  activeReaderArticleKey?: string | null;
+  /** True in 2-pane desktop/tablet layouts; suppresses the single-pane last-visited marker beside an empty reader. */
+  isTwoPane?: boolean;
   loading: boolean;
   loadingMore: boolean;
   loadMoreError?: string | null;
@@ -141,6 +145,8 @@ export const ArticleList = React.memo(function ArticleList({
   articles,
   pinnedArticles,
   selectedArticleKey,
+  activeReaderArticleKey = null,
+  isTwoPane = false,
   loading,
   loadingMore,
   loadMoreError = null,
@@ -292,13 +298,32 @@ export const ArticleList = React.memo(function ArticleList({
     () => (selectedArticleKey ? normalizeArticleKey(selectedArticleKey) : null),
     [selectedArticleKey],
   );
+  const normalizedReaderKey = useMemo(
+    () => (activeReaderArticleKey ? normalizeArticleKey(activeReaderArticleKey) : null),
+    [activeReaderArticleKey],
+  );
+  const visitedSyncKey = normalizedSelectedKey ?? normalizedReaderKey;
   const [lastFocusedThread, setLastFocusedThread] = useState<{
     scopeBoard: string;
     threadKey: string;
   } | null>(null);
+  const [lastVisitedArticle, setLastVisitedArticle] = useState<{
+    scopeBoard: string;
+    articleKey: string;
+  } | null>(null);
   useEffect(() => {
     setLastFocusedThread(null);
+    setLastVisitedArticle(null);
   }, [boardLower]);
+  useEffect(() => {
+    if (!visitedSyncKey) return;
+    if (!isHotFeed && !visitedSyncKey.startsWith(`${boardLower}:`)) return;
+    setLastVisitedArticle((prev) =>
+      prev && prev.scopeBoard === boardLower && prev.articleKey === visitedSyncKey
+        ? prev
+        : { scopeBoard: boardLower, articleKey: visitedSyncKey },
+    );
+  }, [visitedSyncKey, boardLower, isHotFeed]);
   const loadingMoreRef = useRef(loadingMore);
   loadingMoreRef.current = loadingMore;
   const articlesLengthRef = useRef(articles.length);
@@ -397,10 +422,17 @@ export const ArticleList = React.memo(function ArticleList({
     }
     const threadKey = getArticleThreadKey(art);
     const scopeBoard = boardRef.current.trim().toLowerCase();
+    const articleKey = makeArticleKey(art.board, art.id);
     setLastFocusedThread((prev) => {
       if (!threadKey) return prev === null ? prev : null;
       if (prev && prev.scopeBoard === scopeBoard && prev.threadKey === threadKey) return prev;
       return { scopeBoard, threadKey };
+    });
+    setLastVisitedArticle((prev) => {
+      if (art.id.startsWith('optimistic-') && !isValidArticleId(art.id)) return prev;
+      return prev && prev.scopeBoard === scopeBoard && prev.articleKey === articleKey
+        ? prev
+        : { scopeBoard, articleKey };
     });
     onSelectArticleRef.current(art);
   }, []);
@@ -1172,13 +1204,14 @@ export const ArticleList = React.memo(function ArticleList({
     [isReversedBoardList, visibleArticles],
   );
 
-  // Sync last-focused thread when selection changes externally (e.g. #AID jump / 2-pane handoff)
+  // Sync last-focused thread when selection changes externally (e.g. #AID jump / 2-pane handoff / mobile reader)
   useEffect(() => {
-    if (!normalizedSelectedKey) return;
+    if (!visitedSyncKey) return;
+    if (!isHotFeed && !visitedSyncKey.startsWith(`${boardLower}:`)) return;
     const match =
-      visibleArticles.find((a) => makeArticleKey(a.board, a.id) === normalizedSelectedKey) ??
-      articles.find((a) => makeArticleKey(a.board, a.id) === normalizedSelectedKey) ??
-      pinnedArticles.find((a) => makeArticleKey(a.board, a.id) === normalizedSelectedKey);
+      visibleArticles.find((a) => makeArticleKey(a.board, a.id) === visitedSyncKey) ??
+      articles.find((a) => makeArticleKey(a.board, a.id) === visitedSyncKey) ??
+      pinnedArticles.find((a) => makeArticleKey(a.board, a.id) === visitedSyncKey);
     if (!match) return;
     const threadKey = getArticleThreadKey(match);
     setLastFocusedThread((prev) => {
@@ -1186,7 +1219,7 @@ export const ArticleList = React.memo(function ArticleList({
       if (prev && prev.scopeBoard === boardLower && prev.threadKey === threadKey) return prev;
       return { scopeBoard: boardLower, threadKey };
     });
-  }, [normalizedSelectedKey, visibleArticles, articles, pinnedArticles, boardLower]);
+  }, [visitedSyncKey, isHotFeed, visibleArticles, articles, pinnedArticles, boardLower]);
 
   // Reset top auto-load guard & dropped-promise cooldown once loadingMore finishes or board/list/visibility/error changes
   useEffect(() => {
@@ -1758,6 +1791,14 @@ export const ArticleList = React.memo(function ArticleList({
     boardLower,
     activeQuery,
   ]);
+
+  const activeLastVisitedKey =
+    !isTwoPane &&
+    !normalizedSelectedKey &&
+    lastVisitedArticle &&
+    lastVisitedArticle.scopeBoard === boardLower
+      ? lastVisitedArticle.articleKey
+      : null;
 
   const topVisibleHotKey = useMemo(() => {
     if (!isHotFeed) return '';
@@ -2619,22 +2660,25 @@ export const ArticleList = React.memo(function ArticleList({
             </button>
             {showPinned && (
               <div className="minptt-preview-in divide-y divide-[var(--border-subtle)] border-t border-[var(--border-subtle)]">
-                {visiblePinnedArticles.map((art) => (
-                  <PinnedArticleRow
-                    key={`${art.board}:${art.id}`}
-                    article={art}
-                    selected={
-                      normalizedSelectedKey !== null &&
-                      makeArticleKey(art.board, art.id) === normalizedSelectedKey
-                    }
-                    read={isRead(art.board, art.id)}
-                    listDensity={settings.listDensity}
-                    fontSize={settings.fontSize}
-                    onSelect={handleSelectRow}
-                    onOpenActions={handleOpenActions}
-                    onLongPressTouchEnd={handleLongPressTouchEnd}
-                  />
-                ))}
+                {visiblePinnedArticles.map((art) => {
+                  const canonicalKey = makeArticleKey(art.board, art.id);
+                  const selected =
+                    normalizedSelectedKey !== null && canonicalKey === normalizedSelectedKey;
+                  return (
+                    <PinnedArticleRow
+                      key={`${art.board}:${art.id}`}
+                      article={art}
+                      selected={selected}
+                      lastVisited={!selected && canonicalKey === activeLastVisitedKey}
+                      read={isRead(art.board, art.id)}
+                      listDensity={settings.listDensity}
+                      fontSize={settings.fontSize}
+                      onSelect={handleSelectRow}
+                      onOpenActions={handleOpenActions}
+                      onLongPressTouchEnd={handleLongPressTouchEnd}
+                    />
+                  );
+                })}
               </div>
             )}
           </div>
@@ -2687,6 +2731,12 @@ export const ArticleList = React.memo(function ArticleList({
                       ? normalizedSelectedKey
                       : null
                   }
+                  lastVisitedArticleKey={
+                    activeLastVisitedKey &&
+                    activeLastVisitedKey.startsWith(`${group.key}:`)
+                      ? activeLastVisitedKey
+                      : null
+                  }
                   activeThreadKey={
                     activeThreadKey && activeThreadKey.startsWith(`${group.key}\0`)
                       ? activeThreadKey
@@ -2715,9 +2765,9 @@ export const ArticleList = React.memo(function ArticleList({
             >
               {displayedArticles.map((art) => {
                 const rowKey = `${art.board}:${art.id}`;
+                const canonicalKey = makeArticleKey(art.board, art.id);
                 const selected =
-                  normalizedSelectedKey !== null &&
-                  makeArticleKey(art.board, art.id) === normalizedSelectedKey;
+                  normalizedSelectedKey !== null && canonicalKey === normalizedSelectedKey;
                 const sameThreadRole = getSameThreadRole(art, selected, activeThreadKey);
                 const read = isRead(art.board, art.id);
                 const bookmarked = isBookmarked(art.board, art.id);
@@ -2732,6 +2782,7 @@ export const ArticleList = React.memo(function ArticleList({
                     key={rowKey}
                     article={art}
                     selected={selected}
+                    lastVisited={!selected && canonicalKey === activeLastVisitedKey}
                     sameThreadRole={sameThreadRole}
                     read={read}
                     bookmarked={bookmarked}
@@ -2857,22 +2908,25 @@ export const ArticleList = React.memo(function ArticleList({
             </button>
             {showPinned && (
               <div className="minptt-preview-in divide-y divide-[var(--border-subtle)] border-t border-[var(--border-subtle)]">
-                {visiblePinnedArticles.map((art) => (
-                  <PinnedArticleRow
-                    key={`${art.board}:${art.id}`}
-                    article={art}
-                    selected={
-                      normalizedSelectedKey !== null &&
-                      makeArticleKey(art.board, art.id) === normalizedSelectedKey
-                    }
-                    read={isRead(art.board, art.id)}
-                    listDensity={settings.listDensity}
-                    fontSize={settings.fontSize}
-                    onSelect={handleSelectRow}
-                    onOpenActions={handleOpenActions}
-                    onLongPressTouchEnd={handleLongPressTouchEnd}
-                  />
-                ))}
+                {visiblePinnedArticles.map((art) => {
+                  const canonicalKey = makeArticleKey(art.board, art.id);
+                  const selected =
+                    normalizedSelectedKey !== null && canonicalKey === normalizedSelectedKey;
+                  return (
+                    <PinnedArticleRow
+                      key={`${art.board}:${art.id}`}
+                      article={art}
+                      selected={selected}
+                      lastVisited={!selected && canonicalKey === activeLastVisitedKey}
+                      read={isRead(art.board, art.id)}
+                      listDensity={settings.listDensity}
+                      fontSize={settings.fontSize}
+                      onSelect={handleSelectRow}
+                      onOpenActions={handleOpenActions}
+                      onLongPressTouchEnd={handleLongPressTouchEnd}
+                    />
+                  );
+                })}
               </div>
             )}
           </div>

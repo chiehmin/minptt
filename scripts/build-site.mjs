@@ -238,7 +238,7 @@ export function buildJsonLdObject({ lang = 'zh-TW', version, pageUrl, faqItems =
   const cleanVersion =
     version === '__LATEST_VERSION__'
       ? '__LATEST_VERSION__'
-      : String(version || '0.5.7').replace(/^v/i, '');
+      : String(version || '0.5.8').replace(/^v/i, '');
 
   const graph = [
     {
@@ -691,7 +691,7 @@ export async function buildSite() {
 
   // Bake latest release URLs & version numbers into landing page HTML
   const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
-  const fallbackVersion = String(pkg.version || '0.5.7').replace(/^v/i, '');
+  const fallbackVersion = String(pkg.version || '0.5.8').replace(/^v/i, '');
   const resolvedVersion = latestRelease.version || fallbackVersion;
   const apkVersion = latestRelease.apkVersion || resolvedVersion;
   const ipaVersion = latestRelease.ipaVersion || resolvedVersion;

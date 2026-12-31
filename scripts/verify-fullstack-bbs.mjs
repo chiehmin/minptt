@@ -597,6 +597,27 @@ async function main() {
       const readerText = await evalJs(cdp, `document.body.textContent || ''`);
       assert(readerText.includes(state.bodyLine1), 'Optimistic body vanished after HTTP 404');
       assert(!readerText.includes('文章不存在或已被刪除'), 'False 404 error shown for freshly published post');
+      const aidMatch = /#[0-9A-Za-z_-]{8}/.exec(
+        await evalJs(cdp, `document.querySelector('article')?.textContent || ''`),
+      );
+      if (aidMatch) {
+        state.publishedAid = aidMatch[0];
+      } else {
+        // Fallback: compute deterministic 48-bit pttbbs #AID from M.<ts>.A.<rand>.
+        const m = /^([MG])\.(\d+)\.A\.([0-9A-Fa-f]{3})$/.exec(state.publishedId);
+        assert(m, `Cannot derive #AID from ${state.publishedId}`);
+        const alphabet = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_';
+        const typeBits = m[1] === 'M' ? 0n : 1n;
+        const tsBits = BigInt(Number.parseInt(m[2], 10)) & 0xffffffffn;
+        const randBits = BigInt(Number.parseInt(m[3], 16)) & 0xfffn;
+        let val = (typeBits << 44n) | (tsBits << 12n) | randBits;
+        let chars = '';
+        for (let i = 0; i < 8; i++) {
+          chars = alphabet[Number(val & 0x3fn)] + chars;
+          val >>= 6n;
+        }
+        state.publishedAid = `#${chars}`;
+      }
       await saveShot(cdp, opts.outDir, '01-optimistic-404.png');
     });
 

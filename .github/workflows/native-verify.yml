@@ -126,7 +126,10 @@ jobs:
           force-avd-creation: false
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -memory 4096
           disable-animations: true
-          script: npm run verify:android
+          script: |
+            adb shell settings put global hide_error_dialogs 1 || true
+            adb shell settings put secure anr_show_background 0 || true
+            npm run verify:android
 
       - name: Upload Android Emulator logs & screenshots on failure
         if: failure()
@@ -219,7 +222,10 @@ jobs:
           force-avd-creation: false
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -memory 4096
           disable-animations: true
-          script: npm run verify:android:live
+          script: |
+            adb shell settings put global hide_error_dialogs 1 || true
+            adb shell settings put secure anr_show_background 0 || true
+            npm run verify:android:live
 
       - name: Upload Android Live HTTPS logs & screenshots on failure
         if: failure()

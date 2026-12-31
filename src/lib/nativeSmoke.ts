@@ -800,27 +800,33 @@ export async function runNativeSmokeSuite(): Promise<void> {
       }
       await requestScreenshot('04-bug-report-light');
 
-      if (getNativePlatform() === 'android') {
-        // Exercise the real Android hardware KEYCODE_BACK -> LIFO BottomSheet dismiss stack.
-        console.log('MINPTT_NATIVE_SMOKE_ACTION:back-bug-report');
-      } else {
-        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      try {
+        if (getNativePlatform() === 'android') {
+          // Exercise the real Android hardware KEYCODE_BACK -> LIFO BottomSheet dismiss stack.
+          console.log('MINPTT_NATIVE_SMOKE_ACTION:back-bug-report');
+        } else {
+          window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        }
+        await waitUntil(
+          () =>
+            !document.querySelector('[data-testid="bug-report-sheet"]') &&
+            (document.documentElement.dataset.sheetOpen || '') === '',
+          5_000,
+          getNativePlatform() === 'android'
+            ? 'bug-report-sheet Android KEYCODE_BACK close'
+            : 'bug-report-sheet Escape close',
+        );
+      } finally {
+        if (document.querySelector('[data-testid="bug-report-sheet"]')) {
+          window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+          await delay(200);
+        }
+        const darkBtn = Array.from(document.querySelectorAll('button')).find((b) =>
+          (b.textContent || '').includes('深邃暗黑'),
+        ) as HTMLButtonElement | undefined;
+        darkBtn?.click();
+        findNavButton('熱門')?.click();
       }
-      await waitUntil(
-        () =>
-          !document.querySelector('[data-testid="bug-report-sheet"]') &&
-          (document.documentElement.dataset.sheetOpen || '') === '',
-        5_000,
-        getNativePlatform() === 'android'
-          ? 'bug-report-sheet Android KEYCODE_BACK close'
-          : 'bug-report-sheet Escape close',
-      );
-
-      const darkBtn = Array.from(document.querySelectorAll('button')).find((b) =>
-        (b.textContent || '').includes('深邃暗黑'),
-      ) as HTMLButtonElement | undefined;
-      darkBtn?.click();
-      findNavButton('熱門')?.click();
       return overflowSettings;
     });
 

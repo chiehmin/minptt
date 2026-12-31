@@ -325,6 +325,30 @@ async function main() {
     runCmd(tc.adb, ['-s', serial, 'install', '-r', apkPath], { env });
     // Reset persisted app state on emulators (matches iOS uninstall+install); never wipe real USB devices.
     if (serial.startsWith('emulator-')) {
+      runCmd(tc.adb, ['-s', serial, 'shell', 'settings', 'put', 'global', 'hide_error_dialogs', '1'], {
+        env,
+        allowFail: true,
+      });
+      runCmd(tc.adb, ['-s', serial, 'shell', 'settings', 'put', 'secure', 'anr_show_background', '0'], {
+        env,
+        allowFail: true,
+      });
+      runCmd(
+        tc.adb,
+        ['-s', serial, 'shell', 'am', 'broadcast', '-a', 'android.intent.action.CLOSE_SYSTEM_DIALOGS'],
+        { env, allowFail: true },
+      );
+      const winDump =
+        runCmd(tc.adb, ['-s', serial, 'shell', 'dumpsys', 'window', 'windows'], {
+          env,
+          allowFail: true,
+        }).stdout || '';
+      if (winDump.includes('Application Not Responding')) {
+        runCmd(tc.adb, ['-s', serial, 'shell', 'am', 'force-stop', 'com.google.android.apps.nexuslauncher'], {
+          env,
+          allowFail: true,
+        });
+      }
       runCmd(tc.adb, ['-s', serial, 'shell', 'pm', 'clear', APP_ID], { env, allowFail: true });
     }
     runCmd(tc.adb, ['-s', serial, 'logcat', '-c'], { env, allowFail: true });

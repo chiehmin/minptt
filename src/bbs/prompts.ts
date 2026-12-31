@@ -5,6 +5,7 @@ import type {
   VoteDetailItem,
 } from '../../shared/types';
 import { aidToArticleId, articleIdToAid } from '../../shared/aid';
+import type { ScreenCell } from './screen';
 
 /**
  * Pure screen-detection helpers for PTT's 24x80 BBS terminal.
@@ -512,6 +513,8 @@ const VEDIT_MODE_BOX_RE = /[║│]\s*(?:插入|取代)\s*[│|]/;
 const VEDIT_POS_RE = /\d+\s*:\s*\d+\s*$/;
 
 const ARTICLE_VIEWER_PAGE_RE = /瀏覽\s+第\s+(\d+)(?:~(\d+))?\s*\/\s*(\d+)\s*頁/;
+const ARTICLE_VIEWER_SHORT_PAGE_RE = /瀏覽\s+第\s+(\d+)\s*頁\s*\(\s*(\d+)\s*%\s*\)/;
+const ARTICLE_VIEWER_OLD_PAGE_RE = /瀏覽\s+P\.(\d+)(?:\s*\(\s*(\d+)\s*%\s*\))?/;
 const ARTICLE_VIEWER_LINES_RE = /目前顯示\s*[:：]\s*第\s*(\d+)\s*~\s*(\d+)\s*行/;
 const ARTICLE_VIEWER_PCT_RE = /\(\s*(\d+)\s*%\s*\)/;
 
@@ -521,6 +524,18 @@ function hasArticleReaderChrome(lines: string[]): boolean {
   if (
     ARTICLE_VIEWER_LINES_RE.test(row23) &&
     (row23.includes('(←)離開') || row23.includes('離開') || row23.includes('瀏覽'))
+  ) {
+    return true;
+  }
+  if (
+    ARTICLE_VIEWER_SHORT_PAGE_RE.test(row23) &&
+    (row23.includes('目前顯示') || row23.includes('離開') || row23.includes('結束'))
+  ) {
+    return true;
+  }
+  if (
+    ARTICLE_VIEWER_OLD_PAGE_RE.test(row23) &&
+    (row23.includes('結束') || row23.includes('游標移動') || row23.includes('離開'))
   ) {
     return true;
   }
@@ -720,8 +735,12 @@ export function parseArticleViewerPageInfo(lines: string[]): ArticleViewerPageIn
   if (isMainMenuScreen(lines)) return null;
   const row23 = lines[23] ?? '';
   const pageMatch = ARTICLE_VIEWER_PAGE_RE.exec(row23);
+  const shortPageMatch = pageMatch ? null : ARTICLE_VIEWER_SHORT_PAGE_RE.exec(row23);
+  const oldPageMatch = pageMatch || shortPageMatch ? null : ARTICLE_VIEWER_OLD_PAGE_RE.exec(row23);
   const linesMatch = ARTICLE_VIEWER_LINES_RE.exec(row23);
-  if (!pageMatch && !linesMatch) return null;
+  if (!pageMatch && !shortPageMatch && !(oldPageMatch && oldPageMatch[2]) && !linesMatch) {
+    return null;
+  }
 
   const pctMatch = ARTICLE_VIEWER_PCT_RE.exec(row23);
   const startLine = linesMatch ? parseInt(linesMatch[1], 10) : undefined;
@@ -732,6 +751,14 @@ export function parseArticleViewerPageInfo(lines: string[]): ArticleViewerPageIn
   if (pageMatch) {
     currentPage = parseInt(pageMatch[2] ?? pageMatch[1], 10);
     totalPages = parseInt(pageMatch[3], 10);
+  } else if (shortPageMatch) {
+    currentPage = parseInt(shortPageMatch[1], 10);
+    const shortPct = parseInt(shortPageMatch[2], 10);
+    totalPages = shortPct >= 100 ? currentPage : currentPage + 1;
+  } else if (oldPageMatch && oldPageMatch[2]) {
+    currentPage = parseInt(oldPageMatch[1], 10);
+    const oldPct = parseInt(oldPageMatch[2], 10);
+    totalPages = oldPct >= 100 ? currentPage : currentPage + 1;
   } else {
     currentPage = endLine !== undefined && startLine !== undefined && startLine > 1
       ? Math.max(2, Math.ceil(endLine / 23))
@@ -917,15 +944,41 @@ export function isNewCommentSingleLineEditorEmpty(lines: readonly string[]): boo
   return inputRow.trim() === '';
 }
 
+function isVtextareaBlankRuleCell(cell: ScreenCell): boolean {
+  // mbbsd/vtuikit.c:1758,1981-1984 renders unused vtextarea columns as '_' using
+  // VCLR_TEXTAREA_BLANK = ANSI_COLOR(0;1;30) (fg=0, bg=0, bold=true, reverse=false),
+  // distinct from user text inside VCLR_INPUT_FIELD = ANSI_COLOR(0;7).
+  return cell.char === '_' && cell.fg === 0 && cell.bg === 0 && cell.bold && !cell.reverse;
+}
+
 /**
  * Returns true when a `CONFIG_NEST` `vtextarea` multiline comment editor currently displays no
- * non-whitespace text on any editable line strictly between its header row and row 23 footer.
+ * user-entered text on any editable line strictly between its header row and row 23 footer.
+ * Ignores optional row-0 `line_prefix` and `vta_draw`'s `VCLR_TEXTAREA_BLANK` underscore rules.
  */
-export function isNewCommentMultilineEditorEmpty(lines: readonly string[]): boolean {
+export function isNewCommentMultilineEditorEmpty(
+  lines: readonly string[],
+  rows?: readonly (readonly ScreenCell[])[],
+): boolean {
   const headerIdx = lines.findIndex((line) => NEW_COMMENT_MULTILINE_RE.test(line));
   if (headerIdx < 0) return false;
   for (let r = headerIdx + 1; r <= 22; r++) {
-    if ((lines[r] ?? '').trim() !== '') {
+    const line = lines[r] ?? '';
+    const prefixMatch = r === headerIdx + 1 ? PUSH_OR_COMMENT_INPUT_ROW_RE.exec(line) : null;
+    const cellRow = rows?.[r];
+    if (cellRow) {
+      const visible = cellRow.filter((cell) => cell.width !== 0);
+      const startIdx = prefixMatch ? prefixMatch[0].length : 0;
+      for (let i = startIdx; i < visible.length; i++) {
+        const cell = visible[i];
+        if (cell.char === ' ' || cell.char === '\0' || cell.char === '') continue;
+        if (isVtextareaBlankRuleCell(cell)) continue;
+        return false;
+      }
+      continue;
+    }
+    const rest = (prefixMatch ? line.slice(prefixMatch[0].length) : line).trim();
+    if (rest !== '' && !/^_+$/.test(rest)) {
       return false;
     }
   }

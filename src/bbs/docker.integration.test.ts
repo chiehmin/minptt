@@ -247,15 +247,39 @@ async function withScreenDump<T>(
   label: string,
   fn: () => Promise<T>,
 ): Promise<T> {
+  const internal = session as unknown as {
+    screen?: { feed: (text: string) => void };
+  };
+  const screen = internal.screen;
+  const recent: string[] = [];
+  const origFeed = screen?.feed;
+  if (screen && origFeed) {
+    screen.feed = (text: string) => {
+      origFeed.call(screen, text);
+      const dump = getScreenDump(session);
+      if (recent[recent.length - 1] !== dump) {
+        recent.push(dump);
+        if (recent.length > 6) recent.shift();
+      }
+    };
+  }
   try {
     return await fn();
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    const wrapped = new Error(`${label} failed: ${msg}\n--- 24x80 screen ---\n${getScreenDump(session)}`);
+    const tail = recent.length > 0 ? recent : [getScreenDump(session)];
+    const trace = tail
+      .map((snap, idx) => `--- screen[${idx + 1}/${tail.length}] ---\n${snap}`)
+      .join('\n');
+    const wrapped = new Error(`${label} failed: ${msg}\n${trace}`);
     if (err instanceof Error && err.stack) {
       wrapped.stack = `${wrapped.message}\n${err.stack}`;
     }
     throw wrapped;
+  } finally {
+    if (screen && origFeed) {
+      screen.feed = origFeed;
+    }
   }
 }
 
@@ -726,9 +750,15 @@ describe.skipIf(!RUN_DOCKER_BBS)('Real Docker pttbbs E2E integration', () => {
         await withScreenDump(s, 'comment floor 2', () =>
           s.pushArticle('TestNest', post.aid!, 'arrow', '即將被刪除的第二樓'),
         );
+        await withScreenDump(s, 'comment floor 3 (multiline)', () =>
+          s.pushArticle('TestNest', post.aid!, 'arrow', '舊多行一\n舊多行二'),
+        );
 
         await withScreenDump(s, 'editMyComment floor 1 to multiline', () =>
           s.editMyComment('TestNest', post.aid!, 1, '已修改的第一行\n已修改的第二行'),
+        );
+        await withScreenDump(s, 'editMyComment floor 3 multiline to single', () =>
+          s.editMyComment('TestNest', post.aid!, 3, '多行已改為單行'),
         );
         await withScreenDump(s, 'deleteMyComment floor 2', () =>
           s.deleteMyComment('TestNest', post.aid!, 2),
@@ -738,8 +768,10 @@ describe.skipIf(!RUN_DOCKER_BBS)('Real Docker pttbbs E2E integration', () => {
         if (raw !== null) {
           expect(raw).toContain('已修改的第一行');
           expect(raw).toContain('已修改的第二行');
+          expect(raw).toContain('多行已改為單行');
           expect(raw).not.toContain('原始第一樓留言');
           expect(raw).not.toContain('即將被刪除的第二樓');
+          expect(raw).not.toContain('舊多行一');
         }
 
         await withScreenDump(s, 'comment on TestNestRO', () =>

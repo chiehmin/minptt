@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { flattenFavoriteBoards, type FavoriteTreeNode } from '../../shared/types';
+import { AnsiScreen } from './screen';
 import {
   choosePushOptionKey,
   countVeditOriginBoundariesInBody,
@@ -2055,6 +2056,110 @@ describe('BBS 24x80 bottom-line prompt detection', () => {
         }),
       ),
     ).toBe(true);
+  });
+
+  it('ignores vtextarea VCLR_TEXTAREA_BLANK underscore rules while keeping typed underscores (#83)', () => {
+    const feedRows = (rows: Record<number, string>) => {
+      const scr = new AnsiScreen();
+      scr.feed('\x1b[2J');
+      for (const [r, text] of Object.entries(rows)) {
+        scr.feed(`\x1b[${Number(r) + 1};1H${text}`);
+      }
+      const lines = Array.from({ length: 24 }, (_, i) => scr.getLineText(i));
+      return { lines, cells: scr.getRows() };
+    };
+
+    // Exact mbbsd/vtuikit.c:1952-1985 empty layout: VCLR_INPUT_FIELD blank + 1;30 '_' rule.
+    const empty = feedRows({
+      20: '\x1b[1;36m請編輯留言內容\x1b[m (Enter換行, ^Y刪行, ^X送出, ^C取消)',
+      21: `  \x1b[0;7m \x1b[m\x1b[0;1;30m${'_'.repeat(60)}\x1b[m`,
+      22: `  \x1b[0;1;30m${'_'.repeat(61)}\x1b[m`,
+      23: ' 修改留言 1/15  (^X)送出',
+    });
+    expect(isNewCommentMultilineEditorEmpty(empty.lines, empty.cells)).toBe(true);
+    expect(isNewCommentMultilineEditorEmpty(empty.lines)).toBe(true);
+
+    // Optional row-0 line_prefix when posting/editing with prefix.
+    const emptyWithPrefix = feedRows({
+      20: '請編輯留言內容 (Enter換行, ^Y刪行, ^X送出, ^C取消)',
+      21: `→ tester12char: \x1b[0;7m \x1b[m\x1b[0;1;30m${'_'.repeat(60)}\x1b[m`,
+      22: `                \x1b[0;1;30m${'_'.repeat(61)}\x1b[m`,
+      23: ' 修改留言 1/15  (^X)送出',
+    });
+    expect(isNewCommentMultilineEditorEmpty(emptyWithPrefix.lines, emptyWithPrefix.cells)).toBe(true);
+    expect(isNewCommentMultilineEditorEmpty(emptyWithPrefix.lines)).toBe(true);
+
+    // Non-empty text followed by blank rule.
+    const nonEmpty = feedRows({
+      20: '請編輯留言內容 (Enter換行, ^Y刪行, ^X送出, ^C取消)',
+      21: `  \x1b[0;7m原始第一樓留言\x1b[m \x1b[0;1;30m${'_'.repeat(46)}\x1b[m`,
+      22: `  \x1b[0;1;30m${'_'.repeat(61)}\x1b[m`,
+      23: ' 修改留言 1/15  (^X)送出',
+    });
+    expect(isNewCommentMultilineEditorEmpty(nonEmpty.lines, nonEmpty.cells)).toBe(false);
+    expect(isNewCommentMultilineEditorEmpty(nonEmpty.lines)).toBe(false);
+
+    // User-typed "___" has a plain blank separator before the trailing rule (vtuikit.c:1977).
+    const typedShortUnderscores = feedRows({
+      20: '請編輯留言內容 (Enter換行, ^Y刪行, ^X送出, ^C取消)',
+      21: `  \x1b[0;7m___\x1b[m \x1b[0;1;30m${'_'.repeat(57)}\x1b[m`,
+      22: `  \x1b[0;1;30m${'_'.repeat(61)}\x1b[m`,
+      23: ' 修改留言 1/15  (^X)送出',
+    });
+    expect(
+      isNewCommentMultilineEditorEmpty(typedShortUnderscores.lines, typedShortUnderscores.cells),
+    ).toBe(false);
+    expect(isNewCommentMultilineEditorEmpty(typedShortUnderscores.lines)).toBe(false);
+
+    // Full 60-col user-typed underscores stay non-empty when ANSI cell styles are inspected.
+    const typedFullUnderscores = feedRows({
+      20: '請編輯留言內容 (Enter換行, ^Y刪行, ^X送出, ^C取消)',
+      21: `  \x1b[0;7m${'_'.repeat(60)}\x1b[m `,
+      22: `  \x1b[0;1;30m${'_'.repeat(61)}\x1b[m`,
+      23: ' 修改留言 1/15  (^X)送出',
+    });
+    expect(
+      isNewCommentMultilineEditorEmpty(typedFullUnderscores.lines, typedFullUnderscores.cells),
+    ).toBe(false);
+  });
+
+  it('detects pmore unknown-total-pages, pmore oldstatusbar, and minimore footers without matching board titles (#83)', () => {
+    const shortPage = makeScreen({
+      23: '  瀏覽 第 2 頁 ( 50%)  目前顯示: 第 23~44 行  (←)離開',
+    });
+    expect(isArticleReaderScreen(shortPage)).toBe(true);
+    expect(parseArticleViewerPageInfo(shortPage)).toEqual({
+      currentPage: 2,
+      totalPages: 3,
+      percent: 50,
+      startLine: 23,
+      endLine: 44,
+    });
+
+    const oldStatus = makeScreen({
+      23: '  瀏覽 P.1(100%)    (h)求助  →↓[PgUp][PgDn][Home][End]游標移動  ←[q]結束',
+    });
+    expect(isArticleReaderScreen(oldStatus)).toBe(true);
+    expect(parseArticleViewerPageInfo(oldStatus)).toEqual({
+      currentPage: 1,
+      totalPages: 1,
+      percent: 100,
+    });
+
+    const minimore = makeScreen({
+      23: '  瀏覽 P.1   (→↓[PgUp][PgDn][Home][End])游標移動  (←/q)結束',
+    });
+    expect(isArticleReaderScreen(minimore)).toBe(true);
+    expect(parseArticleViewerPageInfo(minimore)).toBeNull();
+
+    const boardTitleSpoof = makeScreen({
+      0: '【板主:SYSOP】 測試板                                     看板《Test》',
+      2: '   編號    日 期 作  者       文  章  標  題                             人氣:3',
+      5: '●    1   12/31 demo         □ [閒聊] 瀏覽 P.1 游標移動 結束',
+      23: ' 文章選讀  (y)回應(X)推文(^X)轉錄 (=[]<>)相關主題(/?a)找標題/作者 (b)進板畫面',
+    });
+    expect(isArticleReaderScreen(boardTitleSpoof)).toBe(false);
+    expect(isBoardListScreen(boardTitleSpoof)).toBe(true);
   });
 
   it('guards choosePushOptionKey fallback, hasBoardListChrome mail inbox, and reader cooldown fallback', () => {

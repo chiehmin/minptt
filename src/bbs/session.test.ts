@@ -12598,6 +12598,154 @@ describe('PttBbsSession protocol state machine', () => {
       }
     });
 
+    it('editMyComment treats vtextarea 1;30 underscore rules as empty after ^Y and aborts if 0;7 user underscores remain', async () => {
+      let stage = 'user';
+      let mode: 'clear_to_rule' | 'stuck_user_underscores' = 'clear_to_rule';
+      let ctrlYCount = 0;
+      const sent: string[] = [];
+
+      const myCommentsScreen: Record<number, string> = {
+        0: '【我的留言】                                           看板《Test》',
+        1: ' 樓層  作者         預覽',
+        2: '●  1F  demo         舊多行內容',
+        23: ' 我的留言  (e)編輯 (q)離開',
+      };
+
+      const env = installMockWs((text, ws) => {
+        sent.push(text);
+        if (stage === 'user' && text.includes(',')) {
+          stage = 'pass';
+          ws.emitScreen({ 20: '請輸入您的密碼：' });
+        } else if (stage === 'pass') {
+          stage = 'main';
+          ws.emitScreen(MAIN_MENU_SCREEN);
+        } else if (stage === 'main' && text === 's') {
+          stage = 'sel_board';
+          ws.emitScreen({ 0: '【 選擇看板 】', 1: '請輸入看板名稱:' });
+        } else if (stage === 'sel_board' && text === 'Test\r') {
+          stage = 'board';
+          ws.emitScreen(BOARD_LIST_SCREEN);
+        } else if (stage === 'board') {
+          if (text.startsWith('#')) {
+            ws.emitScreen({ ...BOARD_LIST_SCREEN, 23: '搜尋文章代碼(AID): #1Kd-77xF' });
+            setTimeout(() => ws.emitScreen(BOARD_LIST_SCREEN), 10);
+          } else if (text === 'E') {
+            stage = 'edit_choice';
+            ws.emitScreen({
+              ...BOARD_LIST_SCREEN,
+              23: '編輯: [1] 文章內文 [2] 我的留言 [q] 取消: ',
+            });
+          } else if (text.includes('\x1b[D')) {
+            stage = 'main';
+            ws.emitScreen(MAIN_MENU_SCREEN);
+          }
+        } else if (stage === 'edit_choice' && text === '2\r') {
+          stage = 'my_comments';
+          ws.emitScreen(myCommentsScreen);
+        } else if (stage === 'my_comments') {
+          if (text === 'e') {
+            stage = 'edit_multi';
+            ctrlYCount = 0;
+            if (mode === 'clear_to_rule') {
+              ws.emitScreen({
+                20: '\x1b[1;36m請編輯留言內容\x1b[m (Enter換行, ^Y刪行, ^X送出, ^C取消)',
+                21: `  \x1b[0;7m第一段\x1b[m \x1b[0;1;30m${'_'.repeat(54)}\x1b[m`,
+                22: `  \x1b[0;7m第二段\x1b[m \x1b[0;1;30m${'_'.repeat(54)}\x1b[m`,
+                23: ' 修改留言 2/15  (^X)送出',
+              });
+            } else {
+              ws.emitScreen({
+                20: '\x1b[1;36m請編輯留言內容\x1b[m (Enter換行, ^Y刪行, ^X送出, ^C取消)',
+                21: `  \x1b[0;7m${'_'.repeat(60)}\x1b[m `,
+                22: `  \x1b[0;1;30m${'_'.repeat(61)}\x1b[m`,
+                23: ' 修改留言 1/15  (^X)送出',
+              });
+            }
+          } else if (text === 'q' || text.includes('\x1b[D')) {
+            stage = 'board';
+            ws.emitScreen(BOARD_LIST_SCREEN);
+          }
+        } else if (stage === 'edit_multi') {
+          if (text === '\x19' && mode === 'clear_to_rule') {
+            ctrlYCount++;
+            if (ctrlYCount === 1) {
+              setTimeout(() => {
+                ws.emitScreen({
+                  20: '\x1b[1;36m請編輯留言內容\x1b[m (Enter換行, ^Y刪行, ^X送出, ^C取消)',
+                  21: `  \x1b[0;7m第一段\x1b[m \x1b[0;1;30m${'_'.repeat(54)}\x1b[m`,
+                  22: `  \x1b[0;1;30m${'_'.repeat(61)}\x1b[m`,
+                  23: ' 修改留言 1/15  (^X)送出',
+                });
+              }, 20);
+            } else {
+              setTimeout(() => {
+                ws.emitScreen({
+                  20: '\x1b[1;36m請編輯留言內容\x1b[m (Enter換行, ^Y刪行, ^X送出, ^C取消)',
+                  21: `  \x1b[0;7m \x1b[m\x1b[0;1;30m${'_'.repeat(60)}\x1b[m`,
+                  22: `  \x1b[0;1;30m${'_'.repeat(61)}\x1b[m`,
+                  23: ' 修改留言 1/15  (^X)送出',
+                });
+              }, 20);
+            }
+          } else if (text === '\x03') {
+            stage = 'discard_confirm';
+            ws.emitScreen({ ...myCommentsScreen, 22: '確定要放棄嗎？[y/N]: ' });
+          } else if (text === '\x18') {
+            stage = 'edit_confirm';
+            ws.emitScreen({
+              ...myCommentsScreen,
+              23: '確定要送出嗎? (Y/S)送出 [N/E]繼續編輯 (Q/A)放棄: ',
+            });
+          }
+        } else if (stage === 'discard_confirm' && text === 'y\r') {
+          stage = 'my_comments';
+          ws.emitScreen(myCommentsScreen);
+        } else if (stage === 'edit_confirm' && text === 'y\r') {
+          stage = 'my_comments';
+          ws.emitScreen({ ...myCommentsScreen, 23: '留言已修改。' });
+        } else if (stage === 'my_comments' && text === ' ') {
+          ws.emitScreen(myCommentsScreen);
+        }
+      });
+      cleanup = env.restore;
+
+      vi.useFakeTimers();
+      try {
+        const s = new PttBbsSession();
+        const lp = s.login('demo', 'secret', { remember: false });
+        await vi.advanceTimersByTimeAsync(20);
+        env.getWs().emitScreen({ 20: '請輸入代號，或以 guest 參觀：' });
+        await vi.advanceTimersByTimeAsync(200);
+        await lp;
+
+        // 1. Two-paragraph clear to VCLR_TEXTAREA_BLANK underscore rules succeeds cleanly.
+        mode = 'clear_to_rule';
+        sent.length = 0;
+        const pOk = s.editMyComment('Test', '#1Kd-77xF', 1, '已更新');
+        await vi.advanceTimersByTimeAsync(5_000);
+        await pOk;
+        expect(ctrlYCount).toBe(2);
+        expect(sent).toContain('已更新');
+        expect(sent).toContain('\x18');
+
+        // 2. Full-width 0;7 user-typed underscores that fail to clear must abort with Ctrl-C.
+        mode = 'stuck_user_underscores';
+        sent.length = 0;
+        const pAbort = s
+          .editMyComment('Test', '#1Kd-77xF', 1, 'NEVER_WRITE')
+          .catch((e) => e as Error);
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(asError(await pAbort).message).toContain('舊留言內容已清除');
+        expect(sent).toContain('\x03');
+        expect(sent).not.toContain('NEVER_WRITE');
+        expect(sent).not.toContain('\x18');
+
+        s.disconnect(false);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it('fetchArticleTailPushes guards isArticleReaderScreen before/after b and sets hasGap accurately (#17)', async () => {
       type TailMode = 'one_page' | 'two_page' | 'four_page' | 'exit_on_G' | 'exit_on_b';
       let mode: TailMode = 'one_page';

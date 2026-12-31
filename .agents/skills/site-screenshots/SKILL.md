@@ -50,7 +50,7 @@ What this automates:
 
 ## 2. Visual Verification Checklist (Required)
 
-After regenerating screenshots, always inspect `docs/screenshots/readme-hero.png`, `docs/screenshots/readme-mobile.png`, `docs/screenshots/mobile-reader-dark.png`, `docs/screenshots/mobile-board-mode.png`, `docs/screenshots/mobile-reader-light.png`, and `site/og-image.png` via `read_file` to verify:
+After regenerating screenshots, always inspect `docs/screenshots/readme-hero.png`, `docs/screenshots/readme-mobile.png`, `docs/screenshots/mobile-reader-dark.png`, `docs/screenshots/mobile-board-mode.png`, `docs/screenshots/mobile-reader-light.png`, `site/og-image.png`, and **every** regenerated store PNG under `docs/screenshots/appstore/iphone-6.9/` and `docs/screenshots/playstore/` via `read_file` to verify:
 
 1. Real live PTT content loaded cleanly (zero loading skeletons, zero error banners).
 2. Reader screenshots display crisp, structured Chinese text + pushes (not an image-only post).
@@ -58,7 +58,19 @@ After regenerating screenshots, always inspect `docs/screenshots/readme-hero.png
 4. Both dark and light theme shots show sharp contrast and readable CJK typography.
 5. App header shows the current flat dark folded-ribbon icon without any removed badges or broken images.
 
-## 3. Companion Store Asset Scripts & Copy Hygiene
+## 3. Store Screenshot 4+ Compliance Policy (Mandatory — Apple Guideline 2.3.8 / 2.3.9 & Google Play)
+
+Even when MinPtt carries a **16+ / 18+** UGC age rating, **store listing screenshots and metadata must be strictly appropriate for a 4+ general audience**. Every time `npm run screenshots:ios`, `npm run screenshots`, or `npm run playstore:assets` is run for store submission:
+
+1. **Zero 18+ boards or 18+ banners**: Never show `Gossiping`, `C_Chat`, `HatePolitics`, `Sex`, `Beauty`, `AC_In`, or the yellow `已略過 ... 18+ 看板 · 滿 18 歲並納入` prompt on any store screenshot. (`ArticleList` scopes skipped 18+ notices to `favorites` in `我的最愛` mode, and `capture-appstore-screenshots.mjs` restricts `DEFAULT_CLEAN_FAVORITES` to non-18+ boards.)
+2. **Zero military, violent, political, or tragic headlines**: Exclude `Stock` from default App Store favorites (breaking geopolitical/military headlines frequently top `Stock`). Keep `isScreenshotSafeTitle` / `isScreenshotSafeContent` pre-flight audits enabled in `scripts/capture-appstore-screenshots.mjs`.
+3. **Zero profanity, vulgarity, or moderation clutter**: Reject titles or visible article excerpts containing swear words, crude gestures/slang, `(本文已被移除)` / `(本文已被刪除)`, or `[公告]` / `水桶` moderation rows; fall back to clean boards or evergreen pinned showcase articles (`NBA/M.1798265140.A.C62`, `Soft_Job/M.1797814677.A.688`).
+4. **Platform & format hygiene**:
+   - App Store iPhone 6.9" PNGs (`docs/screenshots/appstore/iphone-6.9/*.png`) must be opaque (`hasAlpha: no`), `1320×2868`, with clean `9:41` status bar.
+   - Google Play screenshots (`docs/screenshots/playstore/phone/*.png`, `tablet/*.png`) must contain zero iOS status bars/home indicators and be opaque PNGs.
+5. **Mandatory visual audit**: Never commit or upload newly captured store screenshots without opening **every single PNG** via `read_file` and manually confirming every visible headline, push snippet, and banner is 4+-safe.
+
+## 4. Companion Store Asset Scripts & Copy Hygiene
 
 - For App Store and Google Play assets, use `npm run screenshots:ios` (iOS Simulator `simctl` captures) and `npm run playstore:assets` (`scripts/generate-playstore-assets.mjs`).
 - Never mention competing PTT clients in `README.md`, `site/`, AltStore/Obtainium metadata, or generated captions.

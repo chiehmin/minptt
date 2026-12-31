@@ -19,7 +19,9 @@ Follow these steps strictly in order when cutting release `vX.Y.Z`. Never mentio
    git describe --tags --abbrev=0 --match 'v*'
    git log --oneline <prev-tag>..HEAD
    ```
-2. **Wiki & Docs Check**: update `docs/wiki/*.md` (publish via `npm run wiki:push`), `README.md`, or `site/index.html` **only** when substantive user-facing features, install steps, or architecture changed. Skip on pure bugfix/patch releases. Never hardcode `vX.Y.Z` stamps inside `docs/wiki/*.md` prose (link to GitHub Releases instead).
+2. **Wiki, Docs & Store Screenshots Check**:
+   - Update `docs/wiki/*.md` (publish via `npm run wiki:push`), `README.md`, or `site/index.html` **only** when substantive user-facing features, install steps, or architecture changed. Skip on pure bugfix/patch releases. Never hardcode `vX.Y.Z` stamps inside `docs/wiki/*.md` prose (link to GitHub Releases instead).
+   - **Store Screenshot 4+ Compliance Gate (Apple Guideline 2.3.8 / 2.3.9 & Google Play)**: Whenever refreshing `docs/screenshots/appstore/iphone-6.9/*.png` (`npm run screenshots:ios`) or `docs/screenshots/playstore/` (`npm run screenshots` + `npm run playstore:assets`) for a store submission, **open and visually inspect every PNG** via `read_file` before committing or uploading to confirm: (a) zero 18+ boards or yellow `滿 18 歲並納入` banners, (b) zero military/violent/political/tragic headlines (no `Stock` breaking war news), (c) zero profanity/vulgarity/`(本文已被移除)` rows, and (d) opaque PNGs (`hasAlpha: no`) matching target store dimensions. See `.agents/skills/site-screenshots/SKILL.md` Section 3 for full rules.
 
 ## 2. Bump Version & Verify Offline Gate
 

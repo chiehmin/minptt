@@ -28,6 +28,7 @@
     - English：`docs/screenshots/playstore/feature-graphic-en-1024x500.png`
   - **手機截圖（5 張，`828×1620` 無 iOS 介面）**：`docs/screenshots/playstore/phone/`
   - **10 吋平板／Chromebook 截圖（2 張，`1920×1206`）**：`docs/screenshots/playstore/tablet/`
+  - **商店截圖合規自檢（上傳前必檢）**：每張商店截圖與置頂大圖皆不得出現 18+ 提示橫幅（如「滿 18 歲並納入」）、18+ 看板、軍事／暴力／犯罪／政治爭議新聞、粗俗用語或 `(本文已被移除)` 列表項，且 Android 截圖不得出現任何 iOS 狀態列或底部指示條（詳見 `.agents/skills/site-screenshots/SKILL.md` 第 3 節）。
 - **已上線的官方合規網址（HTTP 200）**：
   - 隱私權政策：`https://cmwang.dev/minptt/privacy.html`
   - 使用條款：`https://cmwang.dev/minptt/terms.html`

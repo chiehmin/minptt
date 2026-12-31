@@ -192,7 +192,7 @@ Settings -> 支持 MinPtt -> 請作者喝杯咖啡 offers 4 voluntary, one-time 
 
 ---
 
-## 7. 自動擷取 App Store 截圖（iPhone 6.9" `1320×2868`）
+## 7. 自動擷取 App Store 截圖（iPhone 6.9" `1320×2868`）與 4+ 合規檢查
 
 使用本機 Xcode 27 iOS Simulator 一鍵自動編譯 App Store 版並擷取所有無透明通道、9:41 乾淨狀態列截圖：
 
@@ -201,3 +201,12 @@ npm run screenshots:ios
 ```
 
 截圖會輸出至 `docs/screenshots/appstore/iphone-6.9/`（`1320×2868` PNG，可直接拖曳上傳至 App Store Connect 的 **iPhone 6.9" Display** 欄位）。
+
+### 商店截圖 4+ 合規檢查清單（Apple Guideline 2.3.8 / 2.3.9，必檢）
+
+即使 App 本體依 UGC 分級為 16+／18+，**App Store 商店頁面截圖仍須符合 4+ 全年齡安全標準**。每次重新擷取並上傳截圖前，務必逐張目視檢查：
+
+1. **禁止出現 18+ 橫幅或 18+ 看板**：畫面上不得出現 `已略過 ... 18+ 看板`、`滿 18 歲並納入` 提示條，亦不得出現 `Gossiping`、`C_Chat`、`HatePolitics`、`Sex`、`Beauty` 等 18+ 看板。
+2. **禁止出現軍事、戰爭、暴力、犯罪或重大政治爭議新聞**：`scripts/capture-appstore-screenshots.mjs` 預設排除 `Stock`（常出現軍事／地緣政治即時新聞）並對候選看板標題與內文執行 `isScreenshotSafeTitle` / `isScreenshotSafeContent` 前置過濾；如遇突發新聞仍須人工複檢。
+3. **禁止出現粗話、不雅手勢／用語或大量刪文／水桶公告**：避免 `(本文已被移除)`、`比中指`、髒話或版務懲處公告出現在截圖可見範圍內，必要時自動切換至乾淨看板或常綠範例文章（`NBA/M.1798265140.A.C62`、`Soft_Job/M.1797814677.A.688`）。
+4. **檔案格式規範**：每張皆須為不透明 PNG（`hasAlpha: no`）、精準 `1320×2868` 解析度、完整載入無骨架／錯誤提示，且狀態列為乾淨 `9:41`。

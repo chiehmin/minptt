@@ -1123,4 +1123,43 @@ describe('Hot Articles Grouped-by-Board View', () => {
       ),
     ).toBe(false);
   });
+
+  it('scopes skipped 18+ boards banner to favorite boards in favorites mode and hides it when favorites contain no 18+ boards', () => {
+    const articles = [makeHotArticle('NBA', 1, { hotScore: 400 })];
+    const hotMeta = {
+      scannedCount: 8,
+      scannedBoards: ['NBA', 'iOS'],
+      skippedOver18Boards: ['Gossiping', 'C_Chat', 'HatePolitics', 'Sex'],
+      updatedAt: Date.now(),
+    };
+
+    // 1. Favorites without any 18+ boards -> banner MUST NOT render in favorites mode
+    seedPersistedState({ favorites: ['NBA', 'iOS', 'Soft_Job'] });
+    const cleanView = renderWithStore(
+      <ArticleList {...makeDefaultListProps({ articles, hotMode: 'favorites', hotMeta })} />,
+    );
+    expect(cleanView.container.textContent).not.toContain('滿 18 歲並納入');
+    expect(cleanView.container.textContent).not.toContain('已略過');
+    cleanView.unmount();
+
+    // 2. Favorites containing only Gossiping -> banner lists only Gossiping (not unrelated global 18+ boards)
+    seedPersistedState({ favorites: ['NBA', 'Gossiping'] });
+    const mixedFavView = renderWithStore(
+      <ArticleList {...makeDefaultListProps({ articles, hotMode: 'favorites', hotMeta })} />,
+    );
+    expect(mixedFavView.container.textContent).toContain('已略過 Gossiping');
+    expect(mixedFavView.container.textContent).not.toContain('C_Chat');
+    expect(mixedFavView.container.textContent).not.toContain('等 4 個');
+    expect(mixedFavView.container.textContent).toContain('滿 18 歲並納入');
+    mixedFavView.unmount();
+
+    // 3. Global "all" mode -> banner shows full global skipped list
+    seedPersistedState({ favorites: ['NBA', 'iOS'] });
+    const allView = renderWithStore(
+      <ArticleList {...makeDefaultListProps({ articles, hotMode: 'all', hotMeta })} />,
+    );
+    expect(allView.container.textContent).toContain('已略過 Gossiping、C_Chat 等 4 個 18+ 看板');
+    expect(allView.container.textContent).toContain('滿 18 歲並納入');
+    allView.unmount();
+  });
 });

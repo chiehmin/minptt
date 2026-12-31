@@ -175,6 +175,7 @@ PTT enforces strict server-side rate-limiting and `[PTT DDoS/BOT 偵測系統]` 
 - Control self-update at build time via `VITE_DISTRIBUTION_CHANNEL=sideload|playstore|appstore|web` (defaults to `sideload` on native builds, `web` on browser/PWA) or hard-disable with `VITE_ENABLE_SELF_UPDATE=false`.
 - `playstore`, `appstore`, and `VITE_ENABLE_SELF_UPDATE=false` force `noopUpdateProvider` (zero network requests) and omit both `<UpdateBanner />` and the Settings「檢查更新」row for full store-policy compliance.
 - Fully removable without touching store or BBS logic: delete `src/lib/update/` + `src/components/Update/` and remove the single `useAppUpdate()` + `<UpdateBanner />` / `appUpdate` prop wiring in `src/App.tsx`.
+- **Store Screenshot 4+ Compliance (Apple Guideline 2.3.8 / 2.3.9 & Google Play)**: Even with a 16+/18+ UGC app rating, all App Store (`docs/screenshots/appstore/iphone-6.9/*.png` via `npm run screenshots:ios`) and Google Play (`docs/screenshots/playstore/`) screenshots MUST remain 4+-safe — zero 18+ boards or `滿 18 歲並納入` banners, zero military/violent/political/tragic headlines (exclude `Stock`), zero profanity or `(本文已被移除)` rows, and opaque PNGs (`hasAlpha: no`). Always visually inspect every regenerated store PNG with `read_file` before committing or uploading (see `.agents/skills/site-screenshots/SKILL.md` Section 3).
 
 ### Copywriting & Security
 - **Never mention competing PTT clients** by name in `README.md`, `site/`, `docs/`, `AGENTS.md`, `.agents/skills/`, AltStore/Obtainium metadata, UI strings, or code comments.

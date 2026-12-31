@@ -975,6 +975,14 @@ export const ArticleList = React.memo(function ArticleList({
     [favorites],
   );
 
+  const visibleSkippedOver18Boards = useMemo(() => {
+    if (!isHotFeed || !hotMeta || hotMeta.skippedOver18Boards.length === 0) return [];
+    if (effectiveHotMode === 'favorites') {
+      return hotMeta.skippedOver18Boards.filter((b) => favoriteBoardSet.has(b.toLowerCase()));
+    }
+    return hotMeta.skippedOver18Boards;
+  }, [isHotFeed, hotMeta, effectiveHotMode, favoriteBoardSet]);
+
   const boardTitleLookup = useMemo(() => {
     const map = new Map<string, string>();
     for (const b of hotBoards) {
@@ -2685,12 +2693,12 @@ export const ArticleList = React.memo(function ArticleList({
         )}
 
         {/* Skipped 18+ Boards Banner in Hot Feed */}
-        {isHotFeed && hotMeta && hotMeta.skippedOver18Boards.length > 0 && (
+        {visibleSkippedOver18Boards.length > 0 && (
           <div className="flex items-center justify-between gap-2 border-b border-amber-500/20 bg-amber-500/10 px-3.5 py-2 text-[0.6875rem] text-amber-200">
             <span className="min-w-0 truncate">
-              已略過 {hotMeta.skippedOver18Boards.slice(0, 2).join('、')}
-              {hotMeta.skippedOver18Boards.length > 2
-                ? ` 等 ${hotMeta.skippedOver18Boards.length} 個`
+              已略過 {visibleSkippedOver18Boards.slice(0, 2).join('、')}
+              {visibleSkippedOver18Boards.length > 2
+                ? ` 等 ${visibleSkippedOver18Boards.length} 個`
                 : ''}{' '}
               18+ 看板
             </span>

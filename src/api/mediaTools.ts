@@ -104,6 +104,9 @@ function setCachedShorten(key: string, value: ShortenUrlResult): void {
 
 export function clearMediaToolsCache(): void {
   shortenCache.clear();
+  for (const entry of shortenInflight.values()) {
+    entry.controller?.abort();
+  }
   shortenInflight.clear();
 }
 

@@ -111,11 +111,31 @@ function rejectUpgrade(socket: Duplex, statusCode: number, statusText: string): 
   socket.destroy();
 }
 
+export interface AttachPttWsRelayOptions {
+  /**
+   * Test-only loopback upstream override (e.g. `ws://127.0.0.1:<port>/bbs`).
+   * Never wired from env or production callers; rejected outside loopback.
+   */
+  upstreamUrlForTests?: string;
+}
+
 /**
  * Pure zero-logging binary WebSocket relay between MinPtt PWA and wss://ws.ptt.cc/bbs.
  * Injects the required Origin header that browsers cannot set natively.
  */
-export function attachPttWsRelay(server: HttpServer): void {
+export function attachPttWsRelay(server: HttpServer, opts?: AttachPttWsRelayOptions): void {
+  let upstreamEndpoint = PTT_WSS_ENDPOINT;
+  if (opts?.upstreamUrlForTests) {
+    const parsed = new URL(opts.upstreamUrlForTests);
+    if (
+      process.env.NODE_ENV !== 'test' ||
+      (parsed.protocol !== 'ws:' && parsed.protocol !== 'wss:') ||
+      (parsed.hostname !== '127.0.0.1' && parsed.hostname !== 'localhost')
+    ) {
+      throw new Error('upstreamUrlForTests is restricted to loopback URLs under NODE_ENV=test');
+    }
+    upstreamEndpoint = parsed.toString();
+  }
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_WS_PAYLOAD });
   let activeSessions = 0;
   const sessionsByIp = new Map<string, number>();
@@ -192,7 +212,7 @@ export function attachPttWsRelay(server: HttpServer): void {
     let clientAlive = true;
     let upstreamAlive = true;
 
-    const upstream = new WebSocket(PTT_WSS_ENDPOINT, {
+    const upstream = new WebSocket(upstreamEndpoint, {
       headers: {
         Origin: PTT_REQUIRED_ORIGIN,
         'User-Agent': 'Mozilla/5.0 (MinPtt Relay)',

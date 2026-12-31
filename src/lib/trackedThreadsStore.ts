@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import type { ArticleDetail } from '../../shared/types';
 import { isValidArticleId, isValidBoardName } from '../../shared/aid';
+import { pttHttpCircuit } from '../../shared/pttHttpCircuit';
 import {
   fetchArticleDetail,
   fetchTrackedArticleHtml,
@@ -80,6 +81,7 @@ interface InFlightCheckEntry {
   over18Confirmed: boolean;
   progress: TrackedCheckProgress;
   controller: AbortController;
+  waiters: number;
   clearEmitTimer?: () => void;
 }
 
@@ -685,6 +687,40 @@ class TrackedThreadsStore {
     if (opts.signal?.aborted) {
       return { checkedCount: 0, updatedCount: 0, skippedByCooldown: false };
     }
+    const attachWaiter = (
+      target: InFlightCheckEntry,
+      callerSignal?: AbortSignal,
+    ): Promise<CheckTrackedResult> => {
+      if (callerSignal?.aborted) {
+        return Promise.resolve({ checkedCount: 0, updatedCount: 0, skippedByCooldown: false });
+      }
+      target.waiters += 1;
+      return new Promise<CheckTrackedResult>((resolve, reject) => {
+        let settled = false;
+        const onAbort = () => {
+          if (settled) return;
+          settled = true;
+          target.waiters = Math.max(0, target.waiters - 1);
+          if (target.waiters === 0) {
+            target.controller.abort();
+          }
+          resolve({ checkedCount: 0, updatedCount: 0, skippedByCooldown: false });
+        };
+        const finish = (cb: () => void) => {
+          if (settled) return;
+          settled = true;
+          callerSignal?.removeEventListener('abort', onAbort);
+          target.waiters = Math.max(0, target.waiters - 1);
+          cb();
+        };
+        callerSignal?.addEventListener('abort', onAbort, { once: true });
+        target.promise.then(
+          (res) => finish(() => resolve(res)),
+          (err) => finish(() => reject(err)),
+        );
+      });
+    };
+
     const force = Boolean(opts.force);
     const scope: TrackedCheckScope = opts.scope ?? 'active';
     const existing = this.inFlightByOwner.get(ownerKey);
@@ -695,7 +731,7 @@ class TrackedThreadsStore {
       ((!force && existing.force) ||
         ((!force || existing.force) && (existing.scope === scope || existing.scope === 'all')))
     ) {
-      return existing.promise;
+      return attachWaiter(existing, opts.signal);
     }
 
     const list = this.byOwner[ownerKey];
@@ -704,7 +740,7 @@ class TrackedThreadsStore {
     }
 
     const now = opts.now ?? Date.now();
-    const rateLimitUntil = this.rateLimitUntil;
+    const rateLimitUntil = Math.max(this.rateLimitUntil, pttHttpCircuit.getOpenUntil());
     if (rateLimitUntil > 0 && now < rateLimitUntil) {
       return { checkedCount: 0, updatedCount: 0, skippedByCooldown: true, rateLimited: true };
     }
@@ -767,10 +803,6 @@ class TrackedThreadsStore {
 
     const controller = new AbortController();
     const signal = controller.signal;
-    const onExternalAbort = () => controller.abort();
-    if (opts.signal) {
-      opts.signal.addEventListener('abort', onExternalAbort, { once: true });
-    }
 
     const ownerUserLower = ownerKeyToUsernameLower(ownerKey);
     const runEpoch = this.epoch;
@@ -793,6 +825,7 @@ class TrackedThreadsStore {
       over18Confirmed: opts.over18Confirmed,
       progress: { done: 0, total: candidates.length, phase: 'checking' },
       controller,
+      waiters: 0,
       clearEmitTimer,
     };
     this.inFlightByOwner.set(ownerKey, entry);
@@ -873,7 +906,9 @@ class TrackedThreadsStore {
       const tripRateLimit = (): void => {
         if (rateLimited) return;
         rateLimited = true;
-        this.rateLimitUntil = (opts.now ?? Date.now()) + TRACKED_RATE_LIMIT_COOLDOWN_MS;
+        const stamp = opts.now ?? Date.now();
+        this.rateLimitUntil = stamp + TRACKED_RATE_LIMIT_COOLDOWN_MS;
+        pttHttpCircuit.trip(undefined, TRACKED_RATE_LIMIT_COOLDOWN_MS, stamp);
         clearEmitTimer();
         controller.abort();
       };
@@ -1320,9 +1355,6 @@ class TrackedThreadsStore {
       };
     })().finally(() => {
       clearEmitTimer();
-      if (opts.signal) {
-        opts.signal.removeEventListener('abort', onExternalAbort);
-      }
       if (this.epoch !== runEpoch) return;
       const stamp = opts.now ?? Date.now();
       const isCurrent = this.inFlightByOwner.get(ownerKey) === entry;
@@ -1350,7 +1382,7 @@ class TrackedThreadsStore {
     });
 
     entry.promise = run;
-    return run;
+    return attachWaiter(entry, opts.signal);
   }
 
   resetForTests(): void {
@@ -1366,6 +1398,7 @@ class TrackedThreadsStore {
     this.pendingSortOwners.clear();
     this.lastGlobalCheckByOwner.clear();
     this.rateLimitUntil = 0;
+    pttHttpCircuit.reset();
     this.inFlightByOwner.clear();
     this.snapshotCache.clear();
     this.badgeCache.clear();

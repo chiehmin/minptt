@@ -630,9 +630,9 @@ export function parsePushScore(raw: string): number {
   return Number.isFinite(n) ? n : 0;
 }
 
-const OVER18_FORM_REGEX = /<form\b[^>]*\baction\s*=\s*["'][^"']*\/ask\/over18/i;
+const OVER18_FORM_REGEX = /<form\b[^<>]*\baction\s*=\s*["'][^"']*\/ask\/over18/i;
 const OVER18_META_REFRESH_REGEX =
-  /<meta\b[^>]*\bhttp-equiv\s*=\s*["']?refresh["']?[^>]*\/ask\/over18/i;
+  /<meta\b[^<>]*\bhttp-equiv\s*=\s*["']?refresh["']?[^<>]*\/ask\/over18/i;
 
 function hasOver18ScriptGate(html: string): boolean {
   const lower = html.toLowerCase();
@@ -662,7 +662,7 @@ export function isOver18Html(html: string): boolean {
   if (html.includes('class="over18-notice"') || html.includes('name="yes" value="yes"')) {
     return true;
   }
-  if (!html.includes('/ask/over18') && !/\/ask\/over18/i.test(html)) {
+  if (!/\/ask\/over18/i.test(html)) {
     return false;
   }
   return (
@@ -947,6 +947,9 @@ export function classifyUrl(rawUrl: string): RichSegment {
 
 export function tokenizeTextWithUrls(text: string, colorClass?: string): RichSegment[] {
   if (!text) return [];
+  if (!text.includes('://')) {
+    return [{ type: 'text', text, ...(colorClass ? { colorClass } : {}) }];
+  }
   const segments: RichSegment[] = [];
   let lastIdx = 0;
 

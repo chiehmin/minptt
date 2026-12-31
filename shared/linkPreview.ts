@@ -514,13 +514,16 @@ function stripRawTextElement(input: string, tagName: string): string {
 
 function extractHeadSlice(html: string): { head: string; lowerHead: string } {
   const bounded = html.length > LINK_PREVIEW_MAX_BYTES ? html.slice(0, LINK_PREVIEW_MAX_BYTES) : html;
-  const headClose = findClosingTag(toAsciiLower(bounded), 'head', 0);
-  const snippet = headClose ? bounded.slice(0, headClose.end) : bounded;
-  // Strip comments and inline script/style blocks in linear time so commented-out meta/title tags are ignored
-  const withoutComments = stripHtmlComments(snippet);
+  // Strip comments and inline script/style blocks BEFORE searching for `</head>` so
+  // `<!-- </head> -->` or `"</head>"` inside `<script>` cannot truncate later meta/title tags.
+  const withoutComments = stripHtmlComments(bounded);
   const withoutScripts = stripRawTextElement(withoutComments, 'script');
-  const head = stripRawTextElement(withoutScripts, 'style');
-  return { head, lowerHead: toAsciiLower(head) };
+  const cleaned = stripRawTextElement(withoutScripts, 'style');
+  const lowerCleaned = toAsciiLower(cleaned);
+  const headClose = findClosingTag(lowerCleaned, 'head', 0);
+  const head = headClose ? cleaned.slice(0, headClose.end) : cleaned;
+  const lowerHead = headClose ? lowerCleaned.slice(0, headClose.end) : lowerCleaned;
+  return { head, lowerHead };
 }
 
 function findMetaTagBodies(head: string, lowerHead: string): string[] {

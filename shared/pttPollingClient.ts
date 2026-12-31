@@ -1,4 +1,5 @@
 import { mergeBbsTailPushes } from './bbsTailPushes.js';
+import { isPttRateLimitStatus } from './pttHttpCircuit.js';
 import {
   appendPushesToArticleDetail,
   awaitCoalescedPoll,
@@ -57,6 +58,8 @@ export interface PollingHttpResponse {
 
 export interface HydratedArticleHtmlResult {
   html: string;
+  /** Raw delta HTML spliced during hydration when `!rewritten`, allowing incremental parse. */
+  deltaContentHtml?: string;
   pollUrl: string | null;
   longPollUrl: string | null;
   offset: number;
@@ -65,6 +68,8 @@ export interface HydratedArticleHtmlResult {
   rewritten: boolean;
   lastModified: string | null;
   etag: string | null;
+  /** Set when upstream `/v1/longpoll` or `/poll` returned 403/429/503/520-526. */
+  httpStatus?: number;
 }
 
 export interface PttPollingClientConfig {
@@ -288,6 +293,7 @@ export function createPttPollingClient(config: PttPollingClientConfig): PttPolli
     let rewritten = false;
     let lastModified: string | null = null;
     let etag: string | null = null;
+    let httpStatus: number | undefined;
 
     try {
       const lpRes = await config.fetch(meta.longPollUrl, over18, {
@@ -295,7 +301,9 @@ export function createPttPollingClient(config: PttPollingClientConfig): PttPolli
         timeoutMs,
         signal,
       });
-      if (lpRes.status === 200) {
+      if (isPttRateLimitStatus(lpRes.status)) {
+        httpStatus = lpRes.status;
+      } else if (lpRes.status === 200) {
         const lp = JSON.parse(lpRes.body) as LongPollPayload;
         if (typeof lp.size === 'number' && Number.isFinite(lp.size)) {
           liveSize = lp.size;
@@ -326,6 +334,7 @@ export function createPttPollingClient(config: PttPollingClientConfig): PttPolli
             etag = lpRes.etag;
             return {
               html: splicePollingContentHtml(html, meta.tagStart, payload.contentHtml),
+              deltaContentHtml: payload.contentHtml,
               pollUrl: nextPollUrl,
               longPollUrl: meta.longPollUrl,
               offset: nextOffset,
@@ -361,6 +370,7 @@ export function createPttPollingClient(config: PttPollingClientConfig): PttPolli
       rewritten,
       lastModified,
       etag,
+      ...(httpStatus !== undefined ? { httpStatus } : {}),
     };
   };
 
@@ -396,6 +406,7 @@ export function createPttPollingClient(config: PttPollingClientConfig): PttPolli
       !hasConfirmedShrinkOrRewrite &&
       prevSession &&
       prevSession.hydratedDetail &&
+      (htmlOffset > 0 || Boolean(pollUrl)) &&
       htmlOffset <= prevSession.offset &&
       (offset < prevSession.offset ||
         (offset === prevSession.offset && prevSession.hasAheadBbsTail)) &&
@@ -690,6 +701,11 @@ export function createPttPollingClient(config: PttPollingClientConfig): PttPolli
 
   const pollSession: PttPollingClient['pollSession'] = async (params) => {
     const { board, cleanId, over18, longPoll, timeoutMs, sincePushCount, signal } = params;
+    if (signal?.aborted) {
+      const abortErr = new Error('The operation was aborted.');
+      abortErr.name = 'AbortError';
+      throw abortErr;
+    }
     const sessionKey = getSessionKey(board, cleanId, over18);
     const session = getSession(sessionKey);
     if (!session) {

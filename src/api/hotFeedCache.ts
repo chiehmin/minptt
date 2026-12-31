@@ -88,12 +88,17 @@ export function invalidateHotFeedArticle(board: string, articleId: string): void
     item.id.replace(/\.html$/i, '').trim().toLowerCase() === cleanIdLower;
 
   for (const key of Array.from(hotFeedCache.keys())) {
+    const remainingTtl = hotFeedCache.getRemainingTtl(key);
     const entry = getCachedHotFeed(key);
     if (!entry || !entry.articles.some(isTarget)) continue;
-    hotFeedCache.set(key, {
-      ...entry,
-      articles: entry.articles.filter((item) => !isTarget(item)),
-    });
+    hotFeedCache.set(
+      key,
+      {
+        ...entry,
+        articles: entry.articles.filter((item) => !isTarget(item)),
+      },
+      remainingTtl,
+    );
   }
 
   for (const swrKey of getHotFeedSwrKeys()) {

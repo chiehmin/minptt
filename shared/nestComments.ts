@@ -162,8 +162,20 @@ export function wrapCommentForNest(
  * segments while preserving non-text segments (URLs, images, YouTube) and ANSI `colorClass` on
  * surrounding text untouched.
  */
+const MAX_SAFE_FLOOR = 1_000_000;
+
 export function tokenizeFloorRefs(segments: RichSegment[]): RichSegment[] {
   if (segments.length === 0) return segments;
+  let hasFloorRef = false;
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i];
+    if (seg.type === 'text' && seg.text.includes('>>')) {
+      hasFloorRef = true;
+      break;
+    }
+  }
+  if (!hasFloorRef) return segments;
+
   const out: RichSegment[] = [];
   const floorRe = new RegExp(FLOOR_REF_REGEX.source, 'g');
 
@@ -185,11 +197,19 @@ export function tokenizeFloorRefs(segments: RichSegment[]): RichSegment[] {
         });
       }
       const floor = parseInt(match[1], 10);
-      out.push({
-        type: 'floorRef',
-        floor,
-        raw: match[0],
-      });
+      if (Number.isSafeInteger(floor) && floor > 0 && floor <= MAX_SAFE_FLOOR) {
+        out.push({
+          type: 'floorRef',
+          floor,
+          raw: match[0],
+        });
+      } else {
+        out.push({
+          type: 'text',
+          text: match[0],
+          ...(seg.colorClass ? { colorClass: seg.colorClass } : {}),
+        });
+      }
       lastIdx = match.index + match[0].length;
     }
 
@@ -284,6 +304,7 @@ export function parseNestRsComments(
     const userId = headerMatch[3].trim();
     const isEdited = Boolean(headerMatch[4]);
     const floor = parseInt(headerMatch[5], 10);
+    if (!Number.isSafeInteger(floor) || floor <= 0 || floor > MAX_SAFE_FLOOR) continue;
     const datetime = headerMatch[6].trim();
     const ip = headerMatch[7].trim();
     const text = headerMatch[8];

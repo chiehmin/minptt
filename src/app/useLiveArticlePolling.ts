@@ -1,5 +1,6 @@
 import { useEffect, type MutableRefObject } from 'react';
 import type { ArticleDetail } from '../../shared/types';
+import { isPttRateLimitStatus, pttHttpCircuit } from '../../shared/pttHttpCircuit';
 import { isAbortError } from '../api/http';
 import { pollArticlePushesOnce, type PollArticlePushesResult } from '../api/pttApi';
 import { isDemoMode } from '../lib/demoMode';
@@ -192,36 +193,70 @@ export function useLiveArticlePolling({
               await sleep(delayMs);
             }
           } else if (res?.status === 'timeout') {
-            consecutiveErrors = 0;
             consecutiveIdles = 0;
             consecutiveRefetches = 0;
             consecutiveTimeouts++;
             if (consecutiveTimeouts >= 2) {
               consecutiveTimeouts = 0;
-              await loadArticle(targetBoard, targetId, {
+              const ok = await loadArticle(targetBoard, targetId, {
                 refresh: true,
                 silent: true,
                 signal: ctrl.signal,
               });
               if (isStale() || ctrl.signal.aborted) return;
+              if (ok === false) {
+                consecutiveErrors++;
+                const backoffMs = Math.max(
+                  pttHttpCircuit.remainingMs(),
+                  Math.min(15_000, 2_500 * 2 ** Math.min(consecutiveErrors - 1, 3)),
+                );
+                await sleep(backoffMs);
+                continue;
+              }
             }
+            consecutiveErrors = 0;
             await sleep(300);
           } else if (res?.status === 'error') {
             consecutiveErrors++;
-            const backoffMs = Math.min(15_000, 2_500 * 2 ** Math.min(consecutiveErrors - 1, 3));
-            await sleep(backoffMs);
+            if (isPttRateLimitStatus(res.httpStatus)) {
+              pttHttpCircuit.trip(res.httpStatus);
+              const rateLimitBackoffMs = Math.min(
+                300_000,
+                Math.max(
+                  60_000,
+                  pttHttpCircuit.remainingMs(),
+                  60_000 * 2 ** Math.min(consecutiveErrors - 1, 2),
+                ),
+              );
+              await sleep(rateLimitBackoffMs);
+            } else {
+              const backoffMs = Math.max(
+                pttHttpCircuit.remainingMs(),
+                Math.min(15_000, 2_500 * 2 ** Math.min(consecutiveErrors - 1, 3)),
+              );
+              await sleep(backoffMs);
+            }
           } else {
             // 'idle': e.g. 400 cursor reset or missing polling meta
             consecutiveRefetches = 0;
             consecutiveIdles++;
             if (consecutiveIdles >= 3) {
               consecutiveIdles = 0;
-              await loadArticle(targetBoard, targetId, {
+              const ok = await loadArticle(targetBoard, targetId, {
                 refresh: true,
                 silent: true,
                 signal: ctrl.signal,
               });
               if (isStale() || ctrl.signal.aborted) return;
+              if (ok === false) {
+                consecutiveErrors++;
+                const backoffMs = Math.max(
+                  pttHttpCircuit.remainingMs(),
+                  Math.min(60_000, 10_000 * 2 ** Math.min(consecutiveErrors - 1, 3)),
+                );
+                await sleep(backoffMs);
+                continue;
+              }
               await sleep(10_000);
             } else {
               await sleep(1_200);

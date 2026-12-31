@@ -1,6 +1,8 @@
 import { createAbortError, isAbortError } from '../shared/abort.js';
 import { isValidArticleId, isValidBoardName } from '../shared/aid.js';
-import { isValidClassId, PTT_ROOT_CLASS_ID } from '../shared/pttParserCore.js';
+import { isOver18Html, isValidClassId, PTT_ROOT_CLASS_ID } from '../shared/pttParserCore.js';
+import { isHardOver18Html } from '../shared/pttHtmlParser.js';
+import { extractHttpStatus, isPttRateLimitStatus } from '../shared/pttHttpCircuit.js';
 import { withTransientHttpRetry } from '../shared/httpRetry.js';
 import { LruTtlCache } from '../shared/ttlCache.js';
 import {
@@ -313,6 +315,12 @@ async function fetchPttHtml(
   return retryOnTransient5xx ? withTransientHttpRetry(runOnce, { signal: externalSignal }) : runOnce();
 }
 
+function makeHttpStatusError(message: string, status: number): Error & { status: number } {
+  const err = new Error(message) as Error & { status: number };
+  err.status = status;
+  return err;
+}
+
 export async function getHotBoards(refresh = false): Promise<BoardInfo[]> {
   const cacheKey = 'hotboards';
   if (!refresh) {
@@ -324,10 +332,12 @@ export async function getHotBoards(refresh = false): Promise<BoardInfo[]> {
     retryOnTransient5xx: true,
   });
   if (status >= 400) {
-    throw new Error(`PTT 回傳錯誤狀態碼 (${status})`);
+    throw makeHttpStatusError(`PTT 回傳錯誤狀態碼 (${status})`, status);
   }
   const boards = parseHotBoards(html);
-  cache.set(cacheKey, boards, 30_000);
+  if (boards.length > 0) {
+    cache.set(cacheKey, boards, 30_000);
+  }
   return boards;
 }
 
@@ -354,7 +364,7 @@ export async function getBoardClass(
     throw new Error(`找不到分類目錄 (#${classId})`);
   }
   if (status >= 400) {
-    throw new Error(`PTT 回傳錯誤狀態碼 (${status})`);
+    throw makeHttpStatusError(`PTT 回傳錯誤狀態碼 (${status})`, status);
   }
   const parsed = parseBoardClass(html, classId);
   cache.set(cacheKey, parsed, parsed.entries.length > 0 ? BOARD_CLASS_CACHE_TTL_MS : 60_000);
@@ -398,15 +408,18 @@ export async function getBoardArticles(options: {
   });
   if (status === 404) {
     cache.delete(cacheKey);
-    throw new Error(`找不到看板「${board}」或該頁不存在`);
+    throw makeHttpStatusError(`找不到看板「${board}」或該頁不存在`, 404);
   }
   if (status >= 400) {
-    throw new Error(`PTT 回傳錯誤狀態碼 (${status})`);
+    throw makeHttpStatusError(`PTT 回傳錯誤狀態碼 (${status})`, status);
   }
 
   const data = parseBoardPage(html, board, trimmedQuery, page, over18);
-  if (!data.requiresOver18) {
-    cache.set(cacheKey, data, 10_000);
+  if (!data.requiresOver18 && html.includes('r-list-container')) {
+    const isRecommendFirstPage = Boolean(
+      trimmedQuery && /^recommend:\d+$/i.test(trimmedQuery) && !(page && page > 0),
+    );
+    cache.set(cacheKey, data, isRecommendFirstPage ? 30_000 : 10_000);
   }
   return data;
 }
@@ -417,8 +430,9 @@ export async function getArticleDetail(options: {
   over18?: boolean;
   refresh?: boolean;
   expectedPushScore?: number;
+  signal?: AbortSignal;
 }): Promise<ArticleDetail> {
-  const { board, articleId, over18 = true, refresh = false, expectedPushScore } = options;
+  const { board, articleId, over18 = true, refresh = false, expectedPushScore, signal } = options;
   if (!isValidBoardName(board)) {
     throw new Error('無效的看板名稱');
   }
@@ -442,32 +456,54 @@ export async function getArticleDetail(options: {
   const { status, html } = await fetchPttHtml(path, over18, {
     noCache: refresh,
     retryOnTransient5xx: true,
+    signal,
   });
   if (status === 404) {
     evictServerArticleCacheAndSession(board, cleanId);
-    throw new Error('文章不存在或已被刪除');
+    throw makeHttpStatusError('文章不存在或已被刪除', 404);
   }
   if (status >= 400) {
-    throw new Error(`PTT 回傳錯誤狀態碼 (${status})`);
+    throw makeHttpStatusError(`PTT 回傳錯誤狀態碼 (${status})`, status);
   }
 
-  const preParsed = parseArticle(html, board, cleanId, over18);
-  const needsInlineHydration =
-    refresh || isArticleLikelyStale(preParsed, expectedPushScore);
+  if (isHardOver18Html(html) || (!over18 && isOver18Html(html))) {
+    return parseArticle(html, board, cleanId, over18);
+  }
+  if (!html.includes('main-content')) {
+    return parseArticle(html, board, cleanId, over18);
+  }
 
-  let detail = preParsed;
-  if (!preParsed.requiresOver18) {
-    let effectivePollUrl: string | null = null;
-    let effectiveLongPollUrl: string | null = null;
-    let effectiveOffset = 0;
-    let htmlOffset = 0;
-    let hydratedLiveSize: number | null = null;
-    let hydratedRewritten = false;
-    let effectiveLastModified: string | null = null;
-    let effectiveEtag: string | null = null;
+  let detail: ArticleDetail;
+  let effectivePollUrl: string | null = null;
+  let effectiveLongPollUrl: string | null = null;
+  let effectiveOffset = 0;
+  let htmlOffset = 0;
+  let hydratedLiveSize: number | null = null;
+  let hydratedRewritten = false;
+  let effectiveLastModified: string | null = null;
+  let effectiveEtag: string | null = null;
 
-    if (needsInlineHydration) {
-      const hydrated = await serverPolling.hydrateArticleHtml(html, over18, { timeoutMs: 2_500 });
+  if (refresh) {
+    const hydrated = await serverPolling.hydrateArticleHtml(html, over18, {
+      timeoutMs: 2_500,
+      signal,
+    });
+    detail = parseArticle(hydrated.html, board, cleanId, over18);
+    effectivePollUrl = hydrated.pollUrl;
+    effectiveLongPollUrl = hydrated.longPollUrl;
+    effectiveOffset = hydrated.offset;
+    htmlOffset = hydrated.htmlOffset;
+    hydratedLiveSize = hydrated.liveSize;
+    hydratedRewritten = hydrated.rewritten;
+    effectiveLastModified = hydrated.lastModified;
+    effectiveEtag = hydrated.etag;
+  } else {
+    const preParsed = parseArticle(html, board, cleanId, over18);
+    if (isArticleLikelyStale(preParsed, expectedPushScore)) {
+      const hydrated = await serverPolling.hydrateArticleHtml(html, over18, {
+        timeoutMs: 2_500,
+        signal,
+      });
       detail =
         hydrated.html !== html ? parseArticle(hydrated.html, board, cleanId, over18) : preParsed;
       effectivePollUrl = hydrated.pollUrl;
@@ -479,6 +515,7 @@ export async function getArticleDetail(options: {
       effectiveLastModified = hydrated.lastModified;
       effectiveEtag = hydrated.etag;
     } else {
+      detail = preParsed;
       const meta = extractArticlePollingMeta(html);
       if (meta) {
         effectivePollUrl = meta.pollUrl;
@@ -487,26 +524,26 @@ export async function getArticleDetail(options: {
         htmlOffset = meta.offset;
       }
     }
-
-    if (serverPolling.getSessionGen(sessionKey) !== startGen) {
-      return detail;
-    }
-
-    detail = serverPolling.reconcileAndStoreSession({
-      sessionKey,
-      detail,
-      pollUrl: effectivePollUrl,
-      longPollUrl: effectiveLongPollUrl,
-      offset: effectiveOffset,
-      htmlOffset,
-      liveSize: hydratedLiveSize,
-      rewritten: hydratedRewritten,
-      lastModified: effectiveLastModified,
-      etag: effectiveEtag,
-      refresh,
-    });
-    cache.set(cacheKey, detail, 15_000);
   }
+
+  if (serverPolling.getSessionGen(sessionKey) !== startGen) {
+    return detail;
+  }
+
+  detail = serverPolling.reconcileAndStoreSession({
+    sessionKey,
+    detail,
+    pollUrl: effectivePollUrl,
+    longPollUrl: effectiveLongPollUrl,
+    offset: effectiveOffset,
+    htmlOffset,
+    liveSize: hydratedLiveSize,
+    rewritten: hydratedRewritten,
+    lastModified: effectiveLastModified,
+    etag: effectiveEtag,
+    refresh,
+  });
+  cache.set(cacheKey, detail, 15_000);
   return detail;
 }
 
@@ -598,7 +635,7 @@ export async function pollArticlePushes(options: {
   const sessionKey = serverPolling.getSessionKey(board, cleanId, over18);
   let session = serverPolling.getSession(sessionKey);
   if (!session) {
-    await getArticleDetail({ board, articleId: cleanId, over18, refresh: false });
+    await getArticleDetail({ board, articleId: cleanId, over18, refresh: false, signal });
     if (signal?.aborted) {
       throw createAbortError();
     }
@@ -608,7 +645,9 @@ export async function pollArticlePushes(options: {
     }
   }
 
-  const clampedTimeout = Math.max(1_000, Math.min(timeoutMs, 28_000));
+  const clampedTimeout = Number.isFinite(timeoutMs)
+    ? Math.max(1_000, Math.min(timeoutMs, 28_000))
+    : 20_000;
   return serverPolling.pollSession({
     board,
     cleanId,
@@ -674,7 +713,12 @@ export async function getHotArticles(options: {
   const skippedOver18Boards: string[] = [];
   const failedBoards: string[] = [];
 
+  let rateLimitedStatus: number | null = null;
   for (let i = 0; i < targetBoards.length; i += HOT_CONCURRENCY) {
+    if (rateLimitedStatus !== null) {
+      failedBoards.push(...targetBoards.slice(i));
+      break;
+    }
     const batch = targetBoards.slice(i, i + HOT_CONCURRENCY);
     await Promise.all(
       batch.map(async (board) => {
@@ -693,14 +737,21 @@ export async function getHotArticles(options: {
           }
           scannedBoards.push(board);
           collected.push(...page.articles);
-        } catch {
+        } catch (err) {
           failedBoards.push(board);
+          const st = extractHttpStatus(err);
+          if (isPttRateLimitStatus(st)) {
+            rateLimitedStatus = st;
+          }
         }
       }),
     );
   }
 
   if (scannedBoards.length === 0 && skippedOver18Boards.length === 0 && failedBoards.length > 0) {
+    if (rateLimitedStatus !== null) {
+      throw makeHttpStatusError('PTT 目前連線忙碌或限流，請稍後重試', rateLimitedStatus);
+    }
     throw new Error('無法連線至 PTT 彙整熱門文章，請稍後重試');
   }
 
@@ -717,6 +768,7 @@ export async function getHotArticles(options: {
     updatedAt: Date.now(),
   };
 
-  cache.set(cacheKey, result, HOT_ARTICLES_TTL_MS);
+  const isDegradedPartial = failedBoards.length > scannedBoards.length;
+  cache.set(cacheKey, result, isDegradedPartial ? 15_000 : HOT_ARTICLES_TTL_MS);
   return result;
 }

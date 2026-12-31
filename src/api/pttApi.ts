@@ -11,7 +11,12 @@ import { isHardOver18Html } from '../../shared/pttHtmlParser';
 import { withTransientHttpRetry } from '../../shared/httpRetry';
 import { LruTtlCache } from '../../shared/ttlCache';
 import {
+  isPttRateLimitStatus,
+  pttHttpCircuit,
+} from '../../shared/pttHttpCircuit';
+import {
   appendCacheBuster,
+  appendPushesToArticleDetail,
   ARTICLE_PREVIEW_MAX_BYTES,
   buildLongPollHeaders,
   extractArticlePollingMeta,
@@ -261,6 +266,7 @@ function runCoalescedBoardPage(
 export function clearPttApiCacheForTests(): void {
   nativeCache.clear();
   nativePolling.clearAll();
+  pttHttpCircuit.reset();
   for (const entry of inFlightBoardPages.values()) {
     entry.controller.abort();
   }
@@ -502,13 +508,16 @@ export async function fetchHotBoards(refresh = false, signal?: AbortSignal): Pro
         retryOnTransient5xx: true,
       });
       if (status >= 400) {
+        if (isPttRateLimitStatus(status)) pttHttpCircuit.trip(status);
         const err = new Error(`PTT 回傳錯誤狀態碼 (${status})`) as Error & { status?: number };
         err.status = status;
         throw err;
       }
       const boards = parseHotBoardsDom(body);
-      cacheSet(key, boards, 30_000);
-      if (boards.length > 0) swrWrite(SWR_HOT_BOARDS_KEY, boards);
+      if (boards.length > 0) {
+        cacheSet(key, boards, 30_000);
+        swrWrite(SWR_HOT_BOARDS_KEY, boards);
+      }
       return boards;
     })();
     if (!refresh) {
@@ -665,6 +674,7 @@ export async function fetchBoardPage(params: {
         throw err;
       }
       if (status >= 400) {
+        if (isPttRateLimitStatus(status)) pttHttpCircuit.trip(status);
         const err = new Error(`PTT 回傳錯誤狀態碼 (${status})`) as Error & { status?: number };
         err.status = status;
         throw err;
@@ -674,7 +684,7 @@ export async function fetchBoardPage(params: {
         if (isFirstIndexPage && !over18) {
           markBoardOver18Skipped(board);
         }
-      } else {
+      } else if (body.includes('r-list-container')) {
         const isRecommendFirstPage = Boolean(
           trimmedQuery && /^recommend:\d+$/i.test(trimmedQuery) && !(page && page > 0),
         );
@@ -795,12 +805,18 @@ export async function fetchArticleDetail(params: {
       throw err;
     }
     if (status >= 400) {
+      if (isPttRateLimitStatus(status)) pttHttpCircuit.trip(status);
       const err = new Error(`PTT 回傳錯誤狀態碼 (${status})`) as Error & { status?: number };
       err.status = status;
       throw err;
     }
 
     if (isHardOver18Html(body) || (!over18 && isOver18Html(body))) {
+      return parseArticleDom(body, board, cleanId, over18);
+    }
+
+    const hasMainContent = body.includes('main-content');
+    if (!hasMainContent) {
       return parseArticleDom(body, board, cleanId, over18);
     }
 
@@ -820,6 +836,9 @@ export async function fetchArticleDetail(params: {
         timeoutMs: 2_500,
         signal,
       });
+      if (isPttRateLimitStatus(hydrated.httpStatus)) {
+        pttHttpCircuit.trip(hydrated.httpStatus);
+      }
       detail = parseArticleDom(hydrated.html, board, cleanId, over18);
       pollUrl = hydrated.pollUrl;
       longPollUrl = hydrated.longPollUrl;
@@ -836,10 +855,33 @@ export async function fetchArticleDetail(params: {
           timeoutMs: 2_500,
           signal,
         });
-        detail =
-          hydrated.html !== body
-            ? parseArticleDom(hydrated.html, board, cleanId, over18)
-            : preParsed;
+        if (isPttRateLimitStatus(hydrated.httpStatus)) {
+          pttHttpCircuit.trip(hydrated.httpStatus);
+        }
+        if (hydrated.html === body) {
+          detail = preParsed;
+        } else {
+          const rawDelta = hydrated.deltaContentHtml;
+          const canIncremental =
+            !hydrated.rewritten &&
+            !isNestCommentArticle(preParsed) &&
+            typeof rawDelta === 'string' &&
+            /^<div\s+class="[^"]*\bpush\b/i.test(rawDelta.trimStart()) &&
+            !rawDelta.includes('※ 編輯:');
+          const parsedDelta = canIncremental
+            ? parsePushDeltaDom(
+                rawDelta,
+                preParsed.authorId,
+                preParsed.pushes.length > 0
+                  ? preParsed.pushes[preParsed.pushes.length - 1].floor
+                  : 0,
+              )
+            : null;
+          detail =
+            parsedDelta && parsedDelta.pushes.length > 0
+              ? appendPushesToArticleDetail(preParsed, parsedDelta.pushes, parsedDelta.media)
+              : parseArticleDom(hydrated.html, board, cleanId, over18);
+        }
         pollUrl = hydrated.pollUrl;
         longPollUrl = hydrated.longPollUrl;
         offset = hydrated.offset;
@@ -921,8 +963,9 @@ export async function fetchArticleDetail(params: {
       throw new Error('請求逾時');
     }
     if (!isAbortError(err)) {
+      const errStatus = (err as { status?: unknown })?.status;
       const msg = err instanceof Error ? err.message : '';
-      if (msg.includes('文章不存在') || msg.includes('404')) {
+      if (errStatus === 404 || msg.includes('文章不存在')) {
         invalidateArticleCache(board, articleId, { evictHotFeed: true });
       }
     }
@@ -1056,8 +1099,9 @@ export async function fetchTrackedArticleHtml(params: {
   }
 
   let detail = parseArticleDom(body, board, cleanId, over18);
+  const hasMainContent = body.includes('main-content');
   const isFreshGen = nativePolling.getSessionGen(sessionKey) === startGen;
-  if (isFreshGen) {
+  if (isFreshGen && hasMainContent) {
     detail = nativePolling.reconcileAndStoreSession({
       sessionKey,
       detail,
@@ -1073,13 +1117,16 @@ export async function fetchTrackedArticleHtml(params: {
     });
     cacheSet(key, detail, 15_000);
   }
+  const effectivePollOffset =
+    (isFreshGen && hasMainContent ? nativePolling.getSession(sessionKey)?.offset : undefined) ??
+    meta?.offset;
   return {
     status: 'detail',
     detail,
     ...(meta
       ? {
           longPollUrl: meta.longPollUrl,
-          pollOffset: meta.offset,
+          pollOffset: effectivePollOffset ?? meta.offset,
           ...(isFreshGen ? { htmlOffset: meta.offset } : {}),
         }
       : {}),
@@ -1191,7 +1238,9 @@ export async function pollArticlePushesOnce(params: {
       ? rawSincePushCount
       : undefined;
 
-  const clampedTimeoutMs = Math.max(1_000, Math.min(timeoutMs, 28_000));
+  const clampedTimeoutMs = Number.isFinite(timeoutMs)
+    ? Math.max(1_000, Math.min(timeoutMs, 28_000))
+    : 20_000;
   if (isNativeApp()) {
     return nativePolling.pollSession({
       board,
@@ -1266,9 +1315,22 @@ export async function fetchArticlePreviewDetail(params: {
     });
     if (status === 404) {
       evictNativeArticleEntry(board, cleanId, true);
-      throw new Error('HTTP 404');
+      const err = new Error('HTTP 404') as Error & { status?: number };
+      err.status = 404;
+      throw err;
     }
-    if (status >= 400) throw new Error(`HTTP ${status}`);
+    if (status >= 400) {
+      if (isPttRateLimitStatus(status)) pttHttpCircuit.trip(status);
+      const err = new Error(`HTTP ${status}`) as Error & { status?: number };
+      err.status = status;
+      throw err;
+    }
+    if (isHardOver18Html(body) || (!over18 && isOver18Html(body))) {
+      return parseArticleDom(body, board, cleanId, over18);
+    }
+    if (!body.includes('main-content')) {
+      throw new Error('Degraded preview HTML missing main-content');
+    }
     return parseArticleDom(body, board, cleanId, over18);
   }
   const qs = new URLSearchParams();

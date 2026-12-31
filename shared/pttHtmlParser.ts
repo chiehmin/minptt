@@ -65,6 +65,10 @@ export interface HtmlDocAdapter<TNode, TEl extends TNode> {
   hasClass(el: TEl, className: string): boolean;
   id(el: TEl): string;
   text(el: TEl): string;
+  /** Optional fast-path extracting direct legacy `.push` child fields without CSS selectors. */
+  extractLegacyPush?(
+    el: TEl,
+  ): { rawTag: string; userId: string; content: string; ipDatetime: string } | null;
 }
 
 export interface PttHtmlParser {
@@ -118,8 +122,19 @@ interface RawCommentDraft {
   removalReason?: string;
 }
 
+const HARD_OVER18_CLASS_RE = /\bclass\s*=\s*["'][^"']*\bover18-notice\b/i;
+const HARD_OVER18_YES_RE = /\bname\s*=\s*["']yes["']\s+value\s*=\s*["']yes["']/i;
+
 export function isHardOver18Html(html: string): boolean {
-  return html.includes('class="over18-notice"') || html.includes('name="yes" value="yes"');
+  if (
+    html.includes('class="over18-notice"') ||
+    html.includes('name="yes" value="yes"') ||
+    HARD_OVER18_CLASS_RE.test(html) ||
+    HARD_OVER18_YES_RE.test(html)
+  ) {
+    return true;
+  }
+  return !html.includes('main-content') && !html.includes('r-list-container') && isOver18Html(html);
 }
 
 function queryText<TNode, TEl extends TNode>(
@@ -448,6 +463,21 @@ function extractLegacyPushFields<TNode, TEl extends TNode>(
   doc: HtmlDocAdapter<TNode, TEl>,
   el: TEl,
 ): { tag: PushTag; userId: string; content: string; ipDatetime: string } | null {
+  if (doc.extractLegacyPush) {
+    const fast = doc.extractLegacyPush(el);
+    if (fast) {
+      const userId = fast.userId.trim();
+      if (!userId) return null;
+      const rawTag = fast.rawTag.trim();
+      const tag: PushTag = rawTag === '推' ? '推' : rawTag === '噓' ? '噓' : '→';
+      return {
+        tag,
+        userId,
+        content: fast.content.replace(/^:\s?/, ''),
+        ipDatetime: fast.ipDatetime.trim(),
+      };
+    }
+  }
   const rawTag = queryText(doc, el, '.push-tag').trim();
   const userId = queryText(doc, el, '.push-userid').trim();
   if (!userId) return null;
@@ -727,6 +757,9 @@ function finalizeArticleDetail<TNode, TEl extends TNode>(params: {
   if (rawRsLines.length > 0) {
     const rsComments = parseNestRsComments(rawRsLines, authorId, tokenizeTextWithUrls);
     for (const comment of rsComments) {
+      if (usedFloors.has(comment.floor)) continue;
+      usedFloors.add(comment.floor);
+      if (comment.floor > maxFloor) maxFloor = comment.floor;
       if (comment.tag === '推') pushCount++;
       else if (comment.tag === '噓') booCount++;
       else arrowCount++;
@@ -873,7 +906,9 @@ export function createPttHtmlParser<TNode, TEl extends TNode>(
             : null
         : prevPage !== null
           ? prevPage + 1
-          : null);
+          : nextPage !== null
+            ? Math.max(1, nextPage - 1)
+            : null);
     const deletedPageTag =
       resolvedPage !== null ? `p${resolvedPage}` : prevPage !== null ? `prev${prevPage}` : 'latest';
 
@@ -986,19 +1021,36 @@ export function createPttHtmlParser<TNode, TEl extends TNode>(
     let date = '';
     let parsedBoard = board;
 
-    if (main) {
-      for (const el of doc.queryAll(main, '.article-metaline')) {
+    if (main && html.includes('article-metaline')) {
+      const applyMetaline = (el: TEl, isRight: boolean) => {
         const tag = queryText(doc, el, '.article-meta-tag').trim();
         const val = queryText(doc, el, '.article-meta-value').trim();
-        if (tag === '作者') author = val.replace(/\s*\(\s*\)$/, '').trim();
-        else if (tag === '標題') title = val;
-        else if (tag === '時間') date = val;
-      }
-
-      for (const el of doc.queryAll(main, '.article-metaline-right')) {
-        const tag = queryText(doc, el, '.article-meta-tag').trim();
-        const val = queryText(doc, el, '.article-meta-value').trim();
-        if (tag === '看板' && val) parsedBoard = val;
+        if (isRight) {
+          if (tag === '看板' && val) parsedBoard = val;
+        } else {
+          if (tag === '作者') author = val.replace(/\s*\(\s*\)$/, '').trim();
+          else if (tag === '標題') title = val;
+          else if (tag === '時間') date = val;
+        }
+      };
+      let foundDirect = false;
+      doc.forEachChildNode(main, (child) => {
+        if (!doc.isElementNode(child)) return;
+        if (doc.hasClass(child, 'article-metaline')) {
+          foundDirect = true;
+          applyMetaline(child, false);
+        } else if (doc.hasClass(child, 'article-metaline-right')) {
+          foundDirect = true;
+          applyMetaline(child, true);
+        }
+      });
+      if (!foundDirect) {
+        for (const el of doc.queryAll(main, '.article-metaline')) {
+          applyMetaline(el, false);
+        }
+        for (const el of doc.queryAll(main, '.article-metaline-right')) {
+          applyMetaline(el, true);
+        }
       }
     }
 
@@ -1009,10 +1061,17 @@ export function createPttHtmlParser<TNode, TEl extends TNode>(
       if (topbarBoard) parsedBoard = topbarBoard;
     }
 
-    const warningText = main
-      ? queryText(doc, main, '.richcontent .warning-box, .warning-box').trim() || undefined
-      : undefined;
-    const rating = main ? extractArticleRating(doc, main) : undefined;
+    const warningText =
+      main && html.includes('warning-box')
+        ? queryText(doc, main, '.richcontent .warning-box, .warning-box').trim() || undefined
+        : undefined;
+    const rating =
+      main &&
+      (html.includes('data-rating-') ||
+        html.includes('data-upvotes') ||
+        html.includes('data-downvotes'))
+        ? extractArticleRating(doc, main)
+        : undefined;
 
     // Single structural pass over #main-content in exact DOM order:
     // - Before first .push / .comment -> article body lines (lines[])
@@ -1027,6 +1086,9 @@ export function createPttHtmlParser<TNode, TEl extends TNode>(
     let postPushBuffer: ArticleLine[] = [{ segments: [] }];
 
     const flushPostPushBuffer = () => {
+      if (postPushBuffer.length === 1 && postPushBuffer[0].segments.length === 0) {
+        return;
+      }
       if (rawPushes.length === 0) {
         postPushBuffer = [{ segments: [] }];
         return;
@@ -1041,7 +1103,9 @@ export function createPttHtmlParser<TNode, TEl extends TNode>(
       postPushBuffer = [{ segments: [] }];
     };
 
-    const preOriginPushes = findPreOriginPushElements(doc, main, cleanId);
+    const preOriginPushes = html.includes('push')
+      ? findPreOriginPushElements(doc, main, cleanId)
+      : undefined;
 
     const appendPreOriginPushAsBodyLine = (
       el: TEl,
@@ -1056,29 +1120,38 @@ export function createPttHtmlParser<TNode, TEl extends TNode>(
         if (doc.isElementNode(child) && doc.hasClass(child, 'push-ipdatetime')) {
           ensureSpaceBeforeInlineToken(targetLines[targetLines.length - 1], doc.text(child));
         }
-        walk(child, nextColor);
+        walk(child, nextColor, true);
       });
       if (targetLines[targetLines.length - 1].segments.length > 0) {
         targetLines.push({ segments: [] });
       }
     };
 
-    const walk = (node: TNode, inheritedColor?: string) => {
+    const walk = (node: TNode, inheritedColor?: string, inPreOriginPush = false) => {
       const targetLines = hasSeenPush ? postPushBuffer : lines;
 
       if (doc.isTextNode(node)) {
-        appendTextLines(targetLines, hasSeenPush, doc.textNodeValue(node), inheritedColor);
+        const textVal = doc.textNodeValue(node);
+        if (
+          hasSeenPush &&
+          postPushBuffer.length === 1 &&
+          postPushBuffer[0].segments.length === 0 &&
+          (textVal === '\n' || textVal === '\r\n' || textVal.trim() === '')
+        ) {
+          return;
+        }
+        appendTextLines(targetLines, hasSeenPush, textVal, inheritedColor);
         return;
       }
       if (doc.isElementNode(node)) {
         const tag = doc.tagName(node);
         if (doc.hasClass(node, 'push')) {
-          const parsedPush = extractLegacyPushFields(doc, node);
-          if (!parsedPush) return;
-          if (preOriginPushes?.has(node)) {
+          if (inPreOriginPush || preOriginPushes?.has(node)) {
             appendPreOriginPushAsBodyLine(node, targetLines, inheritedColor);
             return;
           }
+          const parsedPush = extractLegacyPushFields(doc, node);
+          if (!parsedPush) return;
           if (hasSeenPush) {
             flushPostPushBuffer();
           } else {
@@ -1119,7 +1192,7 @@ export function createPttHtmlParser<TNode, TEl extends TNode>(
           return;
         }
         const nextColor = mergeAnsiClass(inheritedColor, filterAnsiClass(doc.attr(node, 'class')));
-        doc.forEachChildNode(node, (child) => walk(child, nextColor));
+        doc.forEachChildNode(node, (child) => walk(child, nextColor, inPreOriginPush));
       }
     };
 
@@ -1160,15 +1233,15 @@ export function createPttHtmlParser<TNode, TEl extends TNode>(
     existingMediaCount = 0,
   ): { pushes: PushItem[]; media: MediaItem[] } => {
     if (!contentHtml.trim()) return { pushes: [], media: [] };
-    const doc = parseHtml(`<div id="delta-root">${contentHtml}</div>`);
-    const root = doc.queryOne(null, '#delta-root');
+    const doc = parseHtml(contentHtml);
+    const root = doc.queryOne(null, 'body');
     if (!root) return { pushes: [], media: [] };
 
     const pushes: PushItem[] = [];
     const media: MediaItem[] = [];
     const seenUrls = new Set<string>(existingMediaUrls ?? []);
     const mediaByUrl = new Map<string, MediaItem>();
-    let nextFloor = Math.max(0, startFloor);
+    let nextFloor = Number.isFinite(startFloor) ? Math.max(0, startFloor) : 0;
     const usedDeltaFloors = new Set<number>();
     const allocateDeltaFloor = (explicitFloor?: number): number => {
       if (explicitFloor !== undefined && Number.isInteger(explicitFloor) && explicitFloor > 0) {
@@ -1317,17 +1390,18 @@ export function createPttHtmlParser<TNode, TEl extends TNode>(
           });
           return;
         }
-        if (!hasSeenPush) return;
         if (shouldSkipBodyElement(doc, node, tag)) return;
-        if (tag === 'br') {
-          postPushBuffer.push({ segments: [] });
-          return;
-        }
-        if (
-          tag === 'a' &&
-          tryAppendAnchorSegment(doc, node, postPushBuffer[postPushBuffer.length - 1], inheritedColor)
-        ) {
-          return;
+        if (hasSeenPush) {
+          if (tag === 'br') {
+            postPushBuffer.push({ segments: [] });
+            return;
+          }
+          if (
+            tag === 'a' &&
+            tryAppendAnchorSegment(doc, node, postPushBuffer[postPushBuffer.length - 1], inheritedColor)
+          ) {
+            return;
+          }
         }
         const nextColor = mergeAnsiClass(inheritedColor, filterAnsiClass(doc.attr(node, 'class')));
         doc.forEachChildNode(node, (child) => walkDelta(child, nextColor));

@@ -80,21 +80,29 @@ function parseBbsPushLine(line: string): ParsedBbsPushLine | null {
   let content = rawBody.trimStart();
   let ipOrCountry = '';
 
-  // Extract optional IPv4 / IPv6 / country metadata immediately preceding MM/DD HH:MM
+  // Extract optional IPv4 / IPv6 / country metadata immediately preceding MM/DD HH:MM.
+  // Match strictly against the trailing window so very long lines never trigger O(N^2) backtracking.
   if (content.length > 0 && trailingSpacesBeforeDt >= 1 && trailingSpacesBeforeDt <= 2) {
-    const ipv4Match = TRAILING_IPV4_META_RE.exec(content);
+    const TAIL_WINDOW = 96;
+    const contentSliceStart = Math.max(0, content.length - TAIL_WINDOW);
+    const contentPrefix = contentSliceStart > 0 ? content.slice(0, contentSliceStart) : '';
+    const contentTail = contentSliceStart > 0 ? content.slice(contentSliceStart) : content;
+    const ipv4Match = TRAILING_IPV4_META_RE.exec(contentTail);
     if (ipv4Match) {
-      content = ipv4Match[1].trimEnd();
+      content = (contentPrefix + ipv4Match[1]).trimEnd();
       ipOrCountry = ipv4Match[2].replace(/\s+/g, ' ').trim();
     } else {
-      const ipv6Match = TRAILING_IPV6_META_RE.exec(content);
+      const ipv6Match = TRAILING_IPV6_META_RE.exec(contentTail);
       if (ipv6Match) {
-        content = ipv6Match[1].trimEnd();
+        content = (contentPrefix + ipv6Match[1]).trimEnd();
         ipOrCountry = ipv6Match[2].replace(/\s+/g, ' ').trim();
       } else {
-        const countryMatch = TRAILING_COUNTRY_ONLY_RE.exec(rawBody);
+        const rawSliceStart = Math.max(0, rawBody.length - TAIL_WINDOW);
+        const rawPrefix = rawSliceStart > 0 ? rawBody.slice(0, rawSliceStart) : '';
+        const rawTail = rawSliceStart > 0 ? rawBody.slice(rawSliceStart) : rawBody;
+        const countryMatch = TRAILING_COUNTRY_ONLY_RE.exec(rawTail);
         if (countryMatch) {
-          content = countryMatch[1].trim();
+          content = (rawPrefix + countryMatch[1]).trim();
           ipOrCountry = countryMatch[2].trim();
         }
       }
@@ -391,7 +399,8 @@ function matchesBig5QuestionMarkSubstitution(realNorm: string, targetNorm: strin
   if (!realNorm.includes('?') || targetNorm.length < 4) return false;
 
   const parts = realNorm.split(/\?+/);
-  if (parts.length < 2) return false;
+  const qRuns = realNorm.match(/\?+/g);
+  if (parts.length < 2 || !qRuns) return false;
 
   let nonWildLen = 0;
   for (const part of parts) nonWildLen += part.length;
@@ -413,15 +422,26 @@ function matchesBig5QuestionMarkSubstitution(realNorm: string, targetNorm: strin
     if (endLimit < cursor) return false;
   }
 
+  let hasNonAsciiSub = false;
+  const isValidGap = (gap: string, expectedQs: string): boolean => {
+    if (gap.length === 0) return false;
+    if (hasNonAsciiChar(gap)) {
+      hasNonAsciiSub = true;
+      return true;
+    }
+    return gap === expectedQs;
+  };
+
   for (let i = 1; i < lastIdx; i++) {
     const part = parts[i];
+    const expectedQs = qRuns[i - 1] ?? '?';
     let searchFrom = cursor;
     let matchedPos = -1;
     while (searchFrom <= endLimit - part.length) {
       const pos = targetNorm.indexOf(part, searchFrom);
       if (pos < 0 || pos + part.length > endLimit) break;
       const gap = targetNorm.slice(cursor, pos);
-      if (gap.length > 0 && hasNonAsciiChar(gap)) {
+      if (isValidGap(gap, expectedQs)) {
         matchedPos = pos;
         break;
       }
@@ -432,7 +452,7 @@ function matchesBig5QuestionMarkSubstitution(realNorm: string, targetNorm: strin
   }
 
   const finalGap = targetNorm.slice(cursor, endLimit);
-  return finalGap.length > 0 && hasNonAsciiChar(finalGap);
+  return isValidGap(finalGap, qRuns[qRuns.length - 1] ?? '?') && hasNonAsciiSub;
 }
 
 export interface OptimisticPushCandidate {

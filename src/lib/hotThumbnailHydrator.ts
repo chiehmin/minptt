@@ -1,5 +1,10 @@
 import type { ArticleDetail, ArticleSummary } from '../../shared/types';
 import { RefCountedInFlight } from '../../shared/inFlight';
+import {
+  extractHttpStatus,
+  isPttRateLimitStatus,
+  pttHttpCircuit,
+} from '../../shared/pttHttpCircuit';
 import { LruTtlCache } from '../../shared/ttlCache';
 import { fetchArticlePreviewDetail } from '../api/pttApi';
 
@@ -91,7 +96,13 @@ function fetchThumbnailDeduped(
           setCachedThumbnail(board, articleId, thumb, over18);
           return thumb;
         })
-        .catch(() => undefined),
+        .catch((err) => {
+          const status = extractHttpStatus(err);
+          if (isPttRateLimitStatus(status)) {
+            pttHttpCircuit.trip(status);
+          }
+          return undefined;
+        }),
     { signal, abortedValue: undefined },
   );
 }
@@ -197,6 +208,11 @@ export function hydrateHotThumbnails(options: {
   const worker = async () => {
     try {
       while (!cancelled && cursor < queue.length) {
+        if (pttHttpCircuit.isOpen()) {
+          cancelled = true;
+          runController.abort();
+          return;
+        }
         const art = queue[cursor++];
         const thumb = await fetchThumbnailDeduped(art.board, art.id, over18, runController.signal);
         if (cancelled) return;

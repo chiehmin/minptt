@@ -520,9 +520,10 @@ export function appendPushesToArticleDetail(
     return {
       ...p,
       floor,
-      isOp: normalizedAuthor
-        ? p.userId.trim().toLowerCase() === normalizedAuthor
-        : Boolean(p.isOp),
+      isOp: Boolean(
+        (p.mode === 'nest' && p.isOp) ||
+          (normalizedAuthor ? p.userId.trim().toLowerCase() === normalizedAuthor : p.isOp),
+      ),
       media: pushMedia,
     };
   });

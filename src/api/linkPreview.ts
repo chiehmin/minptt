@@ -138,10 +138,15 @@ function sanitizeServerPreview(raw: unknown): LinkPreviewData | null {
   };
 }
 
+interface PreviewFetchOutcome {
+  data: LinkPreviewData | null;
+  cacheable: boolean;
+}
+
 async function performPreviewRequest(
   normalizedUrl: string,
   signal: AbortSignal,
-): Promise<LinkPreviewData | null> {
+): Promise<PreviewFetchOutcome> {
   const wait = acquireSlot(signal);
   if (wait) {
     await wait;
@@ -199,17 +204,22 @@ async function performPreviewRequest(
       if (signal.aborted) {
         throw createAbortError();
       }
-      if (!res || typeof res.status !== 'number' || res.status < 200 || res.status >= 300) {
-        return null;
+      if (!res || typeof res.status !== 'number') {
+        return { data: null, cacheable: false };
+      }
+      if (res.status < 200 || res.status >= 300) {
+        // Only negatively cache deterministic permanent misses; never cache 429/5xx or 0/timeout.
+        const deterministicMiss = res.status === 404 || res.status === 410 || res.status === 451;
+        return { data: null, cacheable: deterministicMiss };
       }
       const finalUrl = res.url || normalizedUrl;
       if (isDirectImageContentType(res.contentType)) {
-        return buildDirectImageLinkPreview(finalUrl);
+        return { data: buildDirectImageLinkPreview(finalUrl), cacheable: true };
       }
       if (typeof res.body !== 'string' || !res.body) {
-        return null;
+        return { data: null, cacheable: true };
       }
-      return parseLinkPreviewHtml(res.body, finalUrl);
+      return { data: parseLinkPreviewHtml(res.body, finalUrl), cacheable: true };
     }
 
     const controller = new AbortController();
@@ -223,12 +233,15 @@ async function performPreviewRequest(
       if (signal.aborted) {
         throw createAbortError();
       }
-      if (!res.ok) return null;
+      if (!res.ok) {
+        const deterministicMiss = res.status === 404 || res.status === 410 || res.status === 451;
+        return { data: null, cacheable: deterministicMiss };
+      }
       const data = (await res.json().catch(() => null)) as { preview?: unknown } | null;
       if (signal.aborted) {
         throw createAbortError();
       }
-      return sanitizeServerPreview(data?.preview);
+      return { data: sanitizeServerPreview(data?.preview), cacheable: true };
     } finally {
       clearTimeout(timer);
       signal.removeEventListener('abort', onOuterAbort);
@@ -238,9 +251,11 @@ async function performPreviewRequest(
       throw createAbortError();
     }
     if (isAbortError(err)) {
-      return null;
+      return { data: null, cacheable: false };
     }
-    return null;
+    // Preserve intentional 10-minute negative cache on thrown network/native errors so
+    // unreachable hosts are not retried on every scroll pass (while 429/5xx/timeouts stay uncached).
+    return { data: null, cacheable: true };
   } finally {
     releaseSlot();
   }
@@ -272,22 +287,17 @@ export async function fetchLinkPreview(
     key,
     (controller, created) =>
       performPreviewRequest(key, controller.signal)
-        .then((result) => {
-          if (!controller.signal.aborted && inflightRequests.isCurrent(key, created)) {
-            setCachedPreview(key, result);
-          }
-          return result;
-        })
-        .catch((err) => {
+        .then((outcome) => {
           if (
+            outcome.cacheable &&
             !controller.signal.aborted &&
-            !isAbortError(err) &&
             inflightRequests.isCurrent(key, created)
           ) {
-            setCachedPreview(key, null);
+            setCachedPreview(key, outcome.data);
           }
-          return null;
-        }),
+          return outcome.data;
+        })
+        .catch(() => null),
     { signal, abortedValue: null },
   );
 }

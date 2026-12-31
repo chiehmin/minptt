@@ -132,6 +132,20 @@ export function createApp(options?: { corsOrigin?: string }): Hono {
     });
   });
 
+  const toUpstreamErrorStatus = (
+    err: unknown,
+    message: string,
+    notFoundToken?: string,
+  ): 400 | 403 | 404 | 429 | 502 | 503 => {
+    if (message.includes('無效')) return 400;
+    const raw =
+      err && typeof err === 'object' ? (err as { status?: unknown }).status : undefined;
+    if (raw === 404 || (notFoundToken && message.includes(notFoundToken))) return 404;
+    if (raw === 403 || raw === 429 || raw === 503) return raw;
+    if (typeof raw === 'number' && raw >= 520 && raw <= 526) return 503;
+    return 502;
+  };
+
   app.get('/api/boards/hot', async (c) => {
     try {
       const refresh = c.req.query('refresh') === '1';
@@ -139,7 +153,7 @@ export function createApp(options?: { corsOrigin?: string }): Hono {
       return c.json({ boards });
     } catch (err) {
       const message = err instanceof Error ? err.message : '無法取得熱門看板';
-      return c.json({ error: message }, 502);
+      return c.json({ error: message }, toUpstreamErrorStatus(err, message));
     }
   });
 
@@ -155,8 +169,7 @@ export function createApp(options?: { corsOrigin?: string }): Hono {
       return c.json(data);
     } catch (err) {
       const message = err instanceof Error ? err.message : '無法取得分類看板';
-      const status = message.includes('無效') ? 400 : message.includes('找不到') ? 404 : 502;
-      return c.json({ error: message }, status);
+      return c.json({ error: message }, toUpstreamErrorStatus(err, message, '找不到'));
     }
   });
 
@@ -177,7 +190,7 @@ export function createApp(options?: { corsOrigin?: string }): Hono {
       return c.json(data);
     } catch (err) {
       const message = err instanceof Error ? err.message : '無法取得熱門文章';
-      return c.json({ error: message }, 502);
+      return c.json({ error: message }, toUpstreamErrorStatus(err, message));
     }
   });
 
@@ -200,8 +213,7 @@ export function createApp(options?: { corsOrigin?: string }): Hono {
       return c.json(data);
     } catch (err) {
       const message = err instanceof Error ? err.message : '無法取得看板文章';
-      const status = message.includes('無效') ? 400 : message.includes('找不到') ? 404 : 502;
-      return c.json({ error: message }, status);
+      return c.json({ error: message }, toUpstreamErrorStatus(err, message, '找不到'));
     }
   });
 
@@ -239,8 +251,7 @@ export function createApp(options?: { corsOrigin?: string }): Hono {
       return c.json(article);
     } catch (err) {
       const message = err instanceof Error ? err.message : '無法取得文章內容';
-      const status = message.includes('無效') ? 400 : message.includes('不存在') ? 404 : 502;
-      return c.json({ error: message }, status);
+      return c.json({ error: message }, toUpstreamErrorStatus(err, message, '不存在'));
     }
   });
 
@@ -271,9 +282,8 @@ export function createApp(options?: { corsOrigin?: string }): Hono {
       return c.json(result);
     } catch (err) {
       const message = err instanceof Error ? err.message : '無法輪詢最新推文';
-      const status = message.includes('無效') ? 400 : message.includes('不存在') ? 404 : 502;
       c.header('Cache-Control', 'no-store');
-      return c.json({ error: message }, status);
+      return c.json({ error: message }, toUpstreamErrorStatus(err, message, '不存在'));
     }
   });
 

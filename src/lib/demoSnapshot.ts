@@ -94,17 +94,23 @@ export async function loadDemoSnapshot(): Promise<DemoSnapshot> {
 
   const url = getDemoSnapshotUrl();
   const req = (async () => {
-    const res = await fetch(url);
-    if (!res.ok) {
-      throw new Error(`無法載入試用快照 (${res.status})`);
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 15_000) : null;
+    try {
+      const res = await fetch(url, controller ? { signal: controller.signal } : undefined);
+      if (!res.ok) {
+        throw new Error(`無法載入試用快照 (${res.status})`);
+      }
+      const data = (await res.json()) as DemoSnapshot;
+      if (!data || typeof data !== 'object' || !Array.isArray(data.hotBoards)) {
+        throw new Error('試用快照格式無效');
+      }
+      cachedSnapshot = data;
+      notifyMetaListeners();
+      return data;
+    } finally {
+      if (timer !== null) clearTimeout(timer);
     }
-    const data = (await res.json()) as DemoSnapshot;
-    if (!data || typeof data !== 'object' || !Array.isArray(data.hotBoards)) {
-      throw new Error('試用快照格式無效');
-    }
-    cachedSnapshot = data;
-    notifyMetaListeners();
-    return data;
   })();
 
   const tracked = req.finally(() => {

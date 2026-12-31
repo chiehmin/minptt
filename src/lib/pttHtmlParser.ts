@@ -3,8 +3,13 @@ import { tokenizeCommentText } from '../../shared/pttParserCore';
 
 export { tokenizeCommentText };
 
+let sharedDomParser: DOMParser | null = null;
+
 function createDomDocAdapter(html: string): HtmlDocAdapter<Node, Element> {
-  const doc = new DOMParser().parseFromString(html, 'text/html');
+  if (!sharedDomParser) {
+    sharedDomParser = new DOMParser();
+  }
+  const doc = sharedDomParser.parseFromString(html, 'text/html');
   return {
     queryAll(scope, selector) {
       return Array.from((scope ?? doc).querySelectorAll(selector));

@@ -1,4 +1,9 @@
 import { isValidBoardName } from '../../shared/aid';
+import {
+  extractHttpStatus,
+  isPttRateLimitError,
+  pttHttpCircuit,
+} from '../../shared/pttHttpCircuit';
 import { isAbortError } from '../api/http';
 import { fetchBoardPage } from '../api/pttApi';
 import { isNativeApp } from '../native/pttNative';
@@ -30,22 +35,11 @@ interface NavigatorWithConnection {
 }
 
 export function isRateLimitOrOverloadError(err: unknown): boolean {
-  if (!err) return false;
-  const status = (err as { status?: unknown }).status;
-  if (
-    status === 403 ||
-    status === 429 ||
-    status === 503 ||
-    (typeof status === 'number' && status >= 520 && status <= 526)
-  ) {
-    return true;
-  }
-  const msg = err instanceof Error ? err.message : String(err);
-  return /\b(?:403|429|503|52[0-6])\b|forbidden|too many requests|service unavailable/i.test(msg);
+  return isPttRateLimitError(err);
 }
 
 export function isBoardPrefetchCircuitOpen(now = Date.now()): boolean {
-  return now < circuitOpenUntil;
+  return now < circuitOpenUntil || pttHttpCircuit.isOpen(now);
 }
 
 export function shouldSkipBackgroundBoardPrefetch(now = Date.now()): boolean {
@@ -207,12 +201,19 @@ export async function prefetchBoardsUnread(
         if (passController.signal.aborted || isAbortError(err)) {
           break;
         }
+        const status = extractHttpStatus(err);
+        if (status === 404) {
+          // A deleted/missing board should not penalize remaining favorites or trip the breaker.
+          continue;
+        }
         consecutiveErrors += 1;
-        if (
-          isRateLimitOrOverloadError(err) ||
-          consecutiveErrors >= BOARD_PREFETCH_MAX_CONSECUTIVE_ERRORS
-        ) {
-          circuitOpenUntil = now() + BOARD_PREFETCH_CIRCUIT_BREAKER_MS;
+        const rateLimited = isRateLimitOrOverloadError(err);
+        if (rateLimited || consecutiveErrors >= BOARD_PREFETCH_MAX_CONSECUTIVE_ERRORS) {
+          const ts = now();
+          circuitOpenUntil = ts + BOARD_PREFETCH_CIRCUIT_BREAKER_MS;
+          if (rateLimited) {
+            pttHttpCircuit.trip(status, undefined, ts);
+          }
           circuitTripped = true;
           passController.abort();
           break;
@@ -243,4 +244,5 @@ export async function prefetchBoardsUnread(
 export function resetBoardUnreadPrefetchStateForTests(): void {
   circuitOpenUntil = 0;
   consecutiveErrors = 0;
+  pttHttpCircuit.reset();
 }

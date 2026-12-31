@@ -19,6 +19,36 @@ function isTagElement(node: AnyNode): node is Element {
   return node.type === 'tag';
 }
 
+function hasHtmlClassToken(raw: string | undefined, className: string): boolean {
+  if (!raw) return false;
+  const len = className.length;
+  const rawLen = raw.length;
+  let pos = 0;
+  while ((pos = raw.indexOf(className, pos)) !== -1) {
+    const beforeOk = pos === 0 || raw.charCodeAt(pos - 1) <= 32;
+    const afterPos = pos + len;
+    const afterOk = afterPos === rawLen || raw.charCodeAt(afterPos) <= 32;
+    if (beforeOk && afterOk) return true;
+    pos = afterPos;
+  }
+  return false;
+}
+
+function fastNodeText(node: AnyNode): string {
+  if (node.type === 'text') return (node as { data?: string }).data || '';
+  if (node.type !== 'tag') return '';
+  const children = (node as Element).children;
+  if (!children || children.length === 0) return '';
+  if (children.length === 1 && children[0].type === 'text') {
+    return (children[0] as { data?: string }).data || '';
+  }
+  let out = '';
+  for (let i = 0; i < children.length; i++) {
+    out += fastNodeText(children[i]);
+  }
+  return out;
+}
+
 function createCheerioDocAdapter(html: string): HtmlDocAdapter<AnyNode, Element> {
   const $ = cheerio.load(html);
   return {
@@ -68,15 +98,39 @@ function createCheerioDocAdapter(html: string): HtmlDocAdapter<AnyNode, Element>
       return Object.prototype.hasOwnProperty.call(el.attribs, name);
     },
     hasClass(el, className) {
-      const raw = el.attribs.class;
-      if (!raw) return false;
-      return raw.split(/\s+/).includes(className);
+      return hasHtmlClassToken(el.attribs.class, className);
     },
     id(el) {
       return el.attribs.id || '';
     },
     text(el) {
-      return $(el).text();
+      return fastNodeText(el);
+    },
+    extractLegacyPush(el) {
+      let rawTag = '';
+      let userId = '';
+      let content = '';
+      let ipDatetime = '';
+      let sawContent = false;
+      const children = el.children;
+      for (let i = 0; i < children.length; i++) {
+        const child = children[i];
+        if (child.type !== 'tag') continue;
+        const cls = (child as Element).attribs.class;
+        if (!cls || cls.indexOf('push-') === -1) continue;
+        if (!rawTag && hasHtmlClassToken(cls, 'push-tag')) {
+          rawTag = fastNodeText(child);
+        } else if (!userId && hasHtmlClassToken(cls, 'push-userid')) {
+          userId = fastNodeText(child);
+        } else if (!sawContent && hasHtmlClassToken(cls, 'push-content')) {
+          content = fastNodeText(child);
+          sawContent = true;
+        } else if (!ipDatetime && hasHtmlClassToken(cls, 'push-ipdatetime')) {
+          ipDatetime = fastNodeText(child);
+        }
+      }
+      if (!userId.trim() || !sawContent) return null;
+      return { rawTag, userId, content, ipDatetime };
     },
   };
 }

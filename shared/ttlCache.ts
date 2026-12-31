@@ -54,6 +54,16 @@ export class LruTtlCache<K, V> {
     return true;
   }
 
+  getRemainingTtl(key: K, now = this.now()): number | undefined {
+    const entry = this.map.get(key);
+    if (!entry) return undefined;
+    if (now > entry.expiresAt) {
+      this.map.delete(key);
+      return undefined;
+    }
+    return Number.isFinite(entry.expiresAt) ? Math.max(0, entry.expiresAt - now) : Number.POSITIVE_INFINITY;
+  }
+
   set(key: K, value: V, ttlMs?: number, now = this.now()): void {
     const effectiveTtl = ttlMs ?? this.defaultTtlMs;
     const expiresAt =

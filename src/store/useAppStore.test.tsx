@@ -416,14 +416,14 @@ describe('useAppStore', () => {
       JSON.stringify({
         settings: {
           theme: 'light',
-          compactList: true,
+          over18Confirmed: true,
         },
       }),
     );
     const legacy = mountStore();
     try {
       expect(legacy.store.settings.theme).toBe('light');
-      expect(legacy.store.settings.compactList).toBe(true);
+      expect(legacy.store.settings.over18Confirmed).toBe(true);
       expect(legacy.store.settings.appendPostSignature).toBe(true);
 
       // 3. Explicitly turning off persists false across reloads
@@ -1645,7 +1645,7 @@ describe('useAppStore', () => {
           settings: {
             theme: 'neon-invalid',
             fontSize: 'giant',
-            compactList: 'yes',
+            hideHotThumbnails: 'yes',
           },
         }),
       );
@@ -1658,7 +1658,7 @@ describe('useAppStore', () => {
         expect(m1.store.history[0]?.board).toBe('NBA');
         expect(m1.store.settings.theme).toBe('dark');
         expect(m1.store.settings.fontSize).toBe('md');
-        expect(m1.store.settings.compactList).toBe(false);
+        expect(m1.store.settings.hideHotThumbnails).toBe(false);
       } finally {
         m1.unmount();
       }
@@ -1722,7 +1722,7 @@ describe('useAppStore', () => {
 
       const m3 = mountStore();
       act(() => {
-        m3.store.updateSettings({ compactList: true });
+        m3.store.updateSettings({ hideHotThumbnails: true });
       });
       // Unmount flushes dirty state immediately without waiting 300ms debounce
       m3.unmount();
@@ -1730,7 +1730,7 @@ describe('useAppStore', () => {
       expect(backing.has('minptt_swr_hotboards_v1')).toBe(false);
       expect(backing.get('other_key')).toBe('keep');
       const saved = JSON.parse(backing.get(STORAGE_KEY) || '{}');
-      expect(saved.settings?.compactList).toBe(true);
+      expect(saved.settings?.hideHotThumbnails).toBe(true);
       failWhileSwrExists = false;
     });
   });
@@ -3025,7 +3025,7 @@ describe('useAppStore', () => {
     });
   });
 
-  describe('fontScale, articleFontScale, listDensity & pushColorStyle settings', () => {
+  describe('fontScale, articleFontScale, hideHotThumbnails & pushColorStyle settings', () => {
     it('exports expected constants and clamps/maps font scale helpers accurately', () => {
       expect(FONT_SCALE_MIN).toBe(75);
       expect(FONT_SCALE_MAX).toBe(150);
@@ -3056,7 +3056,7 @@ describe('useAppStore', () => {
       expect(scaleToLegacyFontSize(150)).toBe('xl');
     });
 
-    it('migrates legacy fontSize and compactList, clamps/validates persisted values, syncs CSS vars, and persists updates', () => {
+    it('migrates legacy fontSize and ultra thumbnail opt-out, clamps/validates persisted values, syncs CSS vars, and persists updates', () => {
       // 1. Fresh defaults
       const fresh = mountStore();
       try {
@@ -3064,33 +3064,46 @@ describe('useAppStore', () => {
         expect(fresh.store.settings.fontSize).toBe('md');
         expect(fresh.store.settings.articleFontScale).toBeNull();
         expect(fresh.store.settings.pushColorStyle).toBe('modern');
-        expect(fresh.store.settings.listDensity).toBe('comfortable');
-        expect(fresh.store.settings.compactList).toBe(false);
-        expect(fresh.store.settings.hideHotThumbnailsInUltra).toBe(true);
+        expect(fresh.store.settings.hideHotThumbnails).toBe(false);
+        expect('listDensity' in fresh.store.settings).toBe(false);
+        expect('compactList' in fresh.store.settings).toBe(false);
         expect(document.documentElement.style.getPropertyValue('--list-font-scale')).toBe('1');
         expect(document.documentElement.style.getPropertyValue('--article-font-scale')).toBe('1');
       } finally {
         fresh.unmount();
       }
 
-      // 2. Legacy fontSize & compactList migration
+      // 2. Legacy fontSize & comfortable/compact hideHotThumbnailsInUltra (does not hide thumbnails for non-ultra users)
       window.localStorage.setItem(
         STORAGE_KEY,
-        JSON.stringify({ settings: { fontSize: 'lg', compactList: true } }),
+        JSON.stringify({
+          settings: { fontSize: 'lg', listDensity: 'comfortable', compactList: true, hideHotThumbnailsInUltra: true },
+        }),
       );
       const legacy = mountStore();
       try {
         expect(legacy.store.settings.fontScale).toBe(115);
         expect(legacy.store.settings.fontSize).toBe('lg');
-        expect(legacy.store.settings.listDensity).toBe('compact');
-        expect(legacy.store.settings.compactList).toBe(true);
+        expect(legacy.store.settings.hideHotThumbnails).toBe(false);
         expect(document.documentElement.style.getPropertyValue('--list-font-scale')).toBe('1.15');
         expect(document.documentElement.style.getPropertyValue('--article-font-scale')).toBe('1.15');
       } finally {
         legacy.unmount();
       }
 
-      // 3. Explicit fontScale wins over mismatched legacy fontSize, clamps out-of-range, and listDensity wins over compactList
+      // 2b. Legacy ultra density with default/true hideHotThumbnailsInUltra migrates to hideHotThumbnails: true
+      window.localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({ settings: { listDensity: 'ultra' } }),
+      );
+      const legacyUltra = mountStore();
+      try {
+        expect(legacyUltra.store.settings.hideHotThumbnails).toBe(true);
+      } finally {
+        legacyUltra.unmount();
+      }
+
+      // 3. Explicit fontScale wins over mismatched legacy fontSize, clamps out-of-range, and explicit hideHotThumbnailsInUltra: false stays false
       window.localStorage.setItem(
         STORAGE_KEY,
         JSON.stringify({
@@ -3100,7 +3113,6 @@ describe('useAppStore', () => {
             articleFontScale: 92,
             pushColorStyle: 'classic',
             listDensity: 'ultra',
-            compactList: false,
             hideHotThumbnailsInUltra: false,
           },
         }),
@@ -3111,13 +3123,10 @@ describe('useAppStore', () => {
         expect(explicit.store.settings.fontSize).toBe('xl');
         expect(explicit.store.settings.articleFontScale).toBe(90);
         expect(explicit.store.settings.pushColorStyle).toBe('classic');
-        expect(explicit.store.settings.listDensity).toBe('ultra');
-        expect(explicit.store.settings.compactList).toBe(true);
-        expect(explicit.store.settings.hideHotThumbnailsInUltra).toBe(false);
+        expect(explicit.store.settings.hideHotThumbnails).toBe(false);
         expect(document.documentElement.style.getPropertyValue('--list-font-scale')).toBe('1.5');
         expect(document.documentElement.style.getPropertyValue('--article-font-scale')).toBe('0.9');
 
-        // updateSettings keeps fontScale/fontSize and listDensity/compactList synchronized
         act(() => {
           explicit.store.updateSettings({ fontScale: 88, articleFontScale: null });
         });
@@ -3127,16 +3136,9 @@ describe('useAppStore', () => {
         expect(document.documentElement.style.getPropertyValue('--article-font-scale')).toBe('0.9');
 
         act(() => {
-          explicit.store.updateSettings({ compactList: false });
+          explicit.store.updateSettings({ hideHotThumbnails: true, pushColorStyle: 'modern' });
         });
-        expect(explicit.store.settings.listDensity).toBe('comfortable');
-        expect(explicit.store.settings.compactList).toBe(false);
-
-        act(() => {
-          explicit.store.updateSettings({ listDensity: 'ultra', pushColorStyle: 'modern' });
-        });
-        expect(explicit.store.settings.listDensity).toBe('ultra');
-        expect(explicit.store.settings.compactList).toBe(true);
+        expect(explicit.store.settings.hideHotThumbnails).toBe(true);
         expect(explicit.store.settings.pushColorStyle).toBe('modern');
       } finally {
         explicit.unmount();
@@ -3147,8 +3149,9 @@ describe('useAppStore', () => {
       };
       expect(persisted.settings?.fontScale).toBe(90);
       expect(persisted.settings?.articleFontScale).toBeNull();
-      expect(persisted.settings?.listDensity).toBe('ultra');
+      expect(persisted.settings?.hideHotThumbnails).toBe(true);
       expect(persisted.settings?.pushColorStyle).toBe('modern');
+      expect('listDensity' in (persisted.settings ?? {})).toBe(false);
     });
   });
 

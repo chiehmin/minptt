@@ -15,6 +15,7 @@ import {
 import { formatRelativeAge } from '../../../shared/hotRank';
 import { useBackHandler } from '../../lib/backButton';
 import { shouldUseDemoSnapshot } from '../../lib/demoMode';
+import { LIST_META_FONT_CLASS, LIST_TITLE_FONT_CLASS } from '../../lib/pushColorClasses';
 import { isNativeApp } from '../../native/pttNative';
 import {
   getLastMyFloor,
@@ -161,7 +162,7 @@ const TrackedThreadRow = React.memo(function TrackedThreadRow({
         WebkitUserSelect: 'none',
         userSelect: 'none',
       }}
-      className={`no-touch-callout group flex w-full cursor-pointer select-none flex-col gap-1.5 px-3 py-3 text-left transition-[background-color,opacity] hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)] sm:px-4 ${
+      className={`no-touch-callout group flex w-full cursor-pointer select-none flex-col gap-1 px-3 py-2.5 text-left transition-[background-color,opacity] hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)] sm:px-4 ${
         thread.deleted ? 'opacity-55' : ''
       } ${isActiveUnread ? 'bg-[var(--accent)]/[0.035]' : ''}`}
     >
@@ -239,7 +240,7 @@ const TrackedThreadRow = React.memo(function TrackedThreadRow({
 
       {/* Title */}
       <div
-        className={`line-clamp-2 text-[0.90625rem] leading-snug ${
+        className={`line-clamp-2 ${LIST_TITLE_FONT_CLASS} leading-snug ${
           isActiveUnread
             ? 'font-semibold text-[var(--text-primary)]'
             : 'font-medium text-[var(--text-read)]'
@@ -249,7 +250,7 @@ const TrackedThreadRow = React.memo(function TrackedThreadRow({
       </div>
 
       {/* Bottom line: author, quick jump to my last floor, unread pill & action button */}
-      <div className="flex min-w-0 items-center gap-2 text-[0.71875rem] text-[var(--text-muted)]">
+      <div className={`flex min-w-0 items-center gap-2 ${LIST_META_FONT_CLASS} text-[var(--text-muted)]`}>
         <span className="truncate font-medium text-[var(--text-secondary)]">
           {thread.author || '-'}
         </span>
@@ -717,7 +718,7 @@ export function TrackedThreadsView({
 
           <div
             ref={sheetSwipe.scrollRef}
-            className="mt-2.5 flex-1 space-y-1 overflow-y-auto overscroll-contain pb-3 sm:pb-0"
+            className="mt-1.5 flex-1 space-y-0.5 overflow-y-auto overscroll-contain pb-2 sm:pb-0"
           >
             {!actionThread.deleted && actionThread.unreadCount > 0 && (
               <button
@@ -727,7 +728,7 @@ export function TrackedThreadsView({
                   closeActions();
                   handleOpenThread(target);
                 }}
-                className="flex min-h-[2.75rem] w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-[var(--accent-strong)] hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)]"
+                className="flex min-h-[2.375rem] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-semibold text-[var(--accent-strong)] hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)]"
               >
                 <MessageSquare className="h-4 w-4 shrink-0" />
                 跳至最新未讀（{actionThread.lastSeenFloor + 1}F）
@@ -742,7 +743,7 @@ export function TrackedThreadsView({
                   closeActions();
                   handleJumpFloor(target, floor);
                 }}
-                className="flex min-h-[2.75rem] w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)]"
+                className="flex min-h-[2.375rem] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)]"
               >
                 <CornerDownRight className="h-4 w-4 shrink-0 text-rose-400" />
                 跳至回覆樓層（{actionThread.firstReplyFloor}F）
@@ -757,7 +758,7 @@ export function TrackedThreadsView({
                   closeActions();
                   handleJumpFloor(target, floor);
                 }}
-                className="flex min-h-[2.75rem] w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)]"
+                className="flex min-h-[2.375rem] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)]"
               >
                 <MessageSquare className="h-4 w-4 shrink-0 text-sky-400" />
                 跳至我的最後留言（{getLastMyFloor(actionThread)}F）
@@ -770,7 +771,7 @@ export function TrackedThreadsView({
                   trackedThreadsStore.markRead(ownerKey, actionThread.board, actionThread.articleId);
                   closeActions();
                 }}
-                className="flex min-h-[2.75rem] w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)]"
+                className="flex min-h-[2.375rem] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)]"
               >
                 <CheckCheck className="h-4 w-4 shrink-0 text-[var(--accent-strong)]" />
                 標為已讀
@@ -782,7 +783,7 @@ export function TrackedThreadsView({
                 trackedThreadsStore.togglePinned(ownerKey, actionThread.board, actionThread.articleId);
                 closeActions();
               }}
-              className="flex min-h-[2.75rem] w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)]"
+              className="flex min-h-[2.375rem] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)]"
             >
               {actionThread.pinned ? (
                 <>
@@ -804,7 +805,7 @@ export function TrackedThreadsView({
                 closeActions();
                 onNotify?.('ok', wasMuted ? '已恢復紅點提示' : '已靜音（不計入未讀紅點）');
               }}
-              className="flex min-h-[2.75rem] w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)]"
+              className="flex min-h-[2.375rem] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)]"
             >
               {actionThread.muted ? (
                 <>
@@ -826,7 +827,7 @@ export function TrackedThreadsView({
                 closeActions();
                 onNotify?.('ok', '已取消追蹤');
               }}
-              className="flex min-h-[2.75rem] w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-rose-400 hover:bg-rose-500/10 active:bg-rose-500/15"
+              className="flex min-h-[2.375rem] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-rose-400 hover:bg-rose-500/10 active:bg-rose-500/15"
             >
               <Trash2 className="h-4 w-4 shrink-0" />
               取消追蹤

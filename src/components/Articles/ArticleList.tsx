@@ -1819,9 +1819,7 @@ export const ArticleList = React.memo(function ArticleList({
   const topVisibleHotArticlesRef = useRef<ArticleSummary[]>([]);
   topVisibleHotArticlesRef.current = isHotFeed ? displayedHotArticles.slice(0, 14) : [];
 
-  const showHotThumbnails =
-    settings.autoLoadImages &&
-    !(settings.listDensity === 'ultra' && settings.hideHotThumbnailsInUltra);
+  const showHotThumbnails = settings.autoLoadImages && !settings.hideHotThumbnails;
 
   // Politely hydrate right-side image thumbnails for the currently visible top Hot Articles (48KB capped on native)
   useEffect(() => {
@@ -2042,7 +2040,7 @@ export const ArticleList = React.memo(function ArticleList({
                   key={w.id}
                   type="button"
                   onClick={() => setHotTimeWindow(w.id)}
-                  className={`relative z-10 flex min-h-[2rem] min-w-[2.125rem] items-center justify-center whitespace-nowrap rounded-lg px-2 py-1.5 transition-colors ${
+                  className={`relative z-10 flex min-h-[1.875rem] min-w-[2.125rem] items-center justify-center whitespace-nowrap rounded-lg px-2 py-1 transition-colors ${
                     hotTimeWindow === w.id
                       ? 'font-semibold text-[var(--accent-strong)]'
                       : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
@@ -2154,11 +2152,11 @@ export const ArticleList = React.memo(function ArticleList({
               role="group"
               aria-label="熱門文章排版"
               data-testid="hot-layout-toggle"
-              className="relative inline-grid shrink-0 grid-cols-2 items-center rounded-full bg-[var(--bg-segment-track)] p-0.5 text-xs font-medium @max-[20.5rem]:text-[0.71875rem]"
+              className="relative inline-grid shrink-0 grid-cols-2 items-center rounded-xl bg-[var(--bg-segment-track)] p-0.5 text-xs font-medium @max-[20.5rem]:text-[0.71875rem]"
             >
               <span
                 aria-hidden="true"
-                className="segment-active minptt-segment-indicator pointer-events-none absolute inset-y-0.5 left-0.5 w-[calc((100%-0.25rem)/2)] rounded-full bg-[var(--bg-segment-active)] shadow-xs"
+                className="segment-active minptt-segment-indicator pointer-events-none absolute inset-y-0.5 left-0.5 w-[calc((100%-0.25rem)/2)] rounded-lg bg-[var(--bg-segment-active)] shadow-xs"
                 style={{
                   transform: `translate3d(${(settings.hotFeedLayout === 'mixed' ? 1 : 0) * 100}%, 0, 0)`,
                 }}
@@ -2176,7 +2174,7 @@ export const ArticleList = React.memo(function ArticleList({
                     type="button"
                     aria-pressed={active}
                     onClick={() => updateSettings({ hotFeedLayout: opt.id })}
-                    className={`relative z-10 flex min-h-[1.875rem] items-center justify-center whitespace-nowrap rounded-full px-2.5 py-1 transition-colors @max-[20.5rem]:px-2 ${
+                    className={`relative z-10 flex min-h-[1.875rem] items-center justify-center whitespace-nowrap rounded-lg px-2.5 py-1 transition-colors @max-[20.5rem]:px-2 ${
                       active
                         ? 'font-semibold text-[var(--accent-strong)]'
                         : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
@@ -2679,7 +2677,6 @@ export const ArticleList = React.memo(function ArticleList({
                       selected={selected}
                       lastVisited={!selected && canonicalKey === activeLastVisitedKey}
                       read={isRead(art.board, art.id)}
-                      listDensity={settings.listDensity}
                       fontSize={settings.fontSize}
                       onSelect={handleSelectRow}
                       onOpenActions={handleOpenActions}
@@ -2723,13 +2720,7 @@ export const ArticleList = React.memo(function ArticleList({
         {/* Article Rows (Mixed Flat List or Grouped-by-Board Sections) */}
         {!requiresOver18 && visibleArticles.length > 0 && (
           isGroupedHotView ? (
-            <div
-              className={`no-touch-callout select-none ${
-                settings.listDensity === 'ultra'
-                  ? 'space-y-2 px-2.5 py-2'
-                  : 'space-y-[10px] px-[6px] py-[9px]'
-              }`}
-            >
+            <div className="no-touch-callout select-none space-y-[10px] px-[6px] py-[9px]">
               {hotBoardGroups.map((group) => (
                 <HotGroupedSection
                   key={group.key}
@@ -2754,7 +2745,6 @@ export const ArticleList = React.memo(function ArticleList({
                   }
                   isRead={isRead}
                   isBookmarked={isBookmarked}
-                  listDensity={settings.listDensity}
                   fontSize={settings.fontSize}
                   autoLoadImages={showHotThumbnails}
                   hotThumbs={hotThumbs}
@@ -2798,7 +2788,7 @@ export const ArticleList = React.memo(function ArticleList({
                     bookmarked={bookmarked}
                     isHotFeed={isHotFeed}
                     disableContentVisibility={isReversedBoardList}
-                    listDensity={settings.listDensity}
+                    reserveThumbHeight={isHotFeed && showHotThumbnails}
                     fontSize={settings.fontSize}
                     thumbKey={thumbKey}
                     thumbUrl={thumbUrl}
@@ -2929,7 +2919,6 @@ export const ArticleList = React.memo(function ArticleList({
                       selected={selected}
                       lastVisited={!selected && canonicalKey === activeLastVisitedKey}
                       read={isRead(art.board, art.id)}
-                      listDensity={settings.listDensity}
                       fontSize={settings.fontSize}
                       onSelect={handleSelectRow}
                       onOpenActions={handleOpenActions}

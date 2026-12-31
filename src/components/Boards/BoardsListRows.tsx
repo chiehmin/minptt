@@ -20,7 +20,6 @@ export interface BoardDirectoryRowProps {
   dataAttr: 'hot' | 'cls' | 'search';
   active: boolean;
   fav: boolean;
-  isUltraDensity: boolean;
   boardRowPadding: string;
   fontScale: Pick<BoardFontScaleConfig, 'boardName' | 'subtitle' | 'badge'>;
   getHotnessColorFn?: (nuser: number, raw: string) => string;
@@ -43,7 +42,6 @@ export const BoardDirectoryRow = React.memo(function BoardDirectoryRow({
   dataAttr,
   active,
   fav,
-  isUltraDensity,
   boardRowPadding,
   fontScale,
   getHotnessColorFn = getHotnessColor,
@@ -122,7 +120,7 @@ export const BoardDirectoryRow = React.memo(function BoardDirectoryRow({
         </button>
       </div>
       <p
-        className={`${isUltraDensity ? 'mt-0' : 'mt-0.5'} min-w-0 truncate text-[var(--text-secondary)] ${fontScale.subtitle}`}
+        className={`mt-0.5 min-w-0 truncate text-[var(--text-secondary)] ${fontScale.subtitle}`}
       >
         {title}
       </p>
@@ -134,7 +132,6 @@ export interface HotBoardRowProps {
   board: BoardInfo;
   active: boolean;
   fav: boolean;
-  isUltraDensity: boolean;
   boardRowPadding: string;
   fontScale: BoardFontScaleConfig;
   onSelectBoard: (board: string) => void;
@@ -145,7 +142,6 @@ export const HotBoardRow = React.memo(function HotBoardRow({
   board,
   active,
   fav,
-  isUltraDensity,
   boardRowPadding,
   fontScale,
   onSelectBoard,
@@ -162,7 +158,6 @@ export const HotBoardRow = React.memo(function HotBoardRow({
       dataAttr="hot"
       active={active}
       fav={fav}
-      isUltraDensity={isUltraDensity}
       boardRowPadding={boardRowPadding}
       fontScale={fontScale}
       onSelectBoard={onSelectBoard}
@@ -174,7 +169,6 @@ export const HotBoardRow = React.memo(function HotBoardRow({
 export type SavedArticleActionSource = 'touch' | 'contextmenu';
 
 interface SavedArticleRowInteractionProps {
-  isUltraDensity: boolean;
   boardItemPadding: string;
   fontScale: BoardFontScaleConfig;
   selectionMode: boolean;
@@ -209,7 +203,6 @@ const SavedArticleItemRow = React.memo(function SavedArticleItemRow({
   title,
   author,
   metaRight,
-  isUltraDensity,
   boardItemPadding,
   fontScale,
   selectionMode,
@@ -303,7 +296,7 @@ const SavedArticleItemRow = React.memo(function SavedArticleItemRow({
           )}
         </div>
         <p
-          className={`${isUltraDensity ? 'mt-0 truncate' : 'mt-0.5 line-clamp-2'} font-medium text-[var(--text-primary)] ${fontScale.boardName}`}
+          className={`mt-0.5 line-clamp-2 font-medium text-[var(--text-primary)] ${fontScale.boardName}`}
         >
           {title}
         </p>

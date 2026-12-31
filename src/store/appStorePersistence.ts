@@ -18,7 +18,6 @@ import {
   type HotFeedLayout,
   type HotGroupSort,
   type LayoutMode,
-  type ListDensity,
   type PersistedState,
   type PushColorStyle,
   type ReaderDockSide,
@@ -129,8 +128,7 @@ export const DEFAULT_STATE: PersistedState = {
     readerWidth: 'standard',
     layoutMode: 'auto',
     readTitleStyle: 'distinct',
-    listDensity: 'comfortable',
-    hideHotThumbnailsInUltra: true,
+    hideHotThumbnails: false,
     showBoardUnreadIndicator: false,
     autoLoadImages: true,
     showLinkPreviews: true,
@@ -139,7 +137,6 @@ export const DEFAULT_STATE: PersistedState = {
     autoTrackPosts: true,
     autoTrackPushes: true,
     notifyTrackedUpdates: true,
-    compactList: false,
     reverseArticleList: false,
     over18Confirmed: false,
     pwaBannerDismissed: false,
@@ -348,7 +345,6 @@ export const VALID_READER_DOCK_SIDES = new Set<ReaderDockSide>(['right', 'left']
 export const VALID_READER_WIDTHS = new Set<ReaderWidth>(['standard', 'wide', 'full']);
 export const VALID_LAYOUT_MODES = new Set<LayoutMode>(['auto', 'single']);
 export const VALID_READ_TITLE_STYLES = new Set<ReadTitleStyle>(['distinct', 'subtle']);
-export const VALID_LIST_DENSITIES = new Set<ListDensity>(['comfortable', 'compact', 'ultra']);
 export const VALID_HOT_FEED_LAYOUTS = new Set<HotFeedLayout>(['mixed', 'by-board']);
 export const VALID_HOT_GROUP_SORTS = new Set<HotGroupSort>(['hot', 'favorites', 'popularity']);
 export const VALID_STARTUP_PAGES = new Set<StartupPage>(['hot', 'favorites', 'hot_boards', 'last_board']);
@@ -559,20 +555,13 @@ export function loadState(): PersistedState {
       ? (rawSettings.layoutMode as LayoutMode)
       : DEFAULT_STATE.settings.layoutMode;
 
-    let resolvedListDensity: ListDensity;
-    if (VALID_LIST_DENSITIES.has(rawSettings.listDensity as ListDensity)) {
-      resolvedListDensity = rawSettings.listDensity as ListDensity;
-    } else if (rawSettings.compactList === true) {
-      resolvedListDensity = 'compact';
-    } else {
-      resolvedListDensity = DEFAULT_STATE.settings.listDensity;
-    }
-    const resolvedCompactList = resolvedListDensity !== 'comfortable';
-
-    const resolvedHideHotThumbnailsInUltra =
-      typeof rawSettings.hideHotThumbnailsInUltra === 'boolean'
-        ? rawSettings.hideHotThumbnailsInUltra
-        : DEFAULT_STATE.settings.hideHotThumbnailsInUltra;
+    const legacySettings = rawSettings as Record<string, unknown>;
+    const resolvedHideHotThumbnails =
+      typeof rawSettings.hideHotThumbnails === 'boolean'
+        ? rawSettings.hideHotThumbnails
+        : legacySettings.listDensity === 'ultra' && legacySettings.hideHotThumbnailsInUltra !== false
+          ? true
+          : DEFAULT_STATE.settings.hideHotThumbnails;
 
     const sanitizedHistory = sanitizeHistory(parsed.history);
     const sanitizedWatermarks = sanitizeBoardReadWatermarks(parsed.boardReadWatermarks);
@@ -614,8 +603,7 @@ export function loadState(): PersistedState {
         readTitleStyle: VALID_READ_TITLE_STYLES.has(rawSettings.readTitleStyle as ReadTitleStyle)
           ? (rawSettings.readTitleStyle as ReadTitleStyle)
           : DEFAULT_STATE.settings.readTitleStyle,
-        listDensity: resolvedListDensity,
-        hideHotThumbnailsInUltra: resolvedHideHotThumbnailsInUltra,
+        hideHotThumbnails: resolvedHideHotThumbnails,
         showBoardUnreadIndicator:
           typeof rawSettings.showBoardUnreadIndicator === 'boolean'
             ? rawSettings.showBoardUnreadIndicator
@@ -650,7 +638,6 @@ export function loadState(): PersistedState {
           typeof rawSettings.notifyTrackedUpdates === 'boolean'
             ? rawSettings.notifyTrackedUpdates
             : DEFAULT_STATE.settings.notifyTrackedUpdates,
-        compactList: resolvedCompactList,
         reverseArticleList:
           typeof rawSettings.reverseArticleList === 'boolean'
             ? rawSettings.reverseArticleList

@@ -28,7 +28,6 @@ export interface BoardClassBrowserProps {
   entries: BoardClassEntry[];
   loading: boolean;
   error: string | null;
-  isUltraDensity: boolean;
   boardRowPadding: string;
   fontScale: BoardClassFontScale;
   isBoardRowActive: (boardName: string) => boolean;
@@ -46,7 +45,6 @@ export const BoardClassBrowser = React.memo(function BoardClassBrowser({
   entries,
   loading,
   error,
-  isUltraDensity,
   boardRowPadding,
   fontScale,
   isBoardRowActive,
@@ -232,7 +230,7 @@ export const BoardClassBrowser = React.memo(function BoardClassBrowser({
                       </div>
                       {subtitleText && (
                         <p
-                          className={`${isUltraDensity ? 'mt-0' : 'mt-0.5'} min-w-0 truncate text-[var(--text-secondary)] ${fontScale.subtitle}`}
+                          className={`mt-0.5 min-w-0 truncate text-[var(--text-secondary)] ${fontScale.subtitle}`}
                         >
                           {subtitleText}
                         </p>
@@ -258,7 +256,6 @@ export const BoardClassBrowser = React.memo(function BoardClassBrowser({
                 dataAttr="cls"
                 active={active}
                 fav={fav}
-                isUltraDensity={isUltraDensity}
                 boardRowPadding={boardRowPadding}
                 fontScale={fontScale}
                 getHotnessColorFn={getHotnessColor}

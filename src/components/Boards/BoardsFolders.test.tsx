@@ -194,7 +194,6 @@ function renderBoardsPanel(options?: {
         theme: 'dark',
         fontSize,
         autoLoadImages: true,
-        compactList: false,
         reverseArticleList: false,
         over18Confirmed: false,
         pwaBannerDismissed: false,
@@ -389,7 +388,7 @@ describe('BoardsPanel PTT Favorite Folders UI', () => {
         )!;
         expectHasClasses(
           investFolder,
-          ['no-touch-callout', 'select-none', 'min-h-[2.75rem]', 'rounded-xl'],
+          ['no-touch-callout', 'select-none', 'min-h-[2.5rem]', 'rounded-xl'],
           'folder button',
         );
 
@@ -734,32 +733,22 @@ describe('BoardsPanel PTT Favorite Folders UI', () => {
     }
   });
 
-  it('applies py-1.5 padding to folder and nested child rows when listDensity is "ultra"', () => {
-    let latestStore!: ReturnType<typeof useAppStore>;
-    const ultraView = renderBoardsPanel({
-      onStoreReady: (s) => {
-        latestStore = s;
-      },
-    });
+  it('uses unified tightened padding for folder and nested child rows', () => {
+    const view = renderBoardsPanel({});
     try {
-      act(() => {
-        latestStore.updateSettings({ listDensity: 'ultra' });
-      });
-      const investBtn = ultraView.container.querySelector<HTMLButtonElement>(
+      const investBtn = view.container.querySelector<HTMLButtonElement>(
         '[data-testid="fav-folder-1"]',
       )!;
-      expectHasClasses(investBtn, ['py-1.5'], 'ultra folder button');
-      expect(investBtn.className).not.toContain('min-h-[2.75rem]');
+      expectHasClasses(investBtn, ['py-1.5', 'min-h-[2.5rem]'], 'folder button');
       act(() => {
         investBtn.click();
       });
-      const stockRow = ultraView.container.querySelector<HTMLElement>(
+      const stockRow = view.container.querySelector<HTMLElement>(
         '[data-favorite-board="Stock"][data-favorite-nested="true"]',
       )!;
-      expectHasClasses(stockRow, ['py-1.5'], 'ultra nested board row');
-      expect(stockRow.className).not.toContain('min-h-[3.5rem]');
+      expectHasClasses(stockRow, ['py-1.5', 'min-h-[3.125rem]'], 'nested board row');
     } finally {
-      ultraView.unmount();
+      view.unmount();
     }
   });
 });

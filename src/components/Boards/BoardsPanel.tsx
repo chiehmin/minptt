@@ -298,9 +298,8 @@ export const BoardsPanel = React.memo(function BoardsPanel({
   }, [pttFavoritesOwner]);
   const favoriteSyncState = useFavoriteSyncState();
   const fontScale = getBoardFontScaleClasses(settings.fontSize);
-  const isUltraDensity = settings.listDensity === 'ultra';
-  const boardRowPadding = isUltraDensity ? 'py-1.5' : fontScale.rowPadding;
-  const boardItemPadding = isUltraDensity ? 'py-1.5' : fontScale.itemPadding;
+  const boardRowPadding = fontScale.rowPadding;
+  const boardItemPadding = fontScale.itemPadding;
   const accountState = useBbsSessionSelector((s) => resolveBbsAccountState(s));
   const isSignedIn = accountState !== 'logged_out';
   const canManageSeparators = isSignedIn && isPttFavorites && !isDemoMode();
@@ -1813,9 +1812,9 @@ export const BoardsPanel = React.memo(function BoardsPanel({
             <button
               type="button"
               onClick={() => setTab('favorites')}
-              className={`relative z-10 flex min-h-[2.25rem] items-center justify-center gap-1 whitespace-nowrap rounded-lg px-0.5 py-2 transition-colors @max-[22rem]:gap-0.5 ${
+              className={`relative z-10 flex min-h-[2rem] items-center justify-center gap-1 whitespace-nowrap rounded-lg px-0.5 py-1.5 transition-colors @max-[22rem]:gap-0.5 ${
                 tab === 'favorites'
-                  ? 'font-semibold text-[var(--text-primary)]'
+                  ? 'font-semibold text-[var(--accent-strong)]'
                   : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
@@ -1825,9 +1824,9 @@ export const BoardsPanel = React.memo(function BoardsPanel({
             <button
               type="button"
               onClick={() => setTab('hot')}
-              className={`relative z-10 flex min-h-[2.25rem] items-center justify-center gap-1 whitespace-nowrap rounded-lg px-0.5 py-2 transition-colors @max-[22rem]:gap-0.5 ${
+              className={`relative z-10 flex min-h-[2rem] items-center justify-center gap-1 whitespace-nowrap rounded-lg px-0.5 py-1.5 transition-colors @max-[22rem]:gap-0.5 ${
                 tab === 'hot'
-                  ? 'font-semibold text-[var(--text-primary)]'
+                  ? 'font-semibold text-[var(--accent-strong)]'
                   : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
@@ -1844,9 +1843,9 @@ export const BoardsPanel = React.memo(function BoardsPanel({
                   setTab('cls');
                 }
               }}
-              className={`relative z-10 flex min-h-[2.25rem] items-center justify-center gap-1 whitespace-nowrap rounded-lg px-0.5 py-2 transition-colors @max-[22rem]:gap-0.5 ${
+              className={`relative z-10 flex min-h-[2rem] items-center justify-center gap-1 whitespace-nowrap rounded-lg px-0.5 py-1.5 transition-colors @max-[22rem]:gap-0.5 ${
                 tab === 'cls'
-                  ? 'font-semibold text-[var(--text-primary)]'
+                  ? 'font-semibold text-[var(--accent-strong)]'
                   : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
@@ -1857,9 +1856,9 @@ export const BoardsPanel = React.memo(function BoardsPanel({
               type="button"
               data-testid="boards-tab-bookmarks"
               onClick={() => setTab('bookmarks')}
-              className={`relative z-10 flex min-h-[2.25rem] items-center justify-center gap-1 whitespace-nowrap rounded-lg px-0.5 py-2 transition-colors @max-[22rem]:gap-0.5 ${
+              className={`relative z-10 flex min-h-[2rem] items-center justify-center gap-1 whitespace-nowrap rounded-lg px-0.5 py-1.5 transition-colors @max-[22rem]:gap-0.5 ${
                 tab === 'bookmarks'
-                  ? 'font-semibold text-[var(--text-primary)]'
+                  ? 'font-semibold text-[var(--accent-strong)]'
                   : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
@@ -1870,9 +1869,9 @@ export const BoardsPanel = React.memo(function BoardsPanel({
               type="button"
               data-testid="boards-tab-history"
               onClick={() => setTab('history')}
-              className={`relative z-10 flex min-h-[2.25rem] items-center justify-center gap-1 whitespace-nowrap rounded-lg px-0.5 py-2 transition-colors @max-[22rem]:gap-0.5 ${
+              className={`relative z-10 flex min-h-[2rem] items-center justify-center gap-1 whitespace-nowrap rounded-lg px-0.5 py-1.5 transition-colors @max-[22rem]:gap-0.5 ${
                 tab === 'history'
-                  ? 'font-semibold text-[var(--text-primary)]'
+                  ? 'font-semibold text-[var(--accent-strong)]'
                   : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
@@ -1883,7 +1882,7 @@ export const BoardsPanel = React.memo(function BoardsPanel({
         </div>
 
         {/* Search / Direct Board & #AID Jump Input (shown across all 5 tabs to prevent tab-switch layout jump) */}
-        <form onSubmit={handleSearchSubmit} className="px-3 pt-2.5 pb-2">
+        <form onSubmit={handleSearchSubmit} className="px-3 pt-2 pb-1.5">
           <div className="flex items-stretch gap-1.5">
             <div className="relative flex min-w-0 flex-1 items-center">
               <Search className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-[var(--text-muted)]" />
@@ -1898,7 +1897,7 @@ export const BoardsPanel = React.memo(function BoardsPanel({
                       ? '篩選瀏覽紀錄或貼上 #AID 網址...'
                       : '搜尋全站看板、#AID 代碼或網址...'
                 }
-                className={`w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-app)] py-2 pl-8 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none sm:text-xs ${
+                className={`w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-app)] py-1.5 pl-8 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none sm:text-xs ${
                   filter ? 'pr-9' : 'pr-3'
                 }`}
               />
@@ -2172,7 +2171,6 @@ export const BoardsPanel = React.memo(function BoardsPanel({
                       dataAttr="search"
                       active={isBoardRowActive(board.name)}
                       fav={isFavorite(board.name)}
-                      isUltraDensity={isUltraDensity}
                       boardRowPadding={boardRowPadding}
                       fontScale={fontScale}
                       onSelectBoard={onSelectBoard}
@@ -2205,7 +2203,6 @@ export const BoardsPanel = React.memo(function BoardsPanel({
                       dataAttr="search"
                       active={isBoardRowActive(board.name)}
                       fav={isFavorite(board.name)}
-                      isUltraDensity={isUltraDensity}
                       boardRowPadding={boardRowPadding}
                       fontScale={fontScale}
                       onSelectBoard={onSelectBoard}
@@ -2469,7 +2466,7 @@ export const BoardsPanel = React.memo(function BoardsPanel({
                       )}
                     </div>
                     <p
-                      className={`${isUltraDensity ? 'mt-0' : 'mt-0.5'} min-w-0 truncate text-[var(--text-secondary)] ${fontScale.subtitle}`}
+                      className={`mt-0.5 min-w-0 truncate text-[var(--text-secondary)] ${fontScale.subtitle}`}
                     >
                       {info?.title || '自訂最愛看板'}
                     </p>
@@ -2523,7 +2520,7 @@ export const BoardsPanel = React.memo(function BoardsPanel({
                       )}
                     </div>
                     <p
-                      className={`${isUltraDensity ? 'mt-0' : 'mt-0.5'} min-w-0 truncate text-[var(--text-secondary)] ${fontScale.subtitle}`}
+                      className={`mt-0.5 min-w-0 truncate text-[var(--text-secondary)] ${fontScale.subtitle}`}
                     >
                       {info?.title || '自訂最愛看板'}
                     </p>
@@ -2536,7 +2533,7 @@ export const BoardsPanel = React.memo(function BoardsPanel({
                     onClick={() => toggleFavorite(name)}
                     title="移出我的最愛"
                     aria-label={`移出我的最愛 ${displayName}`}
-                    className="-mr-2 flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[var(--text-muted)] transition active:scale-95 hover:bg-rose-500/15 hover:text-rose-400 md:-mr-1.5 md:h-8 md:w-8"
+                    className="-mr-2 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[var(--text-muted)] transition active:scale-95 hover:bg-rose-500/15 hover:text-rose-400 md:-mr-1.5 md:h-8 md:w-8"
                   >
                     <X className="h-4 w-4" />
                   </button>
@@ -2659,9 +2656,9 @@ export const BoardsPanel = React.memo(function BoardsPanel({
                 }
                 onTouchEnd={interactive ? clearSeparatorHold : undefined}
                 onTouchCancel={interactive ? clearSeparatorHold : undefined}
-                className={`group no-touch-callout relative flex select-none items-center rounded-xl px-2.5 transition-colors motion-reduce:transition-none ${
-                  isUltraDensity ? 'min-h-[1.75rem] py-1.5' : 'min-h-[2rem] py-2'
-                } ${interactive ? 'hover:bg-[var(--bg-hover)]/60' : ''}`}
+                className={`group no-touch-callout relative flex min-h-[1.875rem] select-none items-center rounded-xl px-2.5 py-1.5 transition-colors motion-reduce:transition-none ${
+                  interactive ? 'hover:bg-[var(--bg-hover)]/60' : ''
+                }`}
               >
                 <div
                   className={`flex min-w-0 flex-1 items-center gap-2.5 px-1 ${
@@ -2770,7 +2767,7 @@ export const BoardsPanel = React.memo(function BoardsPanel({
                     )}
                   </div>
                   <p
-                    className={`${isUltraDensity ? 'mt-0' : 'mt-0.5'} min-w-0 truncate text-[var(--text-secondary)] ${fontScale.subtitle}`}
+                    className={`mt-0.5 min-w-0 truncate text-[var(--text-secondary)] ${fontScale.subtitle}`}
                   >
                     {info?.title || '自訂最愛看板'}
                   </p>
@@ -2832,9 +2829,7 @@ export const BoardsPanel = React.memo(function BoardsPanel({
                   data-folder-key={stableFolderKey}
                   aria-expanded={isExpanded}
                   onClick={() => toggleFolderExpanded(stableFolderKey)}
-                  className={`no-touch-callout group flex w-full select-none items-center justify-between gap-2 rounded-xl px-2 text-left transition-colors ${
-                    isUltraDensity ? 'py-1.5' : 'min-h-[2.75rem] py-2'
-                  } ${
+                  className={`no-touch-callout group flex min-h-[2.5rem] w-full select-none items-center justify-between gap-2 rounded-xl px-2 py-1.5 text-left transition-colors ${
                     isExpanded
                       ? 'bg-[var(--bg-elevated)]/80 text-[var(--text-primary)]'
                       : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
@@ -3027,7 +3022,6 @@ export const BoardsPanel = React.memo(function BoardsPanel({
                   board={board}
                   active={isBoardRowActive(board.name)}
                   fav={isFavorite(board.name)}
-                  isUltraDensity={isUltraDensity}
                   boardRowPadding={boardRowPadding}
                   fontScale={fontScale}
                   onSelectBoard={onSelectBoard}
@@ -3044,7 +3038,6 @@ export const BoardsPanel = React.memo(function BoardsPanel({
             entries={currentClsEntries}
             loading={clsLoading}
             error={clsError}
-            isUltraDensity={isUltraDensity}
             boardRowPadding={boardRowPadding}
             fontScale={fontScale}
             isBoardRowActive={isBoardRowActive}
@@ -3102,7 +3095,6 @@ export const BoardsPanel = React.memo(function BoardsPanel({
                   <BookmarkItemRow
                     key={key}
                     bookmark={bm}
-                    isUltraDensity={isUltraDensity}
                     boardItemPadding={boardItemPadding}
                     fontScale={fontScale}
                     selectionMode={savedArticleSelectActive}
@@ -3193,7 +3185,6 @@ export const BoardsPanel = React.memo(function BoardsPanel({
                   <HistoryItemRow
                     key={key}
                     item={item}
-                    isUltraDensity={isUltraDensity}
                     boardItemPadding={boardItemPadding}
                     fontScale={fontScale}
                     selectionMode={savedArticleSelectActive}

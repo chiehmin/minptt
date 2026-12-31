@@ -224,7 +224,7 @@ export function ArticleActionSheet({
 
         <div
           ref={articleActionSwipe.scrollRef}
-          className="no-touch-callout mt-2.5 flex-1 select-none space-y-1 overflow-y-auto overscroll-contain pb-3 sm:pb-0"
+          className="no-touch-callout mt-1.5 flex-1 select-none space-y-0.5 overflow-y-auto overscroll-contain pb-2 sm:pb-0"
         >
           {!art.id.startsWith('optimistic-') && (
             <button
@@ -241,7 +241,7 @@ export function ArticleActionSheet({
                 safeClose();
                 onNotify('ok', bookmarked ? '已取消收藏' : '已收藏文章');
               }}
-              className="no-touch-callout flex min-h-[2.75rem] w-full select-none items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] disabled:opacity-45"
+              className="no-touch-callout flex min-h-[2.375rem] w-full select-none items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] disabled:opacity-45"
             >
               <Bookmark
                 className={`h-4 w-4 shrink-0 ${
@@ -273,7 +273,7 @@ export function ArticleActionSheet({
                   onNotify('ok', res.tracked ? '已加入推文追蹤' : '已取消追蹤');
                 }
               }}
-              className="no-touch-callout flex min-h-[2.75rem] w-full select-none items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] disabled:opacity-45"
+              className="no-touch-callout flex min-h-[2.375rem] w-full select-none items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] disabled:opacity-45"
             >
               {isArticleTracked ? (
                 <>
@@ -297,7 +297,7 @@ export function ArticleActionSheet({
                 safeClose();
                 onSearch(`thread:${art.cleanTitle}`, isHotFeed ? art.board : undefined);
               }}
-              className="no-touch-callout flex min-h-[2.75rem] w-full select-none items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] disabled:opacity-45"
+              className="no-touch-callout flex min-h-[2.375rem] w-full select-none items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] disabled:opacity-45"
             >
               <Layers className="h-4 w-4 shrink-0 text-[var(--accent-strong)]" />
               {isHotFeed ? `在 ${art.board} 搜尋同標題討論串` : '搜尋同標題討論串'}
@@ -312,7 +312,7 @@ export function ArticleActionSheet({
                 safeClose();
                 onSearch(`author:${authorClean}`, isHotFeed ? art.board : undefined);
               }}
-              className="no-touch-callout flex min-h-[2.75rem] w-full select-none items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] disabled:opacity-45"
+              className="no-touch-callout flex min-h-[2.375rem] w-full select-none items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] disabled:opacity-45"
             >
               <User className="h-4 w-4 shrink-0 text-sky-400" />
               {isHotFeed
@@ -336,7 +336,7 @@ export function ArticleActionSheet({
                   onNotify('ok', '已複製文章連結');
                 }
               }}
-              className="no-touch-callout flex min-h-[2.75rem] w-full select-none items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] disabled:opacity-45"
+              className="no-touch-callout flex min-h-[2.375rem] w-full select-none items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] disabled:opacity-45"
             >
               <Share2 className="h-4 w-4 shrink-0 text-emerald-400" />
               分享／複製文章網址
@@ -352,7 +352,7 @@ export function ArticleActionSheet({
                 onMarkReadUpTo(art);
                 safeClose();
               }}
-              className="no-touch-callout flex min-h-[2.75rem] w-full select-none items-center gap-3 rounded-xl px-3 py-2 text-left transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] disabled:opacity-45"
+              className="no-touch-callout flex min-h-[2.375rem] w-full select-none items-center gap-2.5 rounded-xl px-3 py-1.5 text-left transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] disabled:opacity-45"
             >
               <CheckCheck className="h-4 w-4 shrink-0 text-amber-400" />
               <span className="min-w-0 flex-1">
@@ -380,7 +380,7 @@ export function ArticleActionSheet({
                 }
                 safeClose();
               }}
-              className="no-touch-callout flex min-h-[2.75rem] w-full select-none items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-rose-400 transition active:bg-rose-500/15 hover:bg-rose-500/10 disabled:opacity-45"
+              className="no-touch-callout flex min-h-[2.375rem] w-full select-none items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-rose-400 transition active:bg-rose-500/15 hover:bg-rose-500/10 disabled:opacity-45"
             >
               <Ban className="h-4 w-4 shrink-0" />
               {authorBlocked
@@ -398,7 +398,7 @@ export function ArticleActionSheet({
                 safeClose();
                 onReportArticle(art);
               }}
-              className="no-touch-callout flex min-h-[2.75rem] w-full select-none items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-rose-400 transition active:bg-rose-500/15 hover:bg-rose-500/10 disabled:opacity-45"
+              className="no-touch-callout flex min-h-[2.375rem] w-full select-none items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-rose-400 transition active:bg-rose-500/15 hover:bg-rose-500/10 disabled:opacity-45"
             >
               <Flag className="h-4 w-4 shrink-0" />
               檢舉／隱藏此文章
@@ -406,7 +406,7 @@ export function ArticleActionSheet({
           )}
 
           {canManageOwnArticle && (
-            <div className="mt-1.5 space-y-1 border-t border-[var(--border-subtle)] pt-1.5">
+            <div className="mt-1 space-y-0.5 border-t border-[var(--border-subtle)] pt-1">
               {!confirmDelete && (
                 <button
                   type="button"
@@ -415,7 +415,7 @@ export function ArticleActionSheet({
                     safeClose();
                     onEditArticle?.(art);
                   }}
-                  className="no-touch-callout flex min-h-[2.75rem] w-full select-none items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] disabled:opacity-45"
+                  className="no-touch-callout flex min-h-[2.375rem] w-full select-none items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] disabled:opacity-45"
                 >
                   <Pencil className="h-4 w-4 shrink-0 text-[var(--accent-strong)]" />
                   編輯文章
@@ -428,7 +428,7 @@ export function ArticleActionSheet({
                     setConfirmDelete(true);
                     setDeleteError(null);
                   }}
-                  className="no-touch-callout flex min-h-[2.75rem] w-full select-none items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-rose-400 transition active:bg-rose-500/15 hover:bg-rose-500/10"
+                  className="no-touch-callout flex min-h-[2.375rem] w-full select-none items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-semibold text-rose-400 transition active:bg-rose-500/15 hover:bg-rose-500/10"
                 >
                   <Trash2 className="h-4 w-4 shrink-0" />
                   刪除文章

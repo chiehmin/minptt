@@ -434,7 +434,6 @@ describe('ArticleList filters, search presets, #AID/URL jump, Escape, Over-18 & 
           theme: 'dark',
           fontSize: 'xl',
           autoLoadImages: true,
-          compactList: false,
           reverseArticleList: false,
           over18Confirmed: true,
           hotFeedLayout: 'by-board',
@@ -511,55 +510,41 @@ describe('ArticleList filters, search presets, #AID/URL jump, Escape, Over-18 & 
     hotView.unmount();
   });
 
-  it('renders single-line truncated ultra-compact rows when listDensity is "ultra" and preserves comfortable/compact padding', () => {
-    // 1. Comfortable (default) -> py-3
-    const comfortView = renderWithStore(<ArticleList {...makeDefaultProps()} />);
-    const comfortRow = comfortView.container.querySelector(
+  it('renders unified row spacing on board and pinned rows regardless of legacy persisted listDensity', () => {
+    const view = renderWithStore(<ArticleList {...makeDefaultProps()} />);
+    const row = view.container.querySelector(
       '[data-testid="article-list-items"] button',
     ) as HTMLButtonElement;
-    expect(comfortRow.getAttribute('data-density')).toBe('comfortable');
-    expect(comfortRow.className.split(/\s+/)).toContain('py-3');
-    comfortView.unmount();
-
-    // 2. Compact -> py-2
-    window.localStorage.setItem(
-      'minptt_state_v1',
-      JSON.stringify({ settings: { listDensity: 'compact' } }),
+    expect(row.getAttribute('data-density')).toBeNull();
+    expect(row.className.split(/\s+/)).toEqual(
+      expect.arrayContaining(['py-2.5', 'pl-[5px]', 'pr-[8px]', 'gap-[6px]']),
     );
-    const compactView = renderWithStore(<ArticleList {...makeDefaultProps()} />);
-    const compactRow = compactView.container.querySelector(
-      '[data-testid="article-list-items"] button',
-    ) as HTMLButtonElement;
-    expect(compactRow.getAttribute('data-density')).toBe('compact');
-    expect(compactRow.className.split(/\s+/)).toContain('py-2');
-    compactView.unmount();
+    expect(row.querySelector('[data-testid="article-row-gutter"]')?.className).toContain('2rem');
+    view.unmount();
 
-    // 3. Ultra -> py-1, compact push pill, single-line truncated title with leading-tight, and compact pinned row
+    // Legacy persisted listDensity values are safely ignored without changing row layout
     window.localStorage.setItem(
       'minptt_state_v1',
       JSON.stringify({ settings: { listDensity: 'ultra' } }),
     );
-    const ultraView = renderWithStore(<ArticleList {...makeDefaultProps()} />);
-    const ultraRow = ultraView.container.querySelector(
+    const legacyView = renderWithStore(<ArticleList {...makeDefaultProps()} />);
+    const legacyRow = legacyView.container.querySelector(
       '[data-testid="article-list-items"] button',
     ) as HTMLButtonElement;
-    expect(ultraRow.getAttribute('data-density')).toBe('ultra');
-    expect(ultraRow.className.split(/\s+/)).toContain('py-1');
-    expect(ultraRow.className).not.toContain('min-h-[4.875rem]');
-    expect(ultraRow.innerHTML).toContain('truncate');
-    expect(ultraRow.innerHTML).toContain('leading-tight');
-    expect(ultraRow.innerHTML).toContain('text-[length:calc(0.84375rem*var(--list-font-scale,1))]');
+    expect(legacyRow.getAttribute('data-density')).toBeNull();
+    expect(legacyRow.className.split(/\s+/)).toContain('py-2.5');
+    expect(legacyRow.className).not.toContain('min-h-[4rem]');
 
-    const pinnedToggle = ultraView.container.querySelector(
+    const pinnedToggle = legacyView.container.querySelector(
       '[data-testid="pinned-articles-section"] button',
     ) as HTMLButtonElement;
     act(() => pinnedToggle.click());
-    const ultraPinnedRow = ultraView.container.querySelectorAll(
+    const pinnedRow = legacyView.container.querySelectorAll(
       '[data-testid="pinned-articles-section"] button',
     )[1] as HTMLButtonElement;
-    expect(ultraPinnedRow.getAttribute('data-density')).toBe('ultra');
-    expect(ultraPinnedRow.className.split(/\s+/)).toContain('py-1');
-    ultraView.unmount();
+    expect(pinnedRow.getAttribute('data-density')).toBeNull();
+    expect(pinnedRow.className.split(/\s+/)).toContain('py-2');
+    legacyView.unmount();
   });
 
   it('applies --text-read and data-read to read ArticleRow and PinnedArticleRow in both normal and reversed modes (#51)', () => {
@@ -1612,7 +1597,6 @@ describe('ArticleList filters, search presets, #AID/URL jump, Escape, Over-18 & 
       activeThreadKey: null,
       isRead: () => false,
       isBookmarked: () => false,
-      listDensity: 'comfortable',
       fontSize: 'md',
       autoLoadImages: false,
       hotThumbs: {},

@@ -2044,7 +2044,7 @@ async function main() {
       await saveShot(cdp, opts.outDir, 'mobile-same-thread-light.png');
     });
 
-    await runCheck('Mobile: OLED theme, font scale (80%/150% + article), 3 list densities, push color & (無標題) article', async () => {
+    await runCheck('Mobile: OLED theme, font scale (80%/150% + article), hideHotThumbnails toggle, push color & (無標題) article', async () => {
       // 1. Open (無標題) article directly & return without infinite render / error (T0-5).
       await navigateHash(cdp, '#/Test/M.1798000598.A.000');
       await waitForArticleTitle(cdp, '(無標題)');
@@ -2142,43 +2142,39 @@ async function main() {
       );
       await setRange('#settings-article-font-scale-input', 120);
 
-      // 4. Verify 3 list densities (comfortable -> compact -> ultra) strictly shrink Hot row height.
-      const measureHotRowHeight = async (density) => {
-        await clickButtonByText(cdp, '[data-testid="mobile-bottom-nav"]', '設定');
-        await waitUntil(
-          cdp,
-          `Boolean(document.querySelector('[data-testid="settings-list-density-${density}"]'))`,
-          6_000,
-          `density ${density} button`,
-        );
-        await clickSelector(cdp, `[data-testid="settings-list-density-${density}"]`);
-        await delay(100);
-        await clickButtonByText(cdp, '[data-testid="mobile-bottom-nav"]', '熱門');
-        await waitUntil(
-          cdp,
-          `Boolean(document.querySelector('[data-article-key]'))`,
-          6_000,
-          `hot list row (${density})`,
-        );
-        await delay(150);
-        await assertNoHorizontalOverflow(cdp, `mobile-hot-oled-${density}-150`);
-        return evalJs(
-          cdp,
-          `(() => {
-            const rows = Array.from(document.querySelectorAll('[data-article-key]')).slice(0, 5);
-            return rows.length ? rows.reduce((sum, r) => sum + r.getBoundingClientRect().height, 0) / rows.length : 0;
-          })()`,
-        );
-      };
-      const hComfort = await measureHotRowHeight('comfortable');
-      const hCompact = await measureHotRowHeight('compact');
-      const hUltra = await measureHotRowHeight('ultra');
+      // 4. Verify listDensity selector is removed and standalone hideHotThumbnails toggle omits thumbnails cleanly.
+      const hasLegacyDensity = await evalJs(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="settings-list-density"]'))`,
+      );
+      assert(!hasLegacyDensity, 'Expected legacy settings-list-density control to be removed');
+      await waitUntil(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="settings-hide-hot-thumbs"]'))`,
+        6_000,
+        'hideHotThumbnails toggle',
+      );
+      await clickSelector(cdp, '[data-testid="settings-hide-hot-thumbs"]');
+      await delay(100);
+      await clickButtonByText(cdp, '[data-testid="mobile-bottom-nav"]', '熱門');
+      await waitUntil(
+        cdp,
+        `Boolean(document.querySelector('[data-article-key]'))`,
+        6_000,
+        'hot list row (hidden thumbnails)',
+      );
+      await delay(150);
+      await assertNoHorizontalOverflow(cdp, 'mobile-hot-oled-no-thumbs-150');
+      const hiddenThumbCount = await evalJs(
+        cdp,
+        `document.querySelectorAll('[data-article-key] img').length`,
+      );
       assert(
-        hComfort > 0 && hComfort >= hCompact && hCompact > hUltra,
-        `Expected Hot row heights comfortable >= compact > ultra, got ${hComfort.toFixed(1)} / ${hCompact.toFixed(1)} / ${hUltra.toFixed(1)}`,
+        hiddenThumbCount === 0,
+        `Expected 0 hot thumbnail <img> elements when hideHotThumbnails is enabled, got ${hiddenThumbCount}`,
       );
 
-      // 5. Reset font scale, independent article scale, density, and push color back to defaults.
+      // 5. Reset font scale, independent article scale, hideHotThumbnails, and push color back to defaults.
       await clickButtonByText(cdp, '[data-testid="mobile-bottom-nav"]', '設定');
       await waitUntil(
         cdp,
@@ -2188,7 +2184,7 @@ async function main() {
       );
       await clickSelector(cdp, '[data-testid="settings-font-scale-reset"]');
       await clickSelector(cdp, '[data-testid="settings-article-font-scale-toggle"]');
-      await clickSelector(cdp, '[data-testid="settings-list-density-comfortable"]');
+      await clickSelector(cdp, '[data-testid="settings-hide-hot-thumbs"]');
       await clickSelector(cdp, '[data-testid="settings-push-color-style-modern"]');
       await delay(120);
     });

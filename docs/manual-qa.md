@@ -5,7 +5,7 @@
 > **分工原則**：CI 已透過四層自動化覆蓋絕大多數邏輯、協定、版面與原生殼層回歸：
 > - **離線單元與合約測試（`npm run test`）**：1,300+ 項解析器、Store、多封包 BBS 狀態機、Native bridge 合約（含 `NSCameraUsageDescription` 與發佈 workflow 隔離）與防 DDoS 測試。
 > - **真實 Docker `pttbbs` + 全端瀏覽器 E2E（`.github/workflows/bbs-e2e.yml`）**：同時跑 `classic` 與 `CONFIG_NEST` 真實 `mbbsd` + `svc` 容器（0 正式站流量），除了 `docker.integration.test.ts` 完整 BBS 協定外，還執行 `scripts/verify-fullstack-bbs.mjs`（Chrome CDP + Docker `pttbbs` + 假延遲 404／舊列表 `www.ptt.cc`），一條龍驗證「UI 登入 → 發文樂觀出現 → 404 立刻開啟 → 立刻推文 → 200 去重 → 刪文 → 舊快取重整與整頁重開 tombstone 不復活不重複」。
-> - **真實 Chrome CDP UI E2E（`npm run verify:ui`，已接入 `mobile.yml` `ui-verify`）**：100% 離線驗證手機／平板／桌面、深色／OLED／淺色主題、字體縮放、3 段列表密度、看板模式／ANSI 誤判、500 樓捲動與 Lightbox 關閉無殘留遮罩、`(無標題)` 文章、同標題上色、連結預覽與 0 `console.error`。
+> - **真實 Chrome CDP UI E2E（`npm run verify:ui`，已接入 `mobile.yml` `ui-verify`）**：100% 離線驗證手機／平板／桌面、深色／OLED／淺色主題、字體縮放、隱藏熱門縮圖開關、看板模式／ANSI 誤判、500 樓捲動與 Lightbox 關閉無殘留遮罩、`(無標題)` 文章、同標題上色、連結預覽與 0 `console.error`。
 > - **真實原生模擬器 E2E（`.github/workflows/native-verify.yml`）**：在改動原生層或 `v*` tag 時以獨立測試包（絕不與發佈包共用）跑真實 `xcode-27` iOS Simulator（`npm run verify:ios`）與 `ubuntu-latest` KVM Android Emulator（`npm run verify:android`），涵蓋安裝冷啟動、版號、Keychain/Keystore、allowlist/SSRF、GIF 清 EXIF（保留 2-frame 動圖並拒偽裝 JPEG）、輸入框聚焦不放大、`BottomSheet` 硬體返回鍵關閉、Android 單返回存活／逾 2 秒重置／雙返回退出，以及分享面板啟動；`v*` tag 或手動觸發 `live_http=true` 還會執行無 BBS 登入的真實 HTTPS 檢查（`www.ptt.cc`、`saveImage`、`shortenUrl`、PNG + 2-frame GIF 上傳、`fetchLinkPreview`、`openBrowser`）。
 >
 > **人工實機驗證**只需專注於模擬器與 Docker **物理上測不到**的項目：商店正式簽章與覆蓋升級、iPhone 實體相機拍照、以及正式站 `wss://ws.ptt.cc/bbs`（受 PTT DDoS/BOT 政策限制不可由 CI 登入）。
@@ -123,9 +123,9 @@
   - 可左右滑切換、雙指縮放、點放大鈕。
   - 向下滑動關閉的瞬間（動畫途中）快速點一下螢幕或放大鈕，關閉後**不會**留下透明全螢幕遮罩擋住閱讀器操作。 *(`✅ CI 自動驗證：Chrome CDP verify:ui` 已驗證 `Escape` 關閉後無殘留 `fixed inset-0` 遮罩與 `elementFromPoint` 穿透；實機僅需在改動手勢動畫時抽測)*
 
-### `T1-2` 字體縮放、列表密度與 3 種主題 *(`✅ CI 自動驗證：Chrome CDP verify:ui`)*
+### `T1-2` 字體縮放、熱門縮圖開關與 3 種主題 *(`✅ CI 自動驗證：Chrome CDP verify:ui`)*
 - [ ] 設定頁拖動連續字體縮放（試 `80%`、`100%`、`130%`、`150%`）與「文章字體獨立縮放」，列表與內文皆正確縮放且可讀。
-- [ ] 切換 3 段列表密度（舒適／精簡／極致緊湊）與「極致緊湊隱藏熱門縮圖」，顯示正確。
+- [ ] 切換「隱藏熱門文章縮圖」，熱門文章列表右側縮圖即時隱藏且不預載，顯示正確。
 - [ ] 切換「推文顏色樣式」（現代／經典），在**深色／OLED／淺色**三個主題下皆清晰可辨。
 - [ ] 淺色模式下實心主色按鈕為深底白字（或清楚對比），Lightbox 維持暗底不被淺色反白影響。
 
@@ -202,7 +202,7 @@
 | FIFO 佇列／併發去重、我的最愛新增／排序／分隔線／移除持久化 | ✅ `Docker pttbbs E2E` + `T1-4`（空資料夾／跨資料夾拖曳） |
 | 信箱空箱快返、自寄、自存底稿、多頁閱讀、未讀轉已讀、指紋不符阻擋與精準刪中段信 | ✅ `Docker pttbbs E2E`（`classic` 含 `fs-mail-utf8-export.patch` + `nest` `mailbox.svc`） |
 | `(無標題)` 文章開啟／返回、Lightbox 關閉無殘留遮罩、500 樓單調捲動（#54） | ✅ `Chrome CDP verify:ui`（`mobile.yml`）+ `T0-5`、`T1-1` |
-| 深色／OLED／淺色主題、連續字體縮放（`80%`–`150%` + 獨立文章字級）、3 段列表密度、推文配色 | ✅ `Chrome CDP verify:ui`（`mobile.yml`） |
+| 深色／OLED／淺色主題、連續字體縮放（`80%`–`150%` + 獨立文章字級）、隱藏熱門縮圖開關、推文配色 | ✅ `Chrome CDP verify:ui`（`mobile.yml`） |
 | `i.verb.tw` Referer 與 CORS blob 回復（#75）、全站看板分類（#74）、平板緊湊雙欄（#71）、同標題上色與最後閱讀標記 | ✅ `Chrome CDP verify:ui`（`mobile.yml`） |
 | iOS 相機權限、鍵盤視窗鎖定、搖晃不跳還原、動態字體 | `T0-5`、`T2-2`（實機） |
 | Android 首頁雙返回退出、系統返回逐層關閉、Chrome Custom Tabs、圖片儲存 | `T2-3`（實機） |

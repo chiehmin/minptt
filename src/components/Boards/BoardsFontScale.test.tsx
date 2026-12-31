@@ -170,7 +170,6 @@ function seedState(
         theme: 'dark',
         fontSize,
         autoLoadImages: true,
-        compactList: false,
         over18Confirmed: false,
         pwaBannerDismissed: false,
         appendPostSignature: true,
@@ -495,27 +494,27 @@ describe('BoardsPanel font scaling (BOARD_FONT_SCALE_CLASSES)', () => {
     view.unmount();
   });
 
-  it('applies tighter py-1.5 padding in ultra density for favorite and hot rows while keeping comfortable/compact unchanged', () => {
-    const ultraFav = renderPanel({
+  it('uses unified tightened row padding and accent-strong active segmented tab text', () => {
+    const favView = renderPanel({
       fontSize: 'md',
       activeTab: 'favorites',
-      extraSettings: { listDensity: 'ultra' },
     });
-    const mobileRow = ultraFav.container.querySelector('[data-favorite-board="MobileComm"]')!;
-    expectHasClasses(mobileRow, ['py-1.5'], 'ultra favorite row');
-    expect(mobileRow.className).not.toContain('min-h-[3.5rem]');
+    const favTabBtn = Array.from(favView.container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === '最愛',
+    )!;
+    expectHasClasses(favTabBtn, ['min-h-[2rem]', 'text-[var(--accent-strong)]'], 'active favorites tab');
+    const mobileRow = favView.container.querySelector('[data-favorite-board="MobileComm"]')!;
+    expectHasClasses(mobileRow, ['py-1.5', 'min-h-[3.125rem]'], 'favorite row');
     expect(mobileRow.querySelector('p')?.className).toContain('truncate');
-    ultraFav.unmount();
+    favView.unmount();
 
-    const ultraHot = renderPanel({
+    const hotView = renderPanel({
       fontSize: 'md',
       activeTab: 'hot',
-      extraSettings: { listDensity: 'ultra' },
     });
-    const stockRow = ultraHot.container.querySelector('[data-hot-board="Stock"]')!;
-    expectHasClasses(stockRow, ['py-1.5'], 'ultra hot row');
-    expect(stockRow.className).not.toContain('min-h-[3.5rem]');
-    ultraHot.unmount();
+    const stockRow = hotView.container.querySelector('[data-hot-board="Stock"]')!;
+    expectHasClasses(stockRow, ['py-1.5', 'min-h-[3.125rem]'], 'hot row');
+    hotView.unmount();
   });
 
   it('opens a HotBoardRow once from header button or full-width subtitle without triggering navigation when toggling the star', () => {

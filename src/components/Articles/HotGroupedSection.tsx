@@ -4,7 +4,7 @@ import type { ArticleSummary } from '../../../shared/types';
 import { getThumbCacheKey } from '../../lib/hotThumbnailHydrator';
 import { EASE_OUT_EXPO, prefersReducedMotion } from '../../lib/motion';
 import { makeArticleKey, normalizeArticleKey } from '../../store/appStorePersistence';
-import type { FontSizeScale, ListDensity } from '../../store/useAppStore';
+import type { FontSizeScale } from '../../store/useAppStore';
 import { ArticleRow } from './ArticleRow';
 import {
   getArticleFontScale,
@@ -29,7 +29,6 @@ export interface HotGroupedSectionProps {
   activeThreadKey?: string | null;
   isRead: (board: string, id: string) => boolean;
   isBookmarked: (board: string, id: string) => boolean;
-  listDensity: ListDensity;
   fontSize: FontSizeScale;
   autoLoadImages: boolean;
   hotThumbs: Record<string, string>;
@@ -52,7 +51,6 @@ export function areHotGroupedSectionPropsEqual(
     prev.selectedArticleKey !== next.selectedArticleKey ||
     prev.lastVisitedArticleKey !== next.lastVisitedArticleKey ||
     prev.activeThreadKey !== next.activeThreadKey ||
-    prev.listDensity !== next.listDensity ||
     prev.fontSize !== next.fontSize ||
     prev.autoLoadImages !== next.autoLoadImages ||
     prev.onOpenBoard !== next.onOpenBoard ||
@@ -101,7 +99,6 @@ export const HotGroupedSection = React.memo(function HotGroupedSection({
   activeThreadKey = null,
   isRead,
   isBookmarked,
-  listDensity,
   fontSize,
   autoLoadImages,
   hotThumbs,
@@ -114,7 +111,6 @@ export const HotGroupedSection = React.memo(function HotGroupedSection({
   onThumbError,
 }: HotGroupedSectionProps) {
   const fontScale = getArticleFontScale(fontSize);
-  const isUltra = listDensity === 'ultra';
   const remainingCount = group.articles.length - HOT_GROUP_INITIAL_LIMIT;
   const initialArticles =
     remainingCount > 0 ? group.articles.slice(0, HOT_GROUP_INITIAL_LIMIT) : group.articles;
@@ -210,7 +206,7 @@ export const HotGroupedSection = React.memo(function HotGroupedSection({
         isHotFeed={true}
         showBoardBadge={false}
         disableContentVisibility={disableContentVisibility}
-        listDensity={listDensity}
+        reserveThumbHeight={autoLoadImages}
         fontSize={fontSize}
         thumbKey={thumbKey}
         thumbUrl={thumbUrl}
@@ -225,18 +221,10 @@ export const HotGroupedSection = React.memo(function HotGroupedSection({
   return (
     <section
       data-testid={`hot-board-section-${group.board}`}
-      className={`no-touch-callout select-none overflow-hidden border border-[var(--border-subtle)] bg-[var(--bg-surface)]/85 shadow-xs ${
-        isUltra ? 'rounded-2xl' : 'rounded-[12px]'
-      }`}
+      className="no-touch-callout select-none overflow-hidden rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]/85 shadow-xs"
     >
-      <div
-        className={`flex items-center justify-between border-b border-[var(--border-subtle)]/60 bg-[var(--bg-elevated)]/35 ${
-          isUltra ? 'gap-2 px-2.5 py-1' : 'gap-[6px] py-[6px] pl-[10px] pr-[8px]'
-        }`}
-      >
-        <div
-          className={`flex min-w-0 flex-1 items-baseline ${isUltra ? 'gap-2' : 'gap-[6px]'}`}
-        >
+      <div className="flex items-center justify-between gap-[6px] border-b border-[var(--border-subtle)]/60 bg-[var(--bg-elevated)]/35 py-[6px] pl-[10px] pr-[8px]">
+        <div className="flex min-w-0 flex-1 items-baseline gap-[6px]">
           <h2
             className={`shrink-0 font-bold tracking-tight text-[var(--text-primary)] ${fontScale.groupHeaderTitle}`}
           >
@@ -252,9 +240,7 @@ export const HotGroupedSection = React.memo(function HotGroupedSection({
           type="button"
           aria-label={`進入 ${group.board} 看板`}
           onClick={() => onOpenBoard(group.board)}
-          className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-lg font-medium text-[var(--accent-strong)] transition active:scale-95 hover:bg-[var(--accent-soft)] ${
-            isUltra ? 'min-h-[1.75rem] px-2 py-0.5' : '-mr-1.5 min-h-[2.125rem] px-1.5 py-1'
-          } ${fontScale.groupHeaderAction}`}
+          className={`-mr-1.5 inline-flex min-h-[2.125rem] shrink-0 items-center whitespace-nowrap rounded-lg px-1.5 py-1 font-medium text-[var(--accent-strong)] transition active:scale-95 hover:bg-[var(--accent-soft)] ${fontScale.groupHeaderAction}`}
         >
           進入 ›
         </button>
@@ -280,9 +266,7 @@ export const HotGroupedSection = React.memo(function HotGroupedSection({
           type="button"
           aria-expanded={isExpanded}
           onClick={() => onToggleExpand(group.key)}
-          className={`flex w-full items-center justify-center gap-1 border-t border-[var(--border-subtle)]/60 bg-[var(--bg-elevated)]/25 px-3 font-medium text-[var(--text-secondary)] transition-[background-color,color] active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] ${
-            isUltra ? 'min-h-[2rem] py-1' : 'min-h-[2.125rem] py-[6px]'
-          } ${fontScale.groupToggle}`}
+          className={`flex min-h-[2.125rem] w-full items-center justify-center gap-1 border-t border-[var(--border-subtle)]/60 bg-[var(--bg-elevated)]/25 px-3 py-[6px] font-medium text-[var(--text-secondary)] transition-[background-color,color] active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] ${fontScale.groupToggle}`}
         >
           <span>{isExpanded ? '收合' : `展開更多（還有 ${remainingCount} 篇）`}</span>
           <ChevronDown
@@ -301,7 +285,6 @@ export const PinnedArticleRow = React.memo(function PinnedArticleRow({
   selected,
   lastVisited = false,
   read,
-  listDensity,
   fontSize,
   onSelect,
   onOpenActions,
@@ -311,14 +294,12 @@ export const PinnedArticleRow = React.memo(function PinnedArticleRow({
   selected: boolean;
   lastVisited?: boolean;
   read: boolean;
-  listDensity: ListDensity;
   fontSize: FontSizeScale;
   onSelect: (article: ArticleSummary) => void;
   onOpenActions: (article: ArticleSummary, source: 'touch' | 'contextmenu') => void;
   onLongPressTouchEnd: () => void;
 }) {
   const fontScale = getArticleFontScale(fontSize);
-  const isUltra = listDensity === 'ultra';
   const pressHandlers = useRowLongPress(art, onSelect, onOpenActions, onLongPressTouchEnd);
   const showLastVisited = lastVisited && !selected && !art.isDeleted;
 
@@ -326,7 +307,6 @@ export const PinnedArticleRow = React.memo(function PinnedArticleRow({
     <button
       type="button"
       disabled={art.isDeleted}
-      data-density={listDensity}
       data-read={read ? 'true' : 'false'}
       data-last-visited={showLastVisited ? 'true' : undefined}
       {...pressHandlers}
@@ -335,25 +315,19 @@ export const PinnedArticleRow = React.memo(function PinnedArticleRow({
         WebkitUserSelect: 'none',
         userSelect: 'none',
       }}
-      className={`no-touch-callout relative flex w-full select-none items-center text-left transition-[background-color] hover:bg-[var(--bg-hover)] ${
-        isUltra ? 'gap-2 px-2.5 py-1' : `gap-2.5 px-3.5 ${fontScale.pinnedPadding}`
-      } ${selected ? 'bg-[var(--bg-active)]' : showLastVisited ? 'bg-[var(--last-visited-row-bg)]' : ''}`}
+      className={`no-touch-callout relative flex w-full select-none items-center gap-2.5 px-3.5 text-left transition-[background-color] hover:bg-[var(--bg-hover)] ${fontScale.pinnedPadding} ${
+        selected ? 'bg-[var(--bg-active)]' : showLastVisited ? 'bg-[var(--last-visited-row-bg)]' : ''
+      }`}
     >
       {showLastVisited && (
         <span
           aria-hidden="true"
           data-testid="article-row-last-visited-bar"
-          className={`pointer-events-none absolute left-0 top-1/2 w-[3px] -translate-y-1/2 rounded-r-full bg-[var(--last-visited-bar)] ${
-            isUltra
-              ? 'h-[68%] min-h-[0.75rem] max-h-[1.25rem]'
-              : 'h-[60%] min-h-[0.875rem] max-h-[1.5rem]'
-          }`}
+          className="pointer-events-none absolute left-0 top-1/2 h-[60%] min-h-[0.875rem] max-h-[1.5rem] w-[3px] -translate-y-1/2 rounded-r-full bg-[var(--last-visited-bar)]"
         />
       )}
       <span
-        className={`shrink-0 rounded bg-amber-500/15 font-bold text-amber-400 ${
-          isUltra ? 'px-1 py-0' : 'px-1.5 py-0.5'
-        } ${fontScale.pinnedBadge}`}
+        className={`shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 font-bold text-amber-400 ${fontScale.pinnedBadge}`}
       >
         置底
       </span>

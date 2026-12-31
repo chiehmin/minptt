@@ -25,8 +25,8 @@ export const SCALED_BOARD_FONT_CLASSES: BoardFontScaleConfig = {
   boardName: 'text-[length:calc(0.9375rem*var(--list-font-scale,1))] leading-snug',
   subtitle: 'text-[length:calc(0.8125rem*var(--list-font-scale,1))] leading-snug',
   badge: 'text-[length:calc(0.75rem*var(--list-font-scale,1))] leading-tight',
-  rowPadding: 'py-2 min-h-[3.5rem]',
-  itemPadding: 'py-2.5 min-h-[3.75rem]',
+  rowPadding: 'py-1.5 min-h-[3.125rem]',
+  itemPadding: 'py-2 min-h-[3.375rem]',
 };
 
 export const BOARD_FONT_SCALE_CLASSES: Record<FontSizeScale, BoardFontScaleConfig> = {

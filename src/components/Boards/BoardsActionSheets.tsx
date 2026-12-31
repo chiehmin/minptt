@@ -126,7 +126,7 @@ export function BoardActionSheet({
               {/* Actions */}
               <div
                 ref={boardActionSwipe.scrollRef}
-                className="no-touch-callout mt-2.5 flex-1 select-none space-y-1 overflow-y-auto overscroll-contain pb-3 sm:pb-0"
+                className="no-touch-callout mt-1.5 flex-1 select-none space-y-0.5 overflow-y-auto overscroll-contain pb-2 sm:pb-0"
               >
                 {showMarkAllRead && actionBoardLatest && (
                   <button
@@ -136,7 +136,7 @@ export function BoardActionSheet({
                       markBoardReadUpTo(boardName, actionBoardLatest.id);
                       closeActionSheet();
                     }}
-                    className="no-touch-callout flex min-h-[2.75rem] w-full select-none items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]"
+                    className="no-touch-callout flex min-h-[2.375rem] w-full select-none items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]"
                   >
                     <CheckCheck className="h-4 w-4 shrink-0 text-[var(--accent-strong)]" />
                     標記此板全部已讀
@@ -150,7 +150,7 @@ export function BoardActionSheet({
                       moveFavoriteToTop(boardName);
                       closeActionSheet();
                     }}
-                    className="no-touch-callout flex min-h-[2.75rem] w-full select-none items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]"
+                    className="no-touch-callout flex min-h-[2.375rem] w-full select-none items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]"
                   >
                     <ArrowUpToLine className="h-4 w-4 shrink-0 text-[var(--accent-strong)]" />
                     移至最愛頂端
@@ -164,7 +164,7 @@ export function BoardActionSheet({
                       closeActionSheet();
                       setBatchReorderMode(true);
                     }}
-                    className="no-touch-callout flex min-h-[2.75rem] w-full select-none items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]"
+                    className="no-touch-callout flex min-h-[2.375rem] w-full select-none items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]"
                   >
                     <GripVertical className="h-4 w-4 shrink-0 text-[var(--text-secondary)]" />
                     批次拖曳排序
@@ -172,7 +172,7 @@ export function BoardActionSheet({
                 )}
 
                 {canManageSeparators && (
-                  <div className="no-touch-callout flex min-h-[2.75rem] select-none items-center justify-between gap-2 rounded-xl px-3 py-1.5 text-sm font-medium text-[var(--text-primary)]">
+                  <div className="no-touch-callout flex min-h-[2.375rem] select-none items-center justify-between gap-2 rounded-xl px-3 py-1.5 text-sm font-medium text-[var(--text-primary)]">
                     <span className="flex min-w-0 items-center gap-3">
                       <SeparatorHorizontal className="h-4 w-4 shrink-0 text-[var(--text-secondary)]" />
                       <span className="truncate">新增分隔線</span>
@@ -220,7 +220,7 @@ export function BoardActionSheet({
                       toggleFavorite(boardName);
                       closeActionSheet();
                     }}
-                    className="no-touch-callout flex min-h-[2.75rem] w-full select-none items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-rose-400 transition active:bg-rose-500/15 hover:bg-rose-500/10"
+                    className="no-touch-callout flex min-h-[2.375rem] w-full select-none items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-semibold text-rose-400 transition active:bg-rose-500/15 hover:bg-rose-500/10"
                   >
                     <Trash2 className="h-4 w-4 shrink-0" />
                     移出我的最愛
@@ -291,7 +291,7 @@ export function FavoriteSeparatorActionSheet({
                   closeSeparatorSheet();
                   void removeFavoriteSeparator(ordinal);
                 }}
-                className="no-touch-callout flex min-h-[2.75rem] w-full select-none items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-rose-400 transition active:bg-rose-500/15 hover:bg-rose-500/10 disabled:opacity-50"
+                className="no-touch-callout flex min-h-[2.375rem] w-full select-none items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-semibold text-rose-400 transition active:bg-rose-500/15 hover:bg-rose-500/10 disabled:opacity-50"
               >
                 <Trash2 className="h-4 w-4 shrink-0" />
                 移除分隔線
@@ -368,7 +368,7 @@ export function SavedArticleActionSheet({
 
       <div
         ref={swipe.scrollRef}
-        className="no-touch-callout mt-2.5 flex-1 select-none space-y-1 overflow-y-auto overscroll-contain pb-3 sm:pb-0"
+        className="no-touch-callout mt-1.5 flex-1 select-none space-y-0.5 overflow-y-auto overscroll-contain pb-2 sm:pb-0"
       >
         <button
           type="button"
@@ -377,7 +377,7 @@ export function SavedArticleActionSheet({
             onClose();
             onOpenBoard();
           }}
-          className="no-touch-callout flex min-h-[2.75rem] w-full select-none items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]"
+          className="no-touch-callout flex min-h-[2.375rem] w-full select-none items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]"
         >
           <ArrowUpRight className="h-4 w-4 shrink-0 text-[var(--accent-strong)]" />
           前往 {board} 看板
@@ -390,7 +390,7 @@ export function SavedArticleActionSheet({
             onClose();
             onEnterMultiSelect();
           }}
-          className="no-touch-callout flex min-h-[2.75rem] w-full select-none items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]"
+          className="no-touch-callout flex min-h-[2.375rem] w-full select-none items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]"
         >
           <CheckSquare className="h-4 w-4 shrink-0 text-[var(--text-secondary)]" />
           多選刪除
@@ -404,7 +404,7 @@ export function SavedArticleActionSheet({
               onRemove();
               onClose();
             }}
-            className="no-touch-callout flex min-h-[2.75rem] w-full select-none items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-rose-400 transition active:bg-rose-500/15 hover:bg-rose-500/10"
+            className="no-touch-callout flex min-h-[2.375rem] w-full select-none items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-semibold text-rose-400 transition active:bg-rose-500/15 hover:bg-rose-500/10"
           >
             <Trash2 className="h-4 w-4 shrink-0" />
             {isBookmark ? '移除收藏' : '移除此筆紀錄'}

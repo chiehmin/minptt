@@ -113,11 +113,8 @@ export function findArticleRowByKey(scrollEl: HTMLElement, key: string): HTMLEle
 
 export interface ArticleFontScaleConfig {
   pushBadge: string;
-  pushBadgeUltra: string;
   pushBadgeCjk: string;
-  pushBadgeCjkUltra: string;
   stackedCategory: string;
-  stackedCategoryUltra: string;
   reBadge: string;
   categoryBadge: string;
   meta: string;
@@ -134,11 +131,8 @@ export interface ArticleFontScaleConfig {
 
 export const SCALED_ARTICLE_FONT_CLASSES: ArticleFontScaleConfig = {
   pushBadge: 'text-[length:calc(0.875rem*var(--list-font-scale,1))]',
-  pushBadgeUltra: 'text-[length:calc(0.78125rem*var(--list-font-scale,1))]',
   pushBadgeCjk: 'text-[length:calc(0.8125rem*var(--list-font-scale,1))]',
-  pushBadgeCjkUltra: 'text-[length:calc(0.71875rem*var(--list-font-scale,1))]',
   stackedCategory: 'text-[length:calc(0.6875rem*var(--list-font-scale,1))]',
-  stackedCategoryUltra: 'text-[length:calc(0.625rem*var(--list-font-scale,1))]',
   reBadge: 'text-[length:calc(0.65625rem*var(--list-font-scale,1))]',
   categoryBadge: 'text-[length:calc(0.6875rem*var(--list-font-scale,1))]',
   meta: LIST_META_FONT_CLASS,

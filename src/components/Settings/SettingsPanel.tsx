@@ -27,7 +27,6 @@ import {
   useAppSettings,
   useAppStoreActions,
   type HotGroupSort,
-  type ListDensity,
   type LayoutMode,
   type ReaderWidth,
   type StartupPage,
@@ -606,6 +605,26 @@ export const SettingsPanel = React.memo(function SettingsPanel({
             </div>
 
             <div
+              onClick={() => updateSettings({ hideHotThumbnails: !settings.hideHotThumbnails })}
+              className="flex cursor-pointer items-center justify-between gap-3 px-3 py-2.5 transition-[background-color] active:bg-[var(--bg-hover)]"
+            >
+              <div className="min-w-0 flex-1">
+                <div className="text-[0.8125rem] font-semibold leading-snug">
+                  隱藏熱門文章縮圖
+                </div>
+                <div className="mt-0.5 text-[0.6875rem] leading-snug text-[var(--text-muted)]">
+                  隱藏熱門文章列表右側縮圖，讓標題更寬且不預載縮圖（關閉「自動展開圖片」時亦會隱藏）
+                </div>
+              </div>
+              <ToggleSwitch
+                checked={settings.hideHotThumbnails}
+                ariaLabel="隱藏熱門文章縮圖"
+                testId="settings-hide-hot-thumbs"
+                onChange={(next) => updateSettings({ hideHotThumbnails: next })}
+              />
+            </div>
+
+            <div
               onClick={() => updateSettings({ showLinkPreviews: !settings.showLinkPreviews })}
               className="flex cursor-pointer items-center justify-between gap-3 px-3 py-2.5 transition-[background-color] active:bg-[var(--bg-hover)]"
             >
@@ -668,74 +687,6 @@ export const SettingsPanel = React.memo(function SettingsPanel({
                 onChange={(next) => updateSettings({ highlightSameIpPushes: next })}
               />
             </div>
-          </div>
-
-          <div className="overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]">
-            <div className="px-3 py-2.5">
-              <div className="min-w-0">
-                <div className="text-[0.8125rem] font-semibold leading-snug">列表密度</div>
-                <div className="mt-0.5 text-[0.6875rem] leading-snug text-[var(--text-muted)]">
-                  調整列表列距，極致緊湊可在單一畫面瀏覽更多標題
-                </div>
-              </div>
-              <div
-                role="group"
-                aria-label="列表密度"
-                data-testid="settings-list-density"
-                className="mt-1.5 grid grid-cols-3 gap-0.5 rounded-xl bg-[var(--bg-segment-track)] p-1 text-xs font-medium"
-              >
-                {(
-                  [
-                    { id: 'comfortable', label: '舒適' },
-                    { id: 'compact', label: '精簡' },
-                    { id: 'ultra', label: '極致緊湊' },
-                  ] as Array<{ id: ListDensity; label: string }>
-                ).map((opt) => {
-                  const active = settings.listDensity === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      data-testid={`settings-list-density-${opt.id}`}
-                      aria-pressed={active}
-                      onClick={() => updateSettings({ listDensity: opt.id })}
-                      className={`min-h-[1.875rem] whitespace-nowrap rounded-lg px-2 py-1 transition active:scale-[0.98] ${
-                        active
-                          ? 'segment-active bg-[var(--bg-segment-active)] font-semibold text-[var(--accent-strong)] shadow-xs'
-                          : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-            {settings.listDensity === 'ultra' && (
-              <div
-                onClick={() =>
-                  updateSettings({
-                    hideHotThumbnailsInUltra: !settings.hideHotThumbnailsInUltra,
-                  })
-                }
-                className="flex cursor-pointer items-center justify-between gap-3 border-t border-[var(--border-subtle)] bg-[var(--bg-app)]/40 px-3 py-2 transition-[background-color] active:bg-[var(--bg-hover)]"
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="text-[0.8125rem] font-semibold leading-snug">
-                    極致緊湊模式隱藏熱門縮圖
-                  </div>
-                  <div className="mt-0.5 text-[0.6875rem] leading-snug text-[var(--text-muted)]">
-                    隱藏熱門文章右側縮圖，維持單行緊湊高度
-                  </div>
-                </div>
-                <ToggleSwitch
-                  checked={settings.hideHotThumbnailsInUltra}
-                  ariaLabel="極致緊湊模式隱藏熱門縮圖"
-                  testId="settings-hide-hot-thumbs-ultra"
-                  onChange={(next) => updateSettings({ hideHotThumbnailsInUltra: next })}
-                />
-              </div>
-            )}
           </div>
 
           <div className="divide-y divide-[var(--border-subtle)] overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]">

@@ -7,7 +7,7 @@ import {
   DEFAULT_LONG_PRESS_MOVE_THRESHOLD_PX,
   useLongPress,
 } from '../../hooks/useLongPress';
-import { LIST_TITLE_FONT_CLASS } from '../../lib/pushColorClasses';
+import { LIST_META_FONT_CLASS, LIST_TITLE_FONT_CLASS } from '../../lib/pushColorClasses';
 import { safeHttpUrl } from '../../lib/safeUrl';
 import { openExternalUrl } from '../../native/pttNative';
 import { SelectionCheckbox } from '../UI/SelectionCheckbox';
@@ -91,7 +91,7 @@ export const MailListRow = React.memo(function MailListRow({
       onTouchCancel={handleTouchEndOrCancel}
       onContextMenu={handleContextMenu}
       onClick={handleClick}
-      className={`no-touch-callout flex w-full select-none items-center px-3 py-3 text-left transition-[background-color,opacity] active:bg-[var(--bg-active)] disabled:opacity-60 sm:px-4 ${
+      className={`no-touch-callout flex w-full select-none items-center px-3 py-2.5 text-left transition-[background-color,opacity] active:bg-[var(--bg-active)] disabled:opacity-60 sm:px-4 ${
         selectionMode && isSelected
           ? 'bg-[var(--accent-soft)]/55 hover:bg-[var(--accent-soft)]/70'
           : mail.isUnread
@@ -117,7 +117,7 @@ export const MailListRow = React.memo(function MailListRow({
           )}
           <span className="min-w-0 truncate">{mail.title}</span>
         </div>
-        <div className="mt-1 flex items-center gap-2 text-[0.6875rem] text-[var(--text-muted)]">
+        <div className={`mt-1 flex items-center gap-2 ${LIST_META_FONT_CLASS} text-[var(--text-muted)]`}>
           <span className="truncate font-medium text-[var(--text-secondary)]">
             {mail.author}
           </span>

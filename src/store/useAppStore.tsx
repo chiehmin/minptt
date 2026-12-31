@@ -49,7 +49,6 @@ import {
   type HotFeedLayout,
   type HotGroupSort,
   type LayoutMode,
-  type ListDensity,
   type PendingFavoriteOp,
   type PendingMoveOp,
   type PersistedState,
@@ -100,7 +99,6 @@ import {
   THEME_STORAGE_KEY,
   VALID_FONT_SIZES,
   VALID_LAYOUT_MODES,
-  VALID_LIST_DENSITIES,
   VALID_PUSH_COLOR_STYLES,
   VALID_READ_TITLE_STYLES,
   VALID_READER_DOCK_SIDES,
@@ -142,7 +140,6 @@ export type {
   HotFeedLayout,
   HotGroupSort,
   LayoutMode,
-  ListDensity,
   PushColorStyle,
   ReaderDockSide,
   ReaderWidth,
@@ -2100,19 +2097,8 @@ export function AppStoreProvider({
           ? patch.startupPage
           : prev.settings.startupPage;
       }
-      if (patch.listDensity !== undefined) {
-        const validDensity = VALID_LIST_DENSITIES.has(patch.listDensity)
-          ? patch.listDensity
-          : prev.settings.listDensity;
-        next.listDensity = validDensity;
-        next.compactList = validDensity !== 'comfortable';
-      } else if (patch.compactList !== undefined) {
-        const compact = Boolean(patch.compactList);
-        next.compactList = compact;
-        next.listDensity = compact ? 'compact' : 'comfortable';
-      }
-      if (patch.hideHotThumbnailsInUltra !== undefined) {
-        next.hideHotThumbnailsInUltra = Boolean(patch.hideHotThumbnailsInUltra);
+      if (patch.hideHotThumbnails !== undefined) {
+        next.hideHotThumbnails = Boolean(patch.hideHotThumbnails);
       }
       if (patch.showLinkPreviews !== undefined) {
         next.showLinkPreviews = Boolean(patch.showLinkPreviews);

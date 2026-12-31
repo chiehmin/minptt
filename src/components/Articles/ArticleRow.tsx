@@ -4,7 +4,7 @@ import type { ArticleSummary, HotArticleItem } from '../../../shared/types';
 import { formatRelativeAge } from '../../../shared/hotRank';
 import { getImageReferrerPolicy } from '../../../shared/pttParserCore';
 import { useNearViewportForCorsBlob, useResolvedImageSrc } from '../../lib/corsImageBlob';
-import type { FontSizeScale, ListDensity } from '../../store/useAppStore';
+import type { FontSizeScale } from '../../store/useAppStore';
 import { ARTICLE_RE_BADGE_CLASS, LIST_TITLE_FONT_CLASS } from '../../lib/pushColorClasses';
 import {
   canStackCategoryInGutter,
@@ -24,7 +24,7 @@ export interface ArticleRowProps {
   isHotFeed: boolean;
   showBoardBadge?: boolean;
   disableContentVisibility?: boolean;
-  listDensity: ListDensity;
+  reserveThumbHeight?: boolean;
   fontSize: FontSizeScale;
   thumbKey: string;
   thumbUrl?: string;
@@ -44,7 +44,7 @@ export const ArticleRow = React.memo(function ArticleRow({
   isHotFeed,
   showBoardBadge = true,
   disableContentVisibility = false,
-  listDensity,
+  reserveThumbHeight = isHotFeed,
   fontSize,
   thumbKey,
   thumbUrl,
@@ -65,10 +65,8 @@ export const ArticleRow = React.memo(function ArticleRow({
   const isWidePushGlyph = pushRaw.length > 0 && /[^\x20-\x7e·]/.test(pushRaw);
   const hotItem = isHotFeed ? (art as HotArticleItem) : null;
   const fontScale = getArticleFontScale(fontSize);
-  const isUltra = listDensity === 'ultra';
-  const isCompact = listDensity === 'compact';
   const isGroupedHot = isHotFeed && !showBoardBadge;
-  const isTightGroupedHot = isGroupedHot && !isUltra;
+  const keepThumbHeight = isHotFeed && reserveThumbHeight;
   const pressHandlers = useRowLongPress(art, onSelect, onOpenActions, onLongPressTouchEnd);
   const [thumbLoaded, setThumbLoaded] = useState(false);
   const thumbContainerRef = useRef<HTMLDivElement | null>(null);
@@ -98,7 +96,6 @@ export const ArticleRow = React.memo(function ArticleRow({
       type="button"
       disabled={art.isDeleted}
       data-article-key={`${art.board}:${art.id}`}
-      data-density={listDensity}
       data-read={read ? 'true' : 'false'}
       data-same-thread={sameThreadRole ?? undefined}
       data-last-visited={showLastVisited ? 'true' : undefined}
@@ -108,28 +105,14 @@ export const ArticleRow = React.memo(function ArticleRow({
           ? undefined
           : {
               contentVisibility: 'auto',
-              containIntrinsicSize: isUltra
-                ? thumbUrl
-                  ? 'auto 52px'
-                  : 'auto 42px'
-                : isTightGroupedHot
-                  ? 'auto 72px'
-                  : isHotFeed
-                    ? 'auto 78px'
-                    : isCompact
-                      ? 'auto 58px'
-                      : 'auto 74px',
+              containIntrinsicSize: keepThumbHeight ? 'auto 72px' : 'auto 64px',
             }),
         WebkitTouchCallout: 'none',
         WebkitUserSelect: 'none',
         userSelect: 'none',
       }}
-      className={`group no-touch-callout relative flex w-full select-none items-center text-left transition-[background-color,opacity] ${
-        isUltra
-          ? 'gap-1.5 py-1 pl-2 pr-2.5'
-          : isTightGroupedHot
-            ? 'min-h-[4rem] gap-[6px] py-2 pl-[5px] pr-[8px]'
-            : `gap-2 pl-2.5 pr-3 ${isHotFeed ? 'min-h-[4.875rem] py-2' : isCompact ? 'py-2' : 'py-3'}`
+      className={`group no-touch-callout relative flex w-full select-none items-center gap-[6px] pl-[5px] pr-[8px] text-left transition-[background-color,opacity] ${
+        keepThumbHeight ? 'min-h-[4rem] py-2' : 'py-2.5'
       } ${
         art.isDeleted
           ? 'cursor-default opacity-45'
@@ -148,36 +131,18 @@ export const ArticleRow = React.memo(function ArticleRow({
         <span
           aria-hidden="true"
           data-testid="article-row-last-visited-bar"
-          className={`pointer-events-none absolute top-1/2 w-[3px] -translate-y-1/2 bg-[var(--last-visited-bar)] ${
-            isUltra && isGroupedHot
-              ? 'left-0.5 h-[52%] min-h-[0.75rem] max-h-[1rem] rounded-full'
-              : isUltra
-                ? 'left-0 h-[68%] min-h-[0.875rem] max-h-[1.375rem] rounded-r-full'
-                : 'left-0 h-[60%] min-h-[1rem] max-h-[1.75rem] rounded-r-full'
-          }`}
+          className="pointer-events-none absolute left-0 top-1/2 h-[60%] min-h-[1rem] max-h-[1.75rem] w-[3px] -translate-y-1/2 rounded-r-full bg-[var(--last-visited-bar)]"
         />
       )}
       {/* Stacked Category + Push Count Gutter (keeps a single crisp title axis even without a category) */}
       <div
         data-testid="article-row-gutter"
-        className={`flex shrink-0 flex-col items-center justify-center text-center ${
-          isUltra
-            ? 'w-[calc(2rem*var(--list-font-scale,1))] gap-0.5'
-            : isTightGroupedHot
-              ? 'w-[calc(2rem*var(--list-font-scale,1))] gap-[0.15rem]'
-              : 'w-[calc(2.25rem*var(--list-font-scale,1))] gap-[0.1875rem]'
-        }`}
+        className="flex w-[calc(2rem*var(--list-font-scale,1))] shrink-0 flex-col items-center justify-center gap-[0.15rem] text-center"
       >
         {stackedCategory && (
           <span
             data-testid="article-row-category"
-            className={`max-w-full truncate font-medium text-[var(--accent-strong)] ${
-              isUltra
-                ? `leading-none ${fontScale.stackedCategoryUltra}`
-                : isTightGroupedHot
-                  ? `leading-tight tracking-tight ${fontScale.stackedCategory}`
-                  : `leading-tight ${fontScale.stackedCategory}`
-            }`}
+            className={`max-w-full truncate font-medium leading-tight tracking-tight text-[var(--accent-strong)] ${fontScale.stackedCategory}`}
           >
             {stackedCategory}
           </span>
@@ -185,13 +150,7 @@ export const ArticleRow = React.memo(function ArticleRow({
         <span
           data-testid="article-row-push-count"
           className={`font-mono-num whitespace-nowrap leading-none ${
-            isUltra
-              ? isWidePushGlyph
-                ? fontScale.pushBadgeCjkUltra
-                : fontScale.pushBadgeUltra
-              : isWidePushGlyph
-                ? fontScale.pushBadgeCjk
-                : fontScale.pushBadge
+            isWidePushGlyph ? fontScale.pushBadgeCjk : fontScale.pushBadge
           } ${getPushCountStyle(pushRaw, art.pushScore)}`}
         >
           {pushRaw || '–'}
@@ -201,15 +160,7 @@ export const ArticleRow = React.memo(function ArticleRow({
       {/* Title + Meta */}
       <div className="min-w-0 flex-1">
         <div
-          className={`${
-            isUltra
-              ? 'truncate leading-tight'
-              : `leading-snug ${isHotFeed ? 'line-clamp-2' : ''}`
-          } ${
-            isCompact || isUltra
-              ? 'text-[length:calc(0.84375rem*var(--list-font-scale,1))]'
-              : LIST_TITLE_FONT_CLASS
-          } ${
+          className={`leading-snug ${isHotFeed ? 'line-clamp-2' : ''} ${LIST_TITLE_FONT_CLASS} ${
             selected
               ? 'font-medium text-[var(--text-primary)]'
               : sameThreadRole === 'root'
@@ -228,9 +179,9 @@ export const ArticleRow = React.memo(function ArticleRow({
           {art.isReply && (
             <span
               data-testid="article-row-re-badge"
-              className={`mr-1 ${ARTICLE_RE_BADGE_CLASS} ${
-                isUltra ? 'px-1 py-0' : 'px-1.5 py-0.5'
-              } ${read && !selected ? 'opacity-75' : ''} ${fontScale.reBadge}`}
+              className={`mr-1 px-1.5 py-0.5 ${ARTICLE_RE_BADGE_CLASS} ${
+                read && !selected ? 'opacity-75' : ''
+              } ${fontScale.reBadge}`}
             >
               Re
             </span>
@@ -238,27 +189,19 @@ export const ArticleRow = React.memo(function ArticleRow({
           {inlineCategory && (
             <span
               data-testid="article-row-category-inline"
-              className={`inline-block rounded bg-[var(--accent-soft)] align-middle font-semibold text-[var(--accent-strong)] ${
-                isUltra ? 'mr-1 px-1 py-0' : 'mr-1.5 px-1.5 py-0.5'
-              } ${fontScale.categoryBadge}`}
+              className={`mr-1.5 inline-block rounded bg-[var(--accent-soft)] px-1.5 py-0.5 align-middle font-semibold text-[var(--accent-strong)] ${fontScale.categoryBadge}`}
             >
               {inlineCategory}
             </span>
           )}
-          <span className={`align-middle ${isUltra ? '' : 'break-words'}`}>{titleWithoutCat}</span>
+          <span className="align-middle break-words">{titleWithoutCat}</span>
         </div>
 
-        <div
-          className={`flex items-center text-[var(--text-muted)] ${
-            isUltra ? 'mt-0.5 gap-1 leading-tight' : 'mt-1 gap-1.5'
-          } ${fontScale.meta}`}
-        >
+        <div className={`mt-1 flex items-center gap-1.5 text-[var(--text-muted)] ${fontScale.meta}`}>
           {isHotFeed && showBoardBadge && (
             <span
               data-testid="article-row-board-badge"
-              className={`shrink-0 rounded bg-[var(--bg-elevated)] font-semibold text-[var(--accent-strong)] ${
-                isUltra ? 'px-1 py-0' : 'px-1.5 py-0.5'
-              } ${fontScale.boardBadge}`}
+              className={`shrink-0 rounded bg-[var(--bg-elevated)] px-1.5 py-0.5 font-semibold text-[var(--accent-strong)] ${fontScale.boardBadge}`}
             >
               {art.board}
             </span>
@@ -281,9 +224,7 @@ export const ArticleRow = React.memo(function ArticleRow({
                   {(showAid || dateLabel) && (
                     <span
                       data-testid="article-row-meta-trail"
-                      className={`ml-auto inline-flex shrink-0 items-center ${
-                        isUltra ? 'gap-1.5' : 'gap-2'
-                      }`}
+                      className="ml-auto inline-flex shrink-0 items-center gap-2"
                     >
                       {showAid && (
                         <span className="font-mono-num hidden text-[var(--text-muted)] group-hover:inline sm:inline">
@@ -332,9 +273,7 @@ export const ArticleRow = React.memo(function ArticleRow({
       {thumbUrl && (
         <div
           ref={thumbContainerRef}
-          className={`shrink-0 overflow-hidden rounded-lg transition-opacity duration-200 ${
-            isUltra ? 'h-10 w-14' : 'h-12 w-16'
-          } ${
+          className={`h-12 w-16 shrink-0 overflow-hidden rounded-lg transition-opacity duration-200 ${
             thumbLoaded
               ? 'border border-[var(--border-subtle)] bg-[var(--bg-elevated)] opacity-100'
               : 'opacity-0'

@@ -120,8 +120,8 @@ export function ArticleMoreSheet({
   const isPopover = anchor !== 'bottom';
   const moreItemDensity = isPopover
     ? 'min-h-[2.375rem] gap-2.5 py-2 text-xs'
-    : 'min-h-[2.75rem] gap-3 py-2.5 text-sm';
-  const moreDividerSpace = isPopover ? 'space-y-0.5' : 'space-y-1';
+    : 'min-h-[2.375rem] gap-2.5 py-2 text-sm';
+  const moreDividerSpace = 'space-y-0.5';
 
   return (
     <div
@@ -165,7 +165,7 @@ export function ArticleMoreSheet({
 
             <div
               {...swipe.handleProps}
-              className="flex shrink-0 cursor-grab items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-2.5 select-none active:cursor-grabbing"
+              className="flex shrink-0 cursor-grab items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-2 select-none active:cursor-grabbing"
             >
               <div className="min-w-0">
                 <h2 className="truncate text-sm font-bold text-[var(--text-primary)]">更多功能</h2>
@@ -191,7 +191,7 @@ export function ArticleMoreSheet({
           ref={swipe.scrollRef}
           className={
             anchor === 'bottom'
-              ? 'mt-2 flex-1 space-y-1 overflow-y-auto overscroll-contain pb-3'
+              ? 'mt-1.5 flex-1 space-y-0.5 overflow-y-auto overscroll-contain pb-2'
               : 'flex-1 space-y-0.5 overflow-y-auto overscroll-contain'
           }
         >
@@ -317,7 +317,7 @@ export function ArticleMoreSheet({
                 onOpenLightbox();
               }}
               className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 text-left font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] disabled:opacity-45 ${
-                isPopover ? 'min-h-[2.375rem] py-2 text-xs' : 'min-h-[2.75rem] py-2.5 text-sm'
+                isPopover ? 'min-h-[2.375rem] py-2 text-xs' : 'min-h-[2.375rem] py-2 text-sm'
               }`}
             >
               <span className={`flex items-center ${isPopover ? 'gap-2.5' : 'gap-3'}`}>
@@ -563,7 +563,7 @@ export function AuthorActionSheet({
 
       <div
         ref={swipe.scrollRef}
-        className="mt-2.5 flex-1 space-y-1 overflow-y-auto overscroll-contain pb-3 sm:pb-0"
+        className="mt-1.5 flex-1 space-y-0.5 overflow-y-auto overscroll-contain pb-2 sm:pb-0"
       >
         <button
           type="button"
@@ -571,7 +571,7 @@ export function AuthorActionSheet({
             onClose();
             onSearchInBoard(`author:${article.authorId}`, article.board);
           }}
-          className="flex min-h-[2.75rem] w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]"
+          className="flex min-h-[2.375rem] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]"
         >
           <User className="h-4 w-4 shrink-0 text-[var(--accent-strong)]" />
           搜尋同作者在本板文章
@@ -582,7 +582,7 @@ export function AuthorActionSheet({
             onClose();
             onFilterAuthorPushes(article.authorId);
           }}
-          className="flex min-h-[2.75rem] w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]"
+          className="flex min-h-[2.375rem] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]"
         >
           <MessageSquare className="h-4 w-4 shrink-0 text-sky-400" />
           只看原 PO 推文
@@ -594,7 +594,7 @@ export function AuthorActionSheet({
               onClose();
               onSendMailToUser(article.authorId, `Re: ${article.title}`);
             }}
-            className="flex min-h-[2.75rem] w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]"
+            className="flex min-h-[2.375rem] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]"
           >
             <Mail className="h-4 w-4 shrink-0 text-emerald-400" />
             寄站內信給原 PO
@@ -607,7 +607,7 @@ export function AuthorActionSheet({
               onClose();
               onToggleBlockAuthor(article.authorId);
             }}
-            className="flex min-h-[2.75rem] w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-rose-400 transition active:bg-rose-500/15 hover:bg-rose-500/10"
+            className="flex min-h-[2.375rem] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-rose-400 transition active:bg-rose-500/15 hover:bg-rose-500/10"
           >
             <Ban className="h-4 w-4 shrink-0" />
             {isBlockedAuthor(article.authorId)
@@ -725,7 +725,7 @@ export function PushUserActionSheet({
 
       <div
         ref={swipe.scrollRef}
-        className="mt-2.5 flex-1 space-y-1 overflow-y-auto overscroll-contain pb-3 sm:pb-0"
+        className="mt-1.5 flex-1 space-y-0.5 overflow-y-auto overscroll-contain pb-2 sm:pb-0"
       >
         <button
           type="button"
@@ -733,7 +733,7 @@ export function PushUserActionSheet({
             onToggleHighlightUser(target);
             onClose();
           }}
-          className="flex min-h-[2.75rem] w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]"
+          className="flex min-h-[2.375rem] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]"
         >
           <Highlighter className="h-4 w-4 shrink-0 text-[var(--accent-strong)]" />
           {highlightUserId === target.userId
@@ -751,7 +751,7 @@ export function PushUserActionSheet({
               onScrollToPushes();
             }
           }}
-          className="flex min-h-[2.75rem] w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]"
+          className="flex min-h-[2.375rem] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]"
         >
           <MessageSquare className="h-4 w-4 shrink-0 text-sky-400" />
           {filterUserId === target.userId
@@ -781,7 +781,7 @@ export function PushUserActionSheet({
                     onScrollToPushes();
                   }
                 }}
-                className="flex min-h-[2.75rem] w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]"
+                className="flex min-h-[2.375rem] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]"
               >
                 <Globe className="h-4 w-4 shrink-0 text-amber-400" />
                 {isFilteringThisIp
@@ -838,7 +838,7 @@ export function PushUserActionSheet({
                 onClose();
                 onCopyPushGroup(items);
               }}
-              className="flex min-h-[2.75rem] w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]"
+              className="flex min-h-[2.375rem] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]"
             >
               <Copy className="h-4 w-4 shrink-0 text-[var(--accent-strong)]" />
               <span className="flex min-w-0 flex-1 items-center justify-between gap-2">
@@ -856,7 +856,7 @@ export function PushUserActionSheet({
                 onClose();
                 onCopyPush(target);
               }}
-              className="flex min-h-[2.75rem] w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-[var(--text-secondary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              className="flex min-h-[2.375rem] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-[var(--text-secondary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
             >
               <Copy className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
               <span>
@@ -875,7 +875,7 @@ export function PushUserActionSheet({
                 onClose();
                 onCopyPush(target);
               }}
-              className="flex min-h-[2.75rem] w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]"
+              className="flex min-h-[2.375rem] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]"
             >
               <Copy className="h-4 w-4 shrink-0 text-[var(--text-secondary)]" />
               複製這則推文
@@ -891,7 +891,7 @@ export function PushUserActionSheet({
               onClose();
               onQuoteFloor(floor);
             }}
-            className="flex min-h-[2.75rem] w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]"
+            className="flex min-h-[2.375rem] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]"
           >
             <Reply className="h-4 w-4 shrink-0 text-[var(--accent-strong)]" />
             引用 &gt;&gt;{target.pushFloor} 回覆
@@ -904,7 +904,7 @@ export function PushUserActionSheet({
             onClose();
             onSearchInBoard(`author:${target.userId}`, article.board);
           }}
-          className="flex min-h-[2.75rem] w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]"
+          className="flex min-h-[2.375rem] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]"
         >
           <Search className="h-4 w-4 shrink-0 text-[var(--accent-strong)]" />
           搜尋此作者在 {article.board} 板的文章
@@ -917,7 +917,7 @@ export function PushUserActionSheet({
               onClose();
               onSendMailToUser(target.userId, `Re: ${article.title}`);
             }}
-            className="flex min-h-[2.75rem] w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]"
+            className="flex min-h-[2.375rem] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]"
           >
             <Mail className="h-4 w-4 shrink-0 text-emerald-400" />
             寄站內信給 {target.userId}
@@ -945,7 +945,7 @@ export function PushUserActionSheet({
                     url: article.url,
                   });
                 }}
-                className="flex min-h-[2.75rem] w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-rose-400 transition active:bg-rose-500/15 hover:bg-rose-500/10"
+                className="flex min-h-[2.375rem] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-rose-400 transition active:bg-rose-500/15 hover:bg-rose-500/10"
               >
                 <Flag className="h-4 w-4 shrink-0" />
                 檢舉／隱藏此推文
@@ -957,7 +957,7 @@ export function PushUserActionSheet({
                 onToggleBlockAuthor(target.userId);
                 onClose();
               }}
-              className="flex min-h-[2.75rem] w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-rose-400 transition active:bg-rose-500/15 hover:bg-rose-500/10"
+              className="flex min-h-[2.375rem] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-rose-400 transition active:bg-rose-500/15 hover:bg-rose-500/10"
             >
               <Ban className="h-4 w-4 shrink-0" />
               {isBlockedAuthor(target.userId)

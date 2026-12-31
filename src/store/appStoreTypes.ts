@@ -8,7 +8,6 @@ export type ReaderDockSide = 'right' | 'left';
 export type ReaderWidth = 'standard' | 'wide' | 'full';
 export type LayoutMode = 'auto' | 'single';
 export type ReadTitleStyle = 'distinct' | 'subtle';
-export type ListDensity = 'comfortable' | 'compact' | 'ultra';
 export type HotFeedLayout = 'mixed' | 'by-board';
 export type HotGroupSort = 'hot' | 'favorites' | 'popularity';
 export type StartupPage = 'hot' | 'favorites' | 'hot_boards' | 'last_board';
@@ -119,8 +118,7 @@ export interface AppSettings {
   readerWidth: ReaderWidth;
   layoutMode: LayoutMode;
   readTitleStyle: ReadTitleStyle;
-  listDensity: ListDensity;
-  hideHotThumbnailsInUltra: boolean;
+  hideHotThumbnails: boolean;
   showBoardUnreadIndicator: boolean;
   autoLoadImages: boolean;
   showLinkPreviews: boolean;
@@ -129,7 +127,6 @@ export interface AppSettings {
   autoTrackPosts: boolean;
   autoTrackPushes: boolean;
   notifyTrackedUpdates: boolean;
-  compactList: boolean;
   reverseArticleList: boolean;
   over18Confirmed: boolean;
   pwaBannerDismissed: boolean;

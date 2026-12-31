@@ -235,7 +235,6 @@ describe('Hot Articles Grouped-by-Board View', () => {
         theme: 'dark',
         fontSize: 'md',
         autoLoadImages: true,
-        compactList: false,
         over18Confirmed: false,
         pwaBannerDismissed: false,
         appendPostSignature: true,
@@ -783,7 +782,7 @@ describe('Hot Articles Grouped-by-Board View', () => {
     view2.unmount();
   });
 
-  it('hides hot article thumbnails and skips hydration placeholder in ultra density when hideHotThumbnailsInUltra is enabled, and shows them when disabled', () => {
+  it('hides hot article thumbnails and skips hydration when hideHotThumbnails is enabled, and restores full-size thumbnails when disabled', () => {
     const thumbMap = {
       'tech_job:M.1735000001.A.1': 'https://i.imgur.com/sample1.jpg',
     };
@@ -802,10 +801,10 @@ describe('Hot Articles Grouped-by-Board View', () => {
       return null;
     }
 
-    // 1. Comfortable grouped view renders thumbnail
+    // 1. Default grouped view renders thumbnail with min-h-[4rem] reservation
     seedPersistedState({
       favorites: ['Tech_Job'],
-      settings: { hotFeedLayout: 'by-board', autoLoadImages: true, listDensity: 'comfortable' },
+      settings: { hotFeedLayout: 'by-board', autoLoadImages: true },
     });
     const view = renderWithStore(
       <>
@@ -814,44 +813,46 @@ describe('Hot Articles Grouped-by-Board View', () => {
       </>,
     );
     expect(view.container.querySelectorAll('img').length).toBe(1);
+    const rowBtn = view.container.querySelector<HTMLButtonElement>('[data-article-key]')!;
+    expect(rowBtn.className).toContain('min-h-[4rem]');
+    expect(rowBtn.querySelector('.h-12.w-16')).not.toBeNull();
 
-    // 2. Switching to ultra (hideHotThumbnailsInUltra defaults to true) hides thumbnail & wrapper without min-h-[4.875rem]
+    // 2. Enabling hideHotThumbnails removes thumbnail wrapper & drops min-h-[4rem]
     act(() => {
-      update({ listDensity: 'ultra' });
+      update({ hideHotThumbnails: true });
     });
     expect(view.container.querySelectorAll('img').length).toBe(0);
-    const ultraBtn = view.container.querySelector<HTMLButtonElement>('button[data-density="ultra"]')!;
-    expect(ultraBtn.className).not.toContain('min-h-[4.875rem]');
-    expect(ultraBtn.querySelector('.w-16')).toBeNull();
-    expect(ultraBtn.querySelector('.w-14')).toBeNull();
+    expect(rowBtn.className).not.toContain('min-h-[4rem]');
+    expect(rowBtn.className.split(/\s+/)).toContain('py-2.5');
+    expect(rowBtn.querySelector('.w-16')).toBeNull();
 
-    // 3. Disabling hideHotThumbnailsInUltra restores thumbnail in ultra mode (compact h-10 w-14)
+    // 3. Disabling hideHotThumbnails restores full-size h-12 w-16 thumbnail
     act(() => {
-      update({ hideHotThumbnailsInUltra: false });
+      update({ hideHotThumbnails: false });
     });
     expect(view.container.querySelectorAll('img').length).toBe(1);
-    expect(ultraBtn.querySelector('.w-14')).not.toBeNull();
+    expect(rowBtn.querySelector('.h-12.w-16')).not.toBeNull();
 
-    // 4. Mixed layout in ultra with hideHotThumbnailsInUltra: true also omits thumbnail
+    // 4. Mixed layout with hideHotThumbnails: true also omits thumbnail
     act(() => {
-      update({ hotFeedLayout: 'mixed', hideHotThumbnailsInUltra: true });
+      update({ hotFeedLayout: 'mixed', hideHotThumbnails: true });
     });
     expect(view.container.querySelectorAll('img').length).toBe(0);
     view.unmount();
 
-    // 5. Fresh mount directly in ultra + hideHotThumbnailsInUltra: true skips hydrateHotThumbnails entirely
+    // 5. Fresh mount with hideHotThumbnails: true skips hydrateHotThumbnails entirely
     mocks.hydrateHotThumbnails.mockClear();
     seedPersistedState({
       favorites: ['Tech_Job'],
-      settings: { listDensity: 'ultra', hideHotThumbnailsInUltra: true, autoLoadImages: true },
+      settings: { hideHotThumbnails: true, autoLoadImages: true },
     });
-    const freshUltra = renderWithStore(<ArticleList {...makeDefaultListProps({ articles })} />);
+    const freshHidden = renderWithStore(<ArticleList {...makeDefaultListProps({ articles })} />);
     expect(mocks.hydrateHotThumbnails).not.toHaveBeenCalled();
-    expect(freshUltra.container.querySelectorAll('img').length).toBe(0);
-    freshUltra.unmount();
+    expect(freshHidden.container.querySelectorAll('img').length).toBe(0);
+    freshHidden.unmount();
   });
 
-  it('SettingsPanel renders continuous font-scale sliders with live preview, pushColorStyle selector, and 3-tier listDensity with nested ultra thumbnail toggle', () => {
+  it('SettingsPanel renders continuous font-scale sliders with live preview, pushColorStyle selector, and standalone hideHotThumbnails toggle (without listDensity)', () => {
     seedPersistedState({ favorites: ['Tech_Job'] });
     const view = renderWithStore(<SettingsPanel />);
 
@@ -1004,28 +1005,20 @@ describe('Hot Articles Grouped-by-Board View', () => {
     });
     expect(sameIpToggle.getAttribute('aria-checked')).toBe('true');
 
-    // 4. List density 3-segment control & nested ultra thumbnail toggle
-    const densityGroup = view.container.querySelector('[data-testid="settings-list-density"]')!;
-    expect(
-      Array.from(densityGroup.querySelectorAll('button')).map((b) => b.textContent?.trim()),
-    ).toEqual(['舒適', '精簡', '極致緊湊']);
+    // 4. List density selector is removed; standalone hideHotThumbnails toggle is always visible
+    expect(view.container.querySelector('[data-testid="settings-list-density"]')).toBeNull();
     expect(view.container.querySelector('[data-testid="settings-hide-hot-thumbs-ultra"]')).toBeNull();
 
-    act(() => {
-      view.container
-        .querySelector<HTMLButtonElement>('[data-testid="settings-list-density-ultra"]')!
-        .click();
-    });
     const thumbToggle = view.container.querySelector<HTMLButtonElement>(
-      '[data-testid="settings-hide-hot-thumbs-ultra"]',
+      '[data-testid="settings-hide-hot-thumbs"]',
     )!;
     expect(thumbToggle).not.toBeNull();
-    expect(thumbToggle.getAttribute('aria-checked')).toBe('true');
+    expect(thumbToggle.getAttribute('aria-checked')).toBe('false');
 
     act(() => {
       thumbToggle.click();
     });
-    expect(thumbToggle.getAttribute('aria-checked')).toBe('false');
+    expect(thumbToggle.getAttribute('aria-checked')).toBe('true');
 
     // Zero hardcoded px text sizes inside the font preview
     expect(
@@ -1083,7 +1076,6 @@ describe('Hot Articles Grouped-by-Board View', () => {
       group,
       isExpanded: false,
       selectedArticleKey: null,
-      listDensity: 'comfortable' as const,
       fontSize: 'md' as const,
       autoLoadImages: false,
       hotThumbs: {},
@@ -1165,7 +1157,7 @@ describe('Hot Articles Grouped-by-Board View', () => {
     allView.unmount();
   });
 
-  it('tightens grouped hot card whitespace without shrinking thumbnails or altering mixed/ultra rows', () => {
+  it('applies unified tightened row spacing across grouped and mixed hot views without shrinking thumbnails', () => {
     mocks.hydrateHotThumbnails.mockImplementation((opts) => {
       opts.onBatch({
         'tech_job:M.1735000099.A.1': 'https://i.imgur.com/tight-thumb.jpg',
@@ -1182,12 +1174,17 @@ describe('Hot Articles Grouped-by-Board View', () => {
       }),
     ];
 
-    // 1. Grouped comfortable keeps rounded card, stacked gutter (tightened to 2rem), and untouched w-16 thumb
+    // 1. Grouped view keeps rounded card, 2rem gutter, untouched w-16 thumb, and rounded-xl layout toggle
     seedPersistedState({
       favorites: ['Tech_Job'],
-      settings: { hotFeedLayout: 'by-board', autoLoadImages: true, listDensity: 'comfortable' },
+      settings: { hotFeedLayout: 'by-board', autoLoadImages: true },
     });
     const groupedView = renderWithStore(<ArticleList {...makeDefaultListProps({ articles })} />);
+    const layoutToggle = groupedView.container.querySelector<HTMLElement>(
+      '[data-testid="hot-layout-toggle"]',
+    )!;
+    expect(layoutToggle.className).toContain('rounded-xl');
+    expect(layoutToggle.className).not.toContain('rounded-full');
     const section = groupedView.container.querySelector<HTMLElement>(
       '[data-testid="hot-board-section-Tech_Job"]',
     )!;
@@ -1203,17 +1200,21 @@ describe('Hot Articles Grouped-by-Board View', () => {
     expect(groupedRow.querySelector('.h-12.w-16')).not.toBeNull();
     groupedView.unmount();
 
-    // 2. Mixed layout retains its original 2.25rem gutter and min-h-[4.875rem] row height
+    // 2. Mixed layout shares the exact same 2rem gutter, horizontal inset, and min-h-[4rem] height
     seedPersistedState({
       favorites: ['Tech_Job'],
-      settings: { hotFeedLayout: 'mixed', autoLoadImages: true, listDensity: 'comfortable' },
+      settings: { hotFeedLayout: 'mixed', autoLoadImages: true },
     });
     const mixedView = renderWithStore(<ArticleList {...makeDefaultListProps({ articles })} />);
     const mixedRow = mixedView.container.querySelector<HTMLButtonElement>('[data-article-key]')!;
-    expect(mixedRow.className).toContain('min-h-[4.875rem]');
+    expect(mixedRow.className).toContain('min-h-[4rem]');
+    expect(mixedRow.className).toContain('pl-[5px]');
+    expect(mixedRow.className).toContain('pr-[8px]');
+    expect(mixedRow.className).toContain('gap-[6px]');
     expect(mixedRow.querySelector('[data-testid="article-row-gutter"]')?.className).toContain(
-      '2.25rem',
+      '2rem',
     );
+    expect(mixedRow.querySelector('.h-12.w-16')).not.toBeNull();
     mixedView.unmount();
   });
 });

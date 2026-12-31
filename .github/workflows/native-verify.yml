@@ -78,9 +78,12 @@ jobs:
         run: |
           set -euo pipefail
           LIVE_HTTP="false"
+          # Keep stateless --live-http opt-in via workflow_dispatch (and local verify:ios:live /
+          # verify:android:live when changing HTTPS/media code): GitHub-hosted cloud runners hit
+          # datacenter-IP blocks (www.ptt.cc 403, freeimage.host 301, catbox.moe 412), headless
+          # PHPhotoLibrary stalls, and transient DNS/emulator timeouts unrelated to MinPtt code.
+          # v* tag pushes still run the full deterministic offline iOS, iPad, and Android suites.
           if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.live_http }}" = "true" ]; then
-            LIVE_HTTP="true"
-          elif [ "${{ github.event_name }}" = "push" ] && [[ "${{ github.ref }}" == refs/tags/v* ]]; then
             LIVE_HTTP="true"
           fi
           echo "live_http=${LIVE_HTTP}" >> "$GITHUB_OUTPUT"
@@ -94,7 +97,7 @@ jobs:
 
           if [ "${{ github.event_name }}" = "push" ] && [ "${{ github.ref }}" = "refs/heads/main" ]; then
             # Avoid running a duplicate offline native suite on `main` when a `v*` release tag
-            # points at the exact same commit (the tag run executes offline + live-http + iPad).
+            # points at the exact same commit (the tag run executes the full offline iOS, iPad, and Android suites).
             RELEASE_TAG_AT_SHA="$(git ls-remote --tags origin 'v*' 2>/dev/null | awk -v sha="${{ github.sha }}" '$1 == sha { found = $2 } END { print found }' || true)"
             if [ -n "$RELEASE_TAG_AT_SHA" ]; then
               echo "ios=false" >> "$GITHUB_OUTPUT"

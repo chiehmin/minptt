@@ -209,10 +209,11 @@ function captureScreenshot(adb, serial, outPath, env) {
     const png = execFileSync(adb, ['-s', serial, 'exec-out', 'screencap', '-p'], {
       env,
       maxBuffer: 25 * 1024 * 1024,
+      timeout: 15_000,
     });
     writeFileSync(outPath, png);
-  } catch {
-    // ignore transient screencap error
+  } catch (err) {
+    console.warn(`[verify:android]   screencap failed (${outPath}): ${err?.message || err}`);
   }
 }
 
@@ -380,7 +381,7 @@ async function main() {
       let buf = '';
       let settled = false;
 
-      const logcat = spawn(tc.adb, ['-s', serial, 'logcat', '-v', 'brief', 'Capacitor/Console:I', 'chromium:I', 'AndroidRuntime:E', '*:S'], {
+      const logcat = spawn(tc.adb, ['-s', serial, 'logcat', '-v', 'brief', 'Capacitor/Console:I', 'chromium:I', 'AndroidRuntime:E', 'DEBUG:F', 'libc:F', '*:S'], {
         env,
         stdio: ['ignore', 'pipe', 'pipe'],
       });

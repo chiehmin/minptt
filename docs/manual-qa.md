@@ -6,7 +6,7 @@
 > - **離線單元與合約測試（`npm run test`）**：1,300+ 項解析器、Store、多封包 BBS 狀態機、Native bridge 合約（含 `NSCameraUsageDescription` 與發佈 workflow 隔離）與防 DDoS 測試。
 > - **真實 Docker `pttbbs` + 全端瀏覽器 E2E（`.github/workflows/bbs-e2e.yml`）**：同時跑 `classic` 與 `CONFIG_NEST` 真實 `mbbsd` + `svc` 容器（0 正式站流量），除了 `docker.integration.test.ts` 完整 BBS 協定外，還執行 `scripts/verify-fullstack-bbs.mjs`（Chrome CDP + Docker `pttbbs` + 假延遲 404／舊列表 `www.ptt.cc`），一條龍驗證「UI 登入 → 發文樂觀出現 → 404 立刻開啟 → 立刻推文 → 200 去重 → 刪文 → 舊快取重整與整頁重開 tombstone 不復活不重複」。
 > - **真實 Chrome CDP UI E2E（`npm run verify:ui`，已接入 `mobile.yml` `ui-verify`）**：100% 離線驗證手機／平板／桌面、深色／OLED／淺色主題、字體縮放、隱藏熱門縮圖開關、看板模式／ANSI 誤判、500 樓捲動與 Lightbox 關閉無殘留遮罩、`(無標題)` 文章、同標題上色、連結預覽與 0 `console.error`。
-> - **真實原生模擬器 E2E（`.github/workflows/native-verify.yml`）**：在改動原生層或 `v*` tag 時以獨立測試包（絕不與發佈包共用）跑真實 `xcode-27` iOS Simulator（`npm run verify:ios`）與 `ubuntu-latest` KVM Android Emulator（`npm run verify:android`），涵蓋安裝冷啟動、版號、Keychain/Keystore、allowlist/SSRF、GIF 清 EXIF（保留 2-frame 動圖並拒偽裝 JPEG）、輸入框聚焦不放大、`BottomSheet` 硬體返回鍵關閉、Android 單返回存活／逾 2 秒重置／雙返回退出，以及分享面板啟動；`v*` tag 或手動觸發 `live_http=true` 還會執行無 BBS 登入的真實 HTTPS 檢查（`www.ptt.cc`、`saveImage`、`shortenUrl`、PNG + 2-frame GIF 上傳、`fetchLinkPreview`、`openBrowser`）。
+> - **真實原生模擬器 E2E（`.github/workflows/native-verify.yml`）**：在改動原生層或 `v*` tag 時以獨立測試包（絕不與發佈包共用）跑真實 `xcode-27` iOS Simulator（`npm run verify:ios`）與 `ubuntu-latest` KVM Android Emulator（`npm run verify:android`），涵蓋安裝冷啟動、版號、Keychain/Keystore、allowlist/SSRF、GIF 清 EXIF（保留 2-frame 動圖並拒偽裝 JPEG）、輸入框聚焦不放大、`BottomSheet` 硬體返回鍵關閉、Android 單返回存活／逾 2 秒重置／雙返回退出，以及分享面板啟動；手動觸發 `workflow_dispatch`（`live_http=true`）或於改動 HTTPS／媒體程式碼時在本機執行 `npm run verify:ios:live`／`npm run verify:android:live` 才會跑無 BBS 登入的真實 HTTPS 檢查（`www.ptt.cc`、`saveImage`、`shortenUrl`、PNG + 2-frame GIF 上傳、`fetchLinkPreview`、`openBrowser`），避免雲端機房 IP 封鎖或無頭模擬器相簿／DNS 抖動導致 `v*` tag 誤報。
 >
 > **人工實機驗證**只需專注於模擬器與 Docker **物理上測不到**的項目：商店正式簽章與覆蓋升級、iPhone 實體相機拍照、以及正式站 `wss://ws.ptt.cc/bbs`（受 PTT DDoS/BOT 政策限制不可由 CI 登入）。
 
@@ -14,7 +14,7 @@
 
 ## 0. 發版前精簡人工必測（約 1 分鐘）
 
-> 若 `mobile.yml`、`bbs-e2e.yml` 與 `native-verify.yml`（含 `v*` tag 自動跑的 `live-http`）皆為綠色，**發版前只需完成以下 2 項**：
+> 若 `mobile.yml`、`bbs-e2e.yml` 與 `native-verify.yml` 皆為綠色（有改動 HTTPS／圖床／存圖時另跑本機 `verify:ios:live`／`verify:android:live` 或 `live_http=true`），**發版前只需完成以下 2 項**：
 
 1. **商店簽章包安裝與覆蓋升級（`T0-1` / `T0-5`）**：從 TestFlight / Google Play Internal 覆蓋升級安裝，確認簽章正常、既有登入狀態未遺失、開頁無白屏閃退。*(若有改動相機權限或發文框，順便在實體 iPhone 點 1 次「拍照」確認權限對話框正常。)*
 2. **正式站 1 次連線 + 電腦雙登共存（`T0-2`）**：*(僅改動 `src/bbs/` 或原生 WebSocket 時)* 電腦開著 `term.ptt.cc`，手機不手動點登入直接重連或推文 1 次，確認正式站 Edge／Cloudflare 與 `wss://ws.ptt.cc/bbs` 行為正常且電腦端未被踢。

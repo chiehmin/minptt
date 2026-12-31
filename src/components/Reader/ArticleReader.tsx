@@ -3738,7 +3738,7 @@ export const ArticleReader = React.memo(function ArticleReader({
           )}
 
           {!requiresOver18 && loading && !article && (
-            <div className={`mx-auto ${readerWidthClass} px-4 pt-5 pb-8 @[30rem]/reader:px-6 @[30rem]/reader:pb-10`}>
+            <div className={`mx-auto ${readerWidthClass} px-3 pt-5 pb-8 @[30rem]/reader:px-6 @[30rem]/reader:pb-10`}>
               {preview?.title ? (
                 <header
                   data-testid="reader-loading-preview"
@@ -3922,7 +3922,7 @@ export const ArticleReader = React.memo(function ArticleReader({
                   ? 'none'
                   : 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1)',
               }}
-              className={`mx-auto ${readerWidthClass} px-4 pt-5 pb-8 @[30rem]/reader:px-6 @[30rem]/reader:pb-10`}
+              className={`mx-auto ${readerWidthClass} px-3 pt-5 pb-8 @[30rem]/reader:px-6 @[30rem]/reader:pb-10`}
             >
               {/* Inline error banner when a refresh or article switch fails while showing content */}
               {error && (
@@ -4198,7 +4198,7 @@ export const ArticleReader = React.memo(function ArticleReader({
                 {/* Unified Seamless Push Surface (Plan A: single border + underline tabs) */}
                 <div
                   data-testid="push-section-card"
-                  className="-mx-4 rounded-none border-x-0 border-y border-[var(--border-subtle)] bg-[var(--bg-surface)] @[30rem]/reader:mx-0 @[30rem]/reader:overflow-clip @[30rem]/reader:rounded-2xl @[30rem]/reader:border"
+                  className="-mx-3 rounded-none border-x-0 border-y border-[var(--border-subtle)] bg-[var(--bg-surface)] @[30rem]/reader:mx-0 @[30rem]/reader:overflow-clip @[30rem]/reader:rounded-2xl @[30rem]/reader:border"
                 >
                   <div
                     className={`flex items-center justify-between gap-2 px-3 pt-3 @[30rem]/reader:px-3.5 ${
@@ -4610,7 +4610,7 @@ export const ArticleReader = React.memo(function ArticleReader({
                           ? 'pulling'
                           : 'idle'
                   }
-                  className={`no-touch-callout -mx-4 mt-3 flex select-none items-center justify-between gap-2 rounded-none border-x-0 border-y px-3 py-2 text-xs transition-colors duration-150 @[30rem]/reader:mx-0 @[30rem]/reader:rounded-xl @[30rem]/reader:border @[30rem]/reader:px-3.5 ${
+                  className={`no-touch-callout -mx-3 mt-3 flex select-none items-center justify-between gap-2 rounded-none border-x-0 border-y px-3 py-2 text-xs transition-colors duration-150 @[30rem]/reader:mx-0 @[30rem]/reader:rounded-xl @[30rem]/reader:border @[30rem]/reader:px-3.5 ${
                     isPullUpReady
                       ? 'border-emerald-500/45 bg-emerald-500/12 text-emerald-400'
                       : isPullUpPulling

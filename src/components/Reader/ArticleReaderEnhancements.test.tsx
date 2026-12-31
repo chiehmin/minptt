@@ -814,11 +814,16 @@ describe('Issue #47: Mobile full-bleed push list & inline push tag header', () =
     ]);
     const view = renderReader({ article });
 
+    const articleEl = view.container.querySelector<HTMLElement>('article')!;
+    expect(articleEl.className).toContain('px-3');
+    expect(articleEl.className).toContain('@[30rem]/reader:px-6');
+    expect(articleEl.className).not.toContain('px-4');
+
     const card = view.container.querySelector<HTMLElement>('[data-testid="push-section-card"]')!;
     const cardTokens = card.className.split(/\s+/);
     expect(cardTokens).toEqual(
       expect.arrayContaining([
-        '-mx-4',
+        '-mx-3',
         'rounded-none',
         'border-x-0',
         'border-y',
@@ -828,11 +833,13 @@ describe('Issue #47: Mobile full-bleed push list & inline push tag header', () =
         '@[30rem]/reader:overflow-clip',
       ]),
     );
+    expect(cardTokens).not.toContain('-mx-4');
     expect(cardTokens).not.toContain('overflow-hidden');
 
     const list = view.container.querySelector<HTMLElement>('[data-testid="push-list-container"]')!;
     expect(card.contains(list)).toBe(true);
     expect(list.className).toContain('divide-y');
+    expect(list.className).not.toContain('-mx-3');
     expect(list.className).not.toContain('-mx-4');
     expect(list.className).not.toContain('border-y');
 
@@ -843,7 +850,7 @@ describe('Issue #47: Mobile full-bleed push list & inline push tag header', () =
     expect(tablist.className).toContain('@[30rem]/reader:px-3.5');
 
     const footer = view.container.querySelector<HTMLElement>('[data-testid="live-bottom-footer"]')!;
-    expect(footer.className).toContain('-mx-4');
+    expect(footer.className).toContain('-mx-3');
     expect(footer.className).toContain('rounded-none');
     expect(footer.className).toContain('border-x-0');
     expect(footer.className).toContain('px-3');

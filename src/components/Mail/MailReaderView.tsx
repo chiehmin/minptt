@@ -120,7 +120,7 @@ export function MailReaderView({
             </div>
 
             {/* Mail Reader Body */}
-            <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain px-4 py-5 sm:px-6">
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain px-3 py-5 sm:px-6">
               {loadingDetail ? (
                 <div className="mx-auto max-w-2xl space-y-3">
                   <div

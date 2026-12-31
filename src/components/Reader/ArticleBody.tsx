@@ -242,7 +242,7 @@ export const ArticleBody = React.memo(function ArticleBody({
       <>
         <div
           data-surface="dark"
-          className="-mx-4 mt-4 overflow-hidden rounded-none border-y border-x-0 border-slate-800 bg-black shadow-lg @[30rem]/reader:mx-0 @[30rem]/reader:rounded-xl @[30rem]/reader:border-x"
+          className="-mx-3 mt-4 overflow-hidden rounded-none border-y border-x-0 border-slate-800 bg-black shadow-lg @[30rem]/reader:mx-0 @[30rem]/reader:rounded-xl @[30rem]/reader:border-x"
         >
           <div className="flex flex-nowrap items-center justify-between gap-2 border-b border-slate-800/90 bg-slate-950/95 px-3 py-1.5 text-[0.6875rem] text-slate-300">
             <span className="inline-flex min-w-0 items-center gap-1.5 truncate whitespace-nowrap font-semibold text-emerald-400">

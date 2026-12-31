@@ -871,6 +871,43 @@ async function main() {
       assert(state.hasRatingBar && state.score.includes('37'), `Expected rating score 37, got ${JSON.stringify(state)}`);
       assert(state.hasLine1 && state.hasLine2, `Expected multiline Nest comment text, got ${JSON.stringify(state)}`);
       assert(!state.hasTailHint, 'Nest mode must NOT show classic BBS tail sync hint');
+      const align = await evalJs(
+        cdp,
+        `(() => {
+          const header = document.querySelector('article > header');
+          const body = document.querySelector('[data-testid="article-body"]');
+          const card = document.querySelector('[data-testid="push-section-card"]');
+          const pushHeading = card?.querySelector('h2');
+          const pushRow = document.querySelector('#minptt-floor-1 > div');
+          if (!header || !body || !card || !pushHeading || !pushRow) return null;
+          const hr = header.getBoundingClientRect();
+          const br = body.getBoundingClientRect();
+          const cr = card.getBoundingClientRect();
+          const pr = pushHeading.getBoundingClientRect();
+          const rr = pushRow.getBoundingClientRect();
+          return {
+            innerWidth: window.innerWidth,
+            headerLeft: Math.round(hr.left * 10) / 10,
+            headerRight: Math.round(hr.right * 10) / 10,
+            bodyLeft: Math.round(br.left * 10) / 10,
+            bodyRight: Math.round(br.right * 10) / 10,
+            cardLeft: Math.round(cr.left * 10) / 10,
+            cardRight: Math.round(cr.right * 10) / 10,
+            pushHeadingLeft: Math.round(pr.left * 10) / 10,
+            pushRowLeft: Math.round(rr.left * 10) / 10,
+            pushRowRight: Math.round(rr.right * 10) / 10,
+          };
+        })()`,
+      );
+      assert(
+        align &&
+          Math.abs(align.cardLeft) <= 1 &&
+          Math.abs(align.cardRight - align.innerWidth) <= 1 &&
+          Math.abs(align.headerLeft - align.pushHeadingLeft) <= 1 &&
+          Math.abs(align.bodyLeft - align.pushRowLeft) <= 1 &&
+          Math.abs(align.bodyRight - align.pushRowRight) <= 1,
+        `Expected article header/body horizontal edges to align flush with full-bleed push card content (px-3 / -mx-3), got ${JSON.stringify(align)}`,
+      );
       await saveShot(cdp, opts.outDir, 'mobile-nest-dark.png');
     });
 
@@ -1107,6 +1144,109 @@ async function main() {
         assert(sheetCleared === '', `Expected data-sheet-open cleared after Escape, got "${sheetCleared}"`);
       }
 
+      // Saved articles (紀錄): clean rows without inline delete buttons, action sheet, multi-select, and return-to-origin
+      await clickSelector(cdp, '[data-testid="boards-tab-history"]');
+      await delay(200);
+      const historyCheck = await evalJs(
+        cdp,
+        `(() => {
+          const rows = Array.from(document.querySelectorAll('[data-history-item]'));
+          const hotRowButtons = rows.map((r) => r.querySelectorAll('button').length);
+          const firstRow = rows[0];
+          const p = firstRow?.querySelector('button > p');
+          const rr = firstRow?.getBoundingClientRect();
+          const pr = p?.getBoundingClientRect();
+          return {
+            count: rows.length,
+            allSingleButton: hotRowButtons.every((n) => n === 1),
+            widthRatio: rr && pr && rr.width > 0 ? pr.width / rr.width : 0,
+            hasEnterSelect: Boolean(document.querySelector('[data-testid="saved-article-enter-select"]')),
+          };
+        })()`,
+      );
+      assert(
+        historyCheck && historyCheck.count >= 2 && historyCheck.allSingleButton && historyCheck.hasEnterSelect,
+        `Expected clean history rows with 選取 button and zero inline delete buttons, got ${JSON.stringify(historyCheck)}`,
+      );
+      await assertNoHorizontalOverflow(cdp, 'mobile-boards-history-dark');
+      await saveShot(cdp, opts.outDir, 'mobile-boards-history-dark.png');
+
+      await evalJs(
+        cdp,
+        `document.querySelector('[data-history-item]')?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))`,
+      );
+      await waitUntil(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="saved-article-action-sheet"]'))`,
+        4_000,
+        'saved article action sheet',
+      );
+      await delay(220);
+      await saveShot(cdp, opts.outDir, 'mobile-boards-history-sheet-dark.png');
+      await clickSelector(cdp, '[data-testid="saved-article-action-multi-select"]');
+      await waitUntil(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="saved-article-multiselect-bar"]'))`,
+        4_000,
+        'saved article multi-select bar',
+      );
+      await delay(240);
+      await evalJs(
+        cdp,
+        `document.querySelectorAll('[data-history-item]')[1]?.click()`,
+      );
+      await delay(180);
+      await assertNoHorizontalOverflow(cdp, 'mobile-boards-multiselect-dark');
+      await saveShot(cdp, opts.outDir, 'mobile-boards-multiselect-dark.png');
+      await clickSelector(cdp, '[data-testid="saved-article-batch-delete"]');
+      await waitUntil(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="saved-article-batch-delete-confirm"]'))`,
+        3_000,
+        'saved article batch delete confirm',
+      );
+      await delay(160);
+      await saveShot(cdp, opts.outDir, 'mobile-boards-multiselect-confirm-dark.png');
+      await pressEscape(cdp);
+      await waitUntil(
+        cdp,
+        `!document.querySelector('[data-testid="saved-article-batch-delete-confirm"]') && Boolean(document.querySelector('[data-testid="saved-article-multiselect-bar"]'))`,
+        3_000,
+        'escape cancels batch confirm first',
+      );
+      await pressEscape(cdp);
+      await waitUntil(
+        cdp,
+        `!document.querySelector('[data-testid="saved-article-multiselect-bar"]')`,
+        3_000,
+        'second escape exits multi-select',
+      );
+
+      // Opening an article from 紀錄 and clicking ← returns directly to BoardsPanel (not ArticleList)
+      await evalJs(
+        cdp,
+        `document.querySelector('[data-history-item] button')?.click()`,
+      );
+      await waitUntil(
+        cdp,
+        `(() => { const r = document.querySelector('[data-testid="article-reader-pane"]'); return Boolean(r && !r.classList.contains('hidden')); })()`,
+        6_000,
+        'reader opened from history',
+      );
+      await delay(260);
+      await clickSelector(cdp, '[aria-label="返回列表"]');
+      await waitUntil(
+        cdp,
+        `(() => {
+          const b = document.querySelector('[data-testid="boards-pane"]');
+          const l = document.querySelector('[data-testid="article-list-pane"]');
+          return Boolean(b && !b.classList.contains('hidden') && (!l || l.classList.contains('hidden')));
+        })()`,
+        5_000,
+        'back from history returns to BoardsPanel',
+      );
+      await delay(150);
+
       await clickButtonByText(cdp, '[data-testid="mobile-bottom-nav"]', '信箱');
       await delay(200);
       await assertNoHorizontalOverflow(cdp, 'mobile-mail-dark');
@@ -1173,6 +1313,26 @@ async function main() {
         4_000,
         'Bug report bottom sheet Escape close',
       );
+
+      // Light-theme saved articles multi-select contrast check
+      await clickButtonByText(cdp, '[data-testid="mobile-bottom-nav"]', '看板');
+      await delay(180);
+      await clickSelector(cdp, '[data-testid="boards-tab-history"]');
+      await delay(180);
+      await clickSelector(cdp, '[data-testid="saved-article-enter-select"]');
+      await waitUntil(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="saved-article-multiselect-bar"]'))`,
+        4_000,
+        'light theme multi-select bar',
+      );
+      await delay(240);
+      await evalJs(cdp, `document.querySelector('[data-history-item]')?.click()`);
+      await delay(160);
+      await assertNoHorizontalOverflow(cdp, 'mobile-boards-multiselect-light');
+      await saveShot(cdp, opts.outDir, 'mobile-boards-multiselect-light.png');
+      await pressEscape(cdp);
+      await delay(120);
 
       await clickButtonByText(cdp, '[data-testid="mobile-bottom-nav"]', '熱門');
       await delay(250);

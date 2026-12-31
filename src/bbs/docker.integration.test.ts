@@ -719,6 +719,8 @@ describe.skipIf(!RUN_DOCKER_BBS)('Real Docker pttbbs E2E integration', () => {
       'edits and deletes own comments on TestNest and rejects editing on TestNestRO',
       async () => {
         shim.clearStorage();
+        // Keep `author` connected briefly to interleave comments between USER1's comments:
+        // nest.svc merges consecutive comments by the same author into a single floor.
         const author = createSession();
         await withScreenDump(author, 'author login', () =>
           author.login(USER2, PASS2, { remember: false, autoKeepDuplicate: true }),
@@ -737,31 +739,43 @@ describe.skipIf(!RUN_DOCKER_BBS)('Real Docker pttbbs E2E integration', () => {
             body: '驗證 BRD_COMMENT_READONLY 不可編刪。',
           }),
         );
-        closeSession(author);
 
         const s = createSession();
         await withScreenDump(s, 'login tester12char', () =>
           s.login(USER1, PASS1, { remember: false, autoKeepDuplicate: true }),
         );
 
-        await withScreenDump(s, 'comment floor 1', () =>
+        // Interleave USER2 between USER1 comments so USER1 owns distinct floors 1, 3, and 5.
+        await withScreenDump(s, 'comment floor 1 (single)', () =>
           s.pushArticle('TestNest', post.aid!, 'arrow', '原始第一樓留言'),
         );
-        await withScreenDump(s, 'comment floor 2', () =>
-          s.pushArticle('TestNest', post.aid!, 'arrow', '即將被刪除的第二樓'),
+        await withScreenDump(author, 'author separator floor 2', () =>
+          author.pushArticle('TestNest', post.aid!, 'arrow', '作者插樓分隔一'),
         );
-        await withScreenDump(s, 'comment floor 3 (multiline)', () =>
+        await withScreenDump(s, 'comment floor 3 (to delete)', () =>
+          s.pushArticle('TestNest', post.aid!, 'arrow', '即將被刪除的留言'),
+        );
+        await withScreenDump(author, 'author separator floor 4', () =>
+          author.pushArticle('TestNest', post.aid!, 'arrow', '作者插樓分隔二'),
+        );
+        await withScreenDump(s, 'comment floor 5 (multiline)', () =>
           s.pushArticle('TestNest', post.aid!, 'arrow', '舊多行一\n舊多行二'),
         );
+        closeSession(author);
 
-        await withScreenDump(s, 'editMyComment floor 1 to multiline', () =>
+        const mine = await withScreenDump(s, 'listMyComments TestNest', () =>
+          s.listMyComments('TestNest', post.aid!),
+        );
+        expect(mine.map((c) => c.floor)).toEqual([1, 3, 5]);
+
+        await withScreenDump(s, 'editMyComment floor 1 single to multiline', () =>
           s.editMyComment('TestNest', post.aid!, 1, '已修改的第一行\n已修改的第二行'),
         );
-        await withScreenDump(s, 'editMyComment floor 3 multiline to single', () =>
-          s.editMyComment('TestNest', post.aid!, 3, '多行已改為單行'),
+        await withScreenDump(s, 'editMyComment floor 5 multiline to single', () =>
+          s.editMyComment('TestNest', post.aid!, 5, '多行已改為單行'),
         );
-        await withScreenDump(s, 'deleteMyComment floor 2', () =>
-          s.deleteMyComment('TestNest', post.aid!, 2),
+        await withScreenDump(s, 'deleteMyComment floor 3', () =>
+          s.deleteMyComment('TestNest', post.aid!, 3),
         );
 
         const raw = readArticleFileFromContainer('TestNest', post.articleId!);
@@ -770,7 +784,7 @@ describe.skipIf(!RUN_DOCKER_BBS)('Real Docker pttbbs E2E integration', () => {
           expect(raw).toContain('已修改的第二行');
           expect(raw).toContain('多行已改為單行');
           expect(raw).not.toContain('原始第一樓留言');
-          expect(raw).not.toContain('即將被刪除的第二樓');
+          expect(raw).not.toContain('即將被刪除的留言');
           expect(raw).not.toContain('舊多行一');
         }
 

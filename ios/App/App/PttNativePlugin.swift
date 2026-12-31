@@ -236,6 +236,10 @@ public class PttNativePlugin: CAPPlugin, CAPBridgedPlugin {
             for saved in removed {
                 bridge?.releaseCall(saved)
             }
+        } else {
+            DispatchQueue.main.async { [weak self] in
+                (self?.bridge?.viewController as? AppBridgeViewController)?.resetKeyboardInsetCache()
+            }
         }
         // Close orphaned BBS WebSocket on WebView reload / WKWebContent recovery.
         wsQueue.async { [weak self] in

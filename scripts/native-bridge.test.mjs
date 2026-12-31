@@ -1616,12 +1616,15 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     expect(androidMedia).toContain('pendingSaveImageCall');
     expect(androidBilling).toContain('PREFS_EXECUTOR');
     expect(androidBilling).toContain('ConnectionState.CONNECTED');
+    expect(androidBilling).toContain('pending && targetGen == lastWrittenReconcileGen');
+    expect(androidBilling).not.toContain('writePendingTipReconciliation(true, -1L)');
     expect(androidSys).toContain('ActivityNotFoundException');
     expect(androidSys).toContain('isFinishing()');
     expect(androidPlugin).toContain('releaseCall(');
     expect(androidPlugin).not.toContain('unwrapCall(');
 
     expect(iosVc).toContain('lastAppliedKeyboardFormatted');
+    expect(iosVc).toContain('func resetKeyboardInsetCache()');
     expect(iosVc).toContain('keyboardIsLocalUserInfoKey');
     expect(iosVc).toContain('keyboardDidHideNotification');
     expect(iosVc).toContain('setContentOffset(.zero, animated: false)');

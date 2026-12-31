@@ -325,6 +325,7 @@ async function startFullStackServer(state) {
           });
           return;
         }
+        state.over18Fetches += 1;
         sendJson(res, 200, {
           board: 'TestOver18',
           page: 1,
@@ -527,6 +528,7 @@ async function main() {
     articleMode: '404',
     boardFetches: 0,
     articleFetches: 0,
+    over18Fetches: 0,
     nestId: null,
     nestAid: null,
     nestTitle: '全端巢狀留言測試',
@@ -745,6 +747,7 @@ async function main() {
             ['empty', ''],
             ['1-char', '推'],
             ['2-line', '一二三四五六七八九十一二三四五六七八九十'],
+            ['10-line', [...Array.from({ length: 9 }, (_, i) => `第${i}行`), '一二三四五六七八九十一二三四五六1'].join('\n')],
           ]) {
             await setInputValue(cdp, '[data-testid="quick-push-input"]', sample);
             await delay(120);
@@ -961,9 +964,29 @@ async function main() {
       await delay(400);
       await checkTombstone('after-stale-refresh');
 
+      const reloadAndWait = async (timeoutMs = 15_000) => {
+        await evalJs(cdp, `window.__minpttPreReload = true; true`);
+        let off = null;
+        let timer = null;
+        const loaded = new Promise((resolve, reject) => {
+          timer = setTimeout(() => {
+            off?.();
+            reject(new Error(`Timed out after ${timeoutMs}ms waiting for Page.loadEventFired`));
+          }, timeoutMs);
+          off = cdp.on('Page.loadEventFired', () => {
+            clearTimeout(timer);
+            off?.();
+            resolve();
+          });
+        });
+        await cdp.send('Page.reload', { ignoreCache: true });
+        await loaded;
+        await waitUntil(cdp, `!window.__minpttPreReload`, timeoutMs, 'fresh post-reload document');
+      };
+
       // Full page reload (simulates app restart within 15m TTL) while mock is still stale.
       const bf2 = state.boardFetches;
-      await cdp.send('Page.reload', { ignoreCache: true });
+      await reloadAndWait(15_000);
       await waitUntil(
         cdp,
         `Boolean(document.querySelector('[data-testid="article-list-scroll"]'))`,
@@ -1009,17 +1032,37 @@ async function main() {
         10_000,
         'TestOver18 gate button',
       );
+      const prevOver18 = state.over18Fetches;
       await clickButtonByText(cdp, null, '我已年滿 18 歲');
+      await waitForPoll(() => state.over18Fetches > prevOver18, 10_000, 'TestOver18 refetch with over18=1');
       await waitUntil(
         cdp,
         `(document.querySelector('[data-testid="article-list-scroll"]')?.textContent || '').includes('Over18 已通過測試')`,
         10_000,
         'TestOver18 unlocked article row',
       );
+
+      const prevOver18Reload = state.over18Fetches;
+      await evalJs(cdp, `window.__minpttPreReload = true; true`);
+      let offReload = null;
+      let timerReload = null;
+      const reloadDone = new Promise((resolve, reject) => {
+        timerReload = setTimeout(() => {
+          offReload?.();
+          reject(new Error('Timed out waiting for Page.loadEventFired (Over18)'));
+        }, 15_000);
+        offReload = cdp.on('Page.loadEventFired', () => {
+          clearTimeout(timerReload);
+          offReload?.();
+          resolve();
+        });
+      });
       await cdp.send('Page.reload', { ignoreCache: true });
+      await reloadDone;
+      await waitForPoll(() => state.over18Fetches > prevOver18Reload, 10_000, 'TestOver18 fetch after reload');
       await waitUntil(
         cdp,
-        `(document.querySelector('[data-testid="article-list-scroll"]')?.textContent || '').includes('Over18 已通過測試')`,
+        `!window.__minpttPreReload && (document.querySelector('[data-testid="article-list-scroll"]')?.textContent || '').includes('Over18 已通過測試')`,
         15_000,
         'TestOver18 persisted after reload',
       );
@@ -1029,6 +1072,12 @@ async function main() {
       await step('8. CONFIG_NEST UI: publish on TestNest, send multiline comment, upvote, and delete', async () => {
         // Re-authenticate after Page.reload (web PWA does not persist password).
         // Never match `USER1` in document.body because the tombstone & saved ID also contain it.
+        await waitUntil(
+          cdp,
+          `Boolean(document.querySelector('[data-testid="mobile-bottom-nav"]'))`,
+          15_000,
+          'mobile bottom nav before Nest step',
+        );
         await clickButtonByText(cdp, '[data-testid="mobile-bottom-nav"]', '設定');
         await waitUntil(
           cdp,

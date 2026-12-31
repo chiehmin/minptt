@@ -3129,7 +3129,7 @@ export class PttBbsSession {
       : null;
 
     let accountRemovedByCredsRejection = false;
-    let initialBannerHadBlock = false;
+    let initialBannerLines: ReadonlySet<string> | null = null;
     let lastLoginStepText = '';
     let lastLoginStepRev = -1;
     this.recordLoginAttempt(cleanId);
@@ -3183,7 +3183,14 @@ export class PttBbsSession {
       }
 
       // Trailing comma instructs PTT to switch output stream to UTF-8
-      initialBannerHadBlock = Boolean(detectPttLoginBlock(initialScreen));
+      initialBannerLines = detectPttLoginBlock(initialScreen)
+        ? new Set(
+            initialScreen
+              .split('\n')
+              .map((line) => line.trim())
+              .filter((line) => line.length > 0),
+          )
+        : null;
       const beforeUserRev = this.screenRevision;
       lastLoginStepText = initialScreen;
       lastLoginStepRev = beforeUserRev;
@@ -3199,8 +3206,7 @@ export class PttBbsSession {
           t.includes('請輸入您的密碼') ||
           t.includes('無此帳號') ||
           (this.screenRevision !== beforeUserRev &&
-            (!initialBannerHadBlock || !t.includes('請輸入代號')) &&
-            Boolean(detectPttLoginBlock(t))),
+            Boolean(this.detectFreshLoginBlock(t, initialBannerLines))),
         8_000,
         '驗證帳號',
       );
@@ -3225,7 +3231,7 @@ export class PttBbsSession {
         throw new Error('無此帳號');
       }
       if (!afterUser.includes('請輸入您的密碼')) {
-        let userBlock = detectPttLoginBlock(afterUser);
+        let userBlock = this.detectFreshLoginBlock(afterUser, initialBannerLines);
         if (userBlock) {
           userBlock = await this.settleDdosLoginBlock(userBlock, epoch);
           this.pendingRememberCreds = null;
@@ -3262,11 +3268,9 @@ export class PttBbsSession {
         const postPassChanged = this.screenRevision !== beforePassRev || snapText !== beforePass;
         const hasWrongPass =
           snapText.includes('密碼不對') || snapText.includes('密碼錯誤次數過多');
-        const ignoreInitialBannerBlock =
-          initialBannerHadBlock && snapText.includes('請輸入代號');
         const snapBlock =
-          postPassChanged && !hasWrongPass && !ignoreInitialBannerBlock
-            ? detectPttLoginBlock(snapText)
+          postPassChanged && !hasWrongPass
+            ? this.detectFreshLoginBlock(snapText, initialBannerLines)
             : null;
         if (snapBlock && (snapBlock.kind === 'ddos_bot' || snapBlock.kind === 'rate_limit')) {
           this.username = null;
@@ -3296,7 +3300,7 @@ export class PttBbsSession {
         allowClearSavedCredentials,
         verifyPassword: true,
         isSilentAutoLogin: Boolean(opts.isSilentAutoLogin),
-        initialBannerHadBlock,
+        initialBannerLines,
       });
       this.assertAuthEpoch(epoch);
 
@@ -3321,7 +3325,7 @@ export class PttBbsSession {
           cleanId,
           lastLoginStepText,
           lastLoginStepRev,
-          initialBannerHadBlock,
+          initialBannerLines,
         );
         if (blockErr) {
           finalErr = blockErr;
@@ -3394,19 +3398,39 @@ export class PttBbsSession {
    * `waitForScreenUpdate` settle window), persisting the cooldown and setting `status: 'error'`
    * even after `wsClose` has transitioned status to `'disconnected'`.
    */
+  /**
+   * Detects login-block banners while ignoring lines already present in the initial welcome
+   * banner whenever the login prompt (`請輸入代號`) is still on screen. Any *newly* added
+   * row (e.g. a real post-password `[PTT DDoS/BOT 偵測系統]` or rate-limit line printed on
+   * row 22/23 without clearing row 20) is still detected immediately.
+   */
+  private detectFreshLoginBlock(
+    text: string,
+    initialBannerLines: ReadonlySet<string> | null | undefined,
+  ) {
+    if (!initialBannerLines || initialBannerLines.size === 0 || !text.includes('請輸入代號')) {
+      return detectPttLoginBlock(text);
+    }
+    const freshText = text
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0 && !initialBannerLines.has(line))
+      .join('\n');
+    return freshText ? detectPttLoginBlock(freshText) : null;
+  }
+
   private captureDisconnectedLoginBlock(
     _err: unknown,
     epoch: number,
     owner: string | null | undefined,
     beforeText: string,
     beforeRev: number,
-    initialBannerHadBlock = false,
+    initialBannerLines: ReadonlySet<string> | null = null,
   ): Error | null {
     if (this.authenticated || epoch !== this.authEpoch) return null;
     const snapText = this.screen.getPlainText();
-    if (initialBannerHadBlock && snapText.includes('請輸入代號')) return null;
     if (beforeRev >= 0 && this.screenRevision === beforeRev && snapText === beforeText) return null;
-    const block = detectPttLoginBlock(snapText);
+    const block = this.detectFreshLoginBlock(snapText, initialBannerLines);
     if (!block) return null;
     if (this.status === 'error') {
       return null;
@@ -3608,12 +3632,12 @@ export class PttBbsSession {
       allowClearSavedCredentials?: boolean;
       verifyPassword?: boolean;
       isSilentAutoLogin?: boolean;
-      initialBannerHadBlock?: boolean;
+      initialBannerLines?: ReadonlySet<string> | null;
     } = {},
   ): Promise<void> {
     const epoch = opts.epoch ?? this.authEpoch;
     const loginUser = opts.loginUsername ?? this.username;
-    const initialBannerHadBlock = Boolean(opts.initialBannerHadBlock);
+    const initialBannerLines = opts.initialBannerLines ?? null;
     let lastStepText = this.screen.getPlainText();
     let lastStepRev = this.screenRevision;
     const waitPostStep = async (before: string, timeoutMs: number, beforeRev: number) => {
@@ -3787,10 +3811,7 @@ export class PttBbsSession {
                 Boolean(getSystemUnavailableMessage(t)) ||
                 Boolean(getInteractiveAccountPromptMessage(t)) ||
                 isBig5RevertedLoginPrompt(t) ||
-                Boolean(
-                  (!initialBannerHadBlock || !t.includes('請輸入代號')) &&
-                    detectPttLoginBlock(t),
-                ) ||
+                Boolean(this.detectFreshLoginBlock(t, initialBannerLines)) ||
                 (!sentDuplicate && t.includes('您想刪除其他重複登入')) ||
                 (!submitted2fa && is2faChallengeText(t)) ||
                 (submitted2fa && isFresh2faError(t)) ||
@@ -4069,10 +4090,7 @@ export class PttBbsSession {
           this.setStatus('logged_in', `已登入 PTT（${this.username}）`);
           return;
         }
-        let postBlock =
-          !initialBannerHadBlock || !text.includes('請輸入代號')
-            ? detectPttLoginBlock(text)
-            : null;
+        let postBlock = this.detectFreshLoginBlock(text, initialBannerLines);
         if (postBlock) {
           postBlock = await this.settleDdosLoginBlock(postBlock, epoch);
           const blockedUser = loginUser || this.username;
@@ -4205,7 +4223,7 @@ export class PttBbsSession {
         loginUser || this.username,
         lastStepText,
         lastStepRev,
-        initialBannerHadBlock,
+        initialBannerLines,
       );
       if (blockErr) throw blockErr;
       throw err;
@@ -8247,6 +8265,9 @@ export class PttBbsSession {
             currentLine: idx + 1,
             phase: 'sending',
           });
+          if (signal?.aborted) {
+            throw makeCancelledPartialError(idx);
+          }
           if (classicChunks.length > 1) {
             this.setStatus('busy', `正在送出第 ${idx + 1}/${classicChunks.length} 行推文...`);
           }

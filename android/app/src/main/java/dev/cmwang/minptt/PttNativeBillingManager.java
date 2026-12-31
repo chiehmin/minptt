@@ -245,7 +245,7 @@ final class PttNativeBillingManager implements PurchasesUpdatedListener {
             if (!pending && reconcileGeneration.get() != targetGen) {
                 return false;
             }
-            if (targetGen >= 0L && targetGen < lastWrittenReconcileGen) {
+            if (targetGen >= 0L && (targetGen < lastWrittenReconcileGen || (pending && targetGen == lastWrittenReconcileGen))) {
                 return false;
             }
             try {
@@ -298,8 +298,8 @@ final class PttNativeBillingManager implements PurchasesUpdatedListener {
                 out.put("productId", productId);
             }
             call.resolve(out);
-            if (client != null && hasPendingTipReconciliation()) {
-                reconcileUnconsumedTipPurchases(client);
+            if (client != null) {
+                runIfPendingTipReconciliation(() -> reconcileUnconsumedTipPurchases(client));
             }
         } else if (code == BillingClient.BillingResponseCode.ITEM_ALREADY_OWNED) {
             markPendingTipReconciliation();
@@ -319,13 +319,13 @@ final class PttNativeBillingManager implements PurchasesUpdatedListener {
             call.reject("Google Play Billing is unavailable", "BILLING_UNAVAILABLE");
         } else if (code == BillingClient.BillingResponseCode.ITEM_UNAVAILABLE) {
             call.reject("Tip product not found", "PRODUCT_NOT_FOUND");
-            if (client != null && hasPendingTipReconciliation()) {
-                reconcileUnconsumedTipPurchases(client);
+            if (client != null) {
+                runIfPendingTipReconciliation(() -> reconcileUnconsumedTipPurchases(client));
             }
         } else {
             call.reject("Purchase failed", "PURCHASE_FAILED");
-            if (client != null && hasPendingTipReconciliation()) {
-                reconcileUnconsumedTipPurchases(client);
+            if (client != null) {
+                runIfPendingTipReconciliation(() -> reconcileUnconsumedTipPurchases(client));
             }
         }
     }
@@ -691,13 +691,15 @@ final class PttNativeBillingManager implements PurchasesUpdatedListener {
                     return;
                 }
                 final long batchGen;
+                final long writeGen;
                 if (reconcileGeneration.compareAndSet(startGen, startGen + 1L)) {
                     batchGen = startGen + 1L;
+                    writeGen = batchGen;
                 } else {
-                    reconcileGeneration.incrementAndGet();
+                    writeGen = reconcileGeneration.incrementAndGet();
                     batchGen = -1L;
                 }
-                writePendingTipReconciliation(true, -1L);
+                writePendingTipReconciliation(true, writeGen);
                 final AtomicInteger remaining = new AtomicInteger(toConsume.size());
                 final AtomicBoolean anyFailed = new AtomicBoolean(false);
                 final boolean pendingPresent = hasPending;

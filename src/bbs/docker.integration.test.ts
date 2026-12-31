@@ -291,6 +291,9 @@ async function withScreenDump<T>(
 
 function readArticleFileFromContainer(board: string, articleId: string): string | null {
   if (!CONTAINER_NAME) return null;
+  if (!articleId || typeof articleId !== 'string') {
+    throw new Error(`Missing articleId when reading board ${board} from container ${CONTAINER_NAME}`);
+  }
   if (
     !SAFE_CONTAINER_RE.test(CONTAINER_NAME) ||
     !SAFE_SEGMENT_RE.test(board) ||
@@ -762,10 +765,27 @@ describe.skipIf(!RUN_DOCKER_BBS)('Real Docker pttbbs E2E integration', () => {
       }
 
       // 2. TestAnon (BRD_ANONYMOUS | BRD_DEFAULTANONYMOUS): explicit true vs false.
+      // Note: postArticle intentionally returns `{}` when `anonymous: true` so the caller never
+      // tracks or misattributes another user's anonymous post; locate the newly written file via
+      // directory diff so the on-disk privacy assertion is actually enforced (never skipped).
+      const findAddedArticleId = (
+        board: string,
+        before: string[] | null,
+        reportedId?: string,
+      ): string | null => {
+        if (!CONTAINER_NAME || before === null) return reportedId ?? null;
+        const after = listBoardArticleFilesFromContainer(board) ?? [];
+        const beforeSet = new Set(before);
+        const added = after.filter((f) => !beforeSet.has(f));
+        expect(added, `Expected exactly 1 newly added file in ${board}`).toHaveLength(1);
+        return reportedId ?? added[0];
+      };
+
       const s = createSession();
       await withScreenDump(s, 's login', () =>
         s.login(USER1, PASS1, { remember: false, autoKeepDuplicate: true }),
       );
+      const beforeAnonTrue = listBoardArticleFilesFromContainer('TestAnon');
       const anonTrue = await withScreenDump(s, 'TestAnon anonymous: true', () =>
         s.postArticle({
           board: 'TestAnon',
@@ -774,12 +794,16 @@ describe.skipIf(!RUN_DOCKER_BBS)('Real Docker pttbbs E2E integration', () => {
           anonymous: true,
         }),
       );
-      const anonTrueRaw = readArticleFileFromContainer('TestAnon', anonTrue.articleId!);
+      expect(anonTrue.articleId).toBeUndefined();
+      expect(anonTrue.aid).toBeUndefined();
+      const anonTrueId = findAddedArticleId('TestAnon', beforeAnonTrue);
+      const anonTrueRaw = anonTrueId ? readArticleFileFromContainer('TestAnon', anonTrueId) : null;
       if (anonTrueRaw !== null) {
         expect(anonTrueRaw).toContain('Anonymous.');
         expect(anonTrueRaw).not.toContain(`作者: ${USER1}`);
       }
 
+      const beforeAnonFalse = listBoardArticleFilesFromContainer('TestAnon');
       const anonFalse = await withScreenDump(s, 'TestAnon anonymous: false', () =>
         s.postArticle({
           board: 'TestAnon',
@@ -788,11 +812,17 @@ describe.skipIf(!RUN_DOCKER_BBS)('Real Docker pttbbs E2E integration', () => {
           anonymous: false,
         }),
       );
-      const anonFalseRaw = readArticleFileFromContainer('TestAnon', anonFalse.articleId!);
+      const anonFalseId = findAddedArticleId('TestAnon', beforeAnonFalse, anonFalse.articleId);
+      const anonFalseRaw = anonFalseId ? readArticleFileFromContainer('TestAnon', anonFalseId) : null;
       if (anonFalseRaw !== null) {
-        expect(anonFalseRaw).toContain(USER1);
+        if (IS_NEST) {
+          expect(anonFalseRaw).toContain('Anonymous.');
+        } else {
+          expect(anonFalseRaw).toContain(USER1);
+        }
       }
       if (!IS_NEST) {
+        expect(anonFalse.aid).toBeTruthy();
         await withScreenDump(s, 'delete TestAnon real-ID post', () =>
           s.deleteArticle('TestAnon', anonFalse.aid!),
         );
@@ -805,6 +835,7 @@ describe.skipIf(!RUN_DOCKER_BBS)('Real Docker pttbbs E2E integration', () => {
 
       // 3. TestAnonOpt (BRD_ANONYMOUS without BRD_DEFAULTANONYMOUS): blank Enter uses real ID,
       //    so anonymous: true MUST still publish as Anonymous. (never leak real ID).
+      const beforeOptTrue = listBoardArticleFilesFromContainer('TestAnonOpt');
       const optTrue = await withScreenDump(s, 'TestAnonOpt anonymous: true', () =>
         s.postArticle({
           board: 'TestAnonOpt',
@@ -813,7 +844,10 @@ describe.skipIf(!RUN_DOCKER_BBS)('Real Docker pttbbs E2E integration', () => {
           anonymous: true,
         }),
       );
-      const optTrueRaw = readArticleFileFromContainer('TestAnonOpt', optTrue.articleId!);
+      expect(optTrue.articleId).toBeUndefined();
+      expect(optTrue.aid).toBeUndefined();
+      const optTrueId = findAddedArticleId('TestAnonOpt', beforeOptTrue);
+      const optTrueRaw = optTrueId ? readArticleFileFromContainer('TestAnonOpt', optTrueId) : null;
       if (optTrueRaw !== null) {
         expect(optTrueRaw).toContain('Anonymous.');
         expect(optTrueRaw).not.toContain(`作者: ${USER1}`);
@@ -827,6 +861,8 @@ describe.skipIf(!RUN_DOCKER_BBS)('Real Docker pttbbs E2E integration', () => {
           anonymous: false,
         }),
       );
+      expect(optFalse.articleId).toBeTruthy();
+      expect(optFalse.aid).toBeTruthy();
       const optFalseRaw = readArticleFileFromContainer('TestAnonOpt', optFalse.articleId!);
       if (optFalseRaw !== null) {
         expect(optFalseRaw).toContain(USER1);
@@ -935,18 +971,21 @@ describe.skipIf(!RUN_DOCKER_BBS)('Real Docker pttbbs E2E integration', () => {
       );
       expect(fastCount).toBe(2);
 
+      // Immediate back-to-back single-line push (idx=0) must reject during the 2s cooldown.
+      // Keep this BEFORE synchronous `docker exec` so subprocess latency cannot consume the
+      // 1-2s integer-second `fastcomment_pause = 2` window.
+      await expect(
+        s2.pushArticle('TestFast', fastPost.aid!, 'arrow', '立刻再推應被拒絕'),
+      ).rejects.toThrow();
+
       const fastRaw = readArticleFileFromContainer('TestFast', fastPost.articleId!);
       if (fastRaw !== null) {
         expect(fastRaw).toContain('冷卻第一行');
         expect(fastRaw).toContain('冷卻第二行');
       }
 
-      // Immediate back-to-back single-line push (idx=0) must reject during the 2s cooldown.
-      await expect(
-        s2.pushArticle('TestFast', fastPost.aid!, 'arrow', '立刻再推應被拒絕'),
-      ).rejects.toThrow();
-
-      // After cooldown expires, aborting a 2-line push inside onProgress must throw PushPartialError.
+      // After cooldown expires, aborting a 2-line push inside onProgress (once line 1 is actually
+      // sent: `info.sent >= 1`) must throw PushPartialError without transmitting line 2.
       await new Promise((r) => setTimeout(r, 2_500));
       const abortCtrl = new AbortController();
       let partialErr: unknown = null;
@@ -956,8 +995,8 @@ describe.skipIf(!RUN_DOCKER_BBS)('Real Docker pttbbs E2E integration', () => {
           fastPost.aid!,
           'arrow',
           '取消第一行\n取消第二行',
-          (sent) => {
-            if (sent >= 1) abortCtrl.abort();
+          (_cur, _total, info) => {
+            if ((info?.sent ?? 0) >= 1) abortCtrl.abort();
           },
           { signal: abortCtrl.signal },
         );

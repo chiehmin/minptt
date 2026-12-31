@@ -337,14 +337,17 @@ class AppBridgeViewController: CAPBridgeViewController {
     }
 
     @objc private func handleKeyboardWillHide(_ notification: Notification) {
-        if let isLocal = notification.userInfo?[UIResponder.keyboardIsLocalUserInfoKey] as? Bool, !isLocal {
-            return
-        }
         applyKeyboardHeightToWebView(0)
     }
 
     @objc private func handleSceneDidEnterBackground(_ notification: Notification) {
         applyKeyboardHeightToWebView(0)
+    }
+
+    /// Clears the deduped keyboard-height cache after a WebView reload or WKWebContent recovery
+    /// so the next keyboard frame always re-applies CSS variables to the fresh document.
+    func resetKeyboardInsetCache() {
+        lastAppliedKeyboardFormatted = nil
     }
 
     private func applyKeyboardHeightToWebView(_ rawHeight: CGFloat, force: Bool = false) {

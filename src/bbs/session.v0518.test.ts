@@ -29,7 +29,7 @@ vi.mock('../native/pttNative', async () => {
   };
 });
 
-import { PttBbsSession } from './session';
+import { PttBbsSession, PushPartialError } from './session';
 import {
   BOARD_LIST_SCREEN,
   FakePttWebSocket,
@@ -438,5 +438,90 @@ describe('PttBbsSession v0.5.18 stability regressions', () => {
 
     await expect(p).rejects.toThrow(/密碼/);
     expect(storage.get('minptt_bbs_login_cooldown_v2') ?? '').toBe('');
+  });
+
+  it('still detects a freshly emitted post-password DDoS block even when the initial welcome banner had an advisory and row 20 stays visible', async () => {
+    const storage = new Map<string, string>([['minptt_analytics_opt_out', '1']]);
+    let stage = 'user';
+    const env = installMockWs((text, ws) => {
+      if (stage === 'user' && text.includes(',')) {
+        stage = 'pass';
+        ws.emitPatch({ 21: '請輸入您的密碼：' });
+      } else if (stage === 'pass' && text.endsWith('\r')) {
+        stage = 'done';
+        ws.emitPatch({ 22: '[PTT DDoS/BOT 偵測系統] 暫停連線 15 分鐘' });
+      }
+    });
+    (globalThis.window as unknown as { localStorage: Storage }).localStorage = {
+      getItem: (k: string) => storage.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        storage.set(k, String(v));
+      },
+      removeItem: (k: string) => {
+        storage.delete(k);
+      },
+      clear: () => storage.clear(),
+      key: () => null,
+      length: 0,
+    };
+    restoreWs = env.restore;
+
+    const session = new PttBbsSession();
+    activeSession = session;
+    const p = session.login('demo', 'secret', { remember: false });
+    await new Promise((r) => setTimeout(r, 15));
+    env.getWs().emitScreen({
+      5: '公告：請勿登入太頻繁以免觸發系統防護',
+      20: '請輸入代號，或以 guest 參觀：',
+    });
+
+    await expect(p).rejects.toThrow(/暫停|頻繁|防護|限制/);
+    expect(storage.get('minptt_bbs_login_cooldown_v2') ?? '').toContain('demo');
+  });
+
+  it('aborts pushArticle before transmitting line 2 when AbortController fires inside onProgress at info.sent === 1', async () => {
+    let xCount = 0;
+    const { session, env } = await startLoggedInSession((text, ws, state) => {
+      if (state.stage === 'board' && text === 'X') {
+        xCount += 1;
+        state.stage = 'push_input';
+        ws.emitScreen({
+          ...BOARD_LIST_SCREEN,
+          22: '※ 時間太近, 使用 → 加註方式',
+          23: '→ demo: ',
+        });
+      } else if (state.stage === 'push_input' && text.endsWith('\r')) {
+        state.stage = 'push_confirm';
+        ws.emitScreen({
+          ...BOARD_LIST_SCREEN,
+          23: `→ demo: ${text.slice(0, -1)}  確定[y/N]? `,
+        });
+      } else if (state.stage === 'push_confirm' && text === 'y\r') {
+        state.stage = 'board';
+        ws.emitScreen(BOARD_LIST_SCREEN);
+      }
+    });
+    activeSession = session;
+    restoreWs = env.restore;
+
+    const ac = new AbortController();
+    let caught: unknown = null;
+    try {
+      await session.pushArticle(
+        'Test',
+        '#1Kd-77xF',
+        'arrow',
+        '第一行\n第二行',
+        (_cur, _total, info) => {
+          if ((info?.sent ?? 0) >= 1) ac.abort();
+        },
+        { signal: ac.signal },
+      );
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(PushPartialError);
+    expect(caught).toMatchObject({ sentCount: 1, cancelled: true, remainingText: '第二行' });
+    expect(xCount).toBe(1);
   });
 });

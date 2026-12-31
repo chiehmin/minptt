@@ -117,6 +117,10 @@ extension PttNativePlugin {
                 call.reject("No active view controller")
                 return
             }
+            if let top = self.topMostViewController(), top is UIActivityViewController {
+                call.reject("Share sheet is already open", "PRESENTATION_BUSY")
+                return
+            }
             let sheet = UIActivityViewController(activityItems: items, applicationActivities: nil)
             self.presentOnTopMost(sheet, call: call) { presenter in
                 if let popover = sheet.popoverPresentationController {

@@ -1360,7 +1360,8 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     expect(androidPlugin).toContain('MediaStore.Images.Media.IS_PENDING');
     expect(androidPlugin).toContain('Environment.DIRECTORY_PICTURES + File.separator + "MinPtt"');
     expect(androidPlugin).toContain('Intent.ACTION_CREATE_DOCUMENT');
-    expect(androidPlugin).toContain('@ActivityCallback');
+    expect(androidPlugin).toContain('registerForActivityResult');
+    expect(androidPlugin).toContain('pendingSaveImageCall');
     expect(androidPlugin).toContain('handleSaveImageDocumentResult');
     expect(androidPlugin).toContain('sniffImageMime(');
     expect(androidPlugin).toContain('call.reject("Invalid image data", "INVALID_IMAGE_DATA")');
@@ -1586,5 +1587,48 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
       warned: 0,
       hardFailed: 2,
     });
+  });
+
+  it('enforces v0.5.18 native lifecycle, streaming, billing, DNS, and Info.plist hardening contracts', () => {
+    const mainActivity = readFileSync(
+      join(root, 'android/app/src/main/java/dev/cmwang/minptt/MainActivity.java'),
+      'utf8',
+    );
+    const androidGuards = readAndroidPlugin('PttNativeUrlGuards.java');
+    const androidMedia = readAndroidPlugin('PttNativeMediaManager.java');
+    const androidBilling = readAndroidPlugin('PttNativeBillingManager.java');
+    const androidSys = readAndroidPlugin('PttNativeSystemHelper.java');
+    const androidPlugin = readAndroidPlugin('PttNativePlugin.java');
+    const iosVc = readFileSync(join(root, 'ios/App/App/AppBridgeViewController.swift'), 'utf8');
+    const iosUrlGuards = readIosPlugin('PttNativePlugin+UrlGuards.swift');
+    const iosSystem = readIosPlugin('PttNativePlugin+System.swift');
+    const iosPlugin = readIosPlugin('PttNativePlugin.swift');
+    const infoPlist = readFileSync(join(root, 'ios/App/App/Info.plist'), 'utf8');
+
+    expect(mainActivity).toContain('pendingRendererRecreate');
+    expect(mainActivity).toContain('Lifecycle.State.STARTED');
+    expect(mainActivity).toContain('mainHandler.post(');
+    expect(mainActivity).toContain('-RENDERER_RECOVERY_COOLDOWN_MS');
+
+    expect(androidGuards).toContain('1_048_576L');
+    expect(androidGuards).toContain('codePointAt');
+    expect(androidMedia).toContain('minptt-save-');
+    expect(androidMedia).toContain('pendingSaveImageCall');
+    expect(androidBilling).toContain('PREFS_EXECUTOR');
+    expect(androidBilling).toContain('ConnectionState.CONNECTED');
+    expect(androidSys).toContain('ActivityNotFoundException');
+    expect(androidSys).toContain('isFinishing()');
+    expect(androidPlugin).toContain('releaseCall(');
+    expect(androidPlugin).not.toContain('unwrapCall(');
+
+    expect(iosVc).toContain('lastAppliedKeyboardFormatted');
+    expect(iosVc).toContain('keyboardIsLocalUserInfoKey');
+    expect(iosVc).toContain('keyboardDidHideNotification');
+    expect(iosVc).toContain('setContentOffset(.zero, animated: false)');
+    expect(iosUrlGuards).toContain('case networkError');
+    expect(iosSystem).toContain('top is UIActivityViewController');
+    expect(iosPlugin).toContain('releaseCall(');
+    expect(infoPlist).not.toContain('UISceneStoryboardFile');
+    expect(infoPlist).not.toContain('UIMainStoryboardFile');
   });
 });

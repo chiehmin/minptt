@@ -12,6 +12,7 @@ class AppBridgeViewController: CAPBridgeViewController {
     private var traitRegistrationStorage: AnyObject?
     private var lastSyncedLayoutSignature: String?
     private var lastInstalledScriptSignature: String?
+    private var lastAppliedKeyboardFormatted: String?
 
     deinit {
         scrollOffsetObservation?.invalidate()
@@ -277,17 +278,45 @@ class AppBridgeViewController: CAPBridgeViewController {
         )
         NotificationCenter.default.addObserver(
             self,
+            selector: #selector(handleKeyboardWillChangeFrame(_:)),
+            name: UIResponder.keyboardDidChangeFrameNotification,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
             selector: #selector(handleKeyboardWillHide(_:)),
             name: UIResponder.keyboardWillHideNotification,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleKeyboardWillHide(_:)),
+            name: UIResponder.keyboardDidHideNotification,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleSceneDidEnterBackground(_:)),
+            name: UIScene.didEnterBackgroundNotification,
             object: nil
         )
     }
 
     @objc private func handleKeyboardWillChangeFrame(_ notification: Notification) {
+        if let isLocal = notification.userInfo?[UIResponder.keyboardIsLocalUserInfoKey] as? Bool, !isLocal {
+            return
+        }
+        guard isViewLoaded, let window = view.window else {
+            return
+        }
+        if presentedViewController != nil {
+            applyKeyboardHeightToWebView(0)
+            return
+        }
         guard let endFrame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else {
             return
         }
-        let windowFrame = view.window?.convert(endFrame, from: nil) ?? endFrame
+        let windowFrame = window.convert(endFrame, from: nil)
         let converted = view.convert(windowFrame, from: nil)
         let intersection = view.bounds.intersection(converted)
         // Ignore iPad floating / split / off-screen keyboards that are not docked across the bottom edge
@@ -308,13 +337,24 @@ class AppBridgeViewController: CAPBridgeViewController {
     }
 
     @objc private func handleKeyboardWillHide(_ notification: Notification) {
+        if let isLocal = notification.userInfo?[UIResponder.keyboardIsLocalUserInfoKey] as? Bool, !isLocal {
+            return
+        }
         applyKeyboardHeightToWebView(0)
     }
 
-    private func applyKeyboardHeightToWebView(_ rawHeight: CGFloat) {
+    @objc private func handleSceneDidEnterBackground(_ notification: Notification) {
+        applyKeyboardHeightToWebView(0)
+    }
+
+    private func applyKeyboardHeightToWebView(_ rawHeight: CGFloat, force: Bool = false) {
         let kbHeight = rawHeight > 0.5 ? rawHeight : 0
         let formatted = kbHeight > 0 ? String(format: "%.1f", kbHeight) : "0"
         let isOpen = kbHeight > 0 ? "true" : "false"
+        if !force, lastAppliedKeyboardFormatted == formatted {
+            return
+        }
+        lastAppliedKeyboardFormatted = formatted
 
         webView?.scrollView.setContentOffset(.zero, animated: false)
 
@@ -355,7 +395,7 @@ class AppBridgeViewController: CAPBridgeViewController {
             scrollOffsetObservation = scrollView.observe(\.contentOffset, options: [.new]) { [weak scrollView] _, change in
                 guard let scrollView = scrollView, let offset = change.newValue else { return }
                 if abs(offset.y) > 0.5 || abs(offset.x) > 0.5 {
-                    scrollView.contentOffset = .zero
+                    scrollView.setContentOffset(.zero, animated: false)
                 }
             }
         }

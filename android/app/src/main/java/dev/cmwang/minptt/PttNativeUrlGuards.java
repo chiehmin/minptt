@@ -546,17 +546,18 @@ final class PttNativeUrlGuards {
 
     static String percentEncodeUnsafeUrlChars(@NonNull String input) {
         StringBuilder sb = new StringBuilder(input.length());
-        for (int i = 0; i < input.length(); i++) {
-            char c = input.charAt(i);
+        for (int i = 0; i < input.length(); ) {
+            int cp = input.codePointAt(i);
+            i += Character.charCount(cp);
             boolean isSafeAscii =
-                (c >= 'A' && c <= 'Z')
-                    || (c >= 'a' && c <= 'z')
-                    || (c >= '0' && c <= '9')
-                    || "-._~:/?#[]@!$&'()*+,;=%".indexOf(c) >= 0;
-            if (isSafeAscii && c != '[' && c != ']') {
-                sb.append(c);
+                (cp >= 'A' && cp <= 'Z')
+                    || (cp >= 'a' && cp <= 'z')
+                    || (cp >= '0' && cp <= '9')
+                    || (cp < 0x80 && "-._~:/?#[]@!$&'()*+,;=%".indexOf(cp) >= 0);
+            if (isSafeAscii && cp != '[' && cp != ']') {
+                sb.append((char) cp);
             } else {
-                byte[] utf8 = String.valueOf(c).getBytes(StandardCharsets.UTF_8);
+                byte[] utf8 = new String(Character.toChars(cp)).getBytes(StandardCharsets.UTF_8);
                 for (byte b : utf8) {
                     sb.append(String.format(Locale.ROOT, "%%%02X", b & 0xFF));
                 }
@@ -611,12 +612,25 @@ final class PttNativeUrlGuards {
             throw new ResponseTooLargeException("Response exceeds size safety limit");
         }
         int initialCapacity = (contentLength > 0 && contentLength <= limit)
-            ? (int) contentLength
+            ? (int) Math.min(contentLength, 1_048_576L)
             : Math.min(limit, 32 * 1024);
         InputStream in = body.byteStream();
+        final int maxCapacity = limit;
         final class ExactByteArrayOutputStream extends ByteArrayOutputStream {
             ExactByteArrayOutputStream(int size) {
                 super(size);
+            }
+            @Override
+            public synchronized void write(byte[] b, int off, int len) {
+                int minCapacity = count + len;
+                if (minCapacity > buf.length) {
+                    int doubled = buf.length > (maxCapacity / 2) ? maxCapacity : Math.max(buf.length * 2, 1024);
+                    int nextCapacity = Math.min(maxCapacity, Math.max(minCapacity, doubled));
+                    if (nextCapacity > buf.length) {
+                        buf = java.util.Arrays.copyOf(buf, nextCapacity);
+                    }
+                }
+                super.write(b, off, len);
             }
             byte[] toExactByteArray() {
                 return (count == buf.length) ? buf : toByteArray();

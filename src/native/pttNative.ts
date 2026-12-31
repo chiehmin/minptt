@@ -338,7 +338,7 @@ export async function shareArticleNative(opts: {
         err && typeof err === 'object' && typeof (err as { code?: unknown }).code === 'string'
           ? (err as { code: string }).code
           : undefined;
-      if (code === 'REQUEST_CANCELLED') return 'cancelled';
+      if (code === 'REQUEST_CANCELLED' || code === 'PRESENTATION_BUSY') return 'cancelled';
       // Fallback to clipboard below
     }
   } else if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {

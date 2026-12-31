@@ -128,6 +128,8 @@ final class PttNativeMediaManager {
     private File pendingSaveImageFile = null;
     @Nullable
     private String pendingSaveImageName = null;
+    @Nullable
+    private PluginCall pendingSaveImageCall = null;
     private final Map<String, UploadHandle> activeUploads = new HashMap<>();
     private final Set<String> pendingCancelledUploads = new LinkedHashSet<>();
 
@@ -369,7 +371,26 @@ final class PttNativeMediaManager {
                 call.reject("圖片超過 10 MB 上限", "IMAGE_TOO_LARGE");
                 return;
             }
-            String cleanedBase64 = rawBase64.replaceAll("\\s+", "");
+            boolean hasWhitespace = false;
+            for (int i = 0; i < rawBase64.length(); i++) {
+                if (Character.isWhitespace(rawBase64.charAt(i))) {
+                    hasWhitespace = true;
+                    break;
+                }
+            }
+            String cleanedBase64;
+            if (hasWhitespace) {
+                StringBuilder sb = new StringBuilder(Math.min(rawBase64.length(), maxCleanBase64Len));
+                for (int i = 0; i < rawBase64.length(); i++) {
+                    char ch = rawBase64.charAt(i);
+                    if (!Character.isWhitespace(ch)) {
+                        sb.append(ch);
+                    }
+                }
+                cleanedBase64 = sb.toString();
+            } else {
+                cleanedBase64 = rawBase64;
+            }
             if (cleanedBase64.isEmpty()) {
                 call.reject("Empty image data", "INVALID_IMAGE_DATA");
                 return;
@@ -619,17 +640,25 @@ final class PttNativeMediaManager {
         }
     }
 
-    private void clearPendingSaveImage() {
-        File stale;
+    @Nullable
+    private PluginCall clearPendingSaveImage(@Nullable PluginCall expectedCall) {
+        File stale = null;
+        PluginCall removedCall = null;
         synchronized (saveImageLock) {
+            if (expectedCall != null && pendingSaveImageCall != expectedCall) {
+                return null;
+            }
             stale = pendingSaveImageFile;
+            removedCall = pendingSaveImageCall;
             pendingSaveImageFile = null;
             pendingSaveImageName = null;
+            pendingSaveImageCall = null;
         }
         if (stale != null && stale.exists()) {
             //noinspection ResultOfMethodCallIgnored
             stale.delete();
         }
+        return removedCall;
     }
 
     void cancelAllActiveImageDownloads() {
@@ -637,19 +666,22 @@ final class PttNativeMediaManager {
             active.cancel();
         }
         activeImageDownloads.clear();
-        clearPendingSaveImage();
+        PluginCall pending = clearPendingSaveImage(null);
+        if (pending != null) {
+            pending.reject("Image save cancelled", ERR_REQUEST_CANCELLED);
+        }
     }
 
-    private void saveImageToGallery(
+    private boolean saveImageToGallery(
         @NonNull PluginCall call,
-        @NonNull byte[] bytes,
+        @NonNull File sourceFile,
         @NonNull String mimeType,
         @NonNull String filename
     ) {
         Context ctx = plugin.getContext();
         if (ctx == null) {
             call.reject("No active context", "SAVE_FAILED");
-            return;
+            return false;
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             ContentResolver resolver = ctx.getContentResolver();
@@ -668,13 +700,20 @@ final class PttNativeMediaManager {
                 itemUri = resolver.insert(collection, values);
                 if (itemUri == null) {
                     call.reject("Failed to create MediaStore entry", "SAVE_FAILED");
-                    return;
+                    return false;
                 }
-                try (OutputStream out = resolver.openOutputStream(itemUri)) {
+                try (
+                    InputStream in = new FileInputStream(sourceFile);
+                    OutputStream out = resolver.openOutputStream(itemUri)
+                ) {
                     if (out == null) {
                         throw new IOException("Unable to open MediaStore output stream");
                     }
-                    out.write(bytes);
+                    byte[] buf = new byte[8192];
+                    int read;
+                    while ((read = in.read(buf)) != -1) {
+                        out.write(buf, 0, read);
+                    }
                     out.flush();
                 }
                 ContentValues done = new ContentValues();
@@ -694,57 +733,64 @@ final class PttNativeMediaManager {
                 }
                 call.reject("Failed to save image", "SAVE_FAILED", ex);
             }
-            return;
+            return false;
         }
 
         // Android 7-9 (API 24-28): zero-permission system document saver via ACTION_CREATE_DOCUMENT
         Activity activity = plugin.getActivity();
-        if (activity == null) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
             call.reject("No active activity", "SAVE_FAILED");
-            return;
-        }
-        File tempFile = new File(ctx.getCacheDir(), "minptt-save-" + UUID.randomUUID() + ".tmp");
-        try (FileOutputStream fos = new FileOutputStream(tempFile)) {
-            fos.write(bytes);
-            fos.flush();
-        } catch (IOException ex) {
-            //noinspection ResultOfMethodCallIgnored
-            tempFile.delete();
-            call.reject("Failed to prepare image file", "SAVE_FAILED", ex);
-            return;
+            return false;
         }
         synchronized (saveImageLock) {
-            if (pendingSaveImageFile != null) {
-                //noinspection ResultOfMethodCallIgnored
-                tempFile.delete();
+            if (pendingSaveImageFile != null || pendingSaveImageCall != null) {
                 call.reject("Another save dialog is already open", "PRESENTATION_BUSY");
-                return;
+                return false;
             }
-            pendingSaveImageFile = tempFile;
+            pendingSaveImageFile = sourceFile;
             pendingSaveImageName = filename;
+            pendingSaveImageCall = call;
         }
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType(mimeType);
         intent.putExtra(Intent.EXTRA_TITLE, filename);
         activity.runOnUiThread(() -> {
+            if (activity.isFinishing() || activity.isDestroyed()) {
+                PluginCall pending = clearPendingSaveImage(call);
+                if (pending != null) {
+                    pending.reject("No active activity", "SAVE_FAILED");
+                }
+                return;
+            }
             try {
-                plugin.startSaveImageDocumentPicker(call, intent);
+                if (!plugin.launchSaveImageDocumentPicker(intent)) {
+                    PluginCall pending = clearPendingSaveImage(call);
+                    if (pending != null) {
+                        pending.reject("Unable to open save dialog", "SAVE_FAILED");
+                    }
+                }
             } catch (Exception ex) {
-                clearPendingSaveImage();
-                call.reject("Unable to open save dialog", "SAVE_FAILED", ex);
+                PluginCall pending = clearPendingSaveImage(call);
+                if (pending != null) {
+                    pending.reject("Unable to open save dialog", "SAVE_FAILED", ex);
+                }
             }
         });
+        return true;
     }
 
-    void handleSaveImageDocumentResult(@Nullable PluginCall call, @NonNull ActivityResult result) {
+    void handleSaveImageDocumentResult(@NonNull ActivityResult result) {
         File tempFile;
         String filename;
+        PluginCall call;
         synchronized (saveImageLock) {
             tempFile = pendingSaveImageFile;
             filename = pendingSaveImageName != null ? pendingSaveImageName : "minptt-image";
+            call = pendingSaveImageCall;
             pendingSaveImageFile = null;
             pendingSaveImageName = null;
+            pendingSaveImageCall = null;
         }
         if (call == null) {
             if (tempFile != null && tempFile.exists()) {
@@ -865,37 +911,101 @@ final class PttNativeMediaManager {
                         call.reject("Unsupported image content type", "UNSUPPORTED_CONTENT_TYPE");
                         return;
                     }
-                    byte[] bytes = readBoundedBytesWithCap(
-                        callRef,
-                        resp.body(),
-                        MAX_IMAGE_SAVE_BYTES,
-                        MAX_IMAGE_SAVE_BYTES,
-                        false
-                    );
-                    if (bytes.length == 0) {
+                    ResponseBody body = resp.body();
+                    if (body == null) {
                         call.reject("Empty image response", "INVALID_IMAGE_DATA");
                         return;
                     }
-                    String[] sniffed = sniffImageMime(bytes);
-                    if (sniffed == null) {
-                        if (needsSniff) {
-                            call.reject("Unsupported image format", "UNSUPPORTED_CONTENT_TYPE");
-                        } else {
-                            call.reject("Invalid image data", "INVALID_IMAGE_DATA");
-                        }
+                    long declaredLength = body.contentLength();
+                    if (declaredLength > MAX_IMAGE_SAVE_BYTES) {
+                        callRef.cancel();
+                        throw new ResponseTooLargeException("Response exceeds size safety limit");
+                    }
+                    Context ctx = plugin.getContext();
+                    if (ctx == null) {
+                        call.reject("No active context", "SAVE_FAILED");
                         return;
                     }
-                    if (!(!needsSniff
-                            && "image/heif".equals(sniffed[0])
-                            && ("image/heic".equals(resolved[0]) || "image/avif".equals(resolved[0])))) {
-                        resolved = sniffed;
+                    // Stream directly to a cache file and sniff the first 12 bytes early so large
+                    // or chunked images never allocate ~20-52 MiB on the ART heap.
+                    File tempFile = new File(ctx.getCacheDir(), "minptt-save-" + UUID.randomUUID() + ".tmp");
+                    boolean handedOffToPicker = false;
+                    try {
+                        byte[] header = new byte[16];
+                        int headerLen = 0;
+                        int totalBytes = 0;
+                        String[] sniffed = null;
+                        boolean cancelledEarly = false;
+                        InputStream in = body.byteStream();
+                        try (FileOutputStream fos = new FileOutputStream(tempFile)) {
+                            byte[] buf = new byte[8192];
+                            int read;
+                            while ((read = in.read(buf)) != -1) {
+                                if (totalBytes + read > MAX_IMAGE_SAVE_BYTES) {
+                                    cancelledEarly = true;
+                                    callRef.cancel();
+                                    throw new ResponseTooLargeException("Response exceeds size safety limit");
+                                }
+                                if (headerLen < header.length) {
+                                    int copy = Math.min(read, header.length - headerLen);
+                                    System.arraycopy(buf, 0, header, headerLen, copy);
+                                    headerLen += copy;
+                                    if (sniffed == null && headerLen >= 12) {
+                                        sniffed = sniffImageMime(java.util.Arrays.copyOf(header, headerLen));
+                                        if (sniffed == null) {
+                                            cancelledEarly = true;
+                                            callRef.cancel();
+                                            break;
+                                        }
+                                    }
+                                }
+                                fos.write(buf, 0, read);
+                                totalBytes += read;
+                            }
+                            if (!cancelledEarly) {
+                                fos.flush();
+                            }
+                        } finally {
+                            try {
+                                in.close();
+                            } catch (IOException closeEx) {
+                                if (!cancelledEarly) {
+                                    throw closeEx;
+                                }
+                            }
+                        }
+                        if (totalBytes == 0 && !cancelledEarly) {
+                            call.reject("Empty image response", "INVALID_IMAGE_DATA");
+                            return;
+                        }
+                        if (sniffed == null && !cancelledEarly) {
+                            sniffed = sniffImageMime(java.util.Arrays.copyOf(header, headerLen));
+                        }
+                        if (sniffed == null) {
+                            if (needsSniff) {
+                                call.reject("Unsupported image format", "UNSUPPORTED_CONTENT_TYPE");
+                            } else {
+                                call.reject("Invalid image data", "INVALID_IMAGE_DATA");
+                            }
+                            return;
+                        }
+                        if (!(!needsSniff
+                                && "image/heif".equals(sniffed[0])
+                                && ("image/heic".equals(resolved[0]) || "image/avif".equals(resolved[0])))) {
+                            resolved = sniffed;
+                        }
+                        String filename = resolveDownloadFilename(
+                            requestedFilename,
+                            resp.request().url(),
+                            resolved[1]
+                        );
+                        handedOffToPicker = saveImageToGallery(call, tempFile, resolved[0], filename);
+                    } finally {
+                        if (!handedOffToPicker && tempFile.exists()) {
+                            //noinspection ResultOfMethodCallIgnored
+                            tempFile.delete();
+                        }
                     }
-                    String filename = resolveDownloadFilename(
-                        requestedFilename,
-                        resp.request().url(),
-                        resolved[1]
-                    );
-                    saveImageToGallery(call, bytes, resolved[0], filename);
                 } catch (ResponseTooLargeException ex) {
                     call.reject("Image exceeds size limit", "IMAGE_TOO_LARGE", ex);
                 } catch (IOException ex) {

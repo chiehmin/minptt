@@ -2,7 +2,8 @@ package dev.cmwang.minptt;
 
 import android.content.Intent;
 import android.content.res.Configuration;
-import androidx.activity.result.ActivityResult;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import com.getcapacitor.Bridge;
@@ -11,7 +12,6 @@ import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.PluginResult;
-import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -38,6 +38,8 @@ public class PttNativePlugin extends Plugin {
     private final Object listenerLock = new Object();
     private final Map<String, List<PluginCall>> safeListeners = new HashMap<>();
     private volatile long bridgeThreadId = -1L;
+    @Nullable
+    private ActivityResultLauncher<Intent> saveImageDocumentLauncher;
 
     /**
      * Routes `resolve`/`reject` back onto Capacitor's single-threaded `CapacitorPlugins` handler
@@ -128,14 +130,15 @@ public class PttNativePlugin extends Plugin {
         return new BridgeThreadPluginCall(call);
     }
 
-    @NonNull
-    private static PluginCall unwrapCall(@NonNull PluginCall call) {
-        return call instanceof BridgeThreadPluginCall ? ((BridgeThreadPluginCall) call).delegate : call;
-    }
-
     @Override
     public void load() {
         super.load();
+        if (bridge != null) {
+            saveImageDocumentLauncher = bridge.registerForActivityResult(
+                new ActivityResultContracts.StartActivityForResult(),
+                mediaManager::handleSaveImageDocumentResult
+            );
+        }
         webSocketManager.closeSocketInternal(false);
         billingManager.onLoad();
     }
@@ -189,8 +192,21 @@ public class PttNativePlugin extends Plugin {
     @Override
     @PluginMethod(returnType = PluginMethod.RETURN_PROMISE)
     public void removeAllListeners(PluginCall call) {
+        List<PluginCall> removed = new ArrayList<>();
         synchronized (listenerLock) {
+            for (List<PluginCall> listeners : safeListeners.values()) {
+                if (listeners != null) {
+                    removed.addAll(listeners);
+                }
+            }
             safeListeners.clear();
+        }
+        if (bridge != null) {
+            for (PluginCall saved : removed) {
+                if (saved != null) {
+                    bridge.releaseCall(saved);
+                }
+            }
         }
         webSocketManager.closeSocketInternal(false);
         call.resolve();
@@ -235,8 +251,11 @@ public class PttNativePlugin extends Plugin {
         }
     }
 
-    void startSaveImageDocumentPicker(@NonNull PluginCall call, @NonNull Intent intent) {
-        startActivityForResult(unwrapCall(call), intent, "handleSaveImageDocumentResult");
+    boolean launchSaveImageDocumentPicker(@NonNull Intent intent) {
+        ActivityResultLauncher<Intent> launcher = saveImageDocumentLauncher;
+        if (launcher == null) return false;
+        launcher.launch(intent);
+        return true;
     }
 
     void emitPluginEvent(@NonNull String eventName, @NonNull JSObject payload) {
@@ -311,11 +330,6 @@ public class PttNativePlugin extends Plugin {
     @PluginMethod
     public void copyToClipboard(PluginCall call) {
         systemHelper.copyToClipboard(wrapCall(call));
-    }
-
-    @ActivityCallback
-    private void handleSaveImageDocumentResult(@Nullable PluginCall call, @NonNull ActivityResult result) {
-        mediaManager.handleSaveImageDocumentResult(call != null ? wrapCall(call) : null, result);
     }
 
     @PluginMethod

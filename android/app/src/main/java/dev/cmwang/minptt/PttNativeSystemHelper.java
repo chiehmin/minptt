@@ -3,6 +3,7 @@ package dev.cmwang.minptt;
 import static dev.cmwang.minptt.PttNativeUrlGuards.*;
 
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
@@ -163,6 +164,8 @@ final class PttNativeSystemHelper {
                     Intent fallback = new Intent(Intent.ACTION_VIEW, uri);
                     activity.startActivity(fallback);
                     call.resolve();
+                } catch (ActivityNotFoundException inner) {
+                    call.reject("找不到可用的外部瀏覽器", "NO_BROWSER", inner);
                 } catch (Exception inner) {
                     call.reject("無法開啟連結: " + inner.getMessage(), inner);
                 }
@@ -319,6 +322,10 @@ final class PttNativeSystemHelper {
         final String shareSubject = trimmedTitle;
         final String shareBody = body.toString();
         activity.runOnUiThread(() -> {
+            if (activity.isFinishing() || activity.isDestroyed()) {
+                call.reject("No active activity", "SHARE_FAILED");
+                return;
+            }
             try {
                 Intent sendIntent = new Intent(Intent.ACTION_SEND);
                 sendIntent.setType("text/plain");

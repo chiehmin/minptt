@@ -182,6 +182,7 @@ extension PttNativePlugin {
     enum DnsValidationResult {
         case allowed
         case blocked
+        case networkError
         case timedOut
     }
 
@@ -252,17 +253,21 @@ extension PttNativePlugin {
         dnsTimeoutQueue.asyncAfter(deadline: .now() + boundedTimeout, execute: item)
 
         dnsQueue.async {
-            let allowed = validateLinkPreviewUrlAndDns(url)
+            let result = evaluateLinkPreviewUrlAndDns(url)
             dnsLock.lock()
             activeDnsLookups = max(0, activeDnsLookups - 1)
             dnsLock.unlock()
-            finish(allowed ? .allowed : .blocked)
+            finish(result)
         }
     }
 
     static func validateLinkPreviewUrlAndDns(_ url: URL) -> Bool {
+        return evaluateLinkPreviewUrlAndDns(url) == .allowed
+    }
+
+    private static func evaluateLinkPreviewUrlAndDns(_ url: URL) -> DnsValidationResult {
         guard isAllowedLinkPreviewUrlSyntax(url), let rawHost = url.host else {
-            return false
+            return .blocked
         }
         var cleanHost = rawHost.trimmingCharacters(in: .whitespacesAndNewlines)
         if cleanHost.hasPrefix("[") && cleanHost.hasSuffix("]") {
@@ -279,14 +284,14 @@ extension PttNativePlugin {
             }
         }
         guard status == 0, let first = res else {
-            return false
+            return .networkError
         }
 
         var count = 0
         var cursor: UnsafeMutablePointer<addrinfo>? = first
         while let info = cursor {
             guard let sa = info.pointee.ai_addr else {
-                return false
+                return .blocked
             }
             let family = Int32(sa.pointee.sa_family)
             if family == AF_INET {
@@ -294,7 +299,7 @@ extension PttNativePlugin {
                 var sAddr = sin.sin_addr.s_addr
                 let bytes = withUnsafeBytes(of: &sAddr) { Array($0) }
                 if bytes.count != 4 || isBlockedIPv4(bytes[0], bytes[1], bytes[2], bytes[3]) {
-                    return false
+                    return .blocked
                 }
                 count += 1
             } else if family == AF_INET6 {
@@ -302,15 +307,15 @@ extension PttNativePlugin {
                 var addr6 = sin6.sin6_addr
                 let bytes = withUnsafeBytes(of: &addr6) { Array($0) }
                 if isBlockedIPv6(bytes) {
-                    return false
+                    return .blocked
                 }
                 count += 1
             } else {
-                return false
+                return .blocked
             }
             cursor = info.pointee.ai_next
         }
-        return count > 0
+        return count > 0 ? .allowed : .networkError
     }
 
     func isAllowedHttpUrl(_ url: URL) -> Bool {

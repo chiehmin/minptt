@@ -121,6 +121,9 @@ extension PttNativePlugin {
             case .blocked:
                 call.reject("Blocked non-public link preview URL", "INVALID_URL")
                 return
+            case .networkError:
+                call.reject("Link preview DNS resolution failed", "NETWORK_ERROR")
+                return
             case .timedOut:
                 call.reject("Link preview DNS resolution timed out", "REQUEST_TIMEOUT")
                 return
@@ -564,6 +567,11 @@ final class LinkPreviewSessionDelegate: NSObject, URLSessionDataDelegate {
             switch result {
             case .blocked:
                 self.rejectOnce(taskId: taskId, message: "Redirect to blocked host", code: "FORBIDDEN_REDIRECT")
+                task.cancel()
+                completionHandler(nil)
+                return
+            case .networkError:
+                self.rejectOnce(taskId: taskId, message: "Link preview redirect DNS resolution failed", code: "NETWORK_ERROR")
                 task.cancel()
                 completionHandler(nil)
                 return

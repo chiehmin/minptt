@@ -3,6 +3,7 @@ package dev.cmwang.minptt;
 import android.app.Activity;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.Looper;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import com.android.billingclient.api.BillingClient;
@@ -27,6 +28,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -53,10 +55,19 @@ final class PttNativeBillingManager implements PurchasesUpdatedListener {
     private static final long CONNECT_TIMEOUT_MS = 10_000L;
     private static final long RESUME_FALLBACK_DELAY_MS = 2_500L;
 
+    private static final ExecutorService PREFS_EXECUTOR = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "minptt-billing-prefs");
+        t.setDaemon(true);
+        return t;
+    });
+
     private final PttNativePlugin plugin;
     private final Object lock = new Object();
     private final Object prefsLock = new Object();
     private final AtomicLong reconcileGeneration = new AtomicLong(0L);
+    private long lastWrittenReconcileGen = -1L;
+    @Nullable
+    private volatile Boolean pendingReconcileCached = null;
     private final ScheduledExecutorService timeoutScheduler = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "minptt-billing-timeout");
         t.setDaemon(true);
@@ -174,22 +185,49 @@ final class PttNativeBillingManager implements PurchasesUpdatedListener {
     }
 
     private boolean hasPendingTipReconciliation() {
+        Boolean cached = pendingReconcileCached;
+        if (cached != null) return cached;
         Context ctx = plugin.getContext();
         if (ctx == null) return false;
         synchronized (prefsLock) {
+            Boolean again = pendingReconcileCached;
+            if (again != null) return again;
             try {
                 SharedPreferences prefs = ctx.getApplicationContext()
                     .getSharedPreferences(BILLING_PREFS_NAME, Context.MODE_PRIVATE);
-                return prefs.getBoolean(KEY_PENDING_TIP_RECONCILE, false);
+                boolean value = prefs.getBoolean(KEY_PENDING_TIP_RECONCILE, false);
+                pendingReconcileCached = value;
+                return value;
             } catch (RuntimeException ignored) {
                 return false;
             }
         }
     }
 
+    private void runIfPendingTipReconciliation(@NonNull Runnable action) {
+        Boolean cached = pendingReconcileCached;
+        if (Boolean.FALSE.equals(cached)) return;
+        if (Boolean.TRUE.equals(cached) && Looper.myLooper() != Looper.getMainLooper()) {
+            synchronized (lock) {
+                if (destroyed) return;
+            }
+            action.run();
+            return;
+        }
+        PREFS_EXECUTOR.execute(() -> {
+            synchronized (lock) {
+                if (destroyed) return;
+            }
+            if (hasPendingTipReconciliation()) {
+                action.run();
+            }
+        });
+    }
+
     private void markPendingTipReconciliation() {
-        reconcileGeneration.incrementAndGet();
-        writePendingTipReconciliation(true, -1L);
+        long gen = reconcileGeneration.incrementAndGet();
+        pendingReconcileCached = Boolean.TRUE;
+        PREFS_EXECUTOR.execute(() -> writePendingTipReconciliation(true, gen));
     }
 
     private boolean clearPendingTipReconciliationIfClean(long expectedGen) {
@@ -200,18 +238,30 @@ final class PttNativeBillingManager implements PurchasesUpdatedListener {
         return writePendingTipReconciliation(false, expectedGen);
     }
 
-    private boolean writePendingTipReconciliation(boolean pending, long expectedGenForClear) {
+    private boolean writePendingTipReconciliation(boolean pending, long targetGen) {
         Context ctx = plugin.getContext();
         if (ctx == null) return false;
         synchronized (prefsLock) {
-            if (!pending && reconcileGeneration.get() != expectedGenForClear) {
+            if (!pending && reconcileGeneration.get() != targetGen) {
+                return false;
+            }
+            if (targetGen >= 0L && targetGen < lastWrittenReconcileGen) {
                 return false;
             }
             try {
                 SharedPreferences prefs = ctx.getApplicationContext()
                     .getSharedPreferences(BILLING_PREFS_NAME, Context.MODE_PRIVATE);
-                if (prefs.getBoolean(KEY_PENDING_TIP_RECONCILE, false) == pending) return true;
-                return prefs.edit().putBoolean(KEY_PENDING_TIP_RECONCILE, pending).commit();
+                boolean committed = prefs.getBoolean(KEY_PENDING_TIP_RECONCILE, false) == pending
+                    || prefs.edit().putBoolean(KEY_PENDING_TIP_RECONCILE, pending).commit();
+                if (committed) {
+                    if (targetGen >= 0L) {
+                        lastWrittenReconcileGen = targetGen;
+                    }
+                    if (pending || reconcileGeneration.get() == targetGen) {
+                        pendingReconcileCached = pending;
+                    }
+                }
+                return committed;
             } catch (RuntimeException ignored) {
                 // Best-effort persistence; ignore storage errors.
                 return false;
@@ -675,12 +725,13 @@ final class PttNativeBillingManager implements PurchasesUpdatedListener {
         synchronized (lock) {
             if (destroyed || billingFlowActive) return;
         }
-        if (!hasPendingTipReconciliation()) return;
-        withConnectedClient(client -> {
-            if (client != null) {
-                reconcileUnconsumedTipPurchases(client);
-            }
-        });
+        runIfPendingTipReconciliation(() ->
+            withConnectedClient(client -> {
+                if (client != null) {
+                    reconcileUnconsumedTipPurchases(client);
+                }
+            })
+        );
     }
 
     void onResume() {
@@ -715,12 +766,14 @@ final class PttNativeBillingManager implements PurchasesUpdatedListener {
         }
         if (connectedClient != null) {
             reconcileUnconsumedTipPurchases(connectedClient);
-        } else if (hasPendingTipReconciliation()) {
-            withConnectedClient(client -> {
-                if (client != null) {
-                    reconcileUnconsumedTipPurchases(client);
-                }
-            });
+        } else {
+            runIfPendingTipReconciliation(() ->
+                withConnectedClient(client -> {
+                    if (client != null) {
+                        reconcileUnconsumedTipPurchases(client);
+                    }
+                })
+            );
         }
     }
 
@@ -1050,12 +1103,25 @@ final class PttNativeBillingManager implements PurchasesUpdatedListener {
                 }
                 return;
             }
+            boolean isConnected;
             synchronized (lock) {
                 if (destroyed || pendingPurchaseCall != call) return;
-                // Mark active on the main thread right before launchBillingFlow; any delayed
-                // onPurchasesUpdated from an earlier failed call runs ahead of this runnable.
-                billingFlowActive = true;
-                reconcileGeneration.incrementAndGet();
+                isConnected =
+                    client == billingClient &&
+                    client.getConnectionState() == BillingClient.ConnectionState.CONNECTED;
+                if (isConnected) {
+                    // Mark active on the main thread right before launchBillingFlow; any delayed
+                    // onPurchasesUpdated from an earlier failed call runs ahead of this runnable.
+                    billingFlowActive = true;
+                    reconcileGeneration.incrementAndGet();
+                }
+            }
+            if (!isConnected) {
+                PluginCall active = takePendingPurchaseCall(call, null);
+                if (active != null) {
+                    active.reject("Billing service disconnected", "NETWORK_ERROR");
+                }
+                return;
             }
             BillingResult result;
             try {
@@ -1065,9 +1131,7 @@ final class PttNativeBillingManager implements PurchasesUpdatedListener {
                 if (active != null) {
                     active.reject("Failed to launch billing flow", "PURCHASE_FAILED");
                 }
-                if (hasPendingTipReconciliation()) {
-                    reconcileUnconsumedTipPurchases(client);
-                }
+                runIfPendingTipReconciliation(() -> reconcileUnconsumedTipPurchases(client));
                 return;
             }
             int code = result.getResponseCode();
@@ -1081,8 +1145,8 @@ final class PttNativeBillingManager implements PurchasesUpdatedListener {
             } else if (code == BillingClient.BillingResponseCode.ITEM_ALREADY_OWNED) {
                 markPendingTipReconciliation();
                 reconcileUnconsumedTipPurchases(client);
-            } else if (hasPendingTipReconciliation()) {
-                reconcileUnconsumedTipPurchases(client);
+            } else {
+                runIfPendingTipReconciliation(() -> reconcileUnconsumedTipPurchases(client));
             }
         });
     }

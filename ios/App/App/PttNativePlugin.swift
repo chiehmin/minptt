@@ -220,9 +220,23 @@ public class PttNativePlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     override public func removeAllListeners(_ call: CAPPluginCall?) {
+        var removed: [CAPPluginCall] = []
         listenerLock.lock()
+        if call != nil, let map = eventListeners {
+            let enumerator = map.objectEnumerator()
+            while let entry = enumerator.nextObject() {
+                if let list = entry as? [CAPPluginCall] {
+                    removed.append(contentsOf: list)
+                }
+            }
+        }
         eventListeners?.removeAllObjects()
         listenerLock.unlock()
+        if call != nil {
+            for saved in removed {
+                bridge?.releaseCall(saved)
+            }
+        }
         // Close orphaned BBS WebSocket on WebView reload / WKWebContent recovery.
         wsQueue.async { [weak self] in
             self?.teardownSocketLocked()

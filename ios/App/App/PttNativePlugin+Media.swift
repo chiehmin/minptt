@@ -105,6 +105,7 @@ extension PttNativePlugin {
         fileData: Data
     ) -> Data {
         var body = Data()
+        body.reserveCapacity(fileData.count + 1024)
         for (name, value) in fields {
             body.append(Data("--\(boundary)\r\n".utf8))
             body.append(Data("Content-Disposition: form-data; name=\"\(name)\"\r\n\r\n".utf8))
@@ -305,12 +306,25 @@ extension PttNativePlugin {
             call.reject("圖片超過 10 MB 上限", "IMAGE_TOO_LARGE")
             return
         }
-        let cleanedBase64 = rawBase64.components(separatedBy: .whitespacesAndNewlines).joined()
+        let hasWhitespace = rawBase64.unicodeScalars.contains(where: { CharacterSet.whitespacesAndNewlines.contains($0) })
+        let cleanedBase64: String
+        if hasWhitespace {
+            var filtered = String.UnicodeScalarView()
+            filtered.reserveCapacity(min(rawBase64.utf8.count, maxCleanBase64Len))
+            for scalar in rawBase64.unicodeScalars {
+                if !CharacterSet.whitespacesAndNewlines.contains(scalar) {
+                    filtered.append(scalar)
+                }
+            }
+            cleanedBase64 = String(filtered)
+        } else {
+            cleanedBase64 = rawBase64
+        }
         if cleanedBase64.isEmpty {
             call.reject("Empty image data", "INVALID_IMAGE_DATA")
             return
         }
-        if cleanedBase64.count > maxCleanBase64Len {
+        if cleanedBase64.utf8.count > maxCleanBase64Len {
             call.reject("圖片超過 10 MB 上限", "IMAGE_TOO_LARGE")
             return
         }
@@ -616,6 +630,9 @@ extension PttNativePlugin {
             switch dnsResult {
             case .blocked:
                 call.reject("Invalid or blocked image URL", "INVALID_URL")
+                return
+            case .networkError:
+                call.reject("Image download DNS resolution failed", "NETWORK_ERROR")
                 return
             case .timedOut:
                 call.reject("Image download DNS resolution timed out", "REQUEST_TIMEOUT")
@@ -925,6 +942,11 @@ final class ImageDownloadSessionDelegate: NSObject, URLSessionDataDelegate {
             switch result {
             case .blocked:
                 self.failOnce(taskId: taskId, code: "FORBIDDEN_REDIRECT", message: "Redirect to blocked host")
+                task.cancel()
+                completionHandler(nil)
+                return
+            case .networkError:
+                self.failOnce(taskId: taskId, code: "NETWORK_ERROR", message: "Image download redirect DNS resolution failed")
                 task.cancel()
                 completionHandler(nil)
                 return

@@ -8,7 +8,11 @@
  *
  * Boards whose `[category]` token encodes dynamic metadata (e.g. `HardwareSale`'s `[賣/台北/皆可]`)
  * are intentionally omitted so they rely on observed categories.
+ *
+ * Refreshed before releases via `npm run categories:sync` (stateless www.ptt.cc HTTPS, 0 BBS logins).
  */
+export const BOARD_CATEGORY_SEEDS_UPDATED_AT = '2026-12-31';
+
 const RAW_BOARD_CATEGORY_SEEDS: ReadonlyArray<readonly [string, readonly string[]]> = [
   ['Gossiping', ['問卦', '新聞', '爆卦', '協尋']],
   ['C_Chat', ['閒聊', '討論', '情報', '心得', '新聞', '問題']],

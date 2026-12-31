@@ -173,4 +173,45 @@ describe('boardCategoryMemory (Option 2+3)', () => {
     expect(areSearchResultsStaleOrEmpty([{ id: `M.${staleSec}.A.001`, isDeleted: false }], BASE_NOW)).toBe(true);
     expect(areSearchResultsStaleOrEmpty([{ id: 'synthetic-id', isDeleted: false }], BASE_NOW)).toBe(false);
   });
+
+  it('re-seeds infrequent seeded boards after full idle expiry or a newer release seed, while preserving active user history', () => {
+    // 1. Visit iOS on day 0 and add a custom one-off category
+    recordBoardCategories(
+      'iOS',
+      [makeArt('M.1798761000.A.001', '舊活動'), makeArt('M.1798761001.A.002', '舊活動')],
+      { now: BASE_NOW, seedUpdatedAtMs: BASE_NOW - DAY_MS },
+    );
+    expect(previewBoardCategories('iOS', [], { now: BASE_NOW })).toContain('舊活動');
+
+    // 2. Active user returning 3 days later after a newer release seed keeps personalized history
+    const day3 = BASE_NOW + 3 * DAY_MS;
+    const seedDay2 = BASE_NOW + 2 * DAY_MS;
+    expect(
+      previewBoardCategories('iOS', [], { now: day3, seedUpdatedAtMs: seedDay2 }),
+    ).toContain('舊活動');
+
+    // 3. Infrequent user returning 16 days later after a newer release seed resets to the fresh seed
+    const day16 = BASE_NOW + 16 * DAY_MS;
+    const seedDay10 = BASE_NOW + 10 * DAY_MS;
+    const infrequentCats = previewBoardCategories('iOS', [], { now: day16, seedUpdatedAtMs: seedDay10 });
+    expect(infrequentCats).not.toContain('舊活動');
+    expect(infrequentCats).toEqual(expect.arrayContaining(['討論', '問題', '情報', '心得', '新聞', '教學']));
+
+    // 4. Returning > 30 days later (all entries expired) even without a newer seed re-seeds instead of staying empty
+    const day45 = BASE_NOW + 45 * DAY_MS;
+    const expiredCats = recordBoardCategories(
+      'iOS',
+      [makeArt('M.1799999999.A.001', '討論')],
+      { now: day45, seedUpdatedAtMs: BASE_NOW - DAY_MS },
+    );
+    expect(expiredCats).not.toContain('舊活動');
+    expect(expiredCats).toHaveLength(6);
+    expect(expiredCats).toEqual(expect.arrayContaining(['討論', '問題', '情報', '心得', '新聞', '教學']));
+
+    // 5. Same 45-day gap on an unseeded board cleanly drops stale history and uses only live posts
+    recordBoardCategories('ColdUnseeded', [makeArt('M.1798761000.A.001', '過時')], { now: BASE_NOW });
+    expect(
+      recordBoardCategories('ColdUnseeded', [makeArt('M.1799999999.A.001', '全新')], { now: day45 }),
+    ).toEqual(['全新']);
+  });
 });

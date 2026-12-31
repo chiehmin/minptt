@@ -1,6 +1,9 @@
 import { parseArticleTimestamp } from '../../shared/aid';
 import { HOT_ARTICLES_BOARD, type ArticleSummary } from '../../shared/types';
-import { getBoardCategorySeed } from '../data/pttBoardCategorySeeds';
+import {
+  BOARD_CATEGORY_SEEDS_UPDATED_AT,
+  getBoardCategorySeed,
+} from '../data/pttBoardCategorySeeds';
 import { safeStorageGet, safeStorageSet } from './safeStorage';
 
 export const BOARD_CATEGORY_MEMORY_STORAGE_KEY = 'minptt_board_categories_v1';
@@ -17,6 +20,10 @@ export const BOARD_CATEGORY_STALE_RESULT_AGE_MS = 90 * 24 * 60 * 60 * 1000;
 const SEED_BASE_SCORE = 1.5;
 const SEED_STEP_SCORE = 0.1;
 const MAX_CATEGORY_LENGTH = 24;
+const DEFAULT_SEED_UPDATED_AT_MS = (() => {
+  const parsed = Date.parse(`${BOARD_CATEGORY_SEEDS_UPDATED_AT}T00:00:00Z`);
+  return Number.isFinite(parsed) ? parsed : 0;
+})();
 const HOT_BOARD_LOWER = HOT_ARTICLES_BOARD.toLowerCase();
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const RESERVED_CATEGORIES = new Set(['__all__', '__boom__', '__hot30__']);
@@ -213,14 +220,42 @@ function buildBatchSignature(articles: ReadonlyArray<CategoryArticleLike & { id?
   return `${first}:${last}:${articles.length}`;
 }
 
+function shouldReseedFromBundle(
+  boardKey: string,
+  existing: BoardCategoryRecord | undefined,
+  decayed: Record<string, BoardCategoryEntry> | null,
+  now: number,
+  seedUpdatedAtMs: number,
+): boolean {
+  if (!existing) return true;
+  if (getBoardCategorySeed(boardKey).length === 0) return false;
+  // All prior entries decayed/expired after long inactivity -> start fresh from the bundled seed
+  // rather than leaving an empty record that loses initial chips on sparse index pages.
+  if (decayed !== null && Object.keys(decayed).length === 0) return true;
+  // Infrequent visitor (>= 1 half-life / 14d since last visit) whose record predates a newer
+  // release's rebuilt seed table -> adopt the fresher release seed instead of stale local memory.
+  if (
+    seedUpdatedAtMs > 0 &&
+    seedUpdatedAtMs > existing.updatedAt &&
+    now - existing.updatedAt >= BOARD_CATEGORY_HALF_LIFE_MS
+  ) {
+    return true;
+  }
+  return false;
+}
+
 function mergeObservedEntries(
   boardKey: string,
   existing: BoardCategoryRecord | undefined,
   counts: Map<string, number>,
   now: number,
   applyVisitDecay: boolean,
+  seedUpdatedAtMs: number,
 ): Record<string, BoardCategoryEntry> {
-  const base = existing ? decayEntries(existing, now, applyVisitDecay) : createSeedEntries(boardKey, now);
+  const decayed = existing ? decayEntries(existing, now, applyVisitDecay) : null;
+  const base = shouldReseedFromBundle(boardKey, existing, decayed, now, seedUpdatedAtMs)
+    ? createSeedEntries(boardKey, now)
+    : decayed ?? Object.create(null);
   for (const [cat, count] of counts.entries()) {
     const prev = base[cat];
     base[cat] = {
@@ -233,15 +268,17 @@ function mergeObservedEntries(
 
 /**
  * Pure read-only preview of a board's ranked categories (combining persisted decayed memory, or
- * curated initial seeds on first visit, with the currently visible batch). Never mutates storage.
+ * curated initial seeds on first visit / stale infrequent return, with the currently visible
+ * batch). Never mutates storage.
  */
 export function previewBoardCategories(
   board: string,
   articles: ReadonlyArray<CategoryArticleLike>,
-  opts?: { now?: number; limit?: number; includeArticles?: boolean },
+  opts?: { now?: number; limit?: number; includeArticles?: boolean; seedUpdatedAtMs?: number },
 ): string[] {
   const now = opts?.now ?? Date.now();
   const limit = opts?.limit ?? BOARD_CATEGORY_DISPLAY_LIMIT;
+  const seedUpdatedAtMs = opts?.seedUpdatedAtMs ?? DEFAULT_SEED_UPDATED_AT_MS;
   const counts = opts?.includeArticles === false ? new Map<string, number>() : countArticleCategories(articles);
   const boardKey = sanitizeBoardKey(board);
   if (!boardKey) {
@@ -255,13 +292,14 @@ export function previewBoardCategories(
   const existing = Object.prototype.hasOwnProperty.call(store.boards, boardKey)
     ? store.boards[boardKey]
     : undefined;
-  const merged = mergeObservedEntries(boardKey, existing, counts, now, false);
+  const merged = mergeObservedEntries(boardKey, existing, counts, now, false, seedUpdatedAtMs);
   return rankCategories(merged, limit);
 }
 
 /**
  * Records a newly loaded board batch into `localStorage` with visit + time decay (seeding major
- * boards on their very first visit) and returns the ranked top categories for the visit lock.
+ * boards on their very first visit, after full idle expiry, or when returning infrequently after a
+ * newer release's seed rebuild) and returns the ranked top categories for the visit lock.
  */
 export function recordBoardCategories(
   board: string,
@@ -272,15 +310,17 @@ export function recordBoardCategories(
     force?: boolean;
     batchSig?: string;
     limit?: number;
+    seedUpdatedAtMs?: number;
   },
 ): string[] {
   const now = opts?.now ?? Date.now();
   const limit = opts?.limit ?? BOARD_CATEGORY_DISPLAY_LIMIT;
   const applyVisitDecay = opts?.applyVisitDecay ?? true;
+  const seedUpdatedAtMs = opts?.seedUpdatedAtMs ?? DEFAULT_SEED_UPDATED_AT_MS;
   const counts = countArticleCategories(articles);
   const boardKey = sanitizeBoardKey(board);
   if (!boardKey) {
-    return previewBoardCategories(board, articles, { now, limit });
+    return previewBoardCategories(board, articles, { now, limit, seedUpdatedAtMs });
   }
 
   const store = readStore();
@@ -288,19 +328,22 @@ export function recordBoardCategories(
     ? store.boards[boardKey]
     : undefined;
   const sig = opts?.batchSig ?? buildBatchSignature(articles);
+  const decayedCheck = existing ? decayEntries(existing, now, false) : null;
+  const needsReseed = shouldReseedFromBundle(boardKey, existing, decayedCheck, now, seedUpdatedAtMs);
 
   if (counts.size === 0) {
-    if (!existing) return rankCategories(createSeedEntries(boardKey, now), limit);
-    return rankCategories(decayEntries(existing, now, false), limit);
+    if (!existing || needsReseed) return rankCategories(createSeedEntries(boardKey, now), limit);
+    return rankCategories(decayedCheck ?? Object.create(null), limit);
   }
 
-  // Skip double-decaying the exact same cached page when returning within the SWR cache window.
-  if (existing && !opts?.force && sig && existing.lastSig === sig) {
-    return rankCategories(decayEntries(existing, now, false), limit);
+  // Skip double-decaying the exact same cached page when returning within the SWR cache window,
+  // unless the record expired or a newer release seed should take over for an infrequent visit.
+  if (existing && !opts?.force && !needsReseed && sig && existing.lastSig === sig) {
+    return rankCategories(decayedCheck ?? Object.create(null), limit);
   }
 
   const merged = trimEntries(
-    mergeObservedEntries(boardKey, existing, counts, now, applyVisitDecay),
+    mergeObservedEntries(boardKey, existing, counts, now, applyVisitDecay, seedUpdatedAtMs),
     BOARD_CATEGORY_MAX_PER_BOARD,
   );
   store.boards[boardKey] = {

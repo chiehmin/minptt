@@ -63,6 +63,7 @@ npm run build:mobile:appstore  # Build App Store mobile bundle (disables in-app 
 npm run build:mobile:playstore # Build Play Store mobile bundle (disables in-app self-update)
 npm run build         # Build Web PWA + Node server
 npm run demo:snapshot # Refresh static PTT snapshot for offline/GitHub Pages demos
+npm run categories:sync # Rebuild hot-board initial category seeds (www.ptt.cc HTTPS only; 0 BBS logins; `--check-age <days>` / `--dry-run`)
 npm run build:demo    # Build Stable Web Demo (/minptt/demo/, VITE_DEMO_MODE=true)
 npm run build:demo:nightly  # Build Nightly Web Demo (/minptt/demo/nightly/)
 npm run build:pages   # Snapshot + Stable/Nightly demos + assemble full _site/ distribution

@@ -950,6 +950,15 @@ const EDIT_CHOICE_PROMPT_RE =
 const PUSH_OR_COMMENT_INPUT_ROW_RE =
   /^\s*(?:[推噓→]\s*)?[A-Za-z0-9_]{2,16}\s*[:：]/;
 
+/**
+ * Matches an echoed classic push or Nest single-line comment input/confirm row
+ * (e.g. `推 user: ...` or `user: ...`) so user-typed `任意鍵` or `留言已修改`
+ * echoed on row 23 is never mistaken for a server `vmsg()` banner.
+ */
+export function isPushOrCommentInputRow(line: string): boolean {
+  return PUSH_OR_COMMENT_INPUT_ROW_RE.test(line);
+}
+
 const DELETE_MY_COMMENT_CONFIRM_RE =
   /確定要刪除此(?:留言|推文)嗎/;
 

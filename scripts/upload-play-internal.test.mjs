@@ -50,6 +50,7 @@ describe('upload-play-internal', () => {
       '--status',
       'draft',
       '--allow-production-draft',
+      '--also-internal',
       '--release-name',
       '0.4.12',
     ]);
@@ -57,8 +58,12 @@ describe('upload-play-internal', () => {
       track: 'production',
       status: 'draft',
       allowProductionDraft: true,
+      alsoInternal: true,
       releaseName: '0.4.12',
     });
+    expect(() => parseArgs(['--aab', 'a.aab', '--track', 'internal', '--also-internal'])).toThrow(
+      /--also-internal cannot be combined with --track internal/,
+    );
     expect(() => parseArgs([])).toThrow(/Missing required --aab/);
   });
 
@@ -266,5 +271,113 @@ describe('upload-play-internal', () => {
         },
       ],
     });
+  });
+
+  it('publishes to internal track atomically alongside production draft when alsoInternal=true', async () => {
+    const calls = [];
+    const fetchMock = vi.fn(async (url, opts = {}) => {
+      calls.push({ url, method: opts.method, body: opts.body });
+      if (url === TEST_SA.token_uri) {
+        return new Response(JSON.stringify({ access_token: 'tok-both' }), { status: 200 });
+      }
+      if (url.endsWith('/edits')) {
+        return new Response(JSON.stringify({ id: 'edit-both-1' }), { status: 200 });
+      }
+      if (url.includes('/bundles?uploadType=media')) {
+        return new Response(JSON.stringify({ versionCode: 6002310 }), { status: 200 });
+      }
+      if (url.endsWith('/tracks/production') || url.endsWith('/tracks/internal')) {
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      if (url.endsWith('/edits/edit-both-1:commit')) {
+        return new Response(JSON.stringify({ id: 'edit-both-1' }), { status: 200 });
+      }
+      return new Response('unexpected', { status: 500 });
+    });
+
+    const result = await uploadPlayInternal({
+      aabPath: '/tmp/fake.aab',
+      track: 'production',
+      status: 'draft',
+      allowProductionDraft: true,
+      alsoInternal: true,
+      releaseName: '0.5.9',
+      notesZh: 'MinPtt v0.5.9 正式版',
+      notesEn: 'MinPtt v0.5.9 release',
+      serviceAccount: TEST_SA,
+      fetchImpl: fetchMock,
+      readFile: () => Buffer.from('FAKE_AAB_BYTES'),
+      log: () => {},
+    });
+
+    expect(result).toEqual({
+      editId: 'edit-both-1',
+      versionCode: '6002310',
+      track: 'production',
+      status: 'draft',
+      alsoInternal: { track: 'internal', status: 'completed' },
+    });
+
+    expect(calls.filter((c) => c.url.includes('/bundles?uploadType=media'))).toHaveLength(1);
+    const prodCall = calls.find((c) => c.url.endsWith('/tracks/production'));
+    const internalCall = calls.find((c) => c.url.endsWith('/tracks/internal'));
+    expect(JSON.parse(prodCall.body).releases[0]).toMatchObject({
+      name: '0.5.9',
+      versionCodes: ['6002310'],
+      status: 'draft',
+    });
+    expect(JSON.parse(internalCall.body).releases[0]).toMatchObject({
+      name: '0.5.9',
+      versionCodes: ['6002310'],
+      status: 'completed',
+    });
+  });
+
+  it('falls back only internal track to draft when commit rejects completed internal release on draft app', async () => {
+    const internalStatuses = [];
+    const fetchMock = vi.fn(async (url, opts = {}) => {
+      if (url === TEST_SA.token_uri) {
+        return new Response(JSON.stringify({ access_token: 'tok-both-draft' }), { status: 200 });
+      }
+      if (url.endsWith('/edits')) {
+        return new Response(JSON.stringify({ id: 'edit-both-draft' }), { status: 200 });
+      }
+      if (url.includes('/bundles?uploadType=media')) {
+        return new Response(JSON.stringify({ versionCode: 6002320 }), { status: 200 });
+      }
+      if (url.endsWith('/tracks/production')) {
+        return new Response(JSON.stringify({ track: 'production' }), { status: 200 });
+      }
+      if (url.endsWith('/tracks/internal')) {
+        internalStatuses.push(JSON.parse(opts.body).releases[0].status);
+        return new Response(JSON.stringify({ track: 'internal' }), { status: 200 });
+      }
+      if (url.endsWith('/edits/edit-both-draft:commit')) {
+        if (internalStatuses[internalStatuses.length - 1] === 'completed') {
+          return new Response(
+            JSON.stringify({ error: { message: 'Only releases with status draft may be created on draft app.' } }),
+            { status: 403 },
+          );
+        }
+        return new Response(JSON.stringify({ id: 'edit-both-draft' }), { status: 200 });
+      }
+      return new Response('unexpected', { status: 500 });
+    });
+
+    const result = await uploadPlayInternal({
+      aabPath: '/tmp/fake.aab',
+      track: 'production',
+      status: 'draft',
+      allowProductionDraft: true,
+      alsoInternal: true,
+      releaseName: '0.5.9',
+      serviceAccount: TEST_SA,
+      fetchImpl: fetchMock,
+      readFile: () => Buffer.from('FAKE_AAB_BYTES'),
+      log: () => {},
+    });
+
+    expect(internalStatuses).toEqual(['completed', 'draft']);
+    expect(result.alsoInternal).toEqual({ track: 'internal', status: 'draft' });
   });
 });

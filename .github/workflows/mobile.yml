@@ -521,7 +521,7 @@ jobs:
           retention-days: 30
 
   playstore-draft:
-    name: Upload Signed Play Store AAB (Production Draft)
+    name: Upload Signed Play Store AAB (Production Draft + Internal)
     concurrency:
       group: playstore-api-upload
       cancel-in-progress: false
@@ -558,7 +558,7 @@ jobs:
           name: minptt-android-aab
           path: artifacts-aab
 
-      - name: Upload Play Store AAB to Production track as Draft
+      - name: Upload Play Store AAB to Production Draft & Internal Testing
         id: upload
         env:
           GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
@@ -575,12 +575,15 @@ jobs:
             exit 1
           fi
           ls -lh "$AAB_PATH"
+          # Stage Production as Draft AND publish the same clean release AAB to Internal testing
+          # (playstore-nightly.yml intentionally skips tagged commits to avoid redundant nightly uploads).
           node scripts/upload-play-internal.mjs \
             --aab "$AAB_PATH" \
             --package-name "dev.cmwang.minptt" \
             --track "production" \
             --status "draft" \
             --allow-production-draft \
+            --also-internal \
             --release-name "${VERSION_NAME}" \
             --notes-zh "MinPtt v${VERSION_NAME} 正式版，包含最新功能與問題修正。" \
             --notes-en "MinPtt v${VERSION_NAME} release with the latest improvements and fixes."
@@ -594,9 +597,9 @@ jobs:
           AAB_PATH: ${{ steps.upload.outputs.aab_path }}
         run: |
           {
-            echo "### Google Play Production Draft Upload"
+            echo "### Google Play Release Upload"
             echo "- **Version:** \`${VERSION_NAME}\`"
-            echo "- **Track:** \`production\` (\`status=draft\`, ready for manual review & submission in Play Console)"
+            echo "- **Tracks:** \`production\` (\`status=draft\`, ready for manual review & submission) + \`internal\` (\`status=completed\`, live for internal testers)"
             echo "- **Bundle:** \`${AAB_PATH}\`"
           } >> "$GITHUB_STEP_SUMMARY"
 

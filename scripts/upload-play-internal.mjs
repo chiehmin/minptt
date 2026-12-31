@@ -4,6 +4,8 @@
  * Uploads a signed Play Store .aab to a testing track (default: "internal"), or
  * stages a "production" draft release when explicitly invoked with
  * --track production --status draft --allow-production-draft (for v* release tags).
+ * Pass --also-internal with a production draft upload to atomically publish the
+ * same bundle (clean X.Y.Z version) to the "internal" testing track in one edit.
  *
  * Authentication:
  *   Reads Service Account JSON from GOOGLE_PLAY_SERVICE_ACCOUNT_JSON env var
@@ -84,6 +86,7 @@ export function parseArgs(argv) {
     serviceAccountFile: '',
     status: 'completed',
     allowProductionDraft: false,
+    alsoInternal: false,
   };
   for (let i = 0; i < argv.length; i += 1) {
     const flag = argv[i];
@@ -114,6 +117,8 @@ export function parseArgs(argv) {
       i += 1;
     } else if (flag === '--allow-production-draft') {
       args.allowProductionDraft = true;
+    } else if (flag === '--also-internal') {
+      args.alsoInternal = true;
     } else {
       throw new Error(`Unknown or incomplete argument: ${flag}`);
     }
@@ -134,6 +139,9 @@ export function parseArgs(argv) {
     throw new Error(
       `Refusing to upload to track "${args.track}". Allowed tracks: ${Array.from(ALLOWED_TRACKS).join(', ')}.`,
     );
+  }
+  if (args.alsoInternal && args.track === 'internal') {
+    throw new Error('--also-internal cannot be combined with --track internal.');
   }
   return args;
 }
@@ -177,6 +185,7 @@ export async function uploadPlayInternal({
   notesEn = '',
   status = 'completed',
   allowProductionDraft = false,
+  alsoInternal = false,
   serviceAccount,
   fetchImpl = fetch,
   readFile = readFileSync,
@@ -188,6 +197,9 @@ export async function uploadPlayInternal({
     }
   } else if (!ALLOWED_TRACKS.has(track)) {
     throw new Error(`Unsupported track "${track}".`);
+  }
+  if (alsoInternal && track === 'internal') {
+    throw new Error('alsoInternal cannot be combined with track "internal".');
   }
 
   const aabBuffer = readFile(resolve(aabPath));
@@ -232,8 +244,8 @@ export async function uploadPlayInternal({
   if (notesZh) releaseNotes.push({ language: 'zh-TW', text: notesZh.slice(0, 500) });
   if (notesEn) releaseNotes.push({ language: 'en-US', text: notesEn.slice(0, 500) });
 
-  const buildTrackBody = (releaseStatus) => ({
-    track,
+  const buildTrackBody = (targetTrack, releaseStatus) => ({
+    track: targetTrack,
     releases: [
       {
         ...(releaseName ? { name: releaseName.slice(0, 50) } : {}),
@@ -244,14 +256,14 @@ export async function uploadPlayInternal({
     ],
   });
 
-  const updateTrack = (releaseStatus) =>
+  const updateTrack = (targetTrack, releaseStatus) =>
     fetchJson(
       fetchImpl,
-      `${apiBase}/edits/${encodeURIComponent(editId)}/tracks/${encodeURIComponent(track)}`,
+      `${apiBase}/edits/${encodeURIComponent(editId)}/tracks/${encodeURIComponent(targetTrack)}`,
       {
         method: 'PUT',
         headers: { ...authHeader, 'Content-Type': 'application/json' },
-        body: JSON.stringify(buildTrackBody(releaseStatus)),
+        body: JSON.stringify(buildTrackBody(targetTrack, releaseStatus)),
       },
     );
 
@@ -266,26 +278,54 @@ export async function uploadPlayInternal({
     );
 
   let effectiveStatus = status;
-  let trackRes = await updateTrack(effectiveStatus);
+  let trackRes = await updateTrack(track, effectiveStatus);
   if (!trackRes.ok && effectiveStatus === 'completed' && isDraftAppCompletedRejection(trackRes.status, trackRes.text)) {
-    log('::notice::Google Play app is still in pre-review draft state; retrying internal track update with status=draft.');
+    log('::notice::Google Play app is still in pre-review draft state; retrying track update with status=draft.');
     effectiveStatus = 'draft';
-    trackRes = await updateTrack(effectiveStatus);
+    trackRes = await updateTrack(track, effectiveStatus);
   }
   if (!trackRes.ok) {
     throw new Error(`Failed to update track "${track}" (${trackRes.status}): ${trackRes.text.slice(0, 500)}`);
   }
 
+  let internalStatus = alsoInternal ? 'completed' : null;
+  if (alsoInternal) {
+    let internalRes = await updateTrack('internal', internalStatus);
+    if (!internalRes.ok && isDraftAppCompletedRejection(internalRes.status, internalRes.text)) {
+      log('::notice::Google Play app is still in pre-review draft state; retrying internal track update with status=draft.');
+      internalStatus = 'draft';
+      internalRes = await updateTrack('internal', internalStatus);
+    }
+    if (!internalRes.ok) {
+      throw new Error(`Failed to update track "internal" (${internalRes.status}): ${internalRes.text.slice(0, 500)}`);
+    }
+  }
+
   // 4. Commit edit (handle draft-app / changesNotSentForReview edge cases gracefully)
   let commitRes = await commitEdit(false);
-  if (!commitRes.ok && effectiveStatus === 'completed' && isDraftAppCompletedRejection(commitRes.status, commitRes.text)) {
-    log('::notice::Google Play rejected completed commit on draft app; falling back to status=draft.');
-    effectiveStatus = 'draft';
-    const retryTrack = await updateTrack(effectiveStatus);
-    if (!retryTrack.ok) {
-      throw new Error(`Failed draft track fallback (${retryTrack.status}): ${retryTrack.text.slice(0, 500)}`);
+  if (!commitRes.ok && isDraftAppCompletedRejection(commitRes.status, commitRes.text)) {
+    let retried = false;
+    if (effectiveStatus === 'completed') {
+      log('::notice::Google Play rejected completed commit on draft app; falling back to status=draft.');
+      effectiveStatus = 'draft';
+      const retryTrack = await updateTrack(track, effectiveStatus);
+      if (!retryTrack.ok) {
+        throw new Error(`Failed draft track fallback (${retryTrack.status}): ${retryTrack.text.slice(0, 500)}`);
+      }
+      retried = true;
     }
-    commitRes = await commitEdit(false);
+    if (internalStatus === 'completed') {
+      log('::notice::Google Play rejected completed internal commit on draft app; falling back internal track to status=draft.');
+      internalStatus = 'draft';
+      const retryInternal = await updateTrack('internal', internalStatus);
+      if (!retryInternal.ok) {
+        throw new Error(`Failed draft internal fallback (${retryInternal.status}): ${retryInternal.text.slice(0, 500)}`);
+      }
+      retried = true;
+    }
+    if (retried) {
+      commitRes = await commitEdit(false);
+    }
   }
   if (!commitRes.ok && isChangesNotSentForReviewRejection(commitRes.status, commitRes.text)) {
     log('::notice::Retrying Play edit commit with changesNotSentForReview=true.');
@@ -293,6 +333,19 @@ export async function uploadPlayInternal({
   }
   if (!commitRes.ok) {
     throw new Error(`Failed to commit Play edit (${commitRes.status}): ${commitRes.text.slice(0, 500)}`);
+  }
+
+  if (alsoInternal) {
+    log(
+      `Committed ${packageName} versionCode=${versionCode} to track="${track}" (status="${effectiveStatus}") and track="internal" (status="${internalStatus}")`,
+    );
+    return {
+      editId,
+      versionCode,
+      track,
+      status: effectiveStatus,
+      alsoInternal: { track: 'internal', status: internalStatus },
+    };
   }
 
   log(`Committed ${packageName} versionCode=${versionCode} to track="${track}" (status="${effectiveStatus}")`);
@@ -312,6 +365,7 @@ async function main() {
     notesEn: args.notesEn,
     status: args.status,
     allowProductionDraft: args.allowProductionDraft,
+    alsoInternal: args.alsoInternal,
     serviceAccount,
   });
 }

@@ -1,0 +1,32 @@
+/* MinPtt isolated E2E test server overrides (appended to sample/pttbbs.conf).
+ * Kept strictly small for fast POSIX SHM boot inside Docker (--shm-size=256m)
+ * while matching production PTT1 classic Big5 + ',' UTF-8 login behavior.
+ */
+#undef BBSHOME
+#define BBSHOME "/home/bbs"
+#undef BBSUID
+#define BBSUID 9999
+#undef BBSGID
+#define BBSGID 99
+
+#undef MAX_USERS
+#define MAX_USERS (10000)
+#undef MAX_ACTIVE
+#define MAX_ACTIVE (512)
+#undef MAX_BOARD
+#define MAX_BOARD (1024)
+#undef MAX_CPULOAD
+#define MAX_CPULOAD (10000)
+#undef CPULIMIT_PER_DAY
+#define CPULIMIT_PER_DAY (300)
+
+#undef CONFIG_DEBUGSLEEP
+#undef CONFIG_HUGEPAGES
+#undef NOFLOODING
+#undef USE_REG_CAPTCHA
+#undef USE_POST_CAPTCHA_FOR_NOREG
+#undef HAVE_USERAGREEMENT
+#undef HAVE_USERAGREEMENT_VERSION
+#undef HAVE_USERAGREEMENT_ACCEPTABLE
+#undef CONFIG_REQUIRE_CONTACT_EMAIL_TO_CHANGE_PASSWORD
+#undef FORCE_UPDATE_CONTACT_EMAIL_LASTLOGIN

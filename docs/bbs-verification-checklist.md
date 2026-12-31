@@ -43,6 +43,8 @@ Run through this checklist whenever changing any of the following:
    When changing `ios/`, `android/`, `src/native/`, or `connectNative` in `src/bbs/session.ts`, also run the offline native simulator/emulator verification suite (see `.agents/skills/native-verify/SKILL.md`): `npm run verify:ios` (and `npm run verify:android` when Android SDK/AVD is installed).
 3. **Permanent offline regression test**:
    - Every protocol/state-machine bug fix or change in `src/bbs/` **must** include a multi-packet offline regression test in `src/bbs/` reproducing the exact 24×80 screen sequence. Never weaken or flip existing user-contract assertions without user confirmation.
+4. **Self-hosted Docker `pttbbs` E2E suite (0 formal-site hits, CI & release automated)**:
+   - Full read/write flows against real `mbbsd` (login, duplicate-login keep/kick, post/reply/edit/delete, 12-char ID `33`-col IP-logging push, cooldown auto-wait, favorites CRUD, mailbox CRUD) run via `.github/workflows/bbs-e2e.yml` on `src/bbs/**` changes, `v*` release tags, and manual `workflow_dispatch` (or locally with Docker via `npm run bbs:docker:up && npm run test:bbs:docker`). See `docker/pttbbs/README.md`.
 
 ---
 

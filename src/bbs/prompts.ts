@@ -1087,7 +1087,9 @@ export function isPushTextInputPrompt(lines: string[]): boolean {
     isNewCommentSubmitConfirmPrompt(lines) ||
     isLegacyCompatVotePrompt(lines) ||
     isIndependentRatingPrompt(lines) ||
-    isLegacyPushTypePrompt(lines)
+    isLegacyPushTypePrompt(lines) ||
+    isPushConfirmPrompt(lines) ||
+    Boolean(detectBbsRestriction(lines))
   ) {
     return false;
   }
@@ -1095,11 +1097,10 @@ export function isPushTextInputPrompt(lines: string[]): boolean {
   const line22 = lines[22] ?? '';
   const check = hasBoardListChrome(lines) ? line23 : `${line22}\n${line23}`;
   if (check.includes('您覺得這篇')) return false;
-  return (
-    /[推噓→]\s*[A-Za-z0-9_]+\s*[:：]/.test(check) ||
-    check.includes('使用 →') ||
-    /^\s*(?:作者本人|時間太近).*使用\s*→/.test(line22)
-  );
+  // Require the actual `getdata()` prompt (`推/噓/→ <id>:`) rather than row-22 `時間太近, 使用 →`
+  // alone, which `mbbsd/bbs.c` writes before `getdata()` draws row 23 and can arrive in an earlier
+  // packet or linger during partial redraws.
+  return /[推噓→]\s*[A-Za-z0-9_]+\s*[:：]/.test(check);
 }
 
 const MIN_COOLDOWN_SECONDS = 1;

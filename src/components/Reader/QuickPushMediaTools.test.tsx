@@ -584,7 +584,7 @@ describe('QuickPushBar Media Tools (Image Upload & Contextual URL Shortener)', (
       expect(view.container.querySelector('[data-testid="quick-push-shorten-btn"]')).not.toBeNull();
       expect(textarea.parentElement?.className).toContain('w-full');
       expect(view.container.querySelector('[data-testid="quick-push-counter"]')?.textContent).toBe(
-        '0/34B',
+        '0/33B',
       );
 
       // Typing text + 28-char image URL shows crisp URL-preserving multi-line counter
@@ -592,7 +592,7 @@ describe('QuickPushBar Media Tools (Image Upload & Contextual URL Shortener)', (
         setNativeControlValue(textarea, '看看這張圖 https://iili.io/pUrR9R34.jpg');
       });
       expect(view.container.querySelector('[data-testid="quick-push-counter"]')?.textContent).toBe(
-        '共 2 則 · 末行 28/34B',
+        '共 2 則 · 末行 28/33B',
       );
 
       // Adding text after URL splits into 3 clean lines with 10B on last line
@@ -600,7 +600,7 @@ describe('QuickPushBar Media Tools (Image Upload & Contextual URL Shortener)', (
         setNativeControlValue(textarea, '這畫面超讚 https://iili.io/pUrR9R34.jpg 大家覺得呢');
       });
       expect(view.container.querySelector('[data-testid="quick-push-counter"]')?.textContent).toBe(
-        '共 3 則 · 末行 10/34B',
+        '共 3 則 · 末行 10/33B',
       );
 
       // Exceeding 10 lines turns the counter amber so users see the 10-line cap before hitting Send
@@ -611,7 +611,7 @@ describe('QuickPushBar Media Tools (Image Upload & Contextual URL Shortener)', (
       const overCapCounter = view.container.querySelector<HTMLElement>(
         '[data-testid="quick-push-counter"]',
       );
-      expect(overCapCounter?.textContent).toBe('共 11 則 · 末行 6/34B');
+      expect(overCapCounter?.textContent).toBe('共 11 則 · 末行 6/33B');
       expect(overCapCounter?.className).toContain('text-amber-400');
 
       // Clearing text and blurring collapses back to compact 1-row idle bar

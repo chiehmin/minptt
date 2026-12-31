@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   aidToArticleId,
   articleIdToAid,
+  CLASSIC_PUSH_MAX_BYTES,
   extractTitleParts,
   getBig5ByteLength,
   isValidArticleId,
@@ -51,6 +52,28 @@ describe('Big5 push byte calculation and splitting', () => {
       expect(getBig5ByteLength(c)).toBeLessThanOrEqual(20);
     }
     expect(chunks.join('')).toBe('這是一段很長很長很長很長很長很長很長的測試推文內容喔喔喔');
+  });
+
+  it('caps CLASSIC_PUSH_MAX_BYTES at 33 cols so 17 CJK chars wrap at 16+1 instead of truncating on IP-logging boards', () => {
+    expect(CLASSIC_PUSH_MAX_BYTES).toBe(33);
+    expect(splitPushText('一二三四五六七八九十甲乙丙丁戊己庚', CLASSIC_PUSH_MAX_BYTES)).toEqual([
+      '一二三四五六七八九十甲乙丙丁戊己',
+      '庚',
+    ]);
+    expect(splitPushText('一二三四五六七八九十甲乙丙丁戊己!', CLASSIC_PUSH_MAX_BYTES)).toEqual([
+      '一二三四五六七八九十甲乙丙丁戊己!',
+    ]);
+    expect(splitPushText('a'.repeat(34), CLASSIC_PUSH_MAX_BYTES)).toEqual(['a'.repeat(33), 'a']);
+    // 16 CJK (32) + '!' (1) = 33 cols; adding another CJK (2) pushes only that CJK to line 2
+    expect(splitPushText('一二三四五六七八九十甲乙丙丁戊己!中', CLASSIC_PUSH_MAX_BYTES)).toEqual([
+      '一二三四五六七八九十甲乙丙丁戊己!',
+      '中',
+    ]);
+    // 15 CJK (30) + 4 ASCII (4) = 34 cols -> wraps cleanly at 33 + 1
+    expect(splitPushText('一二三四五六七八九十甲乙丙丁戊abcd', CLASSIC_PUSH_MAX_BYTES)).toEqual([
+      '一二三四五六七八九十甲乙丙丁戊abc',
+      'd',
+    ]);
   });
 
   it('keeps image URLs intact on their own line instead of chopping mid-URL at 34B', () => {

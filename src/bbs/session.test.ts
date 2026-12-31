@@ -6517,6 +6517,320 @@ describe('PttBbsSession protocol state machine', () => {
       }
     });
 
+    it('preserves every character on 2026 pttbbs IP-logging max_col=33 boards and survives partial redraw / stale prompt / delayed cooldown packets without dropping the first char', async () => {
+      // Exact 2026 pttbbs `vgetstring_sz` behavior for a 12-char ID (`james4141989`) on a
+      // `BRD_COMMENT_SHOWIP` board: `bof_bbs_comment_width(12, 1) = 34`, `max_col = len - 1 = 33`.
+      const MAX_COL = 33;
+      const truncateLikeVgetstring = (raw: string): string => {
+        let out = '';
+        let cols = 0;
+        for (const ch of raw) {
+          const w = (ch.codePointAt(0) ?? 0) <= 0x7f ? 1 : 2;
+          if (cols + w > MAX_COL) continue; // pttbbs executes `bell(); continue;`
+          out += ch;
+          cols += w;
+        }
+        return out;
+      };
+
+      const GOSSIP_BOARD_SCREEN = {
+        ...BOARD_LIST_SCREEN,
+        0: '【板主:mod】看板《Gossiping》',
+      };
+      const committed: string[] = [];
+      const prematureWrites: Array<{ stage: string; text: string }> = [];
+      const sendingStages: Array<{ line: number | undefined; stage: string }> = [];
+      const cooldownStages: string[] = [];
+      let stage:
+        | 'login_user'
+        | 'login_pass'
+        | 'main'
+        | 'select_board'
+        | 'board'
+        | 'redrawing'
+        | 'rate_limit'
+        | 'rate_limit_dismissing'
+        | 'push_type'
+        | 'push_type_to_input'
+        | 'push_input'
+        | 'push_confirm' = 'login_user';
+      let currentDraft = '';
+      let xCallsOnLine = 0;
+
+      const env = installMockWs((text, ws) => {
+        if (stage === 'redrawing' || stage === 'rate_limit_dismissing') {
+          prematureWrites.push({ stage, text });
+          return;
+        }
+        if (stage === 'login_user' && text.includes(',')) {
+          stage = 'login_pass';
+          ws.emitScreen({ 20: '請輸入您的密碼：' });
+          return;
+        }
+        if (stage === 'login_pass') {
+          stage = 'main';
+          ws.emitScreen(MAIN_MENU_SCREEN);
+          return;
+        }
+        if (stage === 'main' && text === 's') {
+          stage = 'select_board';
+          ws.emitScreen({ 1: '請輸入看板名稱(按空白鍵自動搜尋): ' });
+          return;
+        }
+        if (stage === 'select_board' && text.endsWith('\r')) {
+          stage = 'board';
+          ws.emitScreen(GOSSIP_BOARD_SCREEN);
+          return;
+        }
+        if (stage === 'board') {
+          if (text.startsWith('#') && text.endsWith('\r')) {
+            ws.emitScreen({ ...GOSSIP_BOARD_SCREEN, 3: '●  100 12/31 op □ [問卦] 測試文' });
+          } else if (text === 'X') {
+            xCallsOnLine++;
+            if (committed.length === 1 && xCallsOnLine === 1) {
+              // Simulate Gossiping 2s cooldown banner on line 2
+              stage = 'rate_limit';
+              ws.emitScreen({
+                ...GOSSIP_BOARD_SCREEN,
+                22: '時間太近, 使用 → 加註方式',
+                23: '本板禁止快速連續推文，請再等 2 秒 [按任意鍵繼續]',
+              });
+            } else if (committed.length === 1) {
+              // Simulate split-packet `時間太近` on row 22 arriving 40ms before `getdata()` draws row 23
+              stage = 'push_type';
+              ws.emitScreen({
+                ...GOSSIP_BOARD_SCREEN,
+                22: '時間太近, 使用 → 加註方式',
+                23: '',
+              });
+              setTimeout(() => {
+                if (stage !== 'push_type') return;
+                stage = 'push_input';
+                ws.emitScreen({
+                  ...GOSSIP_BOARD_SCREEN,
+                  22: '時間太近, 使用 → 加註方式',
+                  23: '→ james4141989: ',
+                });
+              }, 40);
+            } else {
+              // Line 1 & line 3: explicit `您覺得這篇文章` `vkey()` prompt (would swallow 1st char if sent early)
+              stage = 'push_type';
+              ws.emitScreen({
+                ...GOSSIP_BOARD_SCREEN,
+                23: '您覺得這篇文章 1.值得推薦 2.給它噓聲 3.只加→註解 [1]?',
+              });
+            }
+          } else if (text.includes('\x1b[D')) {
+            stage = 'main';
+            ws.emitScreen(MAIN_MENU_SCREEN);
+          }
+          return;
+        }
+        if (stage === 'rate_limit' && text === ' ') {
+          // Delayed dismissal (600ms): cooldown countdown must wait until the board redraw finishes
+          stage = 'rate_limit_dismissing';
+          setTimeout(() => {
+            stage = 'board';
+            ws.emitScreen(GOSSIP_BOARD_SCREEN);
+          }, 600);
+          return;
+        }
+        if (stage === 'push_type_to_input') {
+          prematureWrites.push({ stage, text });
+          return;
+        }
+        if (stage === 'push_type') {
+          if (text === '1' || text === '2' || text === '3') {
+            // Asynchronous 30ms transition to stress `beforeChoice !== getPlainText()`
+            stage = 'push_type_to_input';
+            setTimeout(() => {
+              if (stage !== 'push_type_to_input') return;
+              stage = 'push_input';
+              ws.emitScreen({ ...GOSSIP_BOARD_SCREEN, 23: '→ james4141989: ' });
+            }, 30);
+            return;
+          }
+          // Simulate pttbbs `vkey()` consuming ONLY the first char/codepoint if a client blasted chunk early
+          prematureWrites.push({ stage, text });
+          const rest = Array.from(text).slice(1).join('');
+          stage = 'push_input';
+          ws.emitScreen({ ...GOSSIP_BOARD_SCREEN, 23: '→ james4141989: ' });
+          if (rest.endsWith('\r')) {
+            currentDraft = truncateLikeVgetstring(rest.slice(0, -1));
+            stage = 'push_confirm';
+            ws.emitScreen({
+              ...GOSSIP_BOARD_SCREEN,
+              23: `→ james4141989: ${currentDraft} 確定[y/N]:`,
+            });
+          }
+          return;
+        }
+        if (stage === 'push_input' && text.endsWith('\r')) {
+          currentDraft = truncateLikeVgetstring(text.slice(0, -1));
+          stage = 'push_confirm';
+          ws.emitScreen({
+            ...GOSSIP_BOARD_SCREEN,
+            23: `→ james4141989: ${currentDraft} 確定[y/N]:`,
+          });
+          return;
+        }
+        if (stage === 'push_confirm' && text === 'y\r') {
+          committed.push(currentDraft);
+          xCallsOnLine = 0;
+          // Multi-packet partial redraw (500ms > 350ms CLASSIC_PUSH_INTER_LINE_PACING_MS so
+          // regressions in `afterCommit`'s `!isPushTextInputPrompt` guard cannot be masked):
+          // Packet 1 strips `確定[y/N]:` leaving stale `→ james4141989: ...`
+          stage = 'redrawing';
+          ws.emitScreen({
+            ...GOSSIP_BOARD_SCREEN,
+            22: '時間太近, 使用 → 加註方式',
+            23: `→ james4141989: ${currentDraft}`,
+          });
+          setTimeout(() => {
+            stage = 'board';
+            ws.emitScreen(GOSSIP_BOARD_SCREEN);
+          }, 500);
+        }
+      });
+      cleanup = env.restore;
+
+      const session = new PttBbsSession();
+      const loginPromise = session.login('james4141989', 'secret', { remember: false });
+      await new Promise((r) => setTimeout(r, 15));
+      env.getWs().emitScreen({ 20: '請輸入代號，或以 guest 參觀：' });
+      await loginPromise;
+
+      const fullText = '發現一個問題，我在八卦版推長文，有些單字會被吃掉，不知道是不是推文冷卻時間的關係';
+      vi.useFakeTimers();
+      try {
+        const pushPromise = session
+          .pushArticle('Gossiping', '#1Kd-77xF', 'push', fullText, (_cur, _tot, info) => {
+            if (info?.phase === 'sending') {
+              sendingStages.push({ line: info.currentLine, stage });
+            } else if (info?.phase === 'cooldown') {
+              cooldownStages.push(stage);
+            }
+          })
+          .catch((e) => e);
+        await vi.advanceTimersByTimeAsync(12_000);
+        const sentCount = await pushPromise;
+
+        expect(sentCount).toBe(3);
+        expect(committed.join('')).toBe(fullText);
+        expect(committed).toEqual([
+          '發現一個問題，我在八卦版推長文，',
+          '有些單字會被吃掉，不知道是不是推',
+          '文冷卻時間的關係',
+        ]);
+        expect(prematureWrites).toEqual([]);
+        expect(sendingStages.every((s) => s.stage === 'board')).toBe(true);
+        expect(cooldownStages.length).toBeGreaterThan(0);
+        expect(cooldownStages.every((s) => s === 'board')).toBe(true);
+        expect(stage).toBe('main');
+      } finally {
+        vi.useRealTimers();
+        session.disconnect(false);
+      }
+    });
+
+    it('fails fast with PushPartialError when disconnecting during RATE_LIMIT dismissal instead of stalling cooldown', async () => {
+      const GOSSIP_BOARD_SCREEN = {
+        ...BOARD_LIST_SCREEN,
+        0: '【板主:mod】看板《Gossiping》',
+      };
+      const cooldownEvents: number[] = [];
+      let stage:
+        | 'login_user'
+        | 'login_pass'
+        | 'main'
+        | 'select_board'
+        | 'board'
+        | 'push_type'
+        | 'push_input'
+        | 'push_confirm'
+        | 'rate_limit' = 'login_user';
+      let committedCount = 0;
+
+      const env = installMockWs((text, ws) => {
+        if (stage === 'login_user' && text.includes(',')) {
+          stage = 'login_pass';
+          ws.emitScreen({ 20: '請輸入您的密碼：' });
+        } else if (stage === 'login_pass') {
+          stage = 'main';
+          ws.emitScreen(MAIN_MENU_SCREEN);
+        } else if (stage === 'main' && text === 's') {
+          stage = 'select_board';
+          ws.emitScreen({ 1: '請輸入看板名稱(按空白鍵自動搜尋): ' });
+        } else if (stage === 'select_board' && text.endsWith('\r')) {
+          stage = 'board';
+          ws.emitScreen(GOSSIP_BOARD_SCREEN);
+        } else if (stage === 'board') {
+          if (text.startsWith('#') && text.endsWith('\r')) {
+            ws.emitScreen({ ...GOSSIP_BOARD_SCREEN, 3: '●  100 12/31 op □ [問卦] 測試文' });
+          } else if (text === 'X') {
+            if (committedCount === 0) {
+              stage = 'push_type';
+              ws.emitScreen({
+                ...GOSSIP_BOARD_SCREEN,
+                23: '您覺得這篇文章 1.值得推薦 2.給它噓聲 3.只加→註解 [1]?',
+              });
+            } else {
+              stage = 'rate_limit';
+              ws.emitScreen({
+                ...GOSSIP_BOARD_SCREEN,
+                23: '本板禁止快速連續推文，請再等 20 秒 [按任意鍵繼續]',
+              });
+            }
+          }
+        } else if (stage === 'push_type' && text === '1') {
+          stage = 'push_input';
+          ws.emitScreen({ ...GOSSIP_BOARD_SCREEN, 23: '推 james4141989: ' });
+        } else if (stage === 'push_input' && text.endsWith('\r')) {
+          stage = 'push_confirm';
+          ws.emitScreen({ ...GOSSIP_BOARD_SCREEN, 23: '推 james4141989: 第一行 確定[y/N]:' });
+        } else if (stage === 'push_confirm' && text === 'y\r') {
+          committedCount++;
+          stage = 'board';
+          ws.emitScreen(GOSSIP_BOARD_SCREEN);
+        } else if (stage === 'rate_limit' && text === ' ') {
+          // Drop socket 100ms into the 1.5s RATE_LIMIT dismiss wait
+          setTimeout(() => ws.close(), 100);
+        }
+      });
+      cleanup = env.restore;
+
+      const session = new PttBbsSession();
+      const loginPromise = session.login('james4141989', 'secret', { remember: false });
+      await new Promise((r) => setTimeout(r, 15));
+      env.getWs().emitScreen({ 20: '請輸入代號，或以 guest 參觀：' });
+      await loginPromise;
+
+      vi.useFakeTimers();
+      try {
+        const pushPromise = session
+          .pushArticle('Gossiping', '#1Kd-77xF', 'push', '第一行\n第二行\n第三行', (_cur, _tot, info) => {
+            if (info?.phase === 'cooldown') {
+              cooldownEvents.push(info.cooldownRemainingSec ?? -1);
+            }
+          })
+          .catch((e) => e);
+
+        // Must reject well under the 20s cooldown (only pacing + 100ms disconnect delay)
+        await vi.advanceTimersByTimeAsync(1_000);
+        const err = await pushPromise;
+
+        expect(err).toBeInstanceOf(PushPartialError);
+        const partial = err as PushPartialError;
+        expect(partial.sentCount).toBe(1);
+        expect(partial.totalCount).toBe(3);
+        expect(partial.remainingText).toBe('第二行\n第三行');
+        expect(cooldownEvents).toEqual([]);
+      } finally {
+        vi.useRealTimers();
+        session.disconnect(false);
+      }
+    });
+
     it('throws PushPartialError immediately on long cooldown (請再等 60 秒 > 30s cap) preserving exact remainingText', async () => {
       const { env, committed, getStage } = createClassicPushServer({
         onPushOpen: (_xCount, committedCount) => {

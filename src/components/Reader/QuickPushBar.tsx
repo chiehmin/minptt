@@ -21,7 +21,7 @@ import {
   X,
 } from 'lucide-react';
 import type { PushTag, PushType } from '../../../shared/types';
-import { getBig5ByteLength, splitPushText } from '../../../shared/aid';
+import { CLASSIC_PUSH_MAX_BYTES, getBig5ByteLength, splitPushText } from '../../../shared/aid';
 import { extractShortenableUrls } from '../../../shared/mediaTools';
 import {
   getUtf8ByteLength,
@@ -426,7 +426,7 @@ export const QuickPushBar = React.memo(
     const accountState = bbs.accountState;
     const isSignedIn = accountState !== 'logged_out';
     const displayUser = bbs.effectiveUsername || bbs.username;
-    const byteLimit = 34;
+    const byteLimit = CLASSIC_PUSH_MAX_BYTES;
     const splitLines = useMemo(
       () => (!isNestMode && pushText.trim() ? splitPushText(pushText, byteLimit) : []),
       [isNestMode, pushText, byteLimit],

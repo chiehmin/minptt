@@ -204,6 +204,40 @@ describe('BBS 24x80 bottom-line prompt detection', () => {
       23: '推 cmturtle: 測試推文                                         確定[y/N]?',
     });
     expect(isPushConfirmPrompt(confirmPrompt)).toBe(true);
+    expect(isPushTextInputPrompt(confirmPrompt)).toBe(false);
+
+    // Row-22 `時間太近, 使用 → 加註方式` arriving before `getdata()` draws row-23 `→ id:` must NOT match yet
+    const partialTooClose = makeScreen({
+      0: '【板主:mod】看板《Gossiping》',
+      22: '時間太近, 使用 → 加註方式',
+      23: '',
+    });
+    expect(isPushTextInputPrompt(partialTooClose)).toBe(false);
+    const readyTooClose = makeScreen({
+      0: '【板主:mod】看板《Gossiping》',
+      22: '時間太近, 使用 → 加註方式',
+      23: '→ james4141989: ',
+    });
+    expect(isPushTextInputPrompt(readyTooClose)).toBe(true);
+    const tooCloseWithRateLimit = makeScreen({
+      0: '【板主:mod】看板《Gossiping》',
+      22: '時間太近, 使用 → 加註方式',
+      23: '本板禁止快速連續推文，請再等 5 秒 [按任意鍵繼續]',
+    });
+    expect(isPushTextInputPrompt(tooCloseWithRateLimit)).toBe(false);
+    // Author-self notice arriving before row-23 prompt must also wait; aligned short ID matches once drawn
+    const partialOwner = makeScreen({
+      0: '【板主:mod】看板《Gossiping》',
+      22: '作者本人, 使用 → 加註方式',
+      23: '',
+    });
+    expect(isPushTextInputPrompt(partialOwner)).toBe(false);
+    const alignedShortId = makeScreen({
+      0: '【板主:mod】看板《Gossiping》',
+      22: '作者本人, 使用 → 加註方式',
+      23: '→ a3n         : ',
+    });
+    expect(isPushTextInputPrompt(alignedShortId)).toBe(true);
   });
 
   it('chooses the exact option key supported by the board push prompt', () => {

@@ -14,6 +14,7 @@ import {
 } from '../../shared/types';
 import {
   aidToArticleId,
+  CLASSIC_PUSH_MAX_BYTES,
   getBig5ByteLength,
   isValidBoardName,
   splitPushText,
@@ -7900,7 +7901,7 @@ export class PttBbsSession {
 
   /**
    * Push comment(s) to an article. Supports BOTH classic PTT single-line push (safely
-   * auto-split at 34 Big5 bytes so IP-recording boards never truncate) AND PTT's 2026
+   * auto-split at 33 Big5 bytes/cols so IP-recording boards never truncate) AND PTT's 2026
    * multiline comment system, matching strictly on bottom prompt lines (22..23) so
    * board article titles can never cause false confirmations.
    */
@@ -7919,9 +7920,9 @@ export class PttBbsSession {
     if (!rawTrimmed) {
       throw new Error('推文內容不可為空');
     }
-    // 34 Big5 bytes stays safe on IP-recording aligned boards (avoiding vkey_purge truncation);
+    // 33 Big5 bytes/cols stays safe on 2026 pttbbs IP-logging aligned boards (`max_col = 34 - 1 = 33`);
     // preserve explicit newlines & intact URLs via splitPushText.
-    const classicChunks = splitPushText(rawTrimmed, 34);
+    const classicChunks = splitPushText(rawTrimmed, CLASSIC_PUSH_MAX_BYTES);
     const signal = options?.signal;
     const maxAutoCooldownSec = Math.max(
       0,
@@ -8040,22 +8041,38 @@ export class PttBbsSession {
           let sent = false;
 
           for (let attempt = 0; attempt <= 2 && !sent; attempt++) {
-            this.sendRaw('X');
+            if (idx > 0 && !isBoardListScreen(this.getScreenLines())) {
+              // Ensure any partial post-commit redraw or dismissed vmsg banner has settled back
+              // onto the board list before sending `'X'`, avoiding stale-prompt matches.
+              const settled = await this.waitForLines((l) => isBoardListScreen(l), 2_000).catch(
+                this.catchWaitTimeoutLines(opEpoch),
+              );
+              if (signal?.aborted) {
+                throw makeCancelledPartialError(idx);
+              }
+              if (detectBbsRestriction(settled)) {
+                throw new Error('推文限制提示尚未清除，請稍候重試');
+              }
+            }
+            const beforeX = this.screen.getPlainText();
+            this.sendRaw('X', opEpoch);
             const promptLines = await this.waitForLines(
               (l) =>
-                isNewCommentSingleLinePrompt(l) ||
-                isNewCommentMultilinePrompt(l) ||
-                isLegacyCompatVotePrompt(l) ||
-                isLegacyPushTypePrompt(l) ||
-                isPushTextInputPrompt(l) ||
-                Boolean(detectBbsRestriction(l)),
+                this.screen.getPlainText() !== beforeX &&
+                (isNewCommentSingleLinePrompt(l) ||
+                  isNewCommentMultilinePrompt(l) ||
+                  isLegacyCompatVotePrompt(l) ||
+                  isLegacyPushTypePrompt(l) ||
+                  isPushTextInputPrompt(l) ||
+                  Boolean(detectBbsRestriction(l))),
               6_000,
               '開啟推文提示',
             );
 
             const restriction = detectBbsRestriction(promptLines);
             if (restriction === 'RATE_LIMIT') {
-              this.sendRaw(' ');
+              const beforeDismiss = this.screen.getPlainText();
+              this.sendRaw(' ', opEpoch);
               const extractedSec = extractBbsCooldownSeconds(promptLines);
               if (idx === 0) {
                 throw new Error(
@@ -8077,6 +8094,14 @@ export class PttBbsSession {
                 );
               }
               if (attempt < 2) {
+                // Wait for the dismissed vmsgf cooldown prompt to clear back to the board list
+                // before sleeping and retrying `'X'`, so `'X'` never gets consumed by `vkey_any()`.
+                await this.waitForLines(
+                  (l) =>
+                    isBoardListScreen(l) ||
+                    (this.screen.getPlainText() !== beforeDismiss && !detectBbsRestriction(l)),
+                  1_500,
+                ).catch(this.catchWaitTimeoutLines(opEpoch));
                 for (let remaining = parsedSec; remaining >= 1; remaining--) {
                   if (signal?.aborted) {
                     throw makeCancelledPartialError(idx);
@@ -8331,10 +8356,13 @@ export class PttBbsSession {
             const bottomLine = getBottomPromptText(promptLines);
             if (isLegacyPushTypePrompt(promptLines)) {
               const choice = choosePushOptionKey(lineType, bottomLine);
-              this.sendRaw(choice);
+              const beforeChoice = this.screen.getPlainText();
+              this.sendRaw(choice, opEpoch);
               // Wait until PTT actually transitions to the `推/噓/→ id: ` input line!
               const afterChoice = await this.waitForLines(
-                (l) => isPushTextInputPrompt(l) || Boolean(detectBbsRestriction(l)),
+                (l) =>
+                  this.screen.getPlainText() !== beforeChoice &&
+                  (isPushTextInputPrompt(l) || Boolean(detectBbsRestriction(l))),
                 4_000,
                 '輸入推文內容',
               );
@@ -8344,7 +8372,7 @@ export class PttBbsSession {
               }
             }
 
-            this.sendRaw(`${chunk}\r`);
+            this.sendRaw(`${chunk}\r`, opEpoch);
             const confirmLines = await this.waitForLines(
               (l) => isPushConfirmPrompt(l) || Boolean(detectBbsRestriction(l)),
               5_000,
@@ -8356,13 +8384,15 @@ export class PttBbsSession {
             }
 
             const beforeConfirm = this.screen.getPlainText();
-            this.sendRaw('y\r');
+            this.sendRaw('y\r', opEpoch);
             // Wait until PTT actually commits and returns to the board list footer!
             const afterCommit = await this.waitForLines(
               (l) =>
                 isBoardListScreen(l) ||
                 Boolean(detectBbsRestriction(l)) ||
-                (!isPushConfirmPrompt(l) && this.screen.getPlainText() !== beforeConfirm),
+                (!isPushConfirmPrompt(l) &&
+                  !isPushTextInputPrompt(l) &&
+                  this.screen.getPlainText() !== beforeConfirm),
               5_000,
               '等待推文完成',
             );

@@ -105,7 +105,7 @@ Verify every affected item below (mark offline coverage vs. live/manual check wh
 - [ ] `deleteArticle` (`d`): confirms target row, removes post cleanly, handles rejection errors
 
 ### F. Classic Push, Nest Comments, Rating & Tail Sync
-- [ ] Classic `pushArticle` (single-line & auto-split multi-line, max 34 Big5 bytes/line): `推`/`噓`/`→` selection, `detectBbsRestriction` checks after `1/2/3`, chunk, and `y\r` commit, cooldown handling, `AbortSignal` cancellation, and `PushPartialError` preserving `sentCount`, `totalCount`, `remainingText` when `idx > 0`
+- [ ] Classic `pushArticle` (single-line & auto-split multi-line, max 33 Big5 bytes/cols per line via `CLASSIC_PUSH_MAX_BYTES`): `推`/`噓`/`→` selection, `detectBbsRestriction` checks after `1/2/3`, chunk, and `y\r` commit, cooldown handling, `AbortSignal` cancellation, and `PushPartialError` preserving `sentCount`, `totalCount`, `remainingText` when `idx > 0`
 - [ ] Nest `pushArticle`: `vtextarea` 64-byte code-point-safe UTF-8 pacing (60 cols, 15 rows, 1,000 UTF-8 bytes), returns/reports `PushArticleResult` (`mode`, `sentLines`, `truncated`)
 - [ ] Nest comment management: `listMyComments`, `editMyComment` (1,000ms `^Y` clear wait + emptiness verification; `Ctrl-C` abort if still non-empty), `deleteMyComment`
 - [ ] Decoupled rating: `rateArticle` and `fetchArticleRatingDetails` (when tested on a Nest-enabled board)

@@ -74,6 +74,15 @@ const PUSH_URL_TOKEN_RE =
   /https?:\/\/[^\s<>"'\u3000-\u303f\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]+/gi;
 
 /**
+ * Maximum classic PTT1 push line width (columns / Big5 bytes) safe on `BRD_COMMENT_SHOWIP`
+ * boards for max-length 12-char user IDs (and all users on `BRD_ALIGNEDCMT` + IP boards):
+ * `bof_bbs_comment_width(12, 1) = 78 - 3 - 6 - 1 - 6 - 15 - 12 - 1 = 34`, and `mbbsd/bbs.c`
+ * passes `34` directly to `getdata()` -> `vgetstring_sz()` (`max_col = len - 1 = 33`),
+ * fitting up to 16 full-width CJK chars (32 cols) or 33 ASCII/mixed cols without silent drops.
+ */
+export const CLASSIC_PUSH_MAX_BYTES = 33;
+
+/**
  * Split a long comment cleanly into PTT-safe push lines within maxBytes per line.
  * - Preserves explicit newlines (`\r?\n`) as clean push line boundaries (skipping blank lines).
  * - Keeps `http(s)://` URLs intact on their own line whenever `getBig5ByteLength(url) <= maxBytes`

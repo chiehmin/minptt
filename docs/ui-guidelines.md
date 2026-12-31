@@ -1,0 +1,156 @@
+# MinPtt UI & UX Guidelines
+
+Canonical design, layout, interaction, gesture, and motion reference for agents and contributors editing MinPtt's interface. Every rule here reflects shipped behavior and real-device lessons; keep new screens aligned with these patterns instead of inventing one-off variants.
+
+---
+
+## 1. Typography, Scaling & Theming
+
+1. **`rem`-only typography (never hardcoded `text-[Npx]`)**:
+   - Android WebView scales text with the OS font size automatically; iOS `WKWebView` does not. Keep `html { font-size: 16px }` on Android/Web and `html[data-platform="ios"] { font-size: var(--ios-root-font-size, 18.5px) }` (synced live with `UIFont.preferredFont(forTextStyle: .body)` in `ios/App/App/AppBridgeViewController.swift`).
+   - Use shared font-scale tokens (`getBoardFontScaleClasses` / `BOARD_FONT_SCALE_CLASSES` in `src/components/Boards/boardsPanelUtils.ts`, `LIST_TITLE_FONT_CLASS` / `LIST_META_FONT_CLASS` / `ARTICLE_BODY_FONT_CLASS` in `src/lib/pushColorClasses.ts`) rather than ad-hoc utility classes.
+2. **Contrast & Light/Dark/OLED parity (`src/index.css`)**:
+   - Always pair solid `bg-[var(--accent)]` surfaces (buttons, selected checkboxes, active badges) with `text-[var(--accent-fg)]` (white in Light Mode, dark ink in Dark/OLED) — never hardcoded `text-white` or `text-black`.
+   - Keep `Re:` reply badges visibly readable against both Dark/OLED and Light surfaces (do not fade them to low-contrast muted text).
+   - Mark intentionally dark full-screen overlays (e.g., `ImageLightbox`) with `data-surface="dark"` so the `[data-theme="light"]` contrast remap does not alter them.
+   - Destructive text actions in sheets/headers use `text-rose-400 hover:bg-rose-500/10 active:bg-rose-500/15`; solid destructive confirm buttons use `bg-rose-600 text-white hover:bg-rose-500`.
+3. **Single source of truth for Settings previews**:
+   - Share exact helper/CSS classes between live components and `SettingsPanel.tsx` previews (`src/lib/pushColorClasses.ts`, etc.) and lock parity with tests so Settings previews never drift.
+4. **Mail ANSI colors**:
+   - Preserve PTT ANSI foreground/background/highlight styles in `MailReaderView.tsx` via `shared/mailLines.ts` (`buildMailRichLines` / `mailAnsiClassToCss`), respecting active theme tokens.
+5. **Alignment & vertical centering**:
+   - Keep pill inputs, icons, badges, and segmented controls cleanly vertically centered (`inline-flex` / `flex items-center`, matching `leading-` and symmetric vertical padding — e.g., `QuickPushBar`'s `以 <user> 推文…` pill and `ArticleReader`'s push filter tabs).
+   - Non-scrolling pill/tab strips that are meant to stay anchored inside a panel (e.g., `ArticleReader` push filter tablist `全部 / 推 / 噓 / 原PO / 有圖`) must not drift into awkward vertical clipping or unintended scrollbars; verify both Dark and Light rendering at `390×844`.
+
+---
+
+## 2. Responsive Shell & Chrome
+
+1. **Unified 4-tab navigation (`熱門 | 看板 | 信箱 | 設定`)**:
+   - Drives Mobile Bottom Bar (`< md`), iPhone Duo shared vertical bar (`src/lib/iosLayoutTraits.ts`, preserving `verticalBarEdge` and `--ios-vbar-occ-bottom`), and `>= md` 72px Left Navigation Rail (`+ pl-safe`) paired with a 2-pane workspace (plus optional `layoutMode: 'single'`).
+   - `熱門` is a dedicated top-level tab (`HOT_ARTICLES_BOARD`). `看板` stays active across the boards list and drilled-in boards.
+   - `信箱` shows `mail-nav-dot` only when unread; `設定` shows `settings-nav-dot` only when an actionable app update exists (including while `UpdateBanner` is snoozed — never permanently).
+   - `MailPanel` and `SettingsPanel` are always single inline workspaces across all breakpoints (never duplicate modal vs. tab instances).
+2. **`ArticleList` & `ArticleReader` chrome**:
+   - `ArticleList` top-left: **no left icon** on `熱門`; **`←` back arrow** whenever drilled into a board (`showBackButton={!isHotFeed}`).
+   - Push-count filter chips route to server-side `recommend:` search rather than slow unbounded client-side pagination.
+   - `ArticleReader` switches chrome via `@container/reader` (`30rem`) + `preferCompactDock` (not viewport `sm:`): wide panes keep Bookmark / Share / `⋯` in the top-right; compact panes move Refresh / Smart Jump / `⋯` (bottom sheet) onto the idle bottom dock beside the rounded `推文…` pill (keep `<textarea>` mounted for synchronous iOS focus).
+   - Keep the inline `閱讀 | 看板` toggle inside the Article Header Card opposite the category badge. Hide reader width (`標準 / 寬版 / 滿版`) on `< md`.
+   - **Uniform compact reader horizontal margin (`px-3`)**: in compact reader panes (`< 30rem`), `<article>`, its loading skeleton wrapper, and `MailReaderView` body use **`px-3` (`0.75rem`)** so the article title, metadata, and body align flush with the full-bleed `push-section-card` header/tabs, `PushRow` (`px-3`), `live-bottom-footer` (`px-3`), Board Mode header (`px-3`), `QuickPushBar`, and `ArticleList` (on iOS where `1rem = 18.5px+`, `px-4` creates an overly wide inset and shifts article text inward relative to pushes). Every full-bleed child inside `<article>` (Board Mode container, `push-section-card`, `live-bottom-footer`) must pair **`-mx-3`** (resetting to `@[30rem]/reader:mx-0` on wide panes where `<article>` widens to `@[30rem]/reader:px-6` and cards sit framed inside it). Never change one without matching the others.
+   - Never re-introduce a raw BBS Terminal UI or a `跳樓層` input box.
+3. **Clean branding, copy & Settings**:
+   - Never mention competing PTT client names in UI copy, docs, comments, or metadata.
+   - Settings footer stays minimal (`© 2026 cmwang.dev · GitHub` / `MinPtt · vX.Y.Z`) without internal architecture jargon.
+   - Store-channel builds (`appstore`, `playstore`) and `VITE_ENABLE_SELF_UPDATE=false` omit `UpdateBanner` and「檢查更新」.
+   - In-app PTT web links stay inside MinPtt by default; on Android, guide users to system「預設開啟 / 開啟支援的連結」directly from Settings so external PTT link handoff stays transparent and consistent with iOS expectations.
+   - Tip jar tiers use coffee-themed naming (store-only builds).
+
+---
+
+## 3. `BoardsPanel` Layout & Row Anatomy
+
+1. **5-tab segmented bar (`最愛 | 熱門 | 分類 | 收藏 | 紀錄`)**:
+   - `分類` (full-site `/cls/1` directory tree, `BoardClassBrowser.tsx`) is a standalone top-level tab — do **not** nest it inside `熱門`.
+   - Use `@container` adjustments (`@max-[21rem]:text-[0.6875rem]`, `@max-[22rem]:gap-0.5`, `@max-[19.5rem]:hidden` on icons) so all 5 tabs fit without clipping on narrow 2-pane columns and phones.
+   - Keep the search input mounted across all 5 tabs to prevent vertical layout jumps on tab switch. On `收藏` and `紀錄`, it filters locally and must **not** trigger full-site board search or navigate to a nonexistent board on `Enter`.
+2. **Uniform horizontal alignment across all 5 tabs**:
+   - The scroll container (`[data-testid="boards-list-scroll"]`) uses `px-1.5` and **every** row uses `px-2` (total `0.875rem` inset from each edge). Subheaders use `px-2 pb-1`; `BoardClassBrowser` breadcrumb bar uses `mx-1.5`.
+   - Show persistent active-row highlight **only** in 2-pane mode (`isTwoPane !== false`), never sticky on single-pane mobile after navigating back.
+3. **Board rows (`BoardDirectoryRow` in `src/components/Boards/BoardsListRows.tsx`)**:
+   - Shared across Hot Boards, Category Directory, and Search Results.
+   - **No leading numeric rank column** on Hot Boards — rankings waste horizontal width and squeeze board names and subtitles.
+   - **Row 1**: board name (`truncate font-semibold`) + optional `className` badge + online count pill (`ml-auto font-mono-num`) + compact aligned favorite `Star` (`-my-1 -mr-2 h-8 w-9 md:-mr-1.5 md:h-7 md:w-8`). Folder rows in `BoardClassBrowser` also place their category pill on Row 1.
+   - **Row 2**: full-width single-line subtitle (`truncate`, `mt-0` in ultra density, `mt-0.5` otherwise).
+4. **Saved article rows (`收藏` & `紀錄` — `SavedArticleItemRow`)**:
+   - **No inline per-row delete buttons (`Trash2`)** — matching `TrackedThreadsView`, rows stay calm, full-width, and distraction-free.
+   - **Row 1**: board name (`font-semibold text-[var(--accent-strong)]`) + `· {author || '-'}` (`truncate text-[var(--text-muted)]`) + right-aligned `metaRight` (`ml-auto font-mono-num whitespace-nowrap text-[var(--text-muted)]` — article date for `收藏`, relative age via `formatRelativeAge` for `紀錄`).
+   - **Row 2**: full-width title (`mt-0 truncate` in ultra density, `mt-0.5 line-clamp-2` otherwise).
+   - Keep `<button>` directly wrapping `<div>` (metadata row) and `<p>` (title) with any leading selection checkbox rendered as a sibling `<span aria-hidden="true">` so `button > div` / `button > p` DOM & font-scale contracts remain intact.
+
+---
+
+## 4. Navigation, Return-to-Origin & Swipe Gestures
+
+1. **Always return to origin — never hijack into the target board**:
+   - Opening an article from **`收藏`**, **`紀錄`**, or a `BoardsPanel` `#AID`/URL jump calls `handleSelectBookmark(board, articleId, { preserveBoardsList: true })` (via `handleOpenFromBoardsPanel` in `src/App.tsx`). Likewise, opening an article from **`追蹤`** on mobile stays inside `activeSection === 'mail'`.
+   - When `stayInBoardsList` is active (`activeSection === 'boards' && !boardDrillOpen`), **do not** mutate `selectedBoard`, `activeQuery`, or `boardDrillOpen`:
+     - Zero redundant `fetchBoardPage` call for the article's board.
+     - Push (`minptt-page-push-in` + `minptt-underlay-push`), interactive swipe-back (`readerSwipeBackHost.getUnderlay` → `boardsContainerRef`), Reader `←` (`minptt-page-pop-reveal`), and Android `backButton` all reveal/return directly to `BoardsPanel` on the exact same `收藏`/`紀錄` tab.
+     - `<ErrorBoundary resetKey="boards-panel-${selectedBoard}">` is never remounted.
+     - Keep `selectedArticle` routing isolated — Over-18 confirmation on a saved article whose board differs from `selectedBoard` must skip reloading the hidden unrelated `selectedBoard`.
+   - Jumping to another `#AID`/PTT URL **inside** `ArticleReader` (`handleJumpToArticleFromReader`) preserves `preserveBoardsList` when already anchored in `BoardsPanel`.
+   - **Callers that MUST route into the target board (`preserveBoardsList: false`)**: external deep links (`appUrlOpen` / `getLaunchUrl`), `ArticleList.onJumpToArticle`, desktop 2-pane `追蹤` handoff, and foldable unfold from `mail`.
+   - **Explicit board drill-in**: tapping the board pill inside `ArticleReader` (`onSelectBoard={handleSelectBoard}`) or `前往 {board} 看板` in `SavedArticleActionSheet` drills into `ArticleList`.
+   - **Normal board articles**: opening an article from a drilled-in board (`boardDrillOpen === true`) MUST continue returning to `ArticleList` (not `BoardsPanel`).
+2. **Scroll restoration without WebKit `scrollTop = 0` flicker**:
+   - Keep `BoardsPanel` mounted while inside the `boards` section on mobile (`mountBoardsPane`). Restore `scrollTop` synchronously in `useLayoutEffect` whenever `isVisible || isPeeking` (frame 0 during swipe-back/push), ignoring stale `scrollTop = 0` scroll events emitted as `display: none` lifts.
+   - Switching tabs inside `BoardsPanel` resets `scrollTop` to `0` synchronously before paint so the outgoing tab's offset never flashes.
+3. **Horizontal swipe & conflict avoidance (`src/hooks/useHorizontalSwipe.ts`)**:
+   - Exclude left-edge `startX <= 28px`, horizontally scrollable children, and active vertical scroll / PTR.
+   - Inside `分類` (`clsPath.length > 1`), swiping right pops to the parent folder (on iOS, set `edgeExclusionPx: 0` when `canPopCls` so the left-edge gesture pops the folder instead of competing with the previous tab). Only when at folder root (`clsPath.length === 1`) does swiping right move to `熱門`.
+   - Disable `useHorizontalSwipe` completely while in search mode, drag/reorder mode, multi-select mode, or when any action sheet is open.
+4. **LIFO Back button & `Escape` hierarchy (`src/lib/backButton.ts`)**:
+   - Dismiss layers strictly innermost-first:
+     1. Active drag gesture
+     2. Topmost `BottomSheet` / action sheet / lightbox / modal
+     3. Inline batch-delete confirmation (so an accidental Back/`Esc` never discards a multi-item selection)
+     4. Multi-select mode or favorite batch-reorder mode
+     5. Article Reader → drilled-in `ArticleList` → active search query → non-root tab
+     6. At root on Android: first Back shows a 2-second confirmation toast (`EXIT_BACK_PROMPT_MESSAGE`, `EXIT_BACK_CONFIRM_WINDOW_MS = 2000`); only a second Back within that window calls `CapApp.exitApp()`.
+   - Every `Escape` `keydown` listener MUST guard `if (e.key !== 'Escape' || e.defaultPrevented) return;` and call `e.preventDefault()` when handled.
+
+---
+
+## 5. Long-Press Action Sheets & Multi-Select Pattern
+
+Reuse this unified pattern across `收藏`, `紀錄`, and future multi-select lists (such as `追蹤` or `信箱`):
+
+1. **Shared primitives (do not duplicate)**:
+   - `useLongPress` (`src/hooks/useLongPress.ts`): `450ms` touch delay, `10px` move cancel, `tryVibrate(12)`, desktop `contextmenu`.
+   - `useGhostClickGuard` (`src/hooks/useGhostClickGuard.ts`): pair with `clearWindowSelection()`, arming `2000ms` on touch sheet open and `450ms` (`DEFAULT_LONG_PRESS_GHOST_CLICK_MS`) on `onLongPressTouchEnd`. **Use a dedicated `useGhostClickGuard()` instance** rather than sharing `BoardsPanel`'s drag guard (whose `disarmOnPointerAndMouse` depends on drag `lastTouchTimeRef`).
+   - `useMultiSelect` (`src/hooks/useMultiSelect.ts`): string-keyed multi-select state with automatic pruning against `validKeys` (preserving `Set` identity when unchanged) and visible-subset `toggleSelectAll` (never wiping hidden selections outside an active filter).
+   - `BottomSheet` (`src/components/UI/BottomSheet.tsx`) + `useSheetSwipeDismiss`: mobile bottom sheet / desktop centered modal with `keyboard-inset-overlay`, safe-area padding, `data-sheet-open`, and swipe-down dismissal.
+2. **Entry points & exit hygiene**:
+   - **Row gesture**: long-press (touch) or right-click (desktop) opens `SavedArticleActionSheet` with 3 concise actions: `前往 {board} 看板`, `多選刪除` (pre-selecting that row), divider, and destructive single-item removal (`移除收藏` / `移除此筆紀錄`). Use idempotent `removeBookmarks([key])` / `removeHistoryItems([key])` — never `toggleBookmark` — so a stale tap can never accidentally re-add an item.
+   - **Visible entry**: show a quiet `選取` button in the subheader (`min-h-[2rem]` to avoid vertical jump) alongside the item count (and beside `清除紀錄` on `紀錄`).
+   - **Active multi-select chrome**: hide `選取` and `清除紀錄`; place a matching `取消` button beside the search input (mirroring Favorites' `完成` button in `batchReorderMode`, entering with `.minptt-confirm-in`). Tapping anywhere on a row (or desktop right-click via `touchDisabled: selectionMode`) toggles selection.
+   - **Automatic cleanup**: exit multi-select and clear open sheets / confirm state whenever the panel hides (`!isVisible`), the active tab changes, the backing list becomes empty, or a batch deletion completes. Reset inline batch-delete confirmation whenever `selectedCount` changes.
+3. **Unified selection visual contract** (aligned with `MailListRow.tsx`):
+   - Checkbox: `h-5 w-5 rounded-md border` — selected `border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]` with `Check` (`h-3.5 w-3.5 stroke-[2.5]`); unselected `border-[var(--border-strong)] bg-[var(--bg-surface)]`.
+   - Keep the checkbox wrapper mounted and smoothly transition width/margin/opacity/transform (`w-0 mr-0 -translate-x-2 opacity-0` ↔ `w-5 mr-2.5 translate-x-0 opacity-100`, `200ms cubic-bezier(0.22, 1, 0.36, 1) motion-reduce:transition-none`) with `items-center` vertical alignment on the row.
+   - Selected row tint: `bg-[var(--accent-soft)]/55 hover:bg-[var(--accent-soft)]/70`, `data-selected="true"`, and `aria-pressed={selectionMode ? selected : undefined}` on the inner `<button>`.
+4. **Docked bottom batch action bar**:
+   - Mount as a non-scrolling flex sibling at the bottom of the panel (directly above `mobile-bottom-nav` on mobile; `md:pb-[max(0.625rem,env(safe-area-inset-bottom,0px))]` for side-rail layouts) using `.minptt-preview-in`.
+   - Default layout: `全選` / `取消全選` (visible items) | `已選 N 篇` | `移除 (N)` (disabled when `0`).
+   - Inline confirmation swaps via `.minptt-confirm-in`: `確定移除 N 篇收藏/紀錄？ [取消] [確認移除]`.
+   - **Article key casing**: always normalize keys via `makeArticleKey` / `normalizeArticleKey` (`src/store/appStorePersistence.ts`) — lowercase the **board** prefix while preserving exact `articleId` casing (e.g., `nba:M.1798265140.A.C62`). Never call `.toLowerCase()` on the whole `board:id` string.
+
+---
+
+## 6. Motion, CSS & Performance Traps
+
+1. **Motion language (`src/lib/motion.ts`, `src/index.css`)**:
+   - Zero third-party animation libraries.
+   - Unified easing curve: `cubic-bezier(0.22, 1, 0.36, 1)` (`120–260ms`). Prefer GPU-composited `transform`/`opacity` (plus `height`/`grid-template-rows` disclosures, and fixed-width `width`/`margin` for leading selection checkboxes). Clear lingering `transform`/`will-change` when finished.
+   - Reuse existing keyframes: `.minptt-preview-in` (160ms), `.minptt-confirm-in` (130ms), `.minptt-fade-in` (180ms), `.minptt-pill-in` (180ms), `.minptt-sheet-up`, `.minptt-popover-desktop`, `.minptt-collapse-grid`, `.minptt-page-push-in` / `.minptt-underlay-push` / `.minptt-page-pop-reveal`.
+   - Gate **every** CSS animation/transition with `@media (prefers-reduced-motion: reduce)` or `motion-reduce:transition-none`, and JS animations with `prefersReducedMotion()`. Do not add a separate in-app reduce-motion toggle.
+   - Never delay synchronous state resets expected by UX or tests (`←`/Back, Lightbox `Esc`, `跳至 NF`).
+2. **Tailwind v4 & safe-area rules**:
+   - Keep `@layer base { border-color: var(--border-subtle, currentColor); }` intact.
+   - Never put bare `transition` or `transition-colors` on dynamic list rows (especially `divide-y`, where it flashes white borders); use narrow lists like `transition-[background-color,opacity]`.
+   - Never add unlayered custom CSS that overrides `@layer utilities` (`sm:`, `md:`, `hover:`).
+   - `@utility pt-safe` / `pb-safe` / `pl-safe` / `pr-safe` emit after Tailwind `p`/`px`/`py` shorthands — never combine them with colliding same-axis padding on the same element.
+   - All modal/sheet overlays use `keyboard-inset-overlay` + explicit safe-area padding (prefer `BottomSheet`).
+3. **WebView & scroll performance**:
+   - **Never** add `content-visibility: auto` to push rows or OP inline replies (causes `scrollHeight` drift when scrolling up from bottom — Issue #54).
+   - Keep `contain: layout style paint` on `settings-panel-scroll section` to avoid Android AOSP WebView hardware raster tile aliasing on tall (`> 8192px`) scroll layers.
+   - Keep `React.memo` effective on list rows (no per-list changing aggregates or unstable inline callbacks on every row) and avoid synchronous `querySelectorAll` / `getBoundingClientRect` inside `scroll` handlers.
+
+---
+
+## 7. Verification Checklist for UI Changes
+
+1. Run `npm run typecheck && git diff --check && npm run test` (100% offline).
+2. Add/update permanent Vitest tests for every new interaction, DOM/font-scale contract, keyboard/back LIFO order, and swipe-back/return-to-origin path (including a negative check confirming existing board-article return behavior did not regress).
+3. Run deterministic offline Chrome CDP verification (`npm run verify:ui` or `node scripts/verify-ui-snapshot.mjs --out-dir artifacts/ui-verify-...`; see `.agents/skills/ui-verify/SKILL.md`) and **visually inspect** affected screenshots in both Dark and Light themes at `390×844` (and `768×1024` / `1280×804` when shell/2-pane layout changed).
+4. If editing `ios/`, `android/`, `src/native/`, `capacitor.config.ts`, or native-only hooks/CSS (`iosLayoutTraits.ts`, `keyboardInset.ts`, `backButton.ts`), also run offline `npm run verify:ios` and `npm run verify:android` (see `.agents/skills/native-verify/SKILL.md`).

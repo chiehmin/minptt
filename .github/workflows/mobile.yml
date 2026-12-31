@@ -73,11 +73,77 @@ jobs:
 
       - name: Run version check, typecheck, unit tests & web PWA build
         run: |
+          set -euo pipefail
+          LOG_DIR="${RUNNER_TEMP}/verify-logs"
+          mkdir -p "$LOG_DIR"
           npm run version:check
-          npm run typecheck
-          npm run test
-          npm run build
-          npm run perf -- --skip-build
+          npm run typecheck >"$LOG_DIR/typecheck.log" 2>&1 &
+          pid_tsc=$!
+          npx vite build >"$LOG_DIR/web.log" 2>&1 &
+          pid_web=$!
+          npm run build:server >"$LOG_DIR/server.log" 2>&1 &
+          pid_srv=$!
+          npm run test &
+          pid_test=$!
+          fail=0
+          wait "$pid_tsc" || { echo "::error::typecheck failed"; cat "$LOG_DIR/typecheck.log"; fail=1; }
+          web_ok=1
+          wait "$pid_web" || { echo "::error::vite build failed"; cat "$LOG_DIR/web.log"; web_ok=0; fail=1; }
+          srv_ok=1
+          wait "$pid_srv" || { echo "::error::build:server failed"; cat "$LOG_DIR/server.log"; srv_ok=0; fail=1; }
+          wait "$pid_test" || { echo "::error::unit tests failed"; fail=1; }
+          if [ "$web_ok" -eq 1 ] && [ "$srv_ok" -eq 1 ]; then
+            npm run perf -- --skip-build || fail=1
+          fi
+          exit "$fail"
+
+  coverage:
+    name: Test Coverage (V8)
+    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run Vitest with V8 coverage
+        run: npm run test:coverage
+
+      - name: Publish coverage summary
+        if: always() && hashFiles('coverage/coverage-summary.json') != ''
+        run: |
+          node -e '
+            const fs = require("fs");
+            const s = JSON.parse(fs.readFileSync("coverage/coverage-summary.json", "utf8")).total;
+            const row = (label, m) => `| ${label} | ${m.covered} / ${m.total} | **${m.pct.toFixed(2)}%** |`;
+            const md = [
+              "### Unit Test Coverage (V8)",
+              "",
+              "| Metric | Covered | Pct |",
+              "|---|---:|---:|",
+              row("Lines", s.lines),
+              row("Statements", s.statements),
+              row("Functions", s.functions),
+              row("Branches", s.branches),
+              "",
+            ].join("\n");
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, md);
+            console.log(md);
+          '
+
+      - uses: actions/upload-artifact@v7
+        if: always() && hashFiles('coverage/coverage-summary.json') != ''
+        with:
+          name: vitest-coverage-summary
+          path: coverage/coverage-summary.json
+          retention-days: 7
 
   ui-verify:
     name: UI Snapshot & Layout E2E (Chrome CDP)
@@ -91,18 +157,39 @@ jobs:
           node-version: "24"
           cache: "npm"
 
+      - name: Cache Noto CJK font
+        id: cjk-font
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/share/fonts/noto-cjk
+          key: ${{ runner.os }}-noto-cjk-v1
+
       - name: Install CJK font for deterministic Chrome text metrics
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
-          fc-cache -f
+          set -euo pipefail
+          FONT_DIR="$HOME/.local/share/fonts/noto-cjk"
+          if [ "${{ steps.cjk-font.outputs.cache-hit }}" != "true" ]; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+            mkdir -p "$FONT_DIR"
+            cp -L /usr/share/fonts/opentype/noto/NotoSansCJK-*.ttc "$FONT_DIR/" 2>/dev/null || \
+              find /usr/share/fonts -name 'Noto*CJK*.ttc' -o -name 'Noto*CJK*.otf' | xargs -r -I{} cp -L "{}" "$FONT_DIR/"
+          fi
+          fc-cache -f "$FONT_DIR"
 
       - name: Install dependencies
         run: npm ci
 
       - name: Run offline Chrome CDP UI verification
+        env:
+          VITE_DEMO_MODE: "true"
+          VITE_DEMO_CHANNEL: stable
+          VITE_ENABLE_SELF_UPDATE: "false"
+          VITE_BASE_PATH: /minptt/demo/
+          VITE_OUT_DIR: dist-demo
         run: |
-          npm run build:demo
+          # Typecheck is already enforced by the parallel `verify` job; skip duplicate tsc here.
+          npx vite build
           npm run verify:ui -- --skip-build
 
       - name: Upload UI verification screenshots on failure
@@ -219,7 +306,9 @@ jobs:
       - name: Build standalone mobile bundle & sync Android
         env:
           VITE_APP_VERSION: ${{ steps.meta.outputs.version_name }}
+          MINPTT_SKIP_TSC: "1"
         run: |
+          # Typecheck is enforced by `verify` (which gates release/nightly/playstore jobs).
           npm run build:mobile
           npm run cap:sync:android
 
@@ -313,6 +402,7 @@ jobs:
           VITE_APP_VERSION: ${{ steps.meta.outputs.playstore_vite_version }}
           VITE_DISTRIBUTION_CHANNEL: playstore
           VITE_ENABLE_SELF_UPDATE: 'false'
+          MINPTT_SKIP_TSC: "1"
         run: |
           npm run build:mobile:playstore
           npm run cap:sync:android
@@ -412,9 +502,11 @@ jobs:
       - name: Build standalone mobile bundle & sync iOS (SPM)
         env:
           VITE_APP_VERSION: ${{ steps.meta.outputs.version_name }}
+          MINPTT_SKIP_TSC: "1"
           IOS_MARKETING_VERSION: ${{ steps.meta.outputs.ios_marketing_version }}
           APP_VERSION_CODE: ${{ steps.meta.outputs.version_code }}
         run: |
+          # Typecheck is enforced by `verify` (which gates release/nightly/appstore jobs).
           npm run build:mobile
           node scripts/sync-version.mjs --ios-only "${IOS_MARKETING_VERSION}" --build-number "${APP_VERSION_CODE}"
           npm run cap:sync:ios
@@ -524,6 +616,8 @@ jobs:
 
       - name: Build, export & upload signed App Store IPA
         uses: ./.github/actions/export-appstore-ipa
+        env:
+          MINPTT_SKIP_TSC: "1"
         with:
           apple-team-id: ${{ secrets.APPLE_TEAM_ID }}
           asc-api-key-id: ${{ secrets.ASC_API_KEY_ID }}

@@ -133,6 +133,8 @@ jobs:
       - name: Build, export & upload signed TestFlight IPA
         if: steps.meta.outputs.skip_upload != 'true'
         uses: ./.github/actions/export-appstore-ipa
+        env:
+          MINPTT_SKIP_TSC: ${{ github.event_name == 'workflow_run' && '1' || '0' }}
         with:
           apple-team-id: ${{ secrets.APPLE_TEAM_ID }}
           asc-api-key-id: ${{ secrets.ASC_API_KEY_ID }}

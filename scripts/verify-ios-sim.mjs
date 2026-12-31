@@ -31,7 +31,7 @@ import {
 import { prepareGuardedLiveBbsSession } from './lib/native-live-guard.mjs';
 
 const BUNDLE_ID = 'dev.cmwang.minptt';
-const DERIVED_DATA = '/tmp/minptt-ios-verify-build';
+const DERIVED_DATA = process.env.MINPTT_IOS_DERIVED_DATA || '/tmp/minptt-ios-verify-build';
 const DEFAULT_DEVICES = ['iPhone 18 Pro', 'iPhone 17 Pro', 'iPhone 17'];
 const ALL_DEVICES = ['iPhone 18 Pro', 'iPhone Duo', 'iPad Pro 13-inch (M5)'];
 const RESULT_MARKER = 'MINPTT_NATIVE_SMOKE_RESULT:';
@@ -40,6 +40,7 @@ const SHOT_MARKER = 'MINPTT_NATIVE_SMOKE_SHOT:';
 function parseArgs(argv) {
   const opts = {
     skipBuild: false,
+    skipTypecheck: process.env.MINPTT_SKIP_TSC === '1',
     keepBooted: false,
     allDevices: false,
     liveHttp: false,
@@ -52,6 +53,7 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--skip-build') opts.skipBuild = true;
+    else if (a === '--skip-typecheck') opts.skipTypecheck = true;
     else if (a === '--keep-booted') opts.keepBooted = true;
     else if (a === '--all-devices') opts.allDevices = true;
     else if (a === '--live-http') opts.liveHttp = true;
@@ -123,15 +125,19 @@ function resolveSimulator(preferredNames, inventory) {
   return null;
 }
 
-function resolveFirstAvailableIphone(inventory) {
+function resolveFirstAvailableByPrefix(inventory, prefixRe) {
   for (const rt of inventory.runtimes) {
     const list = inventory.devicesByRuntime[rt.identifier] || [];
-    const hit = list.find((d) => d.isAvailable && /^iPhone\b/i.test(d.name || ''));
+    const hit = list.find((d) => d.isAvailable && prefixRe.test(d.name || ''));
     if (hit) {
       return { udid: hit.udid, name: hit.name, runtime: rt.name, state: hit.state };
     }
   }
   return null;
+}
+
+function resolveFirstAvailableIphone(inventory) {
+  return resolveFirstAvailableByPrefix(inventory, /^iPhone\b/i);
 }
 
 function captureScreenshot(udid, outPath, xcodeEnv) {
@@ -170,19 +176,30 @@ function runSmokeOnDevice(sim, appPath, outDir, xcodeEnv, { keepBooted, grantPho
   const deviceOutDir = join(outDir, slugifyDeviceName(sim.name));
   mkdirSync(deviceOutDir, { recursive: true });
   const wasBooted = sim.state === 'Booted';
+  const bootStart = Date.now();
 
-  console.log(`\n[verify:ios] Booting ${sim.name} (${sim.runtime}, ${sim.udid})...`);
-  if (!wasBooted) {
+  console.log(
+    `\n[verify:ios] Waiting for ${sim.name} (${sim.runtime}, ${sim.udid}, prebooted=${Boolean(sim.prebootStarted)})...`,
+  );
+  if (!wasBooted && !sim.prebootStarted) {
+    const t0 = Date.now();
     runCmd('xcrun', ['simctl', 'boot', sim.udid], { env: xcodeEnv, allowFail: true });
+    console.log(`[verify:ios]   simctl boot issued in ${Date.now() - t0}ms`);
   }
+  const tStatus = Date.now();
   runCmd('xcrun', ['simctl', 'bootstatus', sim.udid, '-b'], { env: xcodeEnv });
+  console.log(
+    `[verify:ios]   simctl bootstatus ready in ${Date.now() - tStatus}ms (since phase start ${Date.now() - bootStart}ms)`,
+  );
   runCmd('xcrun', ['simctl', 'ui', sim.udid, 'appearance', 'dark'], {
     env: xcodeEnv,
     allowFail: true,
   });
   runCmd('xcrun', ['simctl', 'terminate', sim.udid, BUNDLE_ID], { env: xcodeEnv, allowFail: true });
   runCmd('xcrun', ['simctl', 'uninstall', sim.udid, BUNDLE_ID], { env: xcodeEnv, allowFail: true });
+  const tInstall = Date.now();
   runCmd('xcrun', ['simctl', 'install', sim.udid, appPath], { env: xcodeEnv });
+  console.log(`[verify:ios]   simctl install done in ${Date.now() - tInstall}ms`);
   if (grantPhotos) {
     runCmd('xcrun', ['simctl', 'privacy', sim.udid, 'grant', 'photos-add', BUNDLE_ID], {
       env: xcodeEnv,
@@ -342,7 +359,13 @@ async function main() {
   const targets = [];
   if (requestedNames) {
     for (const name of requestedNames) {
-      const sim = resolveSimulator([name], inventory);
+      let sim = resolveSimulator([name], inventory);
+      if (!sim && /^ipad$/i.test(name.trim())) {
+        sim = resolveFirstAvailableByPrefix(inventory, /^iPad\b/i);
+        if (sim) {
+          console.log(`[verify:ios] Auto-selected iPad simulator "${sim.name}" (${sim.runtime}).`);
+        }
+      }
       if (!sim) {
         throw new Error(
           `Requested iOS Simulator "${name}" is not available. Run \`xcrun simctl list devices available\`.`,
@@ -390,14 +413,38 @@ async function main() {
   }
 
   let bundleHandle = null;
+  let prebootedTarget = null;
   try {
+    // Overlap iOS Simulator cold boot with web bundling + xcodebuild to cut wall-clock CI time.
+    if (!opts.skipBuild && targets[0] && targets[0].state !== 'Booted') {
+      console.log(
+        `[verify:ios] Pre-booting ${targets[0].name} (${targets[0].runtime}) in background during build...`,
+      );
+      const bootProc = spawn('xcrun', ['simctl', 'boot', targets[0].udid], {
+        env: xcodeEnv,
+        stdio: 'ignore',
+        detached: true,
+      });
+      bootProc.unref();
+      targets[0].prebootStarted = true;
+      prebootedTarget = targets[0];
+    }
+
     if (!opts.skipBuild) {
       console.log(`[verify:ios] Building ${mode} native smoke bundle & syncing iOS...`);
       bundleHandle = prepareNativeSmokeBundle('ios', {
         mode,
         scope: opts.scope,
         credsUrl: liveBbsGuard?.credsUrl || '',
+        skipTypecheck: opts.skipTypecheck,
       });
+
+      const spmDir =
+        process.env.MINPTT_IOS_SPM_DIR || join(REPO_ROOT, 'ios/build/SourcePackages');
+      const spmArgs = existsSync(spmDir) ? ['-clonedSourcePackagesDirPath', spmDir] : [];
+      if (spmArgs.length > 0) {
+        console.log(`[verify:ios] Reusing SwiftPM packages dir: ${spmDir}`);
+      }
 
       console.log('[verify:ios] Compiling MinPtt for iOS Simulator (Debug, iphonesimulator)...');
       runCmd(
@@ -415,6 +462,7 @@ async function main() {
           `id=${targets[0].udid}`,
           '-derivedDataPath',
           DERIVED_DATA,
+          ...spmArgs,
           'CODE_SIGN_IDENTITY=-',
           'CODE_SIGNING_REQUIRED=NO',
           'build',
@@ -472,6 +520,12 @@ async function main() {
       console.log(`\n[verify:ios] ALL PASSED. Artifacts: ${opts.outDir}`);
     }
   } finally {
+    if (prebootedTarget && !opts.keepBooted) {
+      runCmd('xcrun', ['simctl', 'shutdown', prebootedTarget.udid], {
+        env: xcodeEnv,
+        allowFail: true,
+      });
+    }
     liveBbsGuard?.cleanup();
     restoreNativeSmokeBundle(bundleHandle);
   }

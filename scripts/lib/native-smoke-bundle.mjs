@@ -109,6 +109,7 @@ export function prepareNativeSmokeBundle(platform, options = {}) {
   const mode = options.mode || 'offline'; // 'offline' | 'live-http' | 'live-bbs'
   const scope = options.scope || 'readonly';
   const credsUrl = options.credsUrl || '';
+  const skipTypecheck = Boolean(options.skipTypecheck) || process.env.MINPTT_SKIP_TSC === '1';
   const isOffline = mode === 'offline';
 
   const nativePublicDir = PLATFORM_PUBLIC_DIRS[platform] ?? null;
@@ -149,7 +150,9 @@ export function prepareNativeSmokeBundle(platform, options = {}) {
     });
     const shortSha = (shaRes.stdout || '').trim() || 'local';
 
-    runOrThrow('npx', ['tsc', '--noEmit'], { inherit: true });
+    if (!skipTypecheck) {
+      runOrThrow('npx', ['tsc', '--noEmit'], { inherit: true });
+    }
     runOrThrow('npx', ['vite', 'build'], {
       inherit: true,
       env: {

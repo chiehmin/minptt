@@ -3,17 +3,20 @@ name: Deploy Site, Live Demo, AltStore & Obtainium Sources to GitHub Pages
 on:
   push:
     branches: [main]
-    paths-ignore:
-      - "docs/**"
-      - "!docs/screenshots/**"
-      - "**.md"
-      - "LICENSE"
+    paths:
+      - "site/**"
+      - "docs/screenshots/**"
+      - "scripts/build-site.mjs"
+      - "scripts/generate-demo-snapshot.mjs"
+      - "scripts/generate-altstore-source.mjs"
+      - ".github/workflows/pages.yml"
   schedule:
     # Refresh daily static PTT demo snapshot at 06:00 AM UTC+8 (Taipei)
     - cron: "0 22 * * *"
   workflow_run:
     workflows: ["Mobile App (Android APK & iOS Build)"]
     types: [completed]
+    branches: [main]
   release:
     types: [published]
   workflow_dispatch:
@@ -55,20 +58,43 @@ jobs:
       - name: Generate daily static PTT Demo snapshot
         run: npm run demo:snapshot
       - name: Build Nightly Web Demo (from main)
+        env:
+          VITE_DEMO_MODE: "true"
+          VITE_DEMO_CHANNEL: nightly
+          VITE_NIGHTLY_BUILD: "true"
+          VITE_ENABLE_SELF_UPDATE: "false"
+          VITE_BASE_PATH: /minptt/demo/nightly/
+          VITE_OUT_DIR: dist-demo-nightly
         run: |
           BASE_VER="$(node scripts/resolve-nightly-version.mjs)"
           SHORT_SHA="$(git rev-parse --short=7 HEAD)"
-          VITE_APP_VERSION="${BASE_VER}-nightly+${SHORT_SHA}" npm run build:demo:nightly
-      - name: Build Stable Web Demo (from latest v* release tag, fallback to main)
+          VITE_APP_VERSION="${BASE_VER}-nightly+${SHORT_SHA}" npx vite build
+      - name: Resolve latest stable release tag
+        id: stable-tag
         run: |
           LATEST_TAG="$(git tag -l 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)"
+          echo "tag=${LATEST_TAG}" >> "$GITHUB_OUTPUT"
+      - name: Cache Stable Web Demo bundle by release tag
+        id: stable-demo-cache
+        if: steps.stable-tag.outputs.tag != ''
+        uses: actions/cache@v4
+        with:
+          path: dist-demo
+          key: ${{ runner.os }}-stable-demo-${{ steps.stable-tag.outputs.tag }}
+      - name: Build Stable Web Demo (from latest v* release tag, fallback to main)
+        run: |
+          if [ "${{ steps.stable-demo-cache.outputs.cache-hit }}" = "true" ] && [ -f dist-demo/index.html ]; then
+            echo "Reusing cached stable /minptt/demo/ for ${{ steps.stable-tag.outputs.tag }}."
+            exit 0
+          fi
+          LATEST_TAG="${{ steps.stable-tag.outputs.tag }}"
           BUILT_STABLE=0
           if [ -n "${LATEST_TAG}" ]; then
             TAG_SHA="$(git rev-parse "${LATEST_TAG}^{commit}")"
             HEAD_SHA="$(git rev-parse HEAD)"
             if [ "${TAG_SHA}" = "${HEAD_SHA}" ]; then
               echo "Latest release tag ${LATEST_TAG} matches HEAD; reusing workspace node_modules for stable /minptt/demo/..."
-              VITE_APP_VERSION="${LATEST_TAG#v}" npm run build:demo
+              VITE_APP_VERSION="${LATEST_TAG#v}" VITE_DEMO_MODE=true VITE_DEMO_CHANNEL=stable VITE_ENABLE_SELF_UPDATE=false VITE_BASE_PATH=/minptt/demo/ VITE_OUT_DIR=dist-demo npx vite build
               BUILT_STABLE=1
             else
               echo "Building stable /minptt/demo/ from release tag ${LATEST_TAG}..."
@@ -91,7 +117,7 @@ jobs:
           fi
           if [ "${BUILT_STABLE}" -ne 1 ]; then
             echo "Building stable /minptt/demo/ from main..."
-            npm run build:demo
+            VITE_DEMO_MODE=true VITE_DEMO_CHANNEL=stable VITE_ENABLE_SELF_UPDATE=false VITE_BASE_PATH=/minptt/demo/ VITE_OUT_DIR=dist-demo npx vite build
           fi
       - name: Assemble landing page, Live Demo, Nightly Demo, AltStore & Obtainium sources
         env:

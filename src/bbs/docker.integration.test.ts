@@ -25,6 +25,10 @@ import type { PushArticleResult } from './session';
 const RUN_DOCKER_BBS = process.env.PTT_DOCKER_BBS_TEST === '1';
 const PROFILE = (process.env.PTT_DOCKER_BBS_PROFILE || 'classic').trim().toLowerCase();
 const IS_NEST = PROFILE === 'nest';
+const GROUP = (process.env.PTT_DOCKER_BBS_GROUP || 'all').trim().toLowerCase();
+const VALID_GROUPS = new Set(['all', 'auth-posts', 'guards-anon', 'interactions']);
+const inGroup = (name: 'auth-posts' | 'guards-anon' | 'interactions') =>
+  GROUP === 'all' || GROUP === name;
 const TCP_HOST = (process.env.PTT_DOCKER_BBS_HOST || '127.0.0.1').trim();
 const TCP_PORT = Number(process.env.PTT_DOCKER_BBS_PORT || '3023');
 const CONTAINER_NAME = (process.env.PTT_DOCKER_BBS_CONTAINER ?? 'minptt-pttbbs').trim();
@@ -385,6 +389,11 @@ describe.skipIf(!RUN_DOCKER_BBS)('Real Docker pttbbs E2E integration', () => {
     if (PROFILE !== 'classic' && PROFILE !== 'nest') {
       throw new Error(`Invalid PTT_DOCKER_BBS_PROFILE "${PROFILE}" (expected "classic" or "nest")`);
     }
+    if (!VALID_GROUPS.has(GROUP)) {
+      throw new Error(
+        `Invalid PTT_DOCKER_BBS_GROUP "${GROUP}" (expected one of: ${[...VALID_GROUPS].join(', ')})`,
+      );
+    }
     assertLoopbackHost(TCP_HOST);
     if (!Number.isInteger(TCP_PORT) || TCP_PORT <= 0 || TCP_PORT > 65535) {
       throw new Error(`Invalid PTT_DOCKER_BBS_PORT: ${process.env.PTT_DOCKER_BBS_PORT}`);
@@ -404,6 +413,7 @@ describe.skipIf(!RUN_DOCKER_BBS)('Real Docker pttbbs E2E integration', () => {
     await bridge?.close();
   }, 15_000);
 
+  describe.runIf(inGroup('auth-posts'))('auth, duplicate login & article lifecycle', () => {
   it(
     'rejects an invalid password, then logs in 12-char user with UTF-8 switch and TELNET_NOP keepalive',
     async () => {
@@ -612,7 +622,9 @@ describe.skipIf(!RUN_DOCKER_BBS)('Real Docker pttbbs E2E integration', () => {
     },
     150_000,
   );
+  });
 
+  describe.runIf(inGroup('guards-anon'))('board guards & anonymous boards', () => {
   it(
     'enforces board guards, prompt-spoofing immunity, invalid #AID recovery, and delete safety',
     async () => {
@@ -809,8 +821,9 @@ describe.skipIf(!RUN_DOCKER_BBS)('Real Docker pttbbs E2E integration', () => {
     },
     120_000,
   );
+  });
 
-  describe.runIf(!IS_NEST)('classic push boundaries', () => {
+  describe.runIf(inGroup('interactions') && !IS_NEST)('classic push boundaries', () => {
   it(
     'preserves every CJK char on real TestIP (BRD_COMMENT_SHOWIP | BRD_ALIGNEDCMT) with 12-char ID at 33 cols',
     async () => {
@@ -955,7 +968,7 @@ describe.skipIf(!RUN_DOCKER_BBS)('Real Docker pttbbs E2E integration', () => {
   );
   });
 
-  describe.runIf(IS_NEST)('CONFIG_NEST multiline comments, edit/delete, and independent rating', () => {
+  describe.runIf(inGroup('interactions') && IS_NEST)('CONFIG_NEST multiline comments, edit/delete, and independent rating', () => {
     it(
       'posts single-line and multiline vtextarea comments on TestNest and reads them back',
       async () => {
@@ -1304,6 +1317,7 @@ describe.skipIf(!RUN_DOCKER_BBS)('Real Docker pttbbs E2E integration', () => {
     );
   });
 
+  describe.runIf(inGroup('interactions'))('favorites & mailbox', () => {
   it(
     'serializes concurrent FIFO ops/dedup and syncs favorites add, reorder, separator, and remove',
     async () => {
@@ -1523,4 +1537,5 @@ describe.skipIf(!RUN_DOCKER_BBS)('Real Docker pttbbs E2E integration', () => {
     },
     150_000,
   );
+  });
 });

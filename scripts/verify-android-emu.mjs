@@ -81,6 +81,8 @@ async function ensureAppForeground(adb, serial, env) {
 function parseArgs(argv) {
   const opts = {
     skipBuild: false,
+    buildOnly: false,
+    skipTypecheck: process.env.MINPTT_SKIP_TSC === '1',
     keepBooted: false,
     liveHttp: false,
     liveBbs: false,
@@ -94,6 +96,8 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--skip-build') opts.skipBuild = true;
+    else if (a === '--build-only') opts.buildOnly = true;
+    else if (a === '--skip-typecheck') opts.skipTypecheck = true;
     else if (a === '--keep-booted') opts.keepBooted = true;
     else if (a === '--window') opts.headless = false;
     else if (a === '--live-http') opts.liveHttp = true;
@@ -211,16 +215,19 @@ function captureScreenshot(adb, serial, outPath, env) {
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
   const mode = opts.liveBbs ? 'live-bbs' : opts.liveHttp ? 'live-http' : 'offline';
-  if (mode === 'live-bbs' && opts.skipBuild) {
-    throw new Error('--skip-build cannot be combined with --live-bbs (needs fresh single-use handoff URL).');
+  if (mode === 'live-bbs' && (opts.skipBuild || opts.buildOnly)) {
+    throw new Error('--skip-build / --build-only cannot be combined with --live-bbs (needs fresh single-use handoff URL).');
+  }
+  if (opts.skipBuild && opts.buildOnly) {
+    throw new Error('--skip-build and --build-only cannot be combined.');
   }
 
   const tc = detectAndroidToolchain();
   const missing = [];
   if (!tc.javaHome) missing.push('JDK 21/17 (JAVA_HOME)');
   if (!tc.sdkRoot) missing.push('ANDROID_HOME');
-  if (!tc.adb) missing.push('platform-tools/adb');
-  if (!tc.emulator && !opts.serial) missing.push('emulator');
+  if (!opts.buildOnly && !tc.adb) missing.push('platform-tools/adb');
+  if (!opts.buildOnly && !tc.emulator && !opts.serial) missing.push('emulator');
   if (missing.length > 0 && !opts.dryRun) {
     printSetupInstructions(missing);
     process.exit(1);
@@ -265,6 +272,7 @@ async function main() {
         mode,
         scope: opts.scope,
         credsUrl: liveBbsGuard?.credsUrl || '',
+        skipTypecheck: opts.skipTypecheck,
       });
       console.log('[verify:android] Compiling Android Debug APK (./gradlew assembleDebug)...');
       runCmd('./gradlew', ['assembleDebug'], {
@@ -277,6 +285,10 @@ async function main() {
     const apkPath = join(REPO_ROOT, 'android/app/build/outputs/apk/debug/app-debug.apk');
     if (!existsSync(apkPath)) {
       throw new Error(`Compiled APK not found at ${apkPath} (re-run without --skip-build).`);
+    }
+    if (opts.buildOnly) {
+      console.log(`[verify:android] Build-only complete: ${apkPath}`);
+      return;
     }
 
     const online = listOnlineEmulators(tc.adb, env);

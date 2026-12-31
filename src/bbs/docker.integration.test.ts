@@ -762,9 +762,16 @@ describe.skipIf(!RUN_DOCKER_BBS)('Real Docker pttbbs E2E integration', () => {
       if (anonFalseRaw !== null) {
         expect(anonFalseRaw).toContain(USER1);
       }
-      await withScreenDump(s, 'delete TestAnon real-ID post', () =>
-        s.deleteArticle('TestAnon', anonFalse.aid!),
-      );
+      if (!IS_NEST) {
+        await withScreenDump(s, 'delete TestAnon real-ID post', () =>
+          s.deleteArticle('TestAnon', anonFalse.aid!),
+        );
+      }
+      // On CONFIG_NEST at aba147c577b7, upstream ptt/pttbbs bof/backend/nest.c:580-586
+      // unconditionally overwrites `author = "Anonymous."` (`author_uid = 0`) for
+      // BRD_ANONYMOUS | BRD_DEFAULTANONYMOUS boards even when the user chose `r` (real ID),
+      // so nest.svc rejects deleting that post with `couldnt_update_post`. Real-ID deletion
+      // on `nest` is still verified below on TestAnonOpt (BRD_ANONYMOUS without DEFAULT).
 
       // 3. TestAnonOpt (BRD_ANONYMOUS without BRD_DEFAULTANONYMOUS): blank Enter uses real ID,
       //    so anonymous: true MUST still publish as Anonymous. (never leak real ID).

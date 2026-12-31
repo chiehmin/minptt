@@ -40,7 +40,9 @@ permissions:
 
 concurrency:
   group: mobile-${{ github.ref }}-${{ (github.event_name == 'workflow_dispatch' && (inputs.appstore_release || inputs.playstore_release)) && 'store' || 'ci' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # Cancel superseded PR and main CI runs on rapid pushes; release tags (refs/tags/v*) and
+  # store dispatches (-store group) are never cancelled.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref == 'refs/heads/main' }}
 
 jobs:
   verify:

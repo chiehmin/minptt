@@ -2,9 +2,9 @@
 // HTTP server helpers for MinPtt scripts (requires Node 22+ built-in WebSocket).
 
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import http from 'node:http';
-import { extname, resolve } from 'node:path';
+import { extname, join, resolve } from 'node:path';
 
 export const CHROME_CANDIDATES = [
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
@@ -86,7 +86,19 @@ export async function waitForDebugger(port, timeoutMs = 10_000) {
   throw new Error('Chrome debugger timeout');
 }
 
-export function launchChrome(chromeBin, userDataDir, extraArgs = []) {
+function launchChromeOnce(chromeBin, userDataDir, extraArgs, timeoutMs) {
+  const childEnv = { ...process.env };
+  // GitHub-hosted Ubuntu runners may export a placeholder DBUS address (e.g. "disabled:" or
+  // "/dev/null") that causes Chromium to spam bus.cc errors and occasionally stall startup.
+  if (
+    process.platform === 'linux' &&
+    childEnv.DBUS_SESSION_BUS_ADDRESS &&
+    !/^(?:unix|tcp):/.test(childEnv.DBUS_SESSION_BUS_ADDRESS)
+  ) {
+    delete childEnv.DBUS_SESSION_BUS_ADDRESS;
+  }
+  mkdirSync(userDataDir, { recursive: true });
+
   return new Promise((resolveChrome, rejectChrome) => {
     const proc = spawn(
       chromeBin,
@@ -96,6 +108,15 @@ export function launchChrome(chromeBin, userDataDir, extraArgs = []) {
         '--no-sandbox',
         '--disable-dev-shm-usage',
         '--disable-background-networking',
+        '--disable-component-update',
+        '--disable-extensions',
+        '--disable-sync',
+        '--metrics-recording-only',
+        '--mute-audio',
+        '--no-first-run',
+        '--no-default-browser-check',
+        '--password-store=basic',
+        '--use-mock-keychain',
         '--hide-scrollbars',
         '--force-color-profile=srgb',
         '--remote-debugging-port=0',
@@ -103,7 +124,7 @@ export function launchChrome(chromeBin, userDataDir, extraArgs = []) {
         ...extraArgs,
         'about:blank',
       ],
-      { stdio: ['ignore', 'ignore', 'pipe'] },
+      { env: childEnv, stdio: ['ignore', 'ignore', 'pipe'] },
     );
     let stderrBuf = '';
     let settled = false;
@@ -114,7 +135,14 @@ export function launchChrome(chromeBin, userDataDir, extraArgs = []) {
         proc.kill('SIGKILL');
       } catch {}
       rejectChrome(new Error(`Timed out waiting for Chrome DevTools:\n${stderrBuf}`));
-    }, 20_000);
+    }, timeoutMs);
+
+    proc.once('error', (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      rejectChrome(err);
+    });
 
     proc.once('exit', (code) => {
       if (settled) return;
@@ -133,6 +161,38 @@ export function launchChrome(chromeBin, userDataDir, extraArgs = []) {
       }
     });
   });
+}
+
+export async function launchChrome(chromeBin, userDataDir, extraArgs = [], options = {}) {
+  const timeoutMs = options.timeoutMs ?? (process.env.CI ? 40_000 : 25_000);
+  const attempts = Math.max(1, options.attempts ?? (process.env.CI ? 2 : 1));
+  let lastErr;
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    // Isolate each attempt inside a child directory so retrying never collides with a stale
+    // SingletonLock or deletes sibling files that a caller may have placed in userDataDir.
+    const profileDir = join(userDataDir, `chrome-profile-${attempt}`);
+    try {
+      return await launchChromeOnce(chromeBin, profileDir, extraArgs, timeoutMs);
+    } catch (err) {
+      lastErr = err;
+      const msg = err instanceof Error ? err.message : String(err);
+      const retryable =
+        attempt < attempts &&
+        (msg.includes('Timed out waiting for Chrome DevTools') ||
+          msg.includes('Chrome exited early'));
+      if (!retryable) throw err;
+      console.warn(
+        `[cdp] Chrome startup failed on attempt ${attempt}/${attempts}; retrying with fresh profile...`,
+      );
+      await delay(1_000);
+      try {
+        rmSync(profileDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+      } catch {
+        // Ignore best-effort cleanup failure before retry; caller removes userDataDir.
+      }
+    }
+  }
+  throw lastErr;
 }
 
 export class CdpClient {

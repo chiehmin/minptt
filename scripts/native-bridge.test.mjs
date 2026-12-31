@@ -1518,6 +1518,7 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     expect(liveHttpJob).toContain('runs-on: ubuntu-latest');
     expect(liveHttpJob).toContain('PTT_LIVE_HTTP_WARN_ON_BLOCK: "1"');
     expect(liveHttpJob).toContain('npm run test:live:http');
+    expect(wf).toContain('skipping duplicate main native smoke run.');
     expect(iosSimJob).not.toContain('npm run test:live:http');
     expect(iosSimJob).toContain('--live-http --skip-typecheck --keep-booted --skip-shots --warn-on-ip-block');
     expect(androidEmuJob).toContain('--live-http --skip-typecheck --keep-booted --warn-on-ip-block');

@@ -92,6 +92,18 @@ jobs:
             exit 0
           fi
 
+          if [ "${{ github.event_name }}" = "push" ] && [ "${{ github.ref }}" = "refs/heads/main" ]; then
+            # Avoid running a duplicate offline native suite on `main` when a `v*` release tag
+            # points at the exact same commit (the tag run executes offline + live-http + iPad).
+            RELEASE_TAG_AT_SHA="$(git ls-remote --tags origin 'v*' 2>/dev/null | awk -v sha="${{ github.sha }}" '$1 == sha { found = $2 } END { print found }' || true)"
+            if [ -n "$RELEASE_TAG_AT_SHA" ]; then
+              echo "ios=false" >> "$GITHUB_OUTPUT"
+              echo "android=false" >> "$GITHUB_OUTPUT"
+              echo "::notice::Release tag ${RELEASE_TAG_AT_SHA} already points to ${{ github.sha }}; skipping duplicate main native smoke run."
+              exit 0
+            fi
+          fi
+
           CHANGED=""
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             BASE_REF="${{ github.base_ref }}"

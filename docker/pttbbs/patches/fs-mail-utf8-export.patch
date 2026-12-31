@@ -1,5 +1,6 @@
 Work around upstream ptt/pttbbs bug (introduced in 5c2eacfc1b, still present at
-aba147c577b7) when CONFIG_MAILBOX is disabled (classic file-backed mailbox):
+aba147c577b7; upstream PR https://github.com/ptt/pttbbs/pull/174) when
+CONFIG_MAILBOX is disabled (classic file-backed mailbox):
 
 - common/bbs/bof_compat.c:private_message_in() converts req->bbs_title and
   req->bbs_owner from memory encoding (Big5) to UTF-8 before invoking BoF.

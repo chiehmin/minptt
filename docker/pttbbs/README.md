@@ -16,14 +16,18 @@ An isolated, disposable [`ptt/pttbbs`](https://github.com/ptt/pttbbs) container 
 # (pulls prebuilt multi-arch amd64/arm64 image from GHCR in seconds once published)
 npm run bbs:docker:up
 
+# Or start the CONFIG_NEST + CONFIG_RATING + CONFIG_COMMENT_EDIT + CONFIG_MAILBOX profile
+npm run bbs:docker:up:nest
+
 # Or force a local rebuild from source (e.g. after editing docker/pttbbs/* or bumping PTTBBS_REF)
-npm run bbs:docker:build
+npm run bbs:docker:build       # or: npm run bbs:docker:build:nest
 
 # Wait until healthy (usually a few seconds after the first build)
 docker inspect --format '{{.State.Health.Status}}' minptt-pttbbs
 
 # Run the full read/write E2E suite (spins up an ephemeral loopback ws <-> tcp bridge)
-npm run test:bbs:docker
+npm run test:bbs:docker        # classic profile
+npm run test:bbs:docker:nest   # nest profile
 
 # Stop and remove the ephemeral container (resets all seeded state)
 npm run bbs:docker:down
@@ -46,6 +50,9 @@ npm run bbs:docker:down && npm run bbs:docker:up
 | Board | `TestFast` | `TestIP` + `BRD_NO_FAST_COMMENT` (`fastcomment_pause = 2`s) |
 | Board | `TestNoBoo` | `BRD_NO_DOWNVOTE` (verifies boo-to-fallback choice) |
 | Board | `TestFavA`, `TestFavB` | Favorite add / reorder / remove persistence |
+| Board | `TestNest` (`nest` only) | `BRD_SCORE` — single/multiline `vtextarea` comments, edit/delete own comment, `%` rating & `Q -> V` details |
+| Board | `TestNestUp` (`nest` only) | `BRD_SCORE \| BRD_NO_DOWNVOTE` — upvote-only `%` rating |
+| Board | `TestNestRO` (`nest` only) | `BRD_SCORE \| BRD_COMMENT_READONLY` — rejects editing own comments |
 
 *(Seeded passwords are 7 ASCII chars so `genpasswd()` produces a 13-char hash fitting inside `BOF_SITE_FHASH_SIZE = 16` when passed to `person.ctl create-user`.)*
 
@@ -56,11 +63,13 @@ npm run bbs:docker:down && npm run bbs:docker:up
 PTTBBS_REF=main PTTBBS_PROFILE=classic docker compose -f docker/pttbbs/docker-compose.yml up -d --build --force-recreate
 ```
 
-In GitHub Actions, run `.github/workflows/bbs-e2e.yml` via **Run workflow** with a custom `pttbbs_ref` (or let it trigger automatically on `v*` release tags and `src/bbs/**` changes).
+In GitHub Actions, `.github/workflows/bbs-e2e.yml` runs a `classic` + `nest` matrix on `v*` release tags and `src/bbs/**` / `docker/pttbbs/**` PRs/pushes, plus a weekly Sunday 04:17 Asia/Taipei drift check against upstream `ptt/pttbbs` `main` (without pushing ephemeral tags to GHCR). You can also trigger it manually via **Run workflow** with a custom `pttbbs_ref` or `profile` (`all` / `classic` / `nest`).
 
-## Upstream Patches
+## Upstream Patches & Platform Notes
 
-- `patches/fs-mail-utf8-export.patch`: fixes a classic (`CONFIG_MAILBOX` off, `MB_IS_UTF8=0`) upstream `ptt/pttbbs` bug at `aba147c577b7` (introduced in `5c2eacfc1b`), where `site/adapter/fs/mail.c:fs_create_private_message()` passed UTF-8 `bbs_owner`/`bbs_title` directly into `home_mail_end()` without calling `bof_text_export(..., 0)`, causing CJK mail subjects to be stored as UTF-8 bytes in Big5 `.DIR`. `Dockerfile` skips this patch automatically if upstream has already updated `site/adapter/fs/mail.c`.
+- `patches/fs-mail-utf8-export.patch` (upstream PR [ptt/pttbbs#174](https://github.com/ptt/pttbbs/pull/174)): fixes a classic (`CONFIG_MAILBOX` off, `MB_IS_UTF8=0`) upstream `ptt/pttbbs` bug at `aba147c577b7` (introduced in `5c2eacfc1b`), where `site/adapter/fs/mail.c:fs_create_private_message()` passed UTF-8 `bbs_owner`/`bbs_title` directly into `home_mail_end()` without calling `bof_text_export(..., 0)`, causing CJK mail subjects to be stored as UTF-8 bytes in Big5 `.DIR`. `Dockerfile` skips this patch automatically once upstream updates `site/adapter/fs/mail.c` (and the `nest` profile exercises `mailbox.svc` directly).
+- **Linux `arm64` build flags**: AArch64 Linux ABI defines `wchar_t` and `char` as unsigned (unlike `x86_64`), so `Dockerfile` exports `EXT_CFLAGS="-fsigned-char -Wno-error=sign-compare"` on `aarch64` to avoid `-Werror,-Wsign-compare` in `common/sys/wcwidth.c` and signed-char Big5 assumptions.
+- **`ptt/bbs-sshd` (`bbs-wsd`) intentionally deferred**: `bbs-wsd` is a separate Rust workspace requiring `logind` rather than `mbbsd -d`. The ephemeral loopback `ws` ↔ TCP bridge already exercises real WebSocket binary frames, Telnet IAC, and `mbbsd` 24×80 screens, while HTTP preface stripping is covered by offline `src/bbs/protocol.test.ts`.
 
 ## Security Invariants
 

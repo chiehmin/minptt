@@ -50,6 +50,9 @@ RUN mkdir -p /home/bbs/pttbbs /home/bbs/.cache \
 COPY --chown=bbs:bbs pttbbs.conf.append /tmp/pttbbs.conf.append
 COPY --chown=bbs:bbs patches /tmp/patches
 
+# On Linux AArch64, wchar_t and char default to unsigned (unlike x86_64), so export
+# EXT_CFLAGS (appended to by pttbbs.mk) with -fsigned-char and -Wno-error=sign-compare
+# to avoid -Werror,-Wsign-compare in common/sys/wcwidth.c and signed-char Big5 bugs.
 RUN --mount=type=cache,target=/home/bbs/.cache/go-mod,uid=9999,gid=99 \
     --mount=type=cache,target=/home/bbs/.cache/go-build,uid=9999,gid=99 \
     set -eux; \
@@ -65,14 +68,20 @@ RUN --mount=type=cache,target=/home/bbs/.cache/go-mod,uid=9999,gid=99 \
     cp sample/pttbbs.conf pttbbs.conf; \
     cat /tmp/pttbbs.conf.append >> pttbbs.conf; \
     if [ "${PTTBBS_PROFILE}" = "nest" ]; then \
-      printf '\n#define CONFIG_MAILBOX 1\n#define CONFIG_NEST 1\n#define CONFIG_RATING 1\n#define CONFIG_COMMENT_EDIT 1\n' >> pttbbs.conf; \
+      printf '\n#undef USE_COMMENTD\n#define CONFIG_MAILBOX 1\n#define CONFIG_NEST 1\n#define CONFIG_RATING 1\n#define CONFIG_COMMENT_EDIT 1\n' >> pttbbs.conf; \
     elif [ "${PTTBBS_PROFILE}" != "classic" ]; then \
       echo "Unsupported PTTBBS_PROFILE=${PTTBBS_PROFILE} (expected classic or nest)" >&2; \
       exit 1; \
     fi; \
+    if [ "$(uname -m)" = "aarch64" ]; then \
+      export EXT_CFLAGS="-fsigned-char -Wno-error=sign-compare ${EXT_CFLAGS:-}"; \
+    fi; \
     make -j"$(nproc)" all; \
     make install; \
     make -C sample BBSHOME=/home/bbs install; \
+    if [ "${PTTBBS_PROFILE}" = "nest" ] && [ -f /home/bbs/etc/nest.svc.conf ]; then \
+      sed -i 's/^cache_size_mb = 256$/cache_size_mb = 64/' /home/bbs/etc/nest.svc.conf; \
+    fi; \
     if [ -f sample/etc/reg.methods ] && [ ! -f /home/bbs/etc/reg.methods ]; then \
       cp sample/etc/reg.methods /home/bbs/etc/reg.methods; \
     fi; \
@@ -84,6 +93,9 @@ RUN --mount=type=cache,target=/home/bbs/.cache/go-mod,uid=9999,gid=99 \
 COPY --chown=bbs:bbs minptt_seed.c /home/bbs/pttbbs/util/minptt_seed.c
 RUN set -eux; \
     cd /home/bbs/pttbbs; \
+    if [ "$(uname -m)" = "aarch64" ]; then \
+      export EXT_CFLAGS="-fsigned-char -Wno-error=sign-compare ${EXT_CFLAGS:-}"; \
+    fi; \
     make -C util CPROG_WITH_UTIL="minptt_seed" minptt_seed; \
     install -c -m 755 util/minptt_seed /home/bbs/bin/minptt_seed; \
     rm -rf /home/bbs/pttbbs

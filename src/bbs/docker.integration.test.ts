@@ -18,9 +18,13 @@ import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import NodeWebSocket, { WebSocketServer } from 'ws';
 import { CLASSIC_PUSH_MAX_BYTES, splitPushText } from '../../shared/aid';
+import { wrapCommentForNest } from '../../shared/nestComments';
 import { PttBbsSession } from './session';
+import type { PushArticleResult } from './session';
 
 const RUN_DOCKER_BBS = process.env.PTT_DOCKER_BBS_TEST === '1';
+const PROFILE = (process.env.PTT_DOCKER_BBS_PROFILE || 'classic').trim().toLowerCase();
+const IS_NEST = PROFILE === 'nest';
 const TCP_HOST = (process.env.PTT_DOCKER_BBS_HOST || '127.0.0.1').trim();
 const TCP_PORT = Number(process.env.PTT_DOCKER_BBS_PORT || '3023');
 const CONTAINER_NAME = (process.env.PTT_DOCKER_BBS_CONTAINER ?? 'minptt-pttbbs').trim();
@@ -332,6 +336,9 @@ describe.skipIf(!RUN_DOCKER_BBS)('Real Docker pttbbs E2E integration', () => {
   };
 
   beforeAll(async () => {
+    if (PROFILE !== 'classic' && PROFILE !== 'nest') {
+      throw new Error(`Invalid PTT_DOCKER_BBS_PROFILE "${PROFILE}" (expected "classic" or "nest")`);
+    }
     assertLoopbackHost(TCP_HOST);
     if (!Number.isInteger(TCP_PORT) || TCP_PORT <= 0 || TCP_PORT > 65535) {
       throw new Error(`Invalid PTT_DOCKER_BBS_PORT: ${process.env.PTT_DOCKER_BBS_PORT}`);
@@ -472,11 +479,12 @@ describe.skipIf(!RUN_DOCKER_BBS)('Real Docker pttbbs E2E integration', () => {
         expect(raw).toContain(keptPush);
       }
 
+      // Keep reply >= 25 runes so nest.svc's default min_reply_runes = 20 keeps it as a full reply.
       const reply = await withScreenDump(s, 'replyArticle', () =>
         s.replyArticle({
           board: 'TestClassic',
           aid,
-          body: '這是 Docker E2E 回文內容',
+          body: '這是 Docker E2E 回文測試內容，長度刻意超過二十個字以避免被自動降級為留言。',
           quoteOriginal: false,
         }),
       );
@@ -494,6 +502,7 @@ describe.skipIf(!RUN_DOCKER_BBS)('Real Docker pttbbs E2E integration', () => {
     120_000,
   );
 
+  describe.runIf(!IS_NEST)('classic push boundaries', () => {
   it(
     'preserves every CJK char on real TestIP (BRD_COMMENT_SHOWIP | BRD_ALIGNEDCMT) with 12-char ID at 33 cols',
     async () => {
@@ -601,6 +610,265 @@ describe.skipIf(!RUN_DOCKER_BBS)('Real Docker pttbbs E2E integration', () => {
     },
     90_000,
   );
+  });
+
+  describe.runIf(IS_NEST)('CONFIG_NEST multiline comments, edit/delete, and independent rating', () => {
+    it(
+      'posts single-line and multiline vtextarea comments on TestNest and reads them back',
+      async () => {
+        shim.clearStorage();
+        const author = createSession();
+        await withScreenDump(author, 'author login', () =>
+          author.login(USER2, PASS2, { remember: false, autoKeepDuplicate: true }),
+        );
+        const post = await withScreenDump(author, 'postArticle TestNest', () =>
+          author.postArticle({
+            board: 'TestNest',
+            title: 'Nest 多行留言測試',
+            body: '驗證單行與多行 vtextarea 留言流程。',
+          }),
+        );
+        closeSession(author);
+        const aid = post.aid!;
+        const articleId = post.articleId!;
+
+        const s = createSession();
+        await withScreenDump(s, 'login tester12char', () =>
+          s.login(USER1, PASS1, { remember: false, autoKeepDuplicate: true }),
+        );
+
+        let singleResult: PushArticleResult | null = null;
+        const singleCount = await withScreenDump(s, 'nest single-line comment', () =>
+          s.pushArticle('TestNest', aid, 'arrow', '單行留言測試', undefined, {
+            onResult: (r) => {
+              singleResult = r;
+            },
+          }),
+        );
+        expect(singleCount).toBe(1);
+        expect((singleResult as PushArticleResult | null)?.mode).toBe('nest');
+
+        const longLine = '這是一段超過六十顯示欄位的長留言用來驗證自動換行不會吃掉任何字元';
+        const multilineText = `>>1 引用一樓回覆\n${longLine}\n第三段結尾`;
+        const wrapped = wrapCommentForNest(multilineText);
+        expect(wrapped.rowCount).toBeGreaterThanOrEqual(4);
+        expect(wrapped.truncated).toBe(false);
+
+        let multiResult: PushArticleResult | null = null;
+        const multiCount = await withScreenDump(s, 'nest multiline comment', () =>
+          s.pushArticle('TestNest', aid, 'arrow', multilineText, undefined, {
+            onResult: (r) => {
+              multiResult = r;
+            },
+          }),
+        );
+        expect((multiResult as PushArticleResult | null)?.mode).toBe('nest');
+        expect(multiCount).toBe(wrapped.rowCount);
+
+        const tail = await withScreenDump(s, 'fetchArticleTailPushes TestNest', () =>
+          s.fetchArticleTailPushes('TestNest', aid, USER2),
+        );
+        const rendered = tail.rawLines.join('\n');
+        const raw = readArticleFileFromContainer('TestNest', articleId);
+        const combined = `${rendered}\n${raw ?? ''}`;
+        expect(combined, `tail=${JSON.stringify(tail.pushes)}\nraw=${raw}`).toContain('單行留言測試');
+        expect(combined, `tail=${JSON.stringify(tail.pushes)}\nraw=${raw}`).toContain('>>1 引用一樓回覆');
+        expect(combined, `tail=${JSON.stringify(tail.pushes)}\nraw=${raw}`).toContain('第三段結尾');
+        for (const row of wrapped.rows) {
+          expect(combined, `missing wrapped row "${row}"\nrendered=${rendered}\nraw=${raw}`).toContain(row);
+        }
+
+        closeSession(s);
+        const cleaner = createSession();
+        await withScreenDump(cleaner, 'cleaner login', () =>
+          cleaner.login(USER2, PASS2, { remember: false, autoKeepDuplicate: true }),
+        );
+        await withScreenDump(cleaner, 'deleteArticle TestNest', () =>
+          cleaner.deleteArticle('TestNest', aid),
+        );
+        closeSession(cleaner);
+      },
+      120_000,
+    );
+
+    it(
+      'edits and deletes own comments on TestNest and rejects editing on TestNestRO',
+      async () => {
+        shim.clearStorage();
+        const author = createSession();
+        await withScreenDump(author, 'author login', () =>
+          author.login(USER2, PASS2, { remember: false, autoKeepDuplicate: true }),
+        );
+        const post = await withScreenDump(author, 'postArticle TestNest edit/del', () =>
+          author.postArticle({
+            board: 'TestNest',
+            title: 'Nest 編刪留言測試',
+            body: '驗證修改與刪除本人留言。',
+          }),
+        );
+        const roPost = await withScreenDump(author, 'postArticle TestNestRO', () =>
+          author.postArticle({
+            board: 'TestNestRO',
+            title: 'Nest 唯讀留言測試',
+            body: '驗證 BRD_COMMENT_READONLY 不可編刪。',
+          }),
+        );
+        closeSession(author);
+
+        const s = createSession();
+        await withScreenDump(s, 'login tester12char', () =>
+          s.login(USER1, PASS1, { remember: false, autoKeepDuplicate: true }),
+        );
+
+        await withScreenDump(s, 'comment floor 1', () =>
+          s.pushArticle('TestNest', post.aid!, 'arrow', '原始第一樓留言'),
+        );
+        await withScreenDump(s, 'comment floor 2', () =>
+          s.pushArticle('TestNest', post.aid!, 'arrow', '即將被刪除的第二樓'),
+        );
+
+        await withScreenDump(s, 'editMyComment floor 1 to multiline', () =>
+          s.editMyComment('TestNest', post.aid!, 1, '已修改的第一行\n已修改的第二行'),
+        );
+        await withScreenDump(s, 'deleteMyComment floor 2', () =>
+          s.deleteMyComment('TestNest', post.aid!, 2),
+        );
+
+        const raw = readArticleFileFromContainer('TestNest', post.articleId!);
+        if (raw !== null) {
+          expect(raw).toContain('已修改的第一行');
+          expect(raw).toContain('已修改的第二行');
+          expect(raw).not.toContain('原始第一樓留言');
+          expect(raw).not.toContain('即將被刪除的第二樓');
+        }
+
+        await withScreenDump(s, 'comment on TestNestRO', () =>
+          s.pushArticle('TestNestRO', roPost.aid!, 'arrow', '唯讀板留言'),
+        );
+        await expect(
+          s.editMyComment('TestNestRO', roPost.aid!, 1, '不應成功修改'),
+        ).rejects.toThrow();
+
+        closeSession(s);
+        const cleaner = createSession();
+        await withScreenDump(cleaner, 'cleaner login', () =>
+          cleaner.login(USER2, PASS2, { remember: false, autoKeepDuplicate: true }),
+        );
+        await withScreenDump(cleaner, 'deleteArticle TestNest', () =>
+          cleaner.deleteArticle('TestNest', post.aid!),
+        );
+        await withScreenDump(cleaner, 'deleteArticle TestNestRO', () =>
+          cleaner.deleteArticle('TestNestRO', roPost.aid!),
+        );
+        closeSession(cleaner);
+      },
+      120_000,
+    );
+
+    it(
+      'supports independent % rating and voter details on TestNest, and enforces BRD_SCORE / BRD_NO_DOWNVOTE',
+      async () => {
+        shim.clearStorage();
+        const author = createSession();
+        await withScreenDump(author, 'author login', () =>
+          author.login(USER2, PASS2, { remember: false, autoKeepDuplicate: true }),
+        );
+        const scorePost = await withScreenDump(author, 'post TestNest rating', () =>
+          author.postArticle({
+            board: 'TestNest',
+            title: 'Nest 獨立評分測試',
+            body: '驗證推、噓、取消評分與明細。',
+          }),
+        );
+        const noScorePost = await withScreenDump(author, 'post TestClassic no score', () =>
+          author.postArticle({
+            board: 'TestClassic',
+            title: '未開放評分看板測試',
+            body: '驗證 BRD_SCORE 關閉時拒絕評分。',
+          }),
+        );
+        const upOnlyPost = await withScreenDump(author, 'post TestNestUp rating', () =>
+          author.postArticle({
+            board: 'TestNestUp',
+            title: '僅可推文評分測試',
+            body: '驗證 BRD_NO_DOWNVOTE 拒絕噓文評分。',
+          }),
+        );
+        closeSession(author);
+
+        const s = createSession();
+        await withScreenDump(s, 'login tester12char', () =>
+          s.login(USER1, PASS1, { remember: false, autoKeepDuplicate: true }),
+        );
+
+        const up = await withScreenDump(s, 'rateArticle +1', () =>
+          s.rateArticle('TestNest', scorePost.aid!, 1),
+        );
+        expect(up.vote).toBe(1);
+        const afterUp = await withScreenDump(s, 'fetchArticleRatingDetails after +1', () =>
+          s.fetchArticleRatingDetails('TestNest', scorePost.aid!),
+        );
+        expect(afterUp.summary).not.toBeNull();
+        expect(afterUp.summary?.upvotes).toBe(1);
+        expect(afterUp.summary?.downvotes).toBe(0);
+        expect(afterUp.summary?.score).toBe(1);
+        expect(afterUp.items.some((v) => v.userId.toLowerCase() === USER1.toLowerCase() && v.score === 1)).toBe(true);
+
+        const down = await withScreenDump(s, 'rateArticle -1', () =>
+          s.rateArticle('TestNest', scorePost.aid!, -1),
+        );
+        expect(down.vote).toBe(-1);
+        const afterDown = await withScreenDump(s, 'fetchArticleRatingDetails after -1', () =>
+          s.fetchArticleRatingDetails('TestNest', scorePost.aid!),
+        );
+        expect(afterDown.summary?.upvotes).toBe(0);
+        expect(afterDown.summary?.downvotes).toBe(1);
+        expect(afterDown.summary?.score).toBe(-1);
+        expect(afterDown.items.some((v) => v.userId.toLowerCase() === USER1.toLowerCase() && v.score === -1)).toBe(true);
+
+        const cancel = await withScreenDump(s, 'rateArticle 0', () =>
+          s.rateArticle('TestNest', scorePost.aid!, 0),
+        );
+        expect(cancel.vote).toBe(0);
+        const afterCancel = await withScreenDump(s, 'fetchArticleRatingDetails after 0', () =>
+          s.fetchArticleRatingDetails('TestNest', scorePost.aid!),
+        );
+        expect(afterCancel.items.some((v) => v.userId.toLowerCase() === USER1.toLowerCase())).toBe(false);
+        if (afterCancel.summary) {
+          expect(afterCancel.summary.score).toBe(0);
+        }
+
+        await expect(
+          s.rateArticle('TestClassic', noScorePost.aid!, 1),
+        ).rejects.toThrow(/未開放評分|不支援/);
+
+        await expect(
+          s.rateArticle('TestNestUp', upOnlyPost.aid!, -1),
+        ).rejects.toThrow(/不開放噓文|禁止噓文|噓文|評分/);
+        const upOnly = await withScreenDump(s, 'rateArticle +1 on TestNestUp', () =>
+          s.rateArticle('TestNestUp', upOnlyPost.aid!, 1),
+        );
+        expect(upOnly.vote).toBe(1);
+
+        closeSession(s);
+        const cleaner = createSession();
+        await withScreenDump(cleaner, 'cleaner login', () =>
+          cleaner.login(USER2, PASS2, { remember: false, autoKeepDuplicate: true }),
+        );
+        await withScreenDump(cleaner, 'delete TestNest rating', () =>
+          cleaner.deleteArticle('TestNest', scorePost.aid!),
+        );
+        await withScreenDump(cleaner, 'delete TestClassic no score', () =>
+          cleaner.deleteArticle('TestClassic', noScorePost.aid!),
+        );
+        await withScreenDump(cleaner, 'delete TestNestUp rating', () =>
+          cleaner.deleteArticle('TestNestUp', upOnlyPost.aid!),
+        );
+        closeSession(cleaner);
+      },
+      120_000,
+    );
+  });
 
   it(
     'syncs favorites add, reorder, and remove across a fresh session',

@@ -82,6 +82,10 @@ echo "[minptt-pttbbs] initializing POSIX SHM and services..."
 "$BBSHOME/bin/svc.ctl" -bbshome "$BBSHOME" ping-all
 
 if [ ! -f "$BBSHOME/.minptt-seeded" ]; then
+  if [ "$PROFILE" = "nest" ] && [ -x "$BBSHOME/bin/nest.ctl" ]; then
+    echo "[minptt-pttbbs] syncing seeded boards into nest.svc..."
+    "$BBSHOME/bin/nest.ctl" -socket "$BBSHOME/run/nest.svc.sock" import-boards
+  fi
   seed_user "$USER1" "$PASS1" "Tester12" "tester12char@example.invalid"
   seed_user "$USER2" "$PASS2" "TesterTwo" "testertwo@example.invalid"
   touch "$BBSHOME/.minptt-seeded"

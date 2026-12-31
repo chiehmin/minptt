@@ -167,12 +167,15 @@ export function useScopedToast() {
 interface ToastHostProps {
   /** Aligns bottom offset with the app shell's actual nav placement (side rail vs. bottom bar). */
   hasSideRail?: boolean;
+  /** Lift above the mobile floating board filter capsule when a regular board list is visible. */
+  extraBottomOffset?: boolean;
   /** When set, only renders toasts emitted for this scope when no root `<ToastProvider>` is mounted. */
   standaloneScope?: string;
 }
 
 export const ToastHost = React.memo(function ToastHost({
   hasSideRail = false,
+  extraBottomOffset = false,
   standaloneScope,
 }: ToastHostProps) {
   const hasHost = useHasToastHost();
@@ -204,7 +207,9 @@ export const ToastHost = React.memo(function ToastHost({
 
   const bottomOffsetClass = hasSideRail
     ? 'bottom-[calc(var(--safe-area-bottom,env(safe-area-inset-bottom,0px))+var(--keyboard-height,0px)+1.5rem)]'
-    : 'bottom-[calc(var(--safe-area-bottom,env(safe-area-inset-bottom,0px))+var(--keyboard-height,0px)+5rem)]';
+    : extraBottomOffset
+      ? 'bottom-[calc(var(--safe-area-bottom,env(safe-area-inset-bottom,0px))+var(--keyboard-height,0px)+8.25rem)]'
+      : 'bottom-[calc(var(--safe-area-bottom,env(safe-area-inset-bottom,0px))+var(--keyboard-height,0px)+5rem)]';
 
   const hasAction = Boolean(toast.actionLabel && toast.onAction);
 

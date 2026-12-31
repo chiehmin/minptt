@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ArrowUp,
   ChevronDown,
+  ChevronUp,
   CornerDownRight,
   EyeOff,
   Flame,
@@ -56,8 +57,10 @@ import { ReportContentModal } from '../Moderation/ReportContentModal';
 import type { ReportContentTarget } from '../../lib/legalLinks';
 import {
   captureTopVisibleArticleAnchor,
+  createFilterDockScrollState,
   findArticleRowByKey,
   getArticleThreadKey,
+  getHorizontalFadeClass,
   getSameThreadRole,
   HOT_GROUP_INITIAL_LIMIT,
   isThreadSearchQuery,
@@ -72,8 +75,11 @@ import {
   parseRecommendThreshold,
   PULL_UP_OVERLAY_HEIGHT_PX,
   resolveDeletableArticleAid,
+  stepFilterDockScrollVisibility,
   withRecommendQuery,
+  type FilterDockScrollState,
   type HotFeedMeta,
+  type HorizontalFadeClass,
   type ReversedArticleAnchor,
 } from './articleListUtils';
 import { ArticleRow } from './ArticleRow';
@@ -102,6 +108,8 @@ interface ArticleListProps {
   activeReaderArticleKey?: string | null;
   /** True in 2-pane desktop/tablet layouts; suppresses the single-pane last-visited marker beside an empty reader. */
   isTwoPane?: boolean;
+  /** True when the app shell renders the mobile bottom navigation bar below this pane (false on side-rail shells). */
+  hasBottomNav?: boolean;
   loading: boolean;
   loadingMore: boolean;
   loadMoreError?: string | null;
@@ -147,6 +155,7 @@ export const ArticleList = React.memo(function ArticleList({
   selectedArticleKey,
   activeReaderArticleKey = null,
   isTwoPane = false,
+  hasBottomNav = true,
   loading,
   loadingMore,
   loadMoreError = null,
@@ -236,6 +245,10 @@ export const ArticleList = React.memo(function ArticleList({
   const [actionSheetArticle, setActionSheetArticle] = useState<ArticleSummary | null>(null);
   const [pushThresholdSheetOpen, setPushThresholdSheetOpen] = useState(false);
   const [reportTarget, setReportTarget] = useState<ReportContentTarget | null>(null);
+  const [filterDockScrollHidden, setFilterDockScrollHidden] = useState(false);
+  const filterDockScrollRef = useRef<FilterDockScrollState>(createFilterDockScrollState(false));
+  const categoryStripRef = useRef<HTMLDivElement | null>(null);
+  const categoryStripFadeRef = useRef<HorizontalFadeClass>('');
   const { scope: toastScope, show: showScopedToast, dismiss: dismissScopedToast } = useScopedToast();
   const [ptrRefreshing, setPtrRefreshing] = useState(false);
   const [pullUpRefreshing, setPullUpRefreshing] = useState(false);
@@ -1941,6 +1954,88 @@ export const ArticleList = React.memo(function ArticleList({
   }, []);
 
   const fav = !isHotFeed && isFavorite(board);
+  const showBoardCategoryStrip =
+    !isHotFeed &&
+    !requiresOver18 &&
+    (articles.length > 0 || Boolean(activeQuery) || selectedCategory !== '__all__');
+  const isFilterDockHidden =
+    filterDockScrollHidden || searchOpen || (isReversedBoardList && isPullUpIndicatorVisible);
+
+  const revealFilterDock = useCallback(() => {
+    filterDockScrollRef.current = createFilterDockScrollState(false);
+    setFilterDockScrollHidden(false);
+  }, []);
+
+  useEffect(() => {
+    revealFilterDock();
+  }, [scrollKey, selectedCategory, scrollToTopSignal, showBoardCategoryStrip, isReversedBoardList, revealFilterDock]);
+
+  useEffect(() => {
+    if (pushThresholdSheetOpen) {
+      revealFilterDock();
+    }
+  }, [pushThresholdSheetOpen, revealFilterDock]);
+
+  useEffect(() => {
+    if (isVisible) {
+      // Avoid a large synthetic delta when returning mid-scroll from ArticleReader.
+      filterDockScrollRef.current = {
+        ...filterDockScrollRef.current,
+        lastScrollTop: null,
+        accum: 0,
+      };
+    }
+  }, [isVisible]);
+
+  const syncCategoryStripFade = useCallback(() => {
+    const el = categoryStripRef.current;
+    if (!el) return;
+    const next = getHorizontalFadeClass(el.scrollLeft, el.scrollWidth, el.clientWidth);
+    if (next === categoryStripFadeRef.current) return;
+    if (categoryStripFadeRef.current) el.classList.remove(categoryStripFadeRef.current);
+    if (next) el.classList.add(next);
+    categoryStripFadeRef.current = next;
+  }, []);
+
+  useEffect(() => {
+    if (!showBoardCategoryStrip) {
+      categoryStripFadeRef.current = '';
+      return;
+    }
+    syncCategoryStripFade();
+    const el = categoryStripRef.current;
+    if (!el || typeof ResizeObserver !== 'function') return;
+    const observer = new ResizeObserver(syncCategoryStripFade);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [showBoardCategoryStrip, topCategories, pushThreshold, selectedCategory, syncCategoryStripFade]);
+
+  const showActiveQueryBadge =
+    !isHotFeed &&
+    Boolean(activeQuery) &&
+    !(
+      !searchOpen &&
+      exactRecommendThreshold !== null &&
+      ((selectedCategory === '__boom__' && exactRecommendThreshold === 100) ||
+        (selectedCategory === '__hot30__' && exactRecommendThreshold === pushThreshold))
+    );
+  const collapsedFilterBadge =
+    showBoardCategoryStrip &&
+    isFilterDockHidden &&
+    !searchOpen &&
+    !showActiveQueryBadge &&
+    selectedCategory !== '__all__'
+      ? selectedCategory === '__boom__'
+        ? { label: '爆', tone: 'bg-rose-500/15 text-rose-400', isBoom: true }
+        : selectedCategory === '__hot30__'
+          ? { label: `${pushThreshold}推+`, tone: 'bg-amber-500/15 text-amber-400', isBoom: false }
+          : {
+              label: selectedCategory,
+              tone: 'bg-[var(--accent-soft)] text-[var(--accent-strong)]',
+              isBoom: false,
+            }
+      : null;
+
   const hotTimeWindowLabel = hotTimeWindow === '6h' ? '6h' : hotTimeWindow === '24h' ? '24h' : '3天';
   const hotSubtitle = useMemo(() => {
     if (!isHotFeed) return boardTitle;
@@ -1958,7 +2053,11 @@ export const ArticleList = React.memo(function ArticleList({
       className="relative flex h-full w-full min-w-0 flex-col overflow-hidden bg-[var(--bg-app)]"
     >
       {/* Sticky Top Header */}
-      <div className="pt-safe @container relative border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 backdrop-blur-md">
+      <div
+        className={`pt-safe @container relative z-10 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 backdrop-blur-md ${
+          showBoardCategoryStrip ? 'md:border-b-0' : ''
+        }`}
+      >
         <div
           className={`flex items-center justify-between gap-x-2 gap-y-1.5 px-3 py-2 ${
             isHotFeed ? '@max-[21.5rem]:flex-wrap' : ''
@@ -1977,37 +2076,44 @@ export const ArticleList = React.memo(function ArticleList({
               </button>
             )}
             <div className="min-w-0 flex-1 text-left">
-              <h1 className="m-0 min-w-0 text-base font-bold tracking-tight text-[var(--text-primary)]">
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!feedScrollEl) return;
-                    const targetTop = isReversedBoardList ? feedScrollEl.scrollHeight : 0;
-                    if (typeof feedScrollEl.scrollTo === 'function') {
-                      feedScrollEl.scrollTo({ top: targetTop, behavior: 'smooth' });
-                    } else {
-                      feedScrollEl.scrollTop = targetTop;
-                    }
-                  }}
-                  className="flex min-w-0 max-w-full items-center gap-1.5 text-left"
-                  title={isReversedBoardList ? '點擊回到最新文章' : '點擊回到頂部'}
-                >
-                  {isHotFeed && <Flame className="h-4 w-4 shrink-0 text-rose-400" />}
-                  <span className="truncate">{isHotFeed ? '熱門文章' : board}</span>
-                  {!isHotFeed &&
-                    activeQuery &&
-                    !(
-                      !searchOpen &&
-                      exactRecommendThreshold !== null &&
-                      ((selectedCategory === '__boom__' && exactRecommendThreshold === 100) ||
-                        (selectedCategory === '__hot30__' && exactRecommendThreshold === pushThreshold))
-                    ) && (
-                    <span className="max-w-[140px] truncate rounded-md bg-[var(--accent-soft)] px-1.5 py-0.5 text-[0.625rem] font-medium text-[var(--accent-strong)]">
-                      搜: {activeQuery}
-                    </span>
-                  )}
-                </button>
-              </h1>
+              <div className="flex min-w-0 items-center gap-1.5">
+                <h1 className="m-0 min-w-0 text-base font-bold tracking-tight text-[var(--text-primary)]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!feedScrollEl) return;
+                      const targetTop = isReversedBoardList ? feedScrollEl.scrollHeight : 0;
+                      if (typeof feedScrollEl.scrollTo === 'function') {
+                        feedScrollEl.scrollTo({ top: targetTop, behavior: 'smooth' });
+                      } else {
+                        feedScrollEl.scrollTop = targetTop;
+                      }
+                    }}
+                    className="flex min-w-0 max-w-full items-center gap-1.5 text-left"
+                    title={isReversedBoardList ? '點擊回到最新文章' : '點擊回到頂部'}
+                  >
+                    {isHotFeed && <Flame className="h-4 w-4 shrink-0 text-rose-400" />}
+                    <span className="truncate">{isHotFeed ? '熱門文章' : board}</span>
+                    {showActiveQueryBadge && (
+                      <span className="max-w-[140px] truncate rounded-md bg-[var(--accent-soft)] px-1.5 py-0.5 text-[0.625rem] font-medium text-[var(--accent-strong)]">
+                        搜: {activeQuery}
+                      </span>
+                    )}
+                  </button>
+                </h1>
+                {collapsedFilterBadge && (
+                  <button
+                    type="button"
+                    data-testid="board-active-filter-pill"
+                    onClick={revealFilterDock}
+                    aria-label={`目前篩選：${collapsedFilterBadge.label}，點擊顯示篩選列`}
+                    className={`minptt-pill-in inline-flex max-w-[110px] shrink-0 items-center gap-0.5 truncate rounded-full px-2 py-0.5 text-[0.625rem] font-semibold transition active:scale-95 md:hidden ${collapsedFilterBadge.tone}`}
+                  >
+                    {collapsedFilterBadge.isBoom && <Flame className="h-2.5 w-2.5 shrink-0" />}
+                    <span className="truncate">{collapsedFilterBadge.label}</span>
+                  </button>
+                )}
+              </div>
               {hotSubtitle && (
                 <p className="truncate text-[0.6875rem] text-[var(--text-muted)]">{hotSubtitle}</p>
               )}
@@ -2293,104 +2399,125 @@ export const ArticleList = React.memo(function ArticleList({
           </form>
         )}
 
-        {/* Instant Category & Popularity Filter Chips (Regular Board) */}
-        {!isHotFeed &&
-          !requiresOver18 &&
-          (articles.length > 0 || Boolean(activeQuery) || selectedCategory !== '__all__') && (
+      </div>
+
+      {/* Instant Category & Popularity Filter Chips (Regular Board):
+          Single DOM node — floating frosted-glass capsule at bottom on mobile (< md) with gentle
+          scroll-to-hide for one-handed reach; normal flat header bar below title on tablet/desktop (>= md). */}
+      {showBoardCategoryStrip && (
+        <div
+          data-testid="board-category-dock"
+          data-dock-hidden={isFilterDockHidden ? 'true' : 'false'}
+          className={`pointer-events-none absolute inset-x-0 bottom-0 z-10 px-2.5 pt-5 transition-[transform,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none max-md:bg-[image:var(--filter-dock-scrim)] md:pointer-events-auto md:static md:inset-auto md:z-auto md:shrink-0 md:translate-y-0 md:border-b md:border-[var(--border-subtle)] md:bg-[var(--bg-surface)]/95 md:p-0 md:opacity-100 md:backdrop-blur-md ${
+            hasBottomNav
+              ? 'pb-2'
+              : 'pb-[max(0.5rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))]'
+          } ${isFilterDockHidden ? 'translate-y-[140%] opacity-0' : 'translate-y-0 opacity-100'}`}
+        >
           <div
-            data-testid="board-category-strip"
-            className="no-scrollbar flex items-center gap-1.5 overflow-x-auto overflow-y-hidden overscroll-x-contain px-3 py-2 text-[0.6875rem]"
+            className={`mx-auto w-fit max-w-full overflow-hidden rounded-full border border-[var(--border-strong)]/80 bg-[var(--bg-surface)]/88 p-1 shadow-[var(--filter-capsule-shadow)] backdrop-blur-xl md:pointer-events-auto md:mx-0 md:w-full md:rounded-none md:border-0 md:bg-transparent md:p-0 md:shadow-none md:backdrop-blur-none ${
+              isFilterDockHidden ? 'pointer-events-none' : 'pointer-events-auto'
+            }`}
           >
-            <button
-              type="button"
-              onClick={handleSelectAllCategory}
-              className={`inline-flex min-h-[2.125rem] shrink-0 items-center rounded-full px-3 py-1.5 font-medium transition ${
-                selectedCategory === '__all__'
-                  ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
-                  : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              全部
-            </button>
-            <button
-              type="button"
-              aria-pressed={selectedCategory === '__boom__'}
-              onClick={() => handleToggleRecommendChip('__boom__', 100)}
-              className={`inline-flex min-h-[2.125rem] shrink-0 items-center gap-0.5 rounded-full px-3 py-1.5 font-medium transition ${
-                selectedCategory === '__boom__'
-                  ? 'bg-rose-600 text-white'
-                  : 'bg-[var(--bg-elevated)] text-rose-400 hover:bg-rose-500/15'
-              }`}
-            >
-              <Flame className="h-3 w-3" />
-              爆
-            </button>
             <div
-              className={`inline-flex min-h-[2.125rem] shrink-0 items-center overflow-hidden rounded-full transition ${
-                selectedCategory === '__hot30__'
-                  ? 'bg-amber-500 text-[var(--accent-fg)]'
-                  : 'bg-[var(--bg-elevated)] text-amber-400'
-              }`}
+              ref={categoryStripRef}
+              data-testid="board-category-strip"
+              onScroll={syncCategoryStripFade}
+              className="no-scrollbar flex items-center gap-1 overflow-x-auto overflow-y-hidden overscroll-x-contain text-[0.6875rem] md:gap-1.5 md:px-3 md:py-2"
             >
               <button
                 type="button"
-                data-testid="board-push-threshold-pill"
-                aria-pressed={selectedCategory === '__hot30__'}
-                onClick={() => handleToggleRecommendChip('__hot30__', pushThreshold)}
-                onContextMenu={(e) => {
-                  e.preventDefault();
-                  setPushThresholdSheetOpen(true);
-                }}
-                className={`inline-flex min-h-[2.125rem] items-center py-1.5 pl-3 pr-1.5 font-medium transition ${
-                  selectedCategory === '__hot30__' ? 'hover:brightness-95' : 'hover:bg-amber-500/15'
-                }`}
-              >
-                {pushThreshold}推+
-              </button>
-              <button
-                type="button"
-                data-testid="board-push-threshold-trigger"
-                aria-label={`調整 ${board} 推數篩選門檻`}
-                aria-haspopup="dialog"
-                title="自訂此板推數門檻"
-                onClick={() => setPushThresholdSheetOpen(true)}
-                className={`inline-flex min-h-[2.125rem] items-center justify-center border-l py-1.5 pl-1 pr-2 transition ${
-                  selectedCategory === '__hot30__'
-                    ? 'border-current/20 hover:brightness-95'
-                    : 'border-amber-500/20 hover:bg-amber-500/15'
-                }`}
-              >
-                <ChevronDown className="h-3 w-3 opacity-80" aria-hidden="true" />
-              </button>
-            </div>
-            {topCategories.map((cat) => (
-              <button
-                key={cat}
-                type="button"
-                onClick={() => {
-                  setSelectedCategory(cat === selectedCategory ? '__all__' : cat);
-                  clearChipRecommendQuery(false);
-                }}
-                className={`inline-flex min-h-[2.125rem] shrink-0 items-center rounded-full px-3 py-1.5 font-medium transition ${
-                  selectedCategory === cat
-                    ? 'bg-[var(--text-primary)] text-[var(--bg-app)]'
+                onClick={handleSelectAllCategory}
+                className={`inline-flex min-h-[2rem] shrink-0 items-center rounded-full px-2.5 py-1 font-medium transition md:min-h-[2.125rem] md:px-3 md:py-1.5 ${
+                  selectedCategory === '__all__'
+                    ? 'bg-[var(--accent)] font-semibold text-[var(--accent-fg)]'
                     : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
-                {cat}
+                全部
               </button>
-            ))}
+              <button
+                type="button"
+                aria-pressed={selectedCategory === '__boom__'}
+                onClick={() => handleToggleRecommendChip('__boom__', 100)}
+                className={`inline-flex min-h-[2rem] shrink-0 items-center gap-0.5 rounded-full px-2.5 py-1 font-medium transition md:min-h-[2.125rem] md:px-3 md:py-1.5 ${
+                  selectedCategory === '__boom__'
+                    ? 'bg-rose-600 font-semibold text-white'
+                    : 'bg-[var(--bg-elevated)] text-rose-400 hover:bg-rose-500/15'
+                }`}
+              >
+                <Flame className="h-3 w-3" />
+                爆
+              </button>
+              <div
+                className={`inline-flex min-h-[2rem] shrink-0 items-center overflow-hidden rounded-full transition md:min-h-[2.125rem] ${
+                  selectedCategory === '__hot30__'
+                    ? 'bg-amber-500 text-[var(--accent-fg)]'
+                    : 'bg-[var(--bg-elevated)] text-amber-400'
+                }`}
+              >
+                <button
+                  type="button"
+                  data-testid="board-push-threshold-pill"
+                  aria-pressed={selectedCategory === '__hot30__'}
+                  onClick={() => handleToggleRecommendChip('__hot30__', pushThreshold)}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    setPushThresholdSheetOpen(true);
+                  }}
+                  className={`inline-flex min-h-[2rem] items-center py-1 pl-2.5 pr-1.5 font-medium transition md:min-h-[2.125rem] md:py-1.5 md:pl-3 ${
+                    selectedCategory === '__hot30__' ? 'font-semibold hover:brightness-95' : 'hover:bg-amber-500/15'
+                  }`}
+                >
+                  {pushThreshold}推+
+                </button>
+                <button
+                  type="button"
+                  data-testid="board-push-threshold-trigger"
+                  aria-label={`調整 ${board} 推數篩選門檻`}
+                  aria-haspopup="dialog"
+                  title="自訂此板推數門檻"
+                  onClick={() => setPushThresholdSheetOpen(true)}
+                  className={`inline-flex min-h-[2rem] items-center justify-center border-l py-1 pl-1 pr-2 transition md:min-h-[2.125rem] md:py-1.5 ${
+                    selectedCategory === '__hot30__'
+                      ? 'border-current/20 hover:brightness-95'
+                      : 'border-amber-500/20 hover:bg-amber-500/15'
+                  }`}
+                >
+                  <ChevronUp className="h-3 w-3 opacity-80 md:hidden" aria-hidden="true" />
+                  <ChevronDown className="hidden h-3 w-3 opacity-80 md:block" aria-hidden="true" />
+                </button>
+              </div>
+              {topCategories.map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => {
+                    setSelectedCategory(cat === selectedCategory ? '__all__' : cat);
+                    clearChipRecommendQuery(false);
+                  }}
+                  className={`inline-flex min-h-[2rem] shrink-0 items-center rounded-full px-2.5 py-1 font-medium transition md:min-h-[2.125rem] md:px-3 md:py-1.5 ${
+                    selectedCategory === cat
+                      ? 'bg-[var(--text-primary)] font-semibold text-[var(--bg-app)]'
+                      : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
           </div>
-        )}
-
-        {/* Zero-shift hairline indeterminate progress bar during initial load & background refresh */}
-        {!requiresOver18 && loading && (
-          <LoadingProgressBar label={articles.length > 0 ? '正在更新列表' : '載入文章列表中'} />
-        )}
-      </div>
+        </div>
+      )}
 
       {/* Main Scrollable Feed (Pull-to-Refresh + Scroll Preservation + Infinite Scroll) */}
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+        {/* Zero-shift hairline indeterminate progress bar right beneath active top chrome */}
+        {!requiresOver18 && loading && (
+          <div className="pointer-events-none absolute inset-x-0 top-0 z-20 h-0.5">
+            <LoadingProgressBar label={articles.length > 0 ? '正在更新列表' : '載入文章列表中'} />
+          </div>
+        )}
         {isHotFeed && hasPendingHotUpdate && onApplyPendingHotUpdate && (
           <div className="pointer-events-none absolute inset-x-0 top-2.5 z-20 flex justify-center px-3">
             <button
@@ -2443,6 +2570,24 @@ export const ArticleList = React.memo(function ArticleList({
               pendingAutoFillAnchorRef.current = null;
             }
             onScrollTopChange?.(st);
+            if (
+              showBoardCategoryStrip &&
+              isVisible &&
+              !searchOpen &&
+              (!isReversedBoardList || reversedInitialSettledKeyRef.current === scrollKey)
+            ) {
+              const prevDock = filterDockScrollRef.current;
+              const nextDock = stepFilterDockScrollVisibility(prevDock, {
+                scrollTop: st,
+                scrollHeight: el.scrollHeight,
+                clientHeight: el.clientHeight,
+                reversed: isReversedBoardList,
+              });
+              filterDockScrollRef.current = nextDock;
+              if (nextDock.hidden !== prevDock.hidden) {
+                setFilterDockScrollHidden(nextDock.hidden);
+              }
+            }
             if (isReversedBoardList && st > 320 && reversedZeroGrowthRef.current.lastVisibleCount >= 0) {
               reversedZeroGrowthRef.current = {
                 key: normalAutoFillKeyRef.current,
@@ -2531,7 +2676,14 @@ export const ArticleList = React.memo(function ArticleList({
                   }
                 : undefined
             }
-            className={isHotFeed && hotTabSlide.className ? hotTabSlide.className : undefined}
+            className={
+              [
+                isHotFeed && hotTabSlide.className ? hotTabSlide.className : '',
+                showBoardCategoryStrip ? 'pb-[3.75rem] md:pb-0' : '',
+              ]
+                .filter(Boolean)
+                .join(' ') || undefined
+            }
           >
         {/* Error Box (TOP in normal mode) */}
         {!isReversedBoardList && error && (
@@ -3033,7 +3185,7 @@ export const ArticleList = React.memo(function ArticleList({
       </div>
 
       {/* Standalone toast fallback when rendered outside app-level ToastProvider */}
-      <ToastHost standaloneScope={toastScope} />
+      <ToastHost standaloneScope={toastScope} extraBottomOffset={showBoardCategoryStrip} />
 
       {/* Per-Board Custom Push Threshold Sheet (#56) */}
       {isVisible && !isHotFeed && pushThresholdSheetOpen && (

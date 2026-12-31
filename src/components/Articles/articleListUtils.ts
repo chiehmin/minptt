@@ -325,3 +325,103 @@ export function useRowLongPress(
     onContextMenu,
   };
 }
+
+export const FILTER_DOCK_HIDE_DELTA_PX = 36;
+export const FILTER_DOCK_SHOW_DELTA_PX = 20;
+export const FILTER_DOCK_EDGE_PIN_PX = 24;
+export const FILTER_DOCK_BOUNCE_GUARD_PX = 16;
+export const FILTER_DOCK_MIN_OVERFLOW_PX = 60;
+
+export interface FilterDockScrollState {
+  lastScrollTop: number | null;
+  accum: number;
+  hidden: boolean;
+}
+
+export interface FilterDockScrollInput {
+  scrollTop: number;
+  scrollHeight: number;
+  clientHeight: number;
+  reversed: boolean;
+}
+
+export function createFilterDockScrollState(hidden = false): FilterDockScrollState {
+  return { lastScrollTop: null, accum: 0, hidden };
+}
+
+/**
+ * Pure scroll-direction hysteresis for the mobile floating board filter capsule.
+ * Guards against short lists, edge jitter, and iOS elastic overscroll bounce, and flips
+ * direction automatically when `reverseArticleList` is active (newest articles at bottom).
+ */
+export function stepFilterDockScrollVisibility(
+  prev: FilterDockScrollState,
+  input: FilterDockScrollInput,
+): FilterDockScrollState {
+  const { scrollTop, scrollHeight, clientHeight, reversed } = input;
+  const maxScroll = scrollHeight - clientHeight;
+  if (clientHeight <= 0 || maxScroll < FILTER_DOCK_MIN_OVERFLOW_PX) {
+    return { lastScrollTop: Math.max(0, scrollTop), accum: 0, hidden: false };
+  }
+
+  // Clamp & ignore iOS rubber-band overscroll outside [0, maxScroll] so rebounds never flap.
+  if (scrollTop < 0 || scrollTop > maxScroll + 1) {
+    return {
+      lastScrollTop: scrollTop < 0 ? 0 : maxScroll,
+      accum: 0,
+      hidden: prev.hidden,
+    };
+  }
+
+  const clamped = Math.min(maxScroll, Math.max(0, scrollTop));
+  const distFromBottom = maxScroll - clamped;
+  const newestDist = reversed ? distFromBottom : clamped;
+  const oldestDist = reversed ? clamped : distFromBottom;
+
+  if (newestDist <= FILTER_DOCK_EDGE_PIN_PX) {
+    return { lastScrollTop: clamped, accum: 0, hidden: false };
+  }
+
+  if (prev.lastScrollTop === null) {
+    return { lastScrollTop: clamped, accum: 0, hidden: prev.hidden };
+  }
+
+  const dy = clamped - prev.lastScrollTop;
+  if (dy === 0) return prev;
+
+  // Positive = scrolling away from the newest edge (toward older articles).
+  const awayDelta = reversed ? -dy : dy;
+  let accum = (awayDelta > 0 && prev.accum < 0) || (awayDelta < 0 && prev.accum > 0) ? 0 : prev.accum;
+  accum += awayDelta;
+
+  let hidden = prev.hidden;
+  if (!hidden && accum >= FILTER_DOCK_HIDE_DELTA_PX && oldestDist > FILTER_DOCK_BOUNCE_GUARD_PX) {
+    hidden = true;
+    accum = 0;
+  } else if (hidden && accum <= -FILTER_DOCK_SHOW_DELTA_PX) {
+    hidden = false;
+    accum = 0;
+  }
+
+  return { lastScrollTop: clamped, accum, hidden };
+}
+
+export type HorizontalFadeClass =
+  | ''
+  | 'chip-strip-fade-right'
+  | 'chip-strip-fade-left'
+  | 'chip-strip-fade-both';
+
+export function getHorizontalFadeClass(
+  scrollLeft: number,
+  scrollWidth: number,
+  clientWidth: number,
+): HorizontalFadeClass {
+  const maxScroll = scrollWidth - clientWidth;
+  if (maxScroll <= 2) return '';
+  const atLeft = scrollLeft <= 2;
+  const atRight = scrollLeft >= maxScroll - 2;
+  if (atLeft) return 'chip-strip-fade-right';
+  if (atRight) return 'chip-strip-fade-left';
+  return 'chip-strip-fade-both';
+}

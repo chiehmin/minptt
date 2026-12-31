@@ -7,7 +7,13 @@ import {
   type ArticleSummary,
   type HotArticleItem,
 } from '../../../shared/types';
-import { getArticleThreadKey, normalizeThreadTitleText } from './articleListUtils';
+import {
+  createFilterDockScrollState,
+  getArticleThreadKey,
+  getHorizontalFadeClass,
+  normalizeThreadTitleText,
+  stepFilterDockScrollVisibility,
+} from './articleListUtils';
 import { areHotGroupedSectionPropsEqual, type HotGroupedSectionProps } from './HotGroupedSection';
 import { articleIdToAid } from '../../../shared/aid';
 import { clearAllBackHandlers } from '../../lib/backButton';
@@ -1615,5 +1621,103 @@ describe('ArticleList filters, search presets, #AID/URL jump, Escape, Over-18 & 
         lastVisitedArticleKey: `nba:${solo.id}`,
       }),
     ).toBe(false);
+  });
+
+  it('stepFilterDockScrollVisibility applies hysteresis, edge-pin, bounce guard, and reversed direction', () => {
+    // Short list never hides
+    let s = createFilterDockScrollState();
+    s = stepFilterDockScrollVisibility(s, { scrollTop: 40, scrollHeight: 540, clientHeight: 500, reversed: false });
+    expect(s.hidden).toBe(false);
+
+    // Normal mode: stays visible near top, hides after >= 36px cumulative scroll down
+    s = createFilterDockScrollState();
+    s = stepFilterDockScrollVisibility(s, { scrollTop: 30, scrollHeight: 1500, clientHeight: 600, reversed: false });
+    expect(s.hidden).toBe(false);
+    s = stepFilterDockScrollVisibility(s, { scrollTop: 55, scrollHeight: 1500, clientHeight: 600, reversed: false });
+    expect(s.hidden).toBe(false); // +25 < 36
+    s = stepFilterDockScrollVisibility(s, { scrollTop: 68, scrollHeight: 1500, clientHeight: 600, reversed: false });
+    expect(s.hidden).toBe(true); // +38 >= 36
+
+    // Tiny jitter upward (< 20px) stays hidden; >= 20px reveals
+    s = stepFilterDockScrollVisibility(s, { scrollTop: 56, scrollHeight: 1500, clientHeight: 600, reversed: false });
+    expect(s.hidden).toBe(true);
+    s = stepFilterDockScrollVisibility(s, { scrollTop: 44, scrollHeight: 1500, clientHeight: 600, reversed: false });
+    expect(s.hidden).toBe(false);
+
+    // iOS rubber-band overscroll past bottom (maxScroll = 900) does not flap visibility
+    s = { lastScrollTop: 880, accum: 0, hidden: true };
+    s = stepFilterDockScrollVisibility(s, { scrollTop: 940, scrollHeight: 1500, clientHeight: 600, reversed: false });
+    expect(s.hidden).toBe(true);
+    expect(s.lastScrollTop).toBe(900);
+    s = stepFilterDockScrollVisibility(s, { scrollTop: 890, scrollHeight: 1500, clientHeight: 600, reversed: false });
+    expect(s.hidden).toBe(true); // rebound of -10px < 20px
+
+    // Reversed mode: pinned within 24px of bottom (maxScroll = 900); scrolling UP hides; nudging DOWN shows
+    s = createFilterDockScrollState();
+    s = stepFilterDockScrollVisibility(s, { scrollTop: 890, scrollHeight: 1500, clientHeight: 600, reversed: true });
+    expect(s.hidden).toBe(false);
+    s = stepFilterDockScrollVisibility(s, { scrollTop: 840, scrollHeight: 1500, clientHeight: 600, reversed: true });
+    expect(s.hidden).toBe(true); // -50 upward away from bottom >= 36
+    s = stepFilterDockScrollVisibility(s, { scrollTop: 862, scrollHeight: 1500, clientHeight: 600, reversed: true });
+    expect(s.hidden).toBe(false); // +22 downward toward newest >= 20
+
+    // Horizontal fade helper
+    expect(getHorizontalFadeClass(0, 300, 320)).toBe('');
+    expect(getHorizontalFadeClass(0, 500, 320)).toBe('chip-strip-fade-right');
+    expect(getHorizontalFadeClass(40, 500, 320)).toBe('chip-strip-fade-both');
+    expect(getHorizontalFadeClass(180, 500, 320)).toBe('chip-strip-fade-left');
+  });
+
+  it('renders a single mobile floating board-category-dock that auto-hides on scroll and shows a header reminder pill', () => {
+    const view = renderWithStore(<ArticleList {...makeDefaultProps()} />);
+    expect(view.container.querySelectorAll('[data-testid="board-category-strip"]')).toHaveLength(1);
+    const dock = view.container.querySelector<HTMLElement>('[data-testid="board-category-dock"]')!;
+    expect(dock).not.toBeNull();
+    expect(dock.className).toContain('absolute');
+    expect(dock.className).toContain('bottom-0');
+    expect(dock.className).toContain('md:static');
+    expect(dock.getAttribute('data-dock-hidden')).toBe('false');
+
+    // Select 爆 filter so header reminder pill can appear when scrolled down
+    const boomPill = Array.from(dock.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === '爆',
+    )!;
+    act(() => boomPill.click());
+    expect(view.container.querySelector('[data-testid="board-active-filter-pill"]')).toBeNull();
+
+    // Simulate scrollable feed scrolling down
+    const scroller = view.container.querySelector<HTMLElement>('[data-testid="article-list-scroll"]')!;
+    Object.defineProperty(scroller, 'clientHeight', { value: 600, configurable: true });
+    Object.defineProperty(scroller, 'scrollHeight', { value: 1600, configurable: true });
+    const fireScroll = (top: number) => {
+      Object.defineProperty(scroller, 'scrollTop', { value: top, configurable: true });
+      act(() => {
+        scroller.dispatchEvent(new Event('scroll'));
+      });
+    };
+    fireScroll(30);
+    fireScroll(80);
+    expect(dock.getAttribute('data-dock-hidden')).toBe('true');
+
+    // Header reminder pill appears while hidden & filtered; tapping it reveals the dock
+    const reminder = view.container.querySelector<HTMLButtonElement>(
+      '[data-testid="board-active-filter-pill"]',
+    )!;
+    expect(reminder).not.toBeNull();
+    expect(reminder.textContent).toContain('爆');
+    act(() => reminder.click());
+    expect(dock.getAttribute('data-dock-hidden')).toBe('false');
+    expect(view.container.querySelector('[data-testid="board-active-filter-pill"]')).toBeNull();
+
+    // Opening search hides the floating dock on mobile
+    const searchBtn = view.container.querySelector<HTMLButtonElement>(
+      'button[aria-label="搜尋看板文章"]',
+    )!;
+    act(() => searchBtn.click());
+    expect(dock.getAttribute('data-dock-hidden')).toBe('true');
+    // While search is open, reminder pill stays suppressed
+    expect(view.container.querySelector('[data-testid="board-active-filter-pill"]')).toBeNull();
+
+    view.unmount();
   });
 });

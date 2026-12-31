@@ -41,6 +41,8 @@
   --skeleton-base: #151d2b;
   --skeleton-highlight: rgba(148, 163, 184, 0.14);
   --loading-card-shadow: 0 10px 30px rgba(0, 0, 0, 0.36);
+  --filter-dock-scrim: linear-gradient(to top, rgba(11, 15, 23, 0.95) 0%, rgba(11, 15, 23, 0.7) 52%, rgba(11, 15, 23, 0) 100%);
+  --filter-capsule-shadow: 0 8px 24px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.06);
   --ansi-f0: #64748b;
   --ansi-f1: #e06c75;
   --ansi-f2: #34b86a;
@@ -104,6 +106,8 @@
   --skeleton-base: #111318;
   --skeleton-highlight: rgba(255, 255, 255, 0.085);
   --loading-card-shadow: 0 10px 30px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --filter-dock-scrim: linear-gradient(to top, rgba(0, 0, 0, 0.98) 0%, rgba(0, 0, 0, 0.76) 52%, rgba(0, 0, 0, 0) 100%);
+  --filter-capsule-shadow: 0 8px 24px rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(255, 255, 255, 0.1);
   --ansi-f0: #71717a;
   --ansi-f1: #e06c75;
   --ansi-f2: #34b86a;
@@ -167,6 +171,8 @@
   --skeleton-base: #e5eaf1;
   --skeleton-highlight: rgba(255, 255, 255, 0.8);
   --loading-card-shadow: 0 10px 28px rgba(15, 23, 42, 0.1);
+  --filter-dock-scrim: linear-gradient(to top, rgba(244, 246, 250, 0.97) 0%, rgba(244, 246, 250, 0.76) 52%, rgba(244, 246, 250, 0) 100%);
+  --filter-capsule-shadow: 0 8px 22px rgba(15, 23, 42, 0.15), 0 0 0 1px rgba(15, 23, 42, 0.06);
   --ansi-f0: #475569;
   --ansi-f1: #b91c1c;
   --ansi-f2: #15803d;
@@ -529,6 +535,18 @@
 }
 @utility keyboard-inset-overlay {
   bottom: var(--keyboard-height, 0px);
+}
+@utility chip-strip-fade-right {
+  -webkit-mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 14px), rgba(0, 0, 0, 0.12) 100%);
+  mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 14px), rgba(0, 0, 0, 0.12) 100%);
+}
+@utility chip-strip-fade-left {
+  -webkit-mask-image: linear-gradient(to right, rgba(0, 0, 0, 0.12) 0%, #000 12px, #000 100%);
+  mask-image: linear-gradient(to right, rgba(0, 0, 0, 0.12) 0%, #000 12px, #000 100%);
+}
+@utility chip-strip-fade-both {
+  -webkit-mask-image: linear-gradient(to right, rgba(0, 0, 0, 0.12) 0%, #000 12px, #000 calc(100% - 14px), rgba(0, 0, 0, 0.12) 100%);
+  mask-image: linear-gradient(to right, rgba(0, 0, 0, 0.12) 0%, #000 12px, #000 calc(100% - 14px), rgba(0, 0, 0, 0.12) 100%);
 }
 
 /* Authentic PTT BBS dark-canvas ANSI palette (immune to Light Theme contrast remaps) */

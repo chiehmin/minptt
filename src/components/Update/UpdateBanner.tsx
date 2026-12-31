@@ -16,6 +16,8 @@ export interface UpdateBannerProps {
   isNativeVerticalBar?: boolean;
   /** True when the non-native side rail renders in slim 3.5rem width instead of 4.5rem */
   isSlimSideRail?: boolean;
+  /** Lift above the mobile floating board filter capsule when a regular board list is visible */
+  extraBottomOffset?: boolean;
 }
 
 function getFirstSummaryLine(text: string): string {
@@ -36,6 +38,7 @@ export function UpdateBanner({
   navPlacement = 'bottom',
   isNativeVerticalBar = false,
   isSlimSideRail = false,
+  extraBottomOffset = false,
 }: UpdateBannerProps) {
   if (!enabled || !update || dismissed) return null;
 
@@ -67,7 +70,9 @@ export function UpdateBanner({
           : isSlimSideRail
             ? 'left-[calc(4.25rem+env(safe-area-inset-left,0px))] right-[calc(0.75rem+env(safe-area-inset-right,0px))] bottom-[calc(0.75rem+var(--safe-area-bottom,env(safe-area-inset-bottom,0px))+var(--keyboard-height,0px))] justify-start md:left-[calc(4.5rem+env(safe-area-inset-left,0px))] md:right-auto md:bottom-[calc(1rem+var(--safe-area-bottom,env(safe-area-inset-bottom,0px))+var(--keyboard-height,0px))] md:w-[21rem] lg:w-[23rem]'
             : 'left-[calc(5.25rem+env(safe-area-inset-left,0px))] right-[calc(0.75rem+env(safe-area-inset-right,0px))] bottom-[calc(0.75rem+var(--safe-area-bottom,env(safe-area-inset-bottom,0px))+var(--keyboard-height,0px))] justify-start md:left-[calc(5.5rem+env(safe-area-inset-left,0px))] md:right-auto md:bottom-[calc(1rem+var(--safe-area-bottom,env(safe-area-inset-bottom,0px))+var(--keyboard-height,0px))] md:w-[21rem] lg:w-[23rem]'
-        : 'left-[calc(0.75rem+env(safe-area-inset-left,0px))] right-[calc(0.75rem+env(safe-area-inset-right,0px))] bottom-[calc(4.25rem+var(--safe-area-bottom,env(safe-area-inset-bottom,0px))+var(--keyboard-height,0px))] justify-center md:left-[calc(5.25rem+env(safe-area-inset-left,0px))] md:right-auto md:bottom-[calc(1rem+var(--safe-area-bottom,env(safe-area-inset-bottom,0px))+var(--keyboard-height,0px))] md:w-[21rem] lg:w-[23rem]';
+        : extraBottomOffset
+          ? 'left-[calc(0.75rem+env(safe-area-inset-left,0px))] right-[calc(0.75rem+env(safe-area-inset-right,0px))] bottom-[calc(7.5rem+var(--safe-area-bottom,env(safe-area-inset-bottom,0px))+var(--keyboard-height,0px))] justify-center md:left-[calc(5.25rem+env(safe-area-inset-left,0px))] md:right-auto md:bottom-[calc(1rem+var(--safe-area-bottom,env(safe-area-inset-bottom,0px))+var(--keyboard-height,0px))] md:w-[21rem] lg:w-[23rem]'
+          : 'left-[calc(0.75rem+env(safe-area-inset-left,0px))] right-[calc(0.75rem+env(safe-area-inset-right,0px))] bottom-[calc(4.25rem+var(--safe-area-bottom,env(safe-area-inset-bottom,0px))+var(--keyboard-height,0px))] justify-center md:left-[calc(5.25rem+env(safe-area-inset-left,0px))] md:right-auto md:bottom-[calc(1rem+var(--safe-area-bottom,env(safe-area-inset-bottom,0px))+var(--keyboard-height,0px))] md:w-[21rem] lg:w-[23rem]';
 
   return (
     <div

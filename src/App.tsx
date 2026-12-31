@@ -3306,6 +3306,12 @@ function MinPttAppShell() {
     (!isDesktopViewport && activeSection === 'boards');
   const showMobileBottomNav =
     shellLayout.navPlacement === 'bottom' && (!isMobileReader || isReaderPeeking);
+  const hasMobileBoardFilterDock =
+    shellLayout.navPlacement === 'bottom' &&
+    showArticleList &&
+    !isHotFeed &&
+    !requiresOver18 &&
+    (articles.length > 0 || Boolean(activeQuery));
 
   // If the user unfolds a foldable into 2-pane mode (false -> true transition) while reading
   // a tracked article inside 信箱, hand the open article off to the 2-pane workspace so it stays visible.
@@ -4174,6 +4180,7 @@ function MinPttAppShell() {
             articles={articles}
             pinnedArticles={pinnedArticles}
             isTwoPane={isDesktopViewport}
+            hasBottomNav={shellLayout.navPlacement === 'bottom'}
             selectedArticleKey={
               (isDesktopViewport && isArticleListScope) || isPeekingArticleList
                 ? selectedArticleKey
@@ -4374,13 +4381,17 @@ function MinPttAppShell() {
           navPlacement={shellLayout.navPlacement}
           isNativeVerticalBar={isNativeVerticalBar}
           isSlimSideRail={shellLayout.isSlimSideRail}
+          extraBottomOffset={hasMobileBoardFilterDock}
           onDismiss={appUpdate.dismissUpdate}
           onOpenDownload={appUpdate.openDownload}
         />
       </ErrorBoundary>
 
       {/* Unified Toast Host (single instance, isolated from shell re-renders) */}
-      <ToastHost hasSideRail={shellLayout.hasSideRail} />
+      <ToastHost
+        hasSideRail={shellLayout.hasSideRail}
+        extraBottomOffset={hasMobileBoardFilterDock}
+      />
 
       {/* Modals (code-split via React.lazy & isolated ErrorBoundary + Suspense boundaries) */}
       {composerTarget && (

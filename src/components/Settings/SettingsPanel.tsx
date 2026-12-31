@@ -1510,7 +1510,7 @@ export const SettingsPanel = React.memo(function SettingsPanel({
           return (
             <footer className="border-t border-[var(--border-subtle)] pt-3 pb-4 text-center text-[0.6875rem] leading-snug text-[var(--text-muted)]">
               <div>
-                © 2026{' '}
+                © 2026–{Math.max(2027, new Date().getFullYear())}{' '}
                 {isStoreManaged ? (
                   <>
                     <span className="font-medium text-[var(--text-secondary)]">cmwang.dev</span>

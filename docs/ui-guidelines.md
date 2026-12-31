@@ -49,7 +49,7 @@ Canonical design, layout, interaction, gesture, and motion reference for agents 
    - Never re-introduce a raw BBS Terminal UI or a `跳樓層` input box.
 3. **Clean branding, copy & Settings**:
    - Never mention competing PTT client names in UI copy, docs, comments, or metadata.
-   - Settings footer stays minimal (`© 2026 cmwang.dev · GitHub` / `MinPtt · vX.Y.Z`) without internal architecture jargon.
+   - Settings footer stays minimal (`© 2026–2027 cmwang.dev · GitHub` / `MinPtt · vX.Y.Z`, end year dynamically floored at `2027`) without internal architecture jargon.
    - Store-channel builds (`appstore`, `playstore`) and `VITE_ENABLE_SELF_UPDATE=false` omit `UpdateBanner` and「檢查更新」.
    - In-app PTT web links stay inside MinPtt by default; on Android, guide users to system「預設開啟 / 開啟支援的連結」directly from Settings so external PTT link handoff stays transparent and consistent with iOS expectations.
    - Tip jar tiers use coffee-themed naming (store-only builds).

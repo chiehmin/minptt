@@ -153,7 +153,7 @@ PTT enforces strict server-side rate-limiting and `[PTT DDoS/BOT 偵測系統]` 
    - Do **not** re-introduce a raw BBS Terminal UI or a `跳樓層` input box.
    - Mobile segmented tabs support horizontal touch swipe (`src/hooks/useHorizontalSwipe.ts`, excluding left-edge `startX <= 28px`, scrollable children, and vertical scroll/PTR) on Hot Articles (`全站熱門 ⇄ 最愛熱門`) and Boards (`最愛 ⇄ 熱門 ⇄ 分類 ⇄ 收藏 ⇄ 紀錄`); PTT favorites auto-sync seamlessly on login and pull-to-refresh (with two-way star add/remove and drag-reorder sync via `M`, no manual sync buttons).
    - Master brand icon (`public/favicon.svg`, synced to `site/favicon.svg`) is a flat 2D dark-canvas (`#090E1A`) folded-ribbon mark regenerated across Web/PWA, opaque 1024px iOS AppIcon, and Android adaptive + monochrome mipmaps via `npm run icons`.
-   - Settings footer stays clean and minimal (`© 2026 cmwang.dev · GitHub` / `MinPtt · vX.Y.Z`) without internal architecture jargon.
+   - Settings footer stays clean and minimal (`© 2026–2027 cmwang.dev · GitHub` / `MinPtt · vX.Y.Z`, end year dynamically floored at `2027`) without internal architecture jargon.
 5. **Tailwind v4 CSS & Safe-Area Traps (`src/index.css`)**:
    - Keep the `@layer base` `border-color: var(--border-subtle, currentColor)` reset intact, and **never** use bare `transition` or `transition-colors` on dynamic `divide-y` list rows (it flashes white/default `border-color` on insertion/expand); use narrow transitions such as `transition-[background-color,opacity]` or `transition-[background-color,box-shadow,opacity]`.
    - Avoid unlayered custom CSS blocks that override `@layer utilities` (`sm:`, `md:`, `hover:`).

@@ -12,8 +12,12 @@ An isolated, disposable [`ptt/pttbbs`](https://github.com/ptt/pttbbs) container 
 ## Quick Start
 
 ```bash
-# Build & start a fresh disposable classic PTT1 server on 127.0.0.1:3023
+# Start a fresh disposable classic PTT1 server on 127.0.0.1:3023
+# (pulls prebuilt multi-arch amd64/arm64 image from GHCR in seconds once published)
 npm run bbs:docker:up
+
+# Or force a local rebuild from source (e.g. after editing docker/pttbbs/* or bumping PTTBBS_REF)
+npm run bbs:docker:build
 
 # Wait until healthy (usually a few seconds after the first build)
 docker inspect --format '{{.State.Health.Status}}' minptt-pttbbs

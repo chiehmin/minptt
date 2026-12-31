@@ -579,15 +579,14 @@ describe.skipIf(!RUN_DOCKER_BBS)('Real Docker pttbbs E2E integration', () => {
       closeSession(s1);
 
       // Push as USER2 so both boards trigger standard non-owner prompts & cooldown rules.
+      // Run TestFast BEFORE TestNoBoo: in pttbbs `static time4_t lastcomment` is per-session
+      // (mbbsd/bbs.c), so pushing TestNoBoo first would cause TestFast's very first line (idx=0)
+      // to hit the 2s cooldown (which `pushArticle` intentionally rejects on idx=0 and only
+      // auto-waits on idx>0 continuation lines).
       const s2 = createSession();
       await withScreenDump(s2, 's2 login', () =>
         s2.login(USER2, PASS2, { remember: false, autoKeepDuplicate: true }),
       );
-
-      const noBooCount = await withScreenDump(s2, 'push boo on TestNoBoo', () =>
-        s2.pushArticle('TestNoBoo', noBooPost.aid!, 'boo', '禁止噓文板降級測試'),
-      );
-      expect(noBooCount).toBe(1);
 
       const fastCount = await withScreenDump(s2, 'push 2 lines on TestFast', () =>
         s2.pushArticle('TestFast', fastPost.aid!, 'push', '冷卻第一行\n冷卻第二行'),
@@ -599,6 +598,11 @@ describe.skipIf(!RUN_DOCKER_BBS)('Real Docker pttbbs E2E integration', () => {
         expect(fastRaw).toContain('冷卻第一行');
         expect(fastRaw).toContain('冷卻第二行');
       }
+
+      const noBooCount = await withScreenDump(s2, 'push boo on TestNoBoo', () =>
+        s2.pushArticle('TestNoBoo', noBooPost.aid!, 'boo', '禁止噓文板降級測試'),
+      );
+      expect(noBooCount).toBe(1);
       closeSession(s2);
     },
     90_000,
@@ -665,6 +669,7 @@ describe.skipIf(!RUN_DOCKER_BBS)('Real Docker pttbbs E2E integration', () => {
       await withScreenDump(sender, 'sendMail', () =>
         sender.sendMail({ to: USER2, subject, body, saveCopy: false }),
       );
+      const senderAfterScreen = getScreenDump(sender);
       closeSession(sender);
 
       const recipient = createSession();
@@ -672,11 +677,37 @@ describe.skipIf(!RUN_DOCKER_BBS)('Real Docker pttbbs E2E integration', () => {
         recipient.login(USER2, PASS2, { remember: false, autoKeepDuplicate: true }),
       );
 
-      const mails = await withScreenDump(recipient, 'fetchMailList', () =>
+      let mails = await withScreenDump(recipient, 'fetchMailList', () =>
         recipient.fetchMailList(1),
       );
-      const match = mails.find((m) => m.title.includes(subject));
-      expect(match).toBeDefined();
+      let match = mails.find((m) => m.title.includes(subject));
+      if (!match) {
+        await new Promise((r) => setTimeout(r, 1_500));
+        mails = await withScreenDump(recipient, 'fetchMailList retry', () =>
+          recipient.fetchMailList(1),
+        );
+        match = mails.find((m) => m.title.includes(subject));
+      }
+      if (!match) {
+        let homeListing = '(docker exec unavailable)';
+        if (CONTAINER_NAME && SAFE_CONTAINER_RE.test(CONTAINER_NAME)) {
+          try {
+            homeListing = execFileSync(
+              'docker',
+              ['exec', CONTAINER_NAME, 'ls', '-la', `/home/bbs/home/${USER2[0]}/${USER2}`],
+              { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+            );
+          } catch (err) {
+            homeListing = `ls failed: ${err instanceof Error ? err.message : String(err)}`;
+          }
+        }
+        throw new Error(
+          `Expected mail containing "${subject}" for ${USER2}, got mails=${JSON.stringify(mails)}\n` +
+            `--- recipient home ---\n${homeListing}\n` +
+            `--- sender screen ---\n${senderAfterScreen}\n` +
+            `--- recipient screen ---\n${getScreenDump(recipient)}`,
+        );
+      }
 
       const detail = await withScreenDump(recipient, 'fetchMailDetail', () =>
         recipient.fetchMailDetail(match!.index, match!, true, {

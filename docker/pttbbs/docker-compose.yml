@@ -1,6 +1,7 @@
 services:
   pttbbs:
     container_name: ${PTT_DOCKER_BBS_CONTAINER:-minptt-pttbbs}
+    image: ghcr.io/chiehmin/minptt-pttbbs:${PTTBBS_PROFILE:-classic}-latest
     build:
       context: .
       dockerfile: Dockerfile

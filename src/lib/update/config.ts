@@ -13,7 +13,7 @@ export const DEFAULT_STARTUP_CHECK_DELAY_MS = 2_500; // 2.5 seconds
 export const DEFAULT_ERROR_BACKOFF_MS = 30 * 60 * 1000; // 30 minutes
 export const DEFAULT_FETCH_TIMEOUT_MS = 8_000;
 
-const DEFAULT_FALLBACK_VERSION = '0.5.15';
+const DEFAULT_FALLBACK_VERSION = '0.5.16';
 
 const VALID_CHANNELS = new Set<DistributionChannel>([
   'sideload',

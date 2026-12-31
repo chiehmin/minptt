@@ -1,0 +1,134 @@
+name: BBS E2E (Self-Hosted Docker pttbbs)
+
+on:
+  workflow_dispatch:
+    inputs:
+      pttbbs_ref:
+        description: ptt/pttbbs commit SHA, branch, or tag to test against
+        required: false
+        default: aba147c577b7908815444c25bfad4751163aabcd
+        type: string
+      profile:
+        description: pttbbs compile-time profile
+        required: false
+        default: classic
+        type: choice
+        options:
+          - classic
+          - nest
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+    paths:
+      - 'src/bbs/**'
+      - 'shared/aid.ts'
+      - 'shared/nestComments.ts'
+      - 'docker/pttbbs/**'
+      - '.github/workflows/bbs-e2e.yml'
+  pull_request:
+    paths:
+      - 'src/bbs/**'
+      - 'shared/aid.ts'
+      - 'shared/nestComments.ts'
+      - 'docker/pttbbs/**'
+      - '.github/workflows/bbs-e2e.yml'
+
+concurrency:
+  group: bbs-e2e-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+permissions:
+  contents: read
+
+jobs:
+  docker-bbs-e2e:
+    name: Real pttbbs E2E (${{ inputs.profile || 'classic' }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      PTTBBS_REF: ${{ inputs.pttbbs_ref || 'aba147c577b7908815444c25bfad4751163aabcd' }}
+      PTTBBS_PROFILE: ${{ inputs.profile || 'classic' }}
+      PTT_DOCKER_BBS_CONTAINER: minptt-pttbbs
+      PTT_DOCKER_BBS_PORT: '3023'
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build self-hosted pttbbs test image (cached)
+        uses: docker/build-push-action@v6
+        with:
+          context: docker/pttbbs
+          file: docker/pttbbs/Dockerfile
+          load: true
+          tags: minptt-pttbbs:test
+          build-args: |
+            PTTBBS_REF=${{ env.PTTBBS_REF }}
+            PTTBBS_PROFILE=${{ env.PTTBBS_PROFILE }}
+          cache-from: type=gha,scope=pttbbs-${{ env.PTTBBS_PROFILE }}
+          cache-to: type=gha,mode=max,scope=pttbbs-${{ env.PTTBBS_PROFILE }}
+
+      - name: Start isolated pttbbs container
+        run: |
+          set -euo pipefail
+          docker rm -f "$PTT_DOCKER_BBS_CONTAINER" 2>/dev/null || true
+          docker run -d \
+            --name "$PTT_DOCKER_BBS_CONTAINER" \
+            --shm-size=256m \
+            -p "127.0.0.1:${PTT_DOCKER_BBS_PORT}:3000" \
+            minptt-pttbbs:test
+
+          for i in $(seq 1 45); do
+            status="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$PTT_DOCKER_BBS_CONTAINER" 2>/dev/null || echo missing)"
+            echo "[wait $i/45] container status=$status"
+            if [ "$status" = "healthy" ]; then
+              docker logs "$PTT_DOCKER_BBS_CONTAINER"
+              exit 0
+            fi
+            if [ "$status" = "exited" ] || [ "$status" = "dead" ] || [ "$status" = "missing" ]; then
+              docker logs "$PTT_DOCKER_BBS_CONTAINER" || true
+              exit 1
+            fi
+            sleep 2
+          done
+
+          echo "Timed out waiting for pttbbs container to become healthy" >&2
+          docker logs "$PTT_DOCKER_BBS_CONTAINER" || true
+          exit 1
+
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: Run Docker pttbbs E2E integration tests
+        env:
+          PTT_DOCKER_BBS_TEST: '1'
+          PTT_DOCKER_BBS_HOST: '127.0.0.1'
+        run: npx vitest run src/bbs/docker.integration.test.ts
+
+      - name: Collect container diagnostics on failure
+        if: failure()
+        run: |
+          mkdir -p artifacts/bbs-e2e
+          docker logs "$PTT_DOCKER_BBS_CONTAINER" > artifacts/bbs-e2e/container.log 2>&1 || true
+          docker exec "$PTT_DOCKER_BBS_CONTAINER" /home/bbs/bin/svc.ctl -bbshome /home/bbs ping-all > artifacts/bbs-e2e/svc-ping.log 2>&1 || true
+          docker exec "$PTT_DOCKER_BBS_CONTAINER" ls -la /home/bbs/log > artifacts/bbs-e2e/log-dir.txt 2>&1 || true
+          docker exec "$PTT_DOCKER_BBS_CONTAINER" sh -c 'tail -n 200 /home/bbs/log/*.log /home/bbs/log/usies 2>/dev/null' > artifacts/bbs-e2e/bbs-logs.txt 2>&1 || true
+
+      - name: Upload failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: bbs-e2e-logs-${{ env.PTTBBS_PROFILE }}
+          path: artifacts/bbs-e2e
+          retention-days: 7
+
+      - name: Tear down pttbbs container
+        if: always()
+        run: docker rm -f "$PTT_DOCKER_BBS_CONTAINER" 2>/dev/null || true

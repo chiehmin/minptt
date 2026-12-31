@@ -1,0 +1,700 @@
+/**
+ * End-to-end integration tests against a real, isolated, self-hosted Docker `pttbbs`
+ * instance (`docker/pttbbs/`).
+ *
+ * - Strictly opt-in (`PTT_DOCKER_BBS_TEST=1`) so default `npm run test` stays 100% offline.
+ * - Strictly loopback-only (`127.0.0.1` / `localhost` / `[::1]`): refuses any remote host so
+ *   it can NEVER hit `wss://ws.ptt.cc/bbs`.
+ * - Runs an ephemeral in-process WebSocket <-> TCP bridge on `127.0.0.1:0` and routes
+ *   `PttBbsSession` through its existing `setEndpoint({ wsUrl })` API without relaxing any
+ *   native allowlist, `server/wsRelay.ts`, or `src/bbs/liveGuard.ts` rule.
+ * - Complements (does not replace) `src/bbs/session.test.ts`: this suite exercises real
+ *   `mbbsd` + `svc` behavior and catches upstream `ptt/pttbbs` drift, while `session.test.ts`
+ *   covers multi-packet splitting races and private `[PTT DDoS/BOT 偵測系統]` banners.
+ */
+import { execFileSync } from 'node:child_process';
+import net from 'node:net';
+import type { AddressInfo } from 'node:net';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import NodeWebSocket, { WebSocketServer } from 'ws';
+import { CLASSIC_PUSH_MAX_BYTES, splitPushText } from '../../shared/aid';
+import { PttBbsSession } from './session';
+
+const RUN_DOCKER_BBS = process.env.PTT_DOCKER_BBS_TEST === '1';
+const TCP_HOST = (process.env.PTT_DOCKER_BBS_HOST || '127.0.0.1').trim();
+const TCP_PORT = Number(process.env.PTT_DOCKER_BBS_PORT || '3023');
+const CONTAINER_NAME = (process.env.PTT_DOCKER_BBS_CONTAINER ?? 'minptt-pttbbs').trim();
+
+const USER1 = (process.env.PTT_TEST_USER1 || 'tester12char').trim();
+const PASS1 = process.env.PTT_TEST_PASS1 || 'ptt1234';
+const USER2 = (process.env.PTT_TEST_USER2 || 'testertwo').trim();
+const PASS2 = process.env.PTT_TEST_PASS2 || 'ptt5678';
+
+const TELNET_NOP = new Uint8Array([0xff, 0xf1]);
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
+const SAFE_SEGMENT_RE = /^[A-Za-z0-9._-]+$/;
+const SAFE_CONTAINER_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
+
+function assertLoopbackHost(host: string): void {
+  if (!LOOPBACK_HOSTS.has(host.toLowerCase())) {
+    throw new Error(
+      `Refusing to run Docker BBS E2E against non-loopback host "${host}". ` +
+        'Only 127.0.0.1, localhost, or ::1 are permitted.',
+    );
+  }
+}
+
+interface WsTcpBridge {
+  wsUrl: string;
+  close: () => Promise<void>;
+}
+
+async function startLoopbackWsTcpBridge(host: string, port: number): Promise<WsTcpBridge> {
+  assertLoopbackHost(host);
+  const wss = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  await new Promise<void>((resolve, reject) => {
+    wss.once('listening', () => resolve());
+    wss.once('error', (err) => reject(err));
+  });
+
+  const activeSockets = new Set<net.Socket>();
+  wss.on('connection', (ws) => {
+    const tcp = net.createConnection({ host, port });
+    activeSockets.add(tcp);
+    tcp.setNoDelay(true);
+
+    const pendingToTcp: Buffer[] = [];
+    let tcpReady = false;
+
+    tcp.on('connect', () => {
+      tcpReady = true;
+      for (const chunk of pendingToTcp.splice(0, pendingToTcp.length)) {
+        tcp.write(chunk);
+      }
+    });
+    tcp.on('data', (chunk: Buffer) => {
+      if (ws.readyState === NodeWebSocket.OPEN) {
+        ws.send(chunk);
+      }
+    });
+    tcp.on('close', () => {
+      activeSockets.delete(tcp);
+      if (ws.readyState === NodeWebSocket.OPEN || ws.readyState === NodeWebSocket.CONNECTING) {
+        ws.close();
+      }
+    });
+    tcp.on('error', () => {
+      activeSockets.delete(tcp);
+      if (ws.readyState === NodeWebSocket.OPEN || ws.readyState === NodeWebSocket.CONNECTING) {
+        ws.close();
+      }
+    });
+
+    ws.on('message', (data: NodeWebSocket.RawData) => {
+      const buf = Buffer.isBuffer(data)
+        ? data
+        : data instanceof ArrayBuffer
+          ? Buffer.from(data)
+          : Array.isArray(data)
+            ? Buffer.concat(data)
+            : Buffer.from(String(data), 'utf8');
+      if (tcpReady && !tcp.destroyed) {
+        tcp.write(buf);
+      } else if (!tcp.destroyed) {
+        pendingToTcp.push(buf);
+      }
+    });
+    ws.on('close', () => {
+      if (!tcp.destroyed) tcp.end();
+    });
+    ws.on('error', () => {
+      if (!tcp.destroyed) tcp.destroy();
+    });
+  });
+
+  const addr = wss.address() as AddressInfo;
+  return {
+    wsUrl: `ws://127.0.0.1:${addr.port}/bbs`,
+    close: async () => {
+      for (const client of wss.clients) {
+        try {
+          client.terminate();
+        } catch {
+          // ignore
+        }
+      }
+      for (const tcp of activeSockets) {
+        try {
+          tcp.destroy();
+        } catch {
+          // ignore
+        }
+      }
+      await new Promise<void>((resolve) => wss.close(() => resolve()));
+    },
+  };
+}
+
+interface RawSocketHandle {
+  send: (bytes: Uint8Array) => void;
+}
+
+function installLoopbackWebSocketShim(
+  expectedWsUrl: string,
+  onOpenSocket?: (handle: RawSocketHandle) => void,
+): { restore: () => void; clearStorage: () => void } {
+  const OriginalWs = globalThis.WebSocket;
+  const OriginalWindow = globalThis.window;
+
+  class LoopbackTestWebSocket {
+    static readonly CONNECTING = 0;
+    static readonly OPEN = 1;
+    static readonly CLOSING = 2;
+    static readonly CLOSED = 3;
+
+    binaryType = 'arraybuffer';
+    onopen: ((ev?: unknown) => void) | null = null;
+    onmessage: ((ev: { data: ArrayBuffer | string }) => void) | null = null;
+    onerror: ((ev?: unknown) => void) | null = null;
+    onclose: ((ev?: unknown) => void) | null = null;
+    private readonly inner: NodeWebSocket;
+
+    constructor(url: string) {
+      if (url !== expectedWsUrl || !url.startsWith('ws://127.0.0.1:')) {
+        throw new Error(`Blocked unexpected WebSocket URL in Docker E2E test: ${url}`);
+      }
+      this.inner = new NodeWebSocket(url);
+      this.inner.binaryType = 'arraybuffer';
+      this.inner.on('open', () => {
+        onOpenSocket?.({
+          send: (bytes: Uint8Array) => this.send(bytes),
+        });
+        this.onopen?.({});
+      });
+      this.inner.on('message', (data: NodeWebSocket.RawData) => {
+        if (data instanceof ArrayBuffer) {
+          this.onmessage?.({ data });
+        } else if (Buffer.isBuffer(data)) {
+          const ab = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength);
+          this.onmessage?.({ data: ab as ArrayBuffer });
+        } else {
+          this.onmessage?.({ data: String(data) });
+        }
+      });
+      this.inner.on('error', (err) => this.onerror?.(err));
+      this.inner.on('close', () => this.onclose?.({}));
+    }
+
+    get readyState(): number {
+      return this.inner.readyState;
+    }
+
+    send(data: ArrayBuffer | Uint8Array | string): void {
+      if (this.inner.readyState === NodeWebSocket.OPEN) {
+        this.inner.send(data);
+      }
+    }
+
+    close(): void {
+      try {
+        this.inner.close();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  const memStorage = new Map<string, string>([['minptt_analytics_opt_out', '1']]);
+  (globalThis as unknown as Record<string, unknown>).WebSocket = LoopbackTestWebSocket;
+  (globalThis as unknown as Record<string, unknown>).window = {
+    location: { protocol: 'http:', host: '127.0.0.1' },
+    localStorage: {
+      getItem: (k: string) => memStorage.get(k) ?? null,
+      setItem: (k: string, v: string) => memStorage.set(k, String(v)),
+      removeItem: (k: string) => memStorage.delete(k),
+    },
+  };
+
+  return {
+    clearStorage: () => {
+      memStorage.clear();
+      memStorage.set('minptt_analytics_opt_out', '1');
+    },
+    restore: () => {
+      (globalThis as unknown as Record<string, unknown>).WebSocket = OriginalWs;
+      (globalThis as unknown as Record<string, unknown>).window = OriginalWindow;
+    },
+  };
+}
+
+function getScreenDump(session: PttBbsSession): string {
+  try {
+    const internal = session as unknown as { getScreenLines?: () => string[] };
+    const lines = internal.getScreenLines?.() ?? [];
+    if (lines.length === 0) return '(empty screen)';
+    return lines.map((line, i) => `${String(i).padStart(2, '0')}| ${line}`).join('\n');
+  } catch {
+    return '(screen unavailable)';
+  }
+}
+
+async function withScreenDump<T>(
+  session: PttBbsSession,
+  label: string,
+  fn: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await fn();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    const wrapped = new Error(`${label} failed: ${msg}\n--- 24x80 screen ---\n${getScreenDump(session)}`);
+    if (err instanceof Error && err.stack) {
+      wrapped.stack = `${wrapped.message}\n${err.stack}`;
+    }
+    throw wrapped;
+  }
+}
+
+function readArticleFileFromContainer(board: string, articleId: string): string | null {
+  if (!CONTAINER_NAME) return null;
+  if (
+    !SAFE_CONTAINER_RE.test(CONTAINER_NAME) ||
+    !SAFE_SEGMENT_RE.test(board) ||
+    !SAFE_SEGMENT_RE.test(articleId)
+  ) {
+    throw new Error(`Unsafe docker exec segment: container=${CONTAINER_NAME} board=${board} id=${articleId}`);
+  }
+  const path = `/home/bbs/boards/${board[0]}/${board}/${articleId}`;
+  try {
+    const raw = execFileSync('docker', ['exec', CONTAINER_NAME, 'cat', path], {
+      maxBuffer: 2 * 1024 * 1024,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    const utf8 = new TextDecoder('utf-8', { fatal: false }).decode(raw);
+    let big5 = '';
+    try {
+      big5 = new TextDecoder('big5', { fatal: false }).decode(raw);
+    } catch {
+      // ignore if runtime lacks big5 ICU table
+    }
+    return `${big5}\n${utf8}`;
+  } catch {
+    return null;
+  }
+}
+
+async function waitForTcpReady(host: string, port: number, timeoutMs = 15_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const ok = await new Promise<boolean>((resolve) => {
+      const sock = net.createConnection({ host, port });
+      sock.once('connect', () => {
+        sock.destroy();
+        resolve(true);
+      });
+      sock.once('error', () => {
+        sock.destroy();
+        resolve(false);
+      });
+    });
+    if (ok) return;
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  throw new Error(
+    `Docker pttbbs TCP endpoint ${host}:${port} is not reachable after ${timeoutMs}ms. ` +
+      'Run `npm run bbs:docker:up` first.',
+  );
+}
+
+async function waitUntil(predicate: () => boolean, timeoutMs = 5_000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return true;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  return predicate();
+}
+
+describe.skipIf(!RUN_DOCKER_BBS)('Real Docker pttbbs E2E integration', () => {
+  let bridge: WsTcpBridge;
+  let shim: { restore: () => void; clearStorage: () => void };
+  let latestRawSocket: RawSocketHandle | null = null;
+  const openSessions = new Set<PttBbsSession>();
+
+  const createSession = (): PttBbsSession => {
+    const s = new PttBbsSession();
+    s.setEndpoint({ wsUrl: bridge.wsUrl });
+    openSessions.add(s);
+    return s;
+  };
+
+  const closeSession = (s: PttBbsSession): void => {
+    openSessions.delete(s);
+    try {
+      s.disconnect(false);
+    } catch {
+      // ignore
+    }
+  };
+
+  beforeAll(async () => {
+    assertLoopbackHost(TCP_HOST);
+    if (!Number.isInteger(TCP_PORT) || TCP_PORT <= 0 || TCP_PORT > 65535) {
+      throw new Error(`Invalid PTT_DOCKER_BBS_PORT: ${process.env.PTT_DOCKER_BBS_PORT}`);
+    }
+    await waitForTcpReady(TCP_HOST, TCP_PORT);
+    bridge = await startLoopbackWsTcpBridge(TCP_HOST, TCP_PORT);
+    shim = installLoopbackWebSocketShim(bridge.wsUrl, (handle) => {
+      latestRawSocket = handle;
+    });
+  }, 30_000);
+
+  afterAll(async () => {
+    for (const s of [...openSessions]) {
+      closeSession(s);
+    }
+    shim?.restore();
+    await bridge?.close();
+  }, 15_000);
+
+  it(
+    'rejects an invalid password, then logs in 12-char user with UTF-8 switch and TELNET_NOP keepalive',
+    async () => {
+      expect(USER1.length).toBe(12);
+      shim.clearStorage();
+
+      const bad = createSession();
+      await expect(
+        bad.login(USER1, 'wrongpw', { remember: false }),
+      ).rejects.toThrow();
+      expect(bad.getSnapshot().isAuthenticated).toBe(false);
+      closeSession(bad);
+
+      shim.clearStorage();
+      const s = createSession();
+      await withScreenDump(s, 'login tester12char', () =>
+        s.login(USER1, PASS1, { remember: false }),
+      );
+      expect(s.getSnapshot().isAuthenticated).toBe(true);
+
+      // Verify raw TELNET_NOP heartbeat keeps the real mbbsd session alive.
+      expect(latestRawSocket).not.toBeNull();
+      latestRawSocket?.send(TELNET_NOP);
+      await new Promise((r) => setTimeout(r, 300));
+      expect(s.getSnapshot().isAuthenticated).toBe(true);
+
+      closeSession(s);
+    },
+    45_000,
+  );
+
+  it(
+    'supports concurrent duplicate login keep (autoKeepDuplicate) and explicit kick',
+    async () => {
+      shim.clearStorage();
+      const s1 = createSession();
+      await withScreenDump(s1, 's1 login', () => s1.login(USER1, PASS1, { remember: false }));
+
+      // Keep duplicate: s1 stays connected while s2 also completes login.
+      const s2 = createSession();
+      await withScreenDump(s2, 's2 keep duplicate login', () =>
+        s2.login(USER1, PASS1, { remember: false, autoKeepDuplicate: true }),
+      );
+      expect(s2.getSnapshot().isAuthenticated).toBe(true);
+      expect(s1.getSnapshot().isAuthenticated).toBe(true);
+      closeSession(s2);
+      await new Promise((r) => setTimeout(r, 400));
+
+      // Explicit kick: s3 pauses at needs_kick_confirm, then kicks s1.
+      const s3 = createSession();
+      await withScreenDump(s3, 's3 login expecting duplicate prompt', () =>
+        s3.login(USER1, PASS1, { remember: false, autoKeepDuplicate: false }),
+      );
+      if (s3.getSnapshot().status === 'needs_kick_confirm') {
+        await withScreenDump(s3, 's3 respondKickDuplicate(true)', () =>
+          s3.respondKickDuplicate(true),
+        );
+      }
+      expect(s3.getSnapshot().isAuthenticated).toBe(true);
+      const s1Dropped = await waitUntil(() => !s1.getSnapshot().isAuthenticated, 5_000);
+      expect(s1Dropped).toBe(true);
+
+      closeSession(s1);
+      closeSession(s3);
+    },
+    60_000,
+  );
+
+  it(
+    'runs full classic article lifecycle (post, edit title, push, push-safe edit body, reply, delete)',
+    async () => {
+      shim.clearStorage();
+      const s = createSession();
+      await withScreenDump(s, 'login', () =>
+        s.login(USER1, PASS1, { remember: false, autoKeepDuplicate: true }),
+      );
+
+      const post = await withScreenDump(s, 'postArticle TestClassic', () =>
+        s.postArticle({
+          board: 'TestClassic',
+          title: 'Docker E2E 測試文',
+          body: '第一行內文\n第二行內文',
+        }),
+      );
+      expect(post.aid).toMatch(/^#[A-Za-z0-9_-]{8}$/);
+      expect(post.articleId).toMatch(/^[MG]\.\d+\.A\.[0-9A-F]{3}$/);
+
+      const aid = post.aid!;
+      const articleId = post.articleId!;
+
+      await withScreenDump(s, 'editArticleTitle', () =>
+        s.editArticleTitle({
+          board: 'TestClassic',
+          aid,
+          title: '[測試] 修改後標題',
+        }),
+      );
+
+      const keptPush = '這則推文在修文後必須保留';
+      const pushCount = await withScreenDump(s, 'pushArticle before edit', () =>
+        s.pushArticle('TestClassic', aid, 'arrow', keptPush),
+      );
+      expect(pushCount).toBe(1);
+
+      await withScreenDump(s, 'editArticleBody (push-safe)', () =>
+        s.editArticleBody({
+          board: 'TestClassic',
+          aid,
+          body: '更新後的正文第一行\n更新後的正文第二行',
+          originalBody: '第一行內文\n第二行內文',
+        }),
+      );
+
+      const raw = readArticleFileFromContainer('TestClassic', articleId);
+      if (raw !== null) {
+        expect(raw).toContain('更新後的正文第一行');
+        expect(raw).toContain('更新後的正文第二行');
+        expect(raw).toContain('※ 發信站:');
+        expect(raw).toContain(keptPush);
+      }
+
+      const reply = await withScreenDump(s, 'replyArticle', () =>
+        s.replyArticle({
+          board: 'TestClassic',
+          aid,
+          body: '這是 Docker E2E 回文內容',
+          quoteOriginal: false,
+        }),
+      );
+      expect(reply.aid).toMatch(/^#[A-Za-z0-9_-]{8}$/);
+
+      await withScreenDump(s, 'deleteArticle reply', () =>
+        s.deleteArticle('TestClassic', reply.aid!),
+      );
+      await withScreenDump(s, 'deleteArticle original', () =>
+        s.deleteArticle('TestClassic', aid),
+      );
+
+      closeSession(s);
+    },
+    120_000,
+  );
+
+  it(
+    'preserves every CJK char on real TestIP (BRD_COMMENT_SHOWIP | BRD_ALIGNEDCMT) with 12-char ID at 33 cols',
+    async () => {
+      expect(CLASSIC_PUSH_MAX_BYTES).toBe(33);
+      shim.clearStorage();
+      // Post as USER2 so USER1 (`tester12char`, 12 chars) hits the standard non-owner
+      // `1.值得推薦` prompt on line 1 and `時間太近, 使用 → 加註方式` on lines 2..3.
+      const author = createSession();
+      await withScreenDump(author, 'author login', () =>
+        author.login(USER2, PASS2, { remember: false, autoKeepDuplicate: true }),
+      );
+      const post = await withScreenDump(author, 'postArticle TestIP', () =>
+        author.postArticle({
+          board: 'TestIP',
+          title: 'IP 看板長推文測試',
+          body: '驗證 12 字元帳號 33 欄上限',
+        }),
+      );
+      closeSession(author);
+      expect(post.aid).toBeTruthy();
+      expect(post.articleId).toBeTruthy();
+
+      const s = createSession();
+      await withScreenDump(s, 'login', () =>
+        s.login(USER1, PASS1, { remember: false, autoKeepDuplicate: true }),
+      );
+
+      const fullText = '發現一個問題，我在八卦版推長文，有些單字會被吃掉，不知道是不是推文冷卻時間的關係';
+      const expectedLines = splitPushText(fullText, CLASSIC_PUSH_MAX_BYTES);
+      expect(expectedLines).toEqual([
+        '發現一個問題，我在八卦版推長文，',
+        '有些單字會被吃掉，不知道是不是推',
+        '文冷卻時間的關係',
+      ]);
+
+      // Use secondary user? Either user works; USER1 is 12 chars (`tester12char`) and TestIP
+      // sets BRD_COMMENT_SHOWIP | BRD_ALIGNEDCMT, exercising `bof_bbs_comment_width(12, 1) - 1 = 33`.
+      const sentCount = await withScreenDump(s, 'pushArticle long on TestIP', () =>
+        s.pushArticle('TestIP', post.aid!, 'push', fullText),
+      );
+      expect(sentCount).toBe(3);
+
+      const raw = readArticleFileFromContainer('TestIP', post.articleId!);
+      if (raw !== null) {
+        for (const line of expectedLines) {
+          expect(raw).toContain(line);
+        }
+      }
+
+      closeSession(s);
+      const cleaner = createSession();
+      await withScreenDump(cleaner, 'cleaner login', () =>
+        cleaner.login(USER2, PASS2, { remember: false, autoKeepDuplicate: true }),
+      );
+      await withScreenDump(cleaner, 'deleteArticle TestIP', () =>
+        cleaner.deleteArticle('TestIP', post.aid!),
+      );
+      closeSession(cleaner);
+    },
+    90_000,
+  );
+
+  it(
+    'handles TestNoBoo downvote fallback and TestFast 2s fast-comment cooldown auto-wait',
+    async () => {
+      shim.clearStorage();
+      const s1 = createSession();
+      await withScreenDump(s1, 's1 login', () =>
+        s1.login(USER1, PASS1, { remember: false, autoKeepDuplicate: true }),
+      );
+      const noBooPost = await withScreenDump(s1, 'post TestNoBoo', () =>
+        s1.postArticle({ board: 'TestNoBoo', title: '禁止噓文測試', body: '內文' }),
+      );
+      const fastPost = await withScreenDump(s1, 'post TestFast', () =>
+        s1.postArticle({ board: 'TestFast', title: '連推冷卻測試', body: '內文' }),
+      );
+      closeSession(s1);
+
+      // Push as USER2 so both boards trigger standard non-owner prompts & cooldown rules.
+      const s2 = createSession();
+      await withScreenDump(s2, 's2 login', () =>
+        s2.login(USER2, PASS2, { remember: false, autoKeepDuplicate: true }),
+      );
+
+      const noBooCount = await withScreenDump(s2, 'push boo on TestNoBoo', () =>
+        s2.pushArticle('TestNoBoo', noBooPost.aid!, 'boo', '禁止噓文板降級測試'),
+      );
+      expect(noBooCount).toBe(1);
+
+      const fastCount = await withScreenDump(s2, 'push 2 lines on TestFast', () =>
+        s2.pushArticle('TestFast', fastPost.aid!, 'push', '冷卻第一行\n冷卻第二行'),
+      );
+      expect(fastCount).toBe(2);
+
+      const fastRaw = readArticleFileFromContainer('TestFast', fastPost.articleId!);
+      if (fastRaw !== null) {
+        expect(fastRaw).toContain('冷卻第一行');
+        expect(fastRaw).toContain('冷卻第二行');
+      }
+      closeSession(s2);
+    },
+    90_000,
+  );
+
+  it(
+    'syncs favorites add, reorder, and remove across a fresh session',
+    async () => {
+      shim.clearStorage();
+      const s1 = createSession();
+      await withScreenDump(s1, 'login s1', () =>
+        s1.login(USER1, PASS1, { remember: false, autoKeepDuplicate: true }),
+      );
+
+      await withScreenDump(s1, 'addFavoriteBoard TestFavA', () => s1.addFavoriteBoard('TestFavA'));
+      await withScreenDump(s1, 'addFavoriteBoard TestFavB', () => s1.addFavoriteBoard('TestFavB'));
+      const afterAdd = await withScreenDump(s1, 'fetchFavorites after add', () =>
+        s1.fetchFavorites({ force: true }),
+      );
+      const idxA = afterAdd.findIndex((b) => b.toLowerCase() === 'testfava');
+      const idxB = afterAdd.findIndex((b) => b.toLowerCase() === 'testfavb');
+      expect(idxA).toBeGreaterThanOrEqual(0);
+      expect(idxB).toBeGreaterThan(idxA);
+
+      await withScreenDump(s1, 'moveFavoriteBoard TestFavB before TestFavA', () =>
+        s1.moveFavoriteBoard('TestFavB', idxA),
+      );
+      closeSession(s1);
+
+      // Re-login on a brand-new session to confirm persistence in pttbbs.
+      const s2 = createSession();
+      await withScreenDump(s2, 'login s2', () =>
+        s2.login(USER1, PASS1, { remember: false, autoKeepDuplicate: true }),
+      );
+      const persisted = await withScreenDump(s2, 'fetchFavorites persisted', () =>
+        s2.fetchFavorites({ force: true }),
+      );
+      expect(persisted.findIndex((b) => b.toLowerCase() === 'testfavb')).toBeLessThan(
+        persisted.findIndex((b) => b.toLowerCase() === 'testfava'),
+      );
+
+      await withScreenDump(s2, 'removeFavoriteBoard TestFavA', () =>
+        s2.removeFavoriteBoard('TestFavA'),
+      );
+      await withScreenDump(s2, 'removeFavoriteBoard TestFavB', () =>
+        s2.removeFavoriteBoard('TestFavB'),
+      );
+      closeSession(s2);
+    },
+    90_000,
+  );
+
+  it(
+    'sends, lists, reads, and deletes mail between two seeded accounts',
+    async () => {
+      shim.clearStorage();
+      const sender = createSession();
+      await withScreenDump(sender, 'sender login', () =>
+        sender.login(USER1, PASS1, { remember: false, autoKeepDuplicate: true }),
+      );
+
+      const subject = 'Docker 站內信測試';
+      const body = '你好，這是自動化端對端站內信。\n第二行測試內容！';
+      await withScreenDump(sender, 'sendMail', () =>
+        sender.sendMail({ to: USER2, subject, body, saveCopy: false }),
+      );
+      closeSession(sender);
+
+      const recipient = createSession();
+      await withScreenDump(recipient, 'recipient login', () =>
+        recipient.login(USER2, PASS2, { remember: false, autoKeepDuplicate: true }),
+      );
+
+      const mails = await withScreenDump(recipient, 'fetchMailList', () =>
+        recipient.fetchMailList(1),
+      );
+      const match = mails.find((m) => m.title.includes(subject));
+      expect(match).toBeDefined();
+
+      const detail = await withScreenDump(recipient, 'fetchMailDetail', () =>
+        recipient.fetchMailDetail(match!.index, match!, true, {
+          author: match!.author,
+          title: match!.title,
+        }),
+      );
+      expect(detail.lines.join('\n')).toContain('自動化端對端站內信');
+      expect(detail.lines.join('\n')).toContain('第二行測試內容');
+
+      await withScreenDump(recipient, 'deleteMail', () =>
+        recipient.deleteMail(match!.index, {
+          author: match!.author,
+          title: match!.title,
+        }),
+      );
+      closeSession(recipient);
+    },
+    90_000,
+  );
+});

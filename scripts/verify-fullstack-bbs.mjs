@@ -796,13 +796,40 @@ async function main() {
     } catch {
       // ignore
     }
-    try {
-      chromeProc?.kill('SIGTERM');
-    } catch {
-      // ignore
+    if (chromeProc && chromeProc.exitCode === null && chromeProc.signalCode === null) {
+      const waitExit = (ms) =>
+        new Promise((resolve) => {
+          const onExit = () => {
+            clearTimeout(timer);
+            resolve();
+          };
+          const timer = setTimeout(() => {
+            chromeProc.off('exit', onExit);
+            resolve();
+          }, ms);
+          chromeProc.once('exit', onExit);
+        });
+      try {
+        chromeProc.kill('SIGTERM');
+      } catch {
+        // ignore
+      }
+      await waitExit(3_000);
+      if (chromeProc.exitCode === null && chromeProc.signalCode === null) {
+        try {
+          chromeProc.kill('SIGKILL');
+        } catch {
+          // ignore
+        }
+        await waitExit(1_000);
+      }
     }
     await server.close();
-    rmSync(userDataDir, { recursive: true, force: true });
+    try {
+      rmSync(userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    } catch {
+      // ignore transient OS temp-dir cleanup races after Chrome exits
+    }
   }
 }
 

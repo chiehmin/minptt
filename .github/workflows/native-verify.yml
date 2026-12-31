@@ -135,13 +135,14 @@ jobs:
       - name: Run offline iOS Simulator smoke suite
         # Typecheck is enforced by mobile.yml `verify`. Keep the simulator booted on this
         # ephemeral VM to skip shutdown delay and reuse it directly for tag --live-http runs.
-        run: node scripts/verify-ios-sim.mjs --skip-typecheck --keep-booted
+        # Pass --skip-shots to skip ~92s of unused mid-run captures (failure/timeout shots remain).
+        run: node scripts/verify-ios-sim.mjs --skip-typecheck --keep-booted --skip-shots
 
       - name: Run stateless live HTTPS smoke on booted iOS Simulator (0 BBS logins)
         if: needs.changes.outputs.live_http == 'true'
         run: |
           npm run test:live:http
-          node scripts/verify-ios-sim.mjs --live-http --skip-typecheck --keep-booted
+          node scripts/verify-ios-sim.mjs --live-http --skip-typecheck --keep-booted --skip-shots
 
       - name: Upload iOS Simulator logs & screenshots on failure
         if: failure()
@@ -164,7 +165,7 @@ jobs:
       - uses: ./.github/actions/setup-ios-spm
 
       - name: Run offline iPad Simulator smoke suite
-        run: node scripts/verify-ios-sim.mjs --device iPad --skip-typecheck --keep-booted
+        run: node scripts/verify-ios-sim.mjs --device iPad --skip-typecheck --keep-booted --skip-shots
 
       - name: Upload iPad Simulator logs & screenshots on failure
         if: failure()

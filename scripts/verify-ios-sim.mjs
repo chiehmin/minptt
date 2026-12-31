@@ -41,6 +41,7 @@ function parseArgs(argv) {
   const opts = {
     skipBuild: false,
     skipTypecheck: process.env.MINPTT_SKIP_TSC === '1',
+    skipShots: false,
     keepBooted: false,
     allDevices: false,
     liveHttp: false,
@@ -54,6 +55,7 @@ function parseArgs(argv) {
     const a = argv[i];
     if (a === '--skip-build') opts.skipBuild = true;
     else if (a === '--skip-typecheck') opts.skipTypecheck = true;
+    else if (a === '--skip-shots') opts.skipShots = true;
     else if (a === '--keep-booted') opts.keepBooted = true;
     else if (a === '--all-devices') opts.allDevices = true;
     else if (a === '--live-http') opts.liveHttp = true;
@@ -173,7 +175,7 @@ function stripAnsi(s) {
   return s.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\r/g, '');
 }
 
-function runSmokeOnDevice(sim, appPath, outDir, xcodeEnv, { keepBooted, grantPhotos, timeoutMs, redact, recordIfBlocked }) {
+function runSmokeOnDevice(sim, appPath, outDir, xcodeEnv, { keepBooted, skipShots, grantPhotos, timeoutMs, redact, recordIfBlocked }) {
   const deviceOutDir = join(outDir, slugifyDeviceName(sim.name));
   mkdirSync(deviceOutDir, { recursive: true });
   const wasBooted = sim.state === 'Booted';
@@ -286,23 +288,30 @@ function runSmokeOnDevice(sim, appPath, outDir, xcodeEnv, { keepBooted, grantPho
       const shotName = extractSmokeMarker(line, SHOT_MARKER);
       if (shotName && /^[a-z0-9_-]+$/i.test(shotName) && !takenShots.has(shotName)) {
         takenShots.add(shotName);
-        if (!isCi && shotName.includes('light')) {
-          runCmd('xcrun', ['simctl', 'ui', sim.udid, 'appearance', 'light'], {
-            env: xcodeEnv,
-            allowFail: true,
-            timeoutMs: 8_000,
-          });
+        if (skipShots) {
+          console.log(`[verify:ios]   shot skipped (--skip-shots): ${shotName}.png`);
+        } else {
+          if (!isCi && shotName.includes('light')) {
+            runCmd('xcrun', ['simctl', 'ui', sim.udid, 'appearance', 'light'], {
+              env: xcodeEnv,
+              allowFail: true,
+              timeoutMs: 8_000,
+            });
+          }
+          const tShot = Date.now();
+          const shotPath = join(deviceOutDir, `${shotName}.png`);
+          const ok = captureScreenshot(sim.udid, shotPath, xcodeEnv);
+          console.log(`[verify:ios]   shot: ${shotName}.png${ok ? '' : ' (FAILED)'} (${Date.now() - tShot}ms)`);
         }
-        const tShot = Date.now();
-        const shotPath = join(deviceOutDir, `${shotName}.png`);
-        const ok = captureScreenshot(sim.udid, shotPath, xcodeEnv);
-        console.log(`[verify:ios]   shot: ${shotName}.png${ok ? '' : ' (FAILED)'} (${Date.now() - tShot}ms)`);
       }
 
       const resultJson = extractSmokeMarker(line, RESULT_MARKER);
       if (resultJson && !result) {
         try {
           result = JSON.parse(resultJson);
+          if (skipShots && result.failed > 0) {
+            captureScreenshot(sim.udid, join(deviceOutDir, 'failure.png'), xcodeEnv);
+          }
           writeFileSync(join(deviceOutDir, 'report.json'), `${JSON.stringify(result, null, 2)}\n`, 'utf8');
           finish(null, result);
         } catch (parseErr) {
@@ -516,6 +525,7 @@ async function main() {
         xcodeEnv,
         {
           keepBooted: opts.keepBooted,
+          skipShots: opts.skipShots,
           grantPhotos: mode !== 'offline',
           timeoutMs,
           redact: liveBbsGuard?.redact,

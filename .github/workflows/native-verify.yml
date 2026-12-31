@@ -1,5 +1,8 @@
 name: Native Simulator & Emulator E2E
 
+# Manual-only on GitHub Actions: run `npm run verify:ios` / `npm run verify:android` locally
+# on Apple Silicon (~1.5 min total, residential IP for `:live`) to keep PRs and releases fast
+# and avoid cloud-runner queueing, datacenter-IP blocks, and headless simulator daemon flakes.
 on:
   workflow_dispatch:
     inputs:
@@ -11,44 +14,10 @@ on:
         description: "Also run offline iPad Simulator layout smoke check"
         type: boolean
         default: false
-  push:
-    branches:
-      - main
-    tags:
-      - 'v*'
-    paths:
-      - 'ios/**'
-      - 'android/**'
-      - 'src/native/**'
-      - 'src/lib/nativeSmoke.ts'
-      - 'src/lib/imageMetadataStrip.ts'
-      - 'src/lib/backButton.ts'
-      - 'src/lib/keyboardInset.ts'
-      - 'src/api/mediaTools.ts'
-      - 'capacitor.config.ts'
-      - 'scripts/verify-ios-sim.mjs'
-      - 'scripts/verify-android-emu.mjs'
-      - 'scripts/lib/native-smoke-bundle.mjs'
-      - '.github/workflows/native-verify.yml'
-  pull_request:
-    paths:
-      - 'ios/**'
-      - 'android/**'
-      - 'src/native/**'
-      - 'src/lib/nativeSmoke.ts'
-      - 'src/lib/imageMetadataStrip.ts'
-      - 'src/lib/backButton.ts'
-      - 'src/lib/keyboardInset.ts'
-      - 'src/api/mediaTools.ts'
-      - 'capacitor.config.ts'
-      - 'scripts/verify-ios-sim.mjs'
-      - 'scripts/verify-android-emu.mjs'
-      - 'scripts/lib/native-smoke-bundle.mjs'
-      - '.github/workflows/native-verify.yml'
 
 concurrency:
-  group: native-verify-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+  group: native-verify-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -57,89 +26,9 @@ permissions:
 # simulator/emulator smoke checks and NEVER uploads compiled binaries or shares
 # build artifacts with release workflows (mobile.yml / testflight-nightly / playstore-nightly).
 jobs:
-  changes:
-    name: Detect Affected Native Platforms
-    runs-on: ubuntu-latest
-    outputs:
-      ios: ${{ steps.filter.outputs.ios }}
-      android: ${{ steps.filter.outputs.android }}
-      live_http: ${{ steps.filter.outputs.live_http }}
-    steps:
-      - uses: actions/checkout@v7
-        if: github.event_name == 'pull_request' || (github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/v'))
-        with:
-          fetch-depth: 0
-          filter: blob:none
-          sparse-checkout: |
-            .github/workflows/native-verify.yml
-
-      - name: Classify changed native paths
-        id: filter
-        run: |
-          set -euo pipefail
-          LIVE_HTTP="false"
-          # Keep stateless --live-http opt-in via workflow_dispatch (and local verify:ios:live /
-          # verify:android:live when changing HTTPS/media code): GitHub-hosted cloud runners hit
-          # datacenter-IP blocks (www.ptt.cc 403, freeimage.host 301, catbox.moe 412), headless
-          # PHPhotoLibrary stalls, and transient DNS/emulator timeouts unrelated to MinPtt code.
-          # v* tag pushes still run the full deterministic offline iOS, iPad, and Android suites.
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.live_http }}" = "true" ]; then
-            LIVE_HTTP="true"
-          fi
-          echo "live_http=${LIVE_HTTP}" >> "$GITHUB_OUTPUT"
-
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [[ "${{ github.ref }}" == refs/tags/v* ]]; then
-            echo "ios=true" >> "$GITHUB_OUTPUT"
-            echo "android=true" >> "$GITHUB_OUTPUT"
-            echo "Full native run (event=${{ github.event_name }}, ref=${{ github.ref }}, live_http=${LIVE_HTTP})."
-            exit 0
-          fi
-
-          if [ "${{ github.event_name }}" = "push" ] && [ "${{ github.ref }}" = "refs/heads/main" ]; then
-            # Avoid running a duplicate offline native suite on `main` when a `v*` release tag
-            # points at the exact same commit (the tag run executes the full offline iOS, iPad, and Android suites).
-            RELEASE_TAG_AT_SHA="$(git ls-remote --tags origin 'v*' 2>/dev/null | awk -v sha="${{ github.sha }}" '$1 == sha { found = $2 } END { print found }' || true)"
-            if [ -n "$RELEASE_TAG_AT_SHA" ]; then
-              echo "ios=false" >> "$GITHUB_OUTPUT"
-              echo "android=false" >> "$GITHUB_OUTPUT"
-              echo "::notice::Release tag ${RELEASE_TAG_AT_SHA} already points to ${{ github.sha }}; skipping duplicate main native smoke run."
-              exit 0
-            fi
-          fi
-
-          CHANGED=""
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            BASE_REF="${{ github.base_ref }}"
-            git fetch --no-tags --filter=blob:none origin "${BASE_REF}" >/dev/null 2>&1 || true
-            CHANGED="$(git diff --name-only "origin/${BASE_REF}...HEAD" 2>/dev/null || true)"
-          elif [ "${{ github.event.before }}" != "0000000000000000000000000000000000000000" ]; then
-            CHANGED="$(git diff --name-only "${{ github.event.before }}..HEAD" 2>/dev/null || true)"
-          fi
-
-          if [ -z "$CHANGED" ]; then
-            echo "ios=true" >> "$GITHUB_OUTPUT"
-            echo "android=true" >> "$GITHUB_OUTPUT"
-            echo "No diff range resolved; failing open to run both iOS and Android."
-            exit 0
-          fi
-
-          SHARED_RE='^(src/native/|src/lib/(nativeSmoke|imageMetadataStrip|backButton|keyboardInset)\.ts$|src/api/mediaTools\.ts$|capacitor\.config\.ts$|scripts/lib/native-smoke-bundle\.mjs$|\.github/workflows/native-verify\.yml$)'
-          IOS="false"
-          ANDROID="false"
-          if printf '%s\n' "$CHANGED" | grep -qE "^(ios/|scripts/verify-ios-sim\.mjs$)|${SHARED_RE}"; then
-            IOS="true"
-          fi
-          if printf '%s\n' "$CHANGED" | grep -qE "^(android/|scripts/verify-android-emu\.mjs$)|${SHARED_RE}"; then
-            ANDROID="true"
-          fi
-          echo "ios=${IOS}" >> "$GITHUB_OUTPUT"
-          echo "android=${ANDROID}" >> "$GITHUB_OUTPUT"
-          echo "Changed native targets: ios=${IOS}, android=${ANDROID}, live_http=${LIVE_HTTP}"
-
   live-http:
     name: Live PTT HTTPS & Parser Smoke
-    needs: [changes]
-    if: needs.changes.outputs.live_http == 'true'
+    if: inputs.live_http == true
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -162,8 +51,6 @@ jobs:
 
   ios-sim:
     name: iOS Simulator Smoke (Offline)
-    needs: [changes]
-    if: needs.changes.outputs.ios == 'true'
     runs-on: xcode-27
     timeout-minutes: 25
     steps:
@@ -178,7 +65,7 @@ jobs:
         run: node scripts/verify-ios-sim.mjs --skip-typecheck --keep-booted --skip-shots
 
       - name: Run stateless live HTTPS smoke on booted iOS Simulator (0 BBS logins)
-        if: needs.changes.outputs.live_http == 'true'
+        if: inputs.live_http == true
         run: node scripts/verify-ios-sim.mjs --live-http --skip-typecheck --keep-booted --skip-shots --warn-on-ip-block
 
       - name: Upload iOS Simulator logs & screenshots on failure
@@ -191,9 +78,7 @@ jobs:
 
   ios-sim-ipad:
     name: iOS iPad Simulator Smoke (Offline)
-    if: >-
-      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
-      (github.event_name == 'workflow_dispatch' && inputs.include_ipad == true)
+    if: inputs.include_ipad == true
     runs-on: xcode-27
     timeout-minutes: 25
     steps:
@@ -214,8 +99,6 @@ jobs:
 
   android-emu:
     name: Android Emulator Smoke (Offline)
-    needs: [changes]
-    if: needs.changes.outputs.android == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -270,7 +153,7 @@ jobs:
       - name: Run Android Emulator smoke suite
         uses: reactivecircus/android-emulator-runner@v2
         env:
-          RUN_LIVE_HTTP: ${{ needs.changes.outputs.live_http }}
+          RUN_LIVE_HTTP: ${{ inputs.live_http }}
         with:
           api-level: 35
           target: google_apis

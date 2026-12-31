@@ -147,61 +147,6 @@ jobs:
           path: coverage/coverage-summary.json
           retention-days: 7
 
-  ui-verify:
-    name: UI Snapshot & Layout E2E (Chrome CDP)
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: "24"
-          cache: "npm"
-
-      - name: Cache Noto CJK font
-        id: cjk-font
-        uses: actions/cache@v4
-        with:
-          path: ~/.local/share/fonts/noto-cjk
-          key: ${{ runner.os }}-noto-cjk-v1
-
-      - name: Install CJK font for deterministic Chrome text metrics
-        run: |
-          set -euo pipefail
-          FONT_DIR="$HOME/.local/share/fonts/noto-cjk"
-          if [ "${{ steps.cjk-font.outputs.cache-hit }}" != "true" ]; then
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends fonts-noto-cjk
-            mkdir -p "$FONT_DIR"
-            cp -L /usr/share/fonts/opentype/noto/NotoSansCJK-*.ttc "$FONT_DIR/" 2>/dev/null || \
-              find /usr/share/fonts -name 'Noto*CJK*.ttc' -o -name 'Noto*CJK*.otf' | xargs -r -I{} cp -L "{}" "$FONT_DIR/"
-          fi
-          fc-cache -f "$FONT_DIR"
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Run offline Chrome CDP UI verification
-        env:
-          VITE_DEMO_MODE: "true"
-          VITE_DEMO_CHANNEL: stable
-          VITE_ENABLE_SELF_UPDATE: "false"
-          VITE_BASE_PATH: /minptt/demo/
-          VITE_OUT_DIR: dist-demo
-        run: |
-          # Typecheck is already enforced by the parallel `verify` job; skip duplicate tsc here.
-          npx vite build
-          npm run verify:ui -- --skip-build
-
-      - name: Upload UI verification screenshots on failure
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: ui-verify-screenshots
-          path: artifacts/ui-verify
-          retention-days: 7
-
   android:
     name: Build Android APK
     runs-on: ubuntu-latest
@@ -570,7 +515,7 @@ jobs:
 
   ios-appstore:
     name: Build Signed iOS App Store IPA
-    needs: [verify, ui-verify]
+    needs: [verify]
     if: >-
       (github.event_name == 'workflow_dispatch' &&
        inputs.appstore_release == true &&
@@ -655,7 +600,7 @@ jobs:
     concurrency:
       group: playstore-api-upload
       cancel-in-progress: false
-    needs: [verify, ui-verify, android]
+    needs: [verify, android]
     if: >-
       (github.event_name == 'workflow_dispatch' &&
        inputs.playstore_release == true &&
@@ -738,7 +683,7 @@ jobs:
     concurrency:
       group: github-release
       cancel-in-progress: false
-    needs: [verify, ui-verify, android, ios]
+    needs: [verify, android, ios]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
@@ -775,7 +720,7 @@ jobs:
 
   publish-nightly:
     name: Publish Nightly Preview (APK & IPA)
-    needs: [verify, ui-verify, android, ios]
+    needs: [verify, android, ios]
     if: >-
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&

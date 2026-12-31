@@ -5,8 +5,8 @@
 > **分工原則**：CI 已透過四層自動化覆蓋絕大多數邏輯、協定、版面與原生殼層回歸：
 > - **離線單元與合約測試（`npm run test`）**：1,300+ 項解析器、Store、多封包 BBS 狀態機、Native bridge 合約（含 `NSCameraUsageDescription` 與發佈 workflow 隔離）與防 DDoS 測試。
 > - **真實 Docker `pttbbs` + 全端瀏覽器 E2E（`.github/workflows/bbs-e2e.yml`）**：同時跑 `classic` 與 `CONFIG_NEST` 真實 `mbbsd` + `svc` 容器（0 正式站流量），除了 `docker.integration.test.ts` 完整 BBS 協定外，還執行 `scripts/verify-fullstack-bbs.mjs`（Chrome CDP + Docker `pttbbs` + 假延遲 404／舊列表 `www.ptt.cc`），一條龍驗證「UI 登入 → 發文樂觀出現 → 404 立刻開啟 → 立刻推文 → 200 去重 → 刪文 → 舊快取重整與整頁重開 tombstone 不復活不重複」。
-> - **真實 Chrome CDP UI E2E（`npm run verify:ui`，已接入 `mobile.yml` `ui-verify`）**：100% 離線驗證手機／平板／桌面、深色／OLED／淺色主題、字體縮放、隱藏熱門縮圖開關、看板模式／ANSI 誤判、500 樓捲動與 Lightbox 關閉無殘留遮罩、`(無標題)` 文章、同標題上色、連結預覽與 0 `console.error`。
-> - **真實原生模擬器 E2E（`.github/workflows/native-verify.yml`）**：在改動原生層或 `v*` tag 時以獨立測試包（絕不與發佈包共用）跑真實 `xcode-27` iOS Simulator（`npm run verify:ios`）與 `ubuntu-latest` KVM Android Emulator（`npm run verify:android`），涵蓋安裝冷啟動、版號、Keychain/Keystore、allowlist/SSRF、GIF 清 EXIF（保留 2-frame 動圖並拒偽裝 JPEG）、輸入框聚焦不放大、`BottomSheet` 硬體返回鍵關閉、Android 單返回存活／逾 2 秒重置／雙返回退出，以及分享面板啟動；手動觸發 `workflow_dispatch`（`live_http=true`）或於改動 HTTPS／媒體程式碼時在本機執行 `npm run verify:ios:live`／`npm run verify:android:live` 才會跑無 BBS 登入的真實 HTTPS 檢查（`www.ptt.cc`、`saveImage`、`shortenUrl`、PNG + 2-frame GIF 上傳、`fetchLinkPreview`、`openBrowser`），避免雲端機房 IP 封鎖或無頭模擬器相簿／DNS 抖動導致 `v*` tag 誤報。
+> - **真實 Chrome CDP UI E2E（本機 `npm run verify:ui`，不阻斷 GitHub 發版）**：100% 離線驗證手機／平板／桌面、深色／OLED／淺色主題、字體縮放、隱藏熱門縮圖開關、看板模式／ANSI 誤判、500 樓捲動與 Lightbox 關閉無殘留遮罩、`(無標題)` 文章、同標題上色、連結預覽與 0 `console.error`；改動 UI／CSS／解析器或發版前於本機執行。
+> - **真實原生模擬器 E2E（本機 `npm run verify:ios`／`npm run verify:android`；`.github/workflows/native-verify.yml` 僅保留手動 `workflow_dispatch`）**：在改動原生層或發版前以獨立測試包（絕不與發佈包共用）於本機跑真實 iOS Simulator 與 Android Emulator（約 1.5 分鐘，無雲端機房 IP 封鎖或排隊問題），涵蓋安裝冷啟動、版號、Keychain/Keystore、allowlist/SSRF、GIF 清 EXIF（保留 2-frame 動圖並拒偽裝 JPEG）、輸入框聚焦不放大、`BottomSheet` 硬體返回鍵關閉、Android 單返回存活／逾 2 秒重置／雙返回退出，以及分享面板啟動；改動 HTTPS／媒體程式碼時另於本機執行 `npm run verify:ios:live`／`npm run verify:android:live`（0 BBS 登入）驗證 `www.ptt.cc`、`saveImage`、`shortenUrl`、PNG + 2-frame GIF 上傳、`fetchLinkPreview` 與 `openBrowser`。
 >
 > **人工實機驗證**只需專注於模擬器與 Docker **物理上測不到**的項目：商店正式簽章與覆蓋升級、iPhone 實體相機拍照、以及正式站 `wss://ws.ptt.cc/bbs`（受 PTT DDoS/BOT 政策限制不可由 CI 登入）。
 
@@ -14,7 +14,7 @@
 
 ## 0. 發版前精簡人工必測（約 1 分鐘）
 
-> 若 `mobile.yml`、`bbs-e2e.yml` 與 `native-verify.yml` 皆為綠色（有改動 HTTPS／圖床／存圖時另跑本機 `verify:ios:live`／`verify:android:live` 或 `live_http=true`），**發版前只需完成以下 2 項**：
+> 若 `mobile.yml`（與有改動 `src/bbs/` 時的 `bbs-e2e.yml`）皆為綠色，且對應的本機 `verify:ui`／`verify:ios`／`verify:android` 已於發版前通過（有改動 HTTPS／圖床／存圖時另跑本機 `verify:ios:live`／`verify:android:live`），**發版前只需完成以下 2 項**：
 
 1. **商店簽章包安裝與覆蓋升級（`T0-1` / `T0-5`）**：從 TestFlight / Google Play Internal 覆蓋升級安裝，確認簽章正常、既有登入狀態未遺失、開頁無白屏閃退。*(若有改動相機權限或發文框，順便在實體 iPhone 點 1 次「拍照」確認權限對話框正常。)*
 2. **正式站 1 次連線 + 電腦雙登共存（`T0-2`）**：*(僅改動 `src/bbs/` 或原生 WebSocket 時)* 電腦開著 `term.ptt.cc`，手機不手動點登入直接重連或推文 1 次，確認正式站 Edge／Cloudflare 與 `wss://ws.ptt.cc/bbs` 行為正常且電腦端未被踢。
@@ -27,7 +27,7 @@
 
 | 門檻 | 條件 | 失敗處理 |
 | --- | --- | --- |
-| **CI 全綠** | `mobile.yml`（Verify、UI Snapshot & Layout E2E、Android APK、iOS IPA、Publish Nightly）、`bbs-e2e.yml`（`classic` + `nest` + 全端樂觀/tombstone E2E）、`native-verify.yml`（iOS Simulator + Android Emulator；`v*` tag 含 `live-http`）與 `pages.yml` 皆為綠色。 | **No-Go**，先修 CI。 |
+| **CI 與本機驗證全綠** | `mobile.yml`（Verify、Android APK、iOS IPA、Publish Nightly）、`pages.yml` 與（有改動 `src/bbs/` 時）`bbs-e2e.yml` 皆為綠色；且對應改動的本機 `verify:ui`／`verify:ios`／`verify:android` 已通過。 | **No-Go**，先修再發。 |
 | **精簡必測（約 1 分鐘）** | 第 0 節 2 項 **100% 通過**；若跳過 CI 或遇到特殊平台改動再補跑下方對應細項。 | **No-Go**，禁止發版。 |
 | **Tier 1（核心與新功能，約 15 分鐘）** | 全數通過；若僅有不影響登入／資料／閃退的已知 P2，須明確記錄於 Issue。 | 出現 P0/P1 則 **No-Go**。 |
 | **Tier 2（平台專屬與邊界）** | 重大版本（minor）或修改到 `PttNativePlugin`、`Info.plist`、`MainActivity`、`AppBridgeViewController`、多帳號、Web PWA 時，必測對應項目。 | 改動到原生層但未實機測過對應平台 → 暫緩發版。 |
@@ -131,7 +131,7 @@
 
 ### `T1-3` 發文框草稿、圖片上傳與權限提示
 - [ ] **編輯草稿防覆蓋**：開啟一篇自己文章的編輯畫面，**只改標題**、關閉不送出 → 重開確認標題草稿還在，且不會在之後把其他裝置修改過的內文蓋回舊版。
-- [ ] **圖片上傳與取消**：在發文框上傳 1 張 JPEG/PNG 與 1 張動圖 GIF，皆能正常插入連結且 GIF 仍會動；上傳進行中「發表／送出」按鈕為**禁用**；若上傳中途點關閉，不閃錯誤提示也不會把連結插進別的視窗。 *(`✅ CI 自動驗證：native-verify.yml` 離線驗證 GIF 2-frame 清 EXIF 與拒偽裝 JPEG，`v*` tag `--live-http` 驗證真實 PNG + 2-frame GIF 上傳)*
+- [ ] **圖片上傳與取消**：在發文框上傳 1 張 JPEG/PNG 與 1 張動圖 GIF，皆能正常插入連結且 GIF 仍會動；上傳進行中「發表／送出」按鈕為**禁用**；若上傳中途點關閉，不閃錯誤提示也不會把連結插進別的視窗。 *(`✅ 本機驗證：verify:ios`／`verify:android` 離線驗證 GIF 2-frame 清 EXIF 與拒偽裝 JPEG，`verify:ios:live`／`verify:android:live` 驗證真實 PNG + 2-frame GIF 上傳)*
 - [ ] **縮網址**：貼入長網址點縮網址，正常替換且中途關閉不報錯。
 - [ ] **發文權限限制**：在自己無發文權限的看板按發文，應**立刻**看到 `無法發文: ...`／`未達看板發文限制: ...` 實際原因（而非等 6 秒泛用逾時）。 *(`✅ CI 自動驗證：Docker pttbbs E2E` `TestLock`)*
 
@@ -166,14 +166,14 @@
 - [ ] *(若有 2FA 帳號)* 2FA 驗證碼輸入與登入完成正常。
 - [ ] *(若同時開滿 3+ 連線達上限)* 應明確提示「已超過最大重複登入」並詢問是否刪除其他連線。
 
-### `T2-2` iOS 原生專屬檢查 *(`✅ 除實體相機外皆已由 native-verify.yml iOS Simulator 覆蓋`)*
+### `T2-2` iOS 原生專屬檢查 *(`✅ 除實體相機外皆已由本機 verify:ios iOS Simulator 覆蓋`)*
 - [ ] 聚焦任何輸入框（搜尋、快推、發文、登入），畫面**不會**自動放大且卡住。
 - [ ] 鍵盤彈出與收起時，外層視窗不會出現多餘橡皮筋捲動或底部工具列錯位。
 - [ ] 閱讀文章時搖晃手機，**不會**跳出「還原輸入」系統警告。
 - [ ] 點擊外部連結以 `SFSafariViewController` 開啟；點分享按鈕正常叫出 iOS 系統分享面板。
 - [ ] 系統「動態字體」調整後，App 字級比例自然無破版。
 
-### `T2-3` Android 原生專屬檢查 *(`✅ CI 自動驗證：native-verify.yml Android Emulator`)*
+### `T2-3` Android 原生專屬檢查 *(`✅ 已由本機 verify:android Android Emulator 覆蓋`)*
 - [ ] 在首頁根畫面（「熱門」或自訂啟動頁為看板時的看板根畫面）按一次系統返回鍵／滑動返回，**不會退出 App**，而是顯示「再返回一次即可退出」提示；2 秒內再返回一次才退出 App，超過 2 秒再按會重新提示而非直接退出。
 - [ ] 開啟 Lightbox、作者選單、更多選單或標記跳轉列時，按返回鍵依序逐層關閉。
 - [ ] 進入特定看板後按返回鍵回到看板清單。

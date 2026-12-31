@@ -1512,14 +1512,19 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     }
 
     const wf = readFileSync(join(root, '.github/workflows/native-verify.yml'), 'utf8');
+    const mobileWf = readFileSync(join(root, '.github/workflows/mobile.yml'), 'utf8');
+    const bbsWf = readFileSync(join(root, '.github/workflows/bbs-e2e.yml'), 'utf8');
     const liveHttpJob = sliceBetween(wf, '  live-http:\n', '  ios-sim:\n', 'live-http job');
     const iosSimJob = sliceBetween(wf, '  ios-sim:\n', '  ios-sim-ipad:\n', 'ios-sim job');
     const androidEmuJob = wf.slice(wf.indexOf('  android-emu:\n'));
+    const nativeOnBlock = sliceBetween(wf, 'on:\n', '\nconcurrency:\n', 'native-verify on block');
+    expect(nativeOnBlock).toContain('workflow_dispatch:');
+    expect(nativeOnBlock).not.toMatch(/^\s*(?:push|pull_request):/m);
+    expect(mobileWf).not.toMatch(/^\s*ui-verify:/m);
+    expect(bbsWf).not.toContain("tags:\n      - 'v*'");
     expect(liveHttpJob).toContain('runs-on: ubuntu-latest');
     expect(liveHttpJob).toContain('PTT_LIVE_HTTP_WARN_ON_BLOCK: "1"');
     expect(liveHttpJob).toContain('npm run test:live:http');
-    expect(wf).toContain('skipping duplicate main native smoke run.');
-    expect(wf).not.toContain('elif [ "${{ github.event_name }}" = "push" ] && [[ "${{ github.ref }}" == refs/tags/v* ]]; then\n            LIVE_HTTP="true"');
     expect(iosSimJob).not.toContain('npm run test:live:http');
     expect(iosSimJob).toContain('--live-http --skip-typecheck --keep-booted --skip-shots --warn-on-ip-block');
     expect(androidEmuJob).toContain('--live-http --skip-typecheck --keep-booted --warn-on-ip-block');

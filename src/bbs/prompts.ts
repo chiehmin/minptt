@@ -366,6 +366,55 @@ export function isMailDeleteConfirmPrompt(lines: string[]): boolean {
  * `[S/V]儲存`, `(S)儲存`) anchored strictly to top (0..2) and bottom (22..23) rows while
  * excluding active `vedit` editor screens so draft text can never spoof the save menu.
  */
+/**
+ * Detects `pttbbs` `mbbsd/edit.c:write_header()`'s anonymous-board ID prompt
+ * (`getdata_str(3, 0, "請輸入你想用的ID...")`) printed on row 3 beneath `【檔案處理】`
+ * (plus rows 0..2 / 21..23 fallback for legacy/mock prompts), excluding list chrome.
+ */
+export function isAnonymousIdPrompt(lines: readonly string[]): boolean {
+  const arr = lines as string[];
+  if (
+    isMainMenuScreen(arr) ||
+    isBoardListScreen(arr) ||
+    hasBoardListChrome(arr) ||
+    hasMailListChrome(arr) ||
+    isArticleReaderScreen(arr) ||
+    isEditorScreen(arr)
+  ) {
+    return false;
+  }
+  const header = `${lines[0] ?? ''}\n${lines[1] ?? ''}`;
+  const inSaveMenuBody =
+    header.includes('檔案處理') && (lines[3] ?? '').includes('請輸入你想用的ID');
+  return inSaveMenuBody || getTopBottomPromptText(lines).includes('請輸入你想用的ID');
+}
+
+/**
+ * Detects `pttbbs` `mbbsd/edit.c:write_header()`'s anonymous-board author confirmation
+ * (`mvprints(3, 0, "使用名稱: %s")` + `getdata(4, 0, "確定[y/N]? ")`) beneath `【檔案處理】`.
+ */
+export function isAnonymousConfirmPrompt(lines: readonly string[]): boolean {
+  const arr = lines as string[];
+  if (
+    isMainMenuScreen(arr) ||
+    isBoardListScreen(arr) ||
+    hasBoardListChrome(arr) ||
+    hasMailListChrome(arr) ||
+    isArticleReaderScreen(arr) ||
+    isEditorScreen(arr)
+  ) {
+    return false;
+  }
+  const header = `${lines[0] ?? ''}\n${lines[1] ?? ''}`;
+  const row3 = lines[3] ?? '';
+  const row4 = lines[4] ?? '';
+  return (
+    header.includes('檔案處理') &&
+    row3.includes('使用名稱') &&
+    (row4.includes('確定[y/N]') || row4.includes('確定[Y/n]'))
+  );
+}
+
 export function isVeditSaveMenuScreen(lines: string[]): boolean {
   if (
     isMainMenuScreen(lines) ||
@@ -373,7 +422,9 @@ export function isVeditSaveMenuScreen(lines: string[]): boolean {
     hasBoardListChrome(lines) ||
     hasMailListChrome(lines) ||
     isArticleReaderScreen(lines) ||
-    isEditorScreen(lines)
+    isEditorScreen(lines) ||
+    isAnonymousIdPrompt(lines) ||
+    isAnonymousConfirmPrompt(lines)
   ) {
     return false;
   }
@@ -1980,8 +2031,9 @@ export interface MyCommentScreenRow extends MyCommentEntry {
 const MY_COMMENT_ROW_RE =
   /^\s*([●>])?\s*([-!~])?\s*(\d+)(?:F|樓)?\s*(?:\|\s*)?([A-Za-z0-9_.-]{2,20})(?:\s*\|\s*|\s+)?(.*)$/;
 
-const DELETED_PREVIEW_RE = /^(?:\(已刪除\)|（已刪除）|\[已刪除\]|此留言已(?:由作者)?刪除)/;
-const REMOVED_PREVIEW_RE = /^(?:\(已移除\)|（已移除）|\[已移除\]|此留言已被(?:板主)?移除)/;
+// pttbbs mbbsd/psb.c:psb_comment_gone() renders angle-bracket `<已刪除>` / `<已移除>`.
+const DELETED_PREVIEW_RE = /^(?:\(已刪除\)|（已刪除）|\[已刪除\]|<已刪除>|此留言已(?:由作者)?刪除)/;
+const REMOVED_PREVIEW_RE = /^(?:\(已移除\)|（已移除）|\[已移除\]|<已移除>|此留言已被(?:板主)?移除)/;
 
 /**
  * Parses visible rows (2..21) of pttbbs `psb_comment_editor` (`我的留言`, `.header_lines = 2, .footer_lines = 2`)

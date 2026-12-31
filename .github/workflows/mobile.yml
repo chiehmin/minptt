@@ -91,6 +91,12 @@ jobs:
           node-version: "24"
           cache: "npm"
 
+      - name: Install CJK font for deterministic Chrome text metrics
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+          fc-cache -f
+
       - name: Install dependencies
         run: npm ci
 

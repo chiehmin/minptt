@@ -22,6 +22,8 @@ import {
   hasEmptyFavoritesMarker,
   hasMailListChrome,
   isAddFavoritePrompt,
+  isAnonymousConfirmPrompt,
+  isAnonymousIdPrompt,
   isArticleReaderScreen,
   isBoardListScreen,
   isDeleteConfirmPrompt,
@@ -1264,6 +1266,8 @@ describe('BBS 24x80 bottom-line prompt detection', () => {
       4: '     ~ 7 demo         已編輯的留言',
       5: '      12 demo         (已刪除)',
       6: '     !15 demo         [已移除] 違反板規',
+      7: '      18 demo         <已刪除>',
+      8: '      21 demo         <已移除>',
       23: ' 我的留言  (Enter)修改 (d)刪除 (PgUp)上頁 (PgDn)下頁          (←)離開 (h)說明',
     });
     expect(parseMyCommentsScreen(myComments)).toEqual([
@@ -1272,11 +1276,58 @@ describe('BBS 24x80 bottom-line prompt detection', () => {
       { floor: 7, userId: 'demo', preview: '已編輯的留言' },
       { floor: 12, userId: 'demo', preview: '(已刪除)', isDeleted: true },
       { floor: 15, userId: 'demo', preview: '[已移除] 違反板規', isRemoved: true },
+      { floor: 18, userId: 'demo', preview: '<已刪除>', isDeleted: true },
+      { floor: 21, userId: 'demo', preview: '<已移除>', isRemoved: true },
     ]);
     const rows = parseMyCommentsScreenRows(myComments);
     expect(rows[0]).toMatchObject({ row: 2, isCursor: true, floor: 1 });
     expect(rows[1]).toMatchObject({ row: 3, isCursor: false, floor: 2 });
     expect(rows[2]).toMatchObject({ row: 4, isCursor: false, floor: 7 });
+    expect(rows[5]).toMatchObject({ row: 7, floor: 18, preview: '<已刪除>', isDeleted: true });
+    expect(rows[6]).toMatchObject({ row: 8, floor: 21, preview: '<已移除>', isRemoved: true });
+  });
+
+  it('detects real pttbbs write_header() row-3 anonymous ID & row-4 confirm prompts and excludes them from save menu', () => {
+    const anonIdDef = makeScreen({
+      0: '【檔案處理】',
+      1: '[S/V]發文 (T)改標題 (A)放棄 (E)繼續 (R/W/D)讀寫刪暫存檔',
+      2: '確定要儲存檔案嗎？ s',
+      3: '請輸入你想用的ID，或直接按[Enter]暱名，或按[r][R]用真名：',
+    });
+    expect(isAnonymousIdPrompt(anonIdDef)).toBe(true);
+    expect(isAnonymousConfirmPrompt(anonIdDef)).toBe(false);
+    expect(isVeditSaveMenuScreen(anonIdDef)).toBe(false);
+
+    const anonConfirm = makeScreen({
+      0: '【檔案處理】',
+      1: '[S/V]發文 (T)改標題 (A)放棄 (E)繼續 (R/W/D)讀寫刪暫存檔',
+      2: '確定要儲存檔案嗎？ s',
+      3: '使用名稱: Anonymous',
+      4: '確定[y/N]? ',
+    });
+    expect(isAnonymousIdPrompt(anonConfirm)).toBe(false);
+    expect(isAnonymousConfirmPrompt(anonConfirm)).toBe(true);
+    expect(isVeditSaveMenuScreen(anonConfirm)).toBe(false);
+
+    // Article titles or editor body text on row 3 must never spoof anonymous prompts.
+    const boardSpoof = makeScreen({
+      0: '【板主:sysop】              [測試] 看板《Test》',
+      1: '[←]離開 [→]閱讀 [Ctrl-P]發表文章',
+      2: '   編號   日 期 作  者       文  章  標  題',
+      3: '●     1 12/31 demo         請輸入你想用的ID 使用名稱: demo',
+      4: '      2 12/31 demo         確定[y/N]?',
+      23: ' 文章選讀  (y)回應(X)推文(^X)轉錄 [←]離開',
+    });
+    expect(isAnonymousIdPrompt(boardSpoof)).toBe(false);
+    expect(isAnonymousConfirmPrompt(boardSpoof)).toBe(false);
+
+    const editorSpoof = makeScreen({
+      0: '【檔案處理】',
+      3: '請輸入你想用的ID',
+      23: '編輯文章 (^X)存檔 輔助說明',
+    });
+    expect(isAnonymousIdPrompt(editorSpoof)).toBe(false);
+    expect(isAnonymousConfirmPrompt(editorSpoof)).toBe(false);
   });
 
   it('matches live PTT2 CONFIG_NEST rows (文章列表, 文章資訊, 留言 1/15, partial vans buffer)', () => {

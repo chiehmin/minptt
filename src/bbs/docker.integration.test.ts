@@ -723,6 +723,9 @@ describe.skipIf(!RUN_DOCKER_BBS)('Real Docker pttbbs E2E integration', () => {
         isAnonymousRequiredError(undefErr),
         `Expected AnonymousBoardRequiredError, got ${String(undefErr)}\n${undefScreen}`,
       ).toBe(true);
+      // Real pttbbs write_header() cannot abort via Ctrl-C; verify we tore down the trapped
+      // transport instead of typing `a` into the ID prompt or leaving the session wedged.
+      expect(undefScreen).not.toContain('使用名稱: a');
       if (beforeAnon !== null) {
         const afterAnon = listBoardArticleFilesFromContainer('TestAnon');
         expect(afterAnon?.length).toBe(beforeAnon.length);
@@ -1271,14 +1274,19 @@ describe.skipIf(!RUN_DOCKER_BBS)('Real Docker pttbbs E2E integration', () => {
           expect(raw).toContain('作者自留的測試留言');
         }
 
-        // Delete the only own comment -> listMyComments returns [] again.
+        // Delete the only own comment -> pttbbs keeps `<已刪除>` tombstone; must be flagged isDeleted.
         await withScreenDump(s, 'delete only own comment', () =>
           s.deleteMyComment('TestNest', aid, 1),
         );
-        const emptyAfter = await withScreenDump(s, 'listMyComments after delete all', () =>
+        const afterDelete = await withScreenDump(s, 'listMyComments after delete all', () =>
           s.listMyComments('TestNest', aid),
         );
-        expect(emptyAfter).toEqual([]);
+        expect(afterDelete).toEqual([
+          { floor: 1, userId: USER1, preview: '<已刪除>', isDeleted: true },
+        ]);
+        await expect(
+          s.editMyComment('TestNest', aid, 1, '不可修改已刪除留言'),
+        ).rejects.toThrow(/已刪除/);
 
         await withScreenDump(s, 'delete TestNest author edit post', () =>
           s.deleteArticle('TestNest', aid),

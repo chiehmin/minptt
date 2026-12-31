@@ -12168,6 +12168,172 @@ describe('PttBbsSession protocol state machine', () => {
       }
     });
 
+    it('handles real pttbbs write_header() row-3/4 anonymous prompts, optional-anon real-ID protection, and trapped Ctrl-C teardown', async () => {
+      let defanony = true;
+      let forceShownName: string | null = null;
+      let stage = 'user';
+      const sent: string[] = [];
+      let publishedAuthor: string | null = null;
+      let closedCount = 0;
+
+      const env = installMockWs((text, ws) => {
+        sent.push(text);
+        if (stage === 'user' && text.includes(',')) {
+          stage = 'pass';
+          ws.emitScreen({ 20: '請輸入您的密碼：' });
+        } else if (stage === 'pass') {
+          stage = 'main';
+          ws.emitScreen(MAIN_MENU_SCREEN);
+        } else if (stage === 'main' && text === 's') {
+          stage = 'sel_board';
+          ws.emitScreen({ 0: '【 選擇看板 】', 1: '請輸入看板名稱:' });
+        } else if (stage === 'sel_board' && text.endsWith('\r')) {
+          stage = 'board';
+          ws.emitScreen(BOARD_LIST_SCREEN);
+        } else if (stage === 'board' && text === '\x10') {
+          stage = 'post_title';
+          ws.emitScreen({ 19: '發表文章於【 Test 】 看板', 22: '標題：' });
+        } else if (stage === 'board' && text.includes('\x1b[D')) {
+          stage = 'main';
+          ws.emitScreen(MAIN_MENU_SCREEN);
+        } else if (stage === 'post_title' && text.endsWith('\r')) {
+          stage = 'editor';
+          ws.emitScreen({ 0: '編輯文章', 23: '編輯文章 (^X)存檔 輔助說明' });
+        } else if (stage === 'editor' && text === '\x18') {
+          stage = 'save_menu';
+          ws.emitScreen({
+            0: '【檔案處理】',
+            1: '[S/V]發文 (T)改標題 (A)放棄 (E)繼續 (R/W/D)讀寫刪暫存檔',
+            2: '確定要儲存檔案嗎？ ',
+          });
+        } else if (stage === 'save_menu' && text === 's\r') {
+          // Real pttbbs mbbsd/edit.c:1870 writes row 3 (split packet after row-2 echo).
+          stage = 'anon_id';
+          ws.emitScreen({
+            0: '【檔案處理】',
+            1: '[S/V]發文 (T)改標題 (A)放棄 (E)繼續 (R/W/D)讀寫刪暫存檔',
+            2: '確定要儲存檔案嗎？ s',
+          });
+          setTimeout(() => {
+            ws.emitScreen({
+              0: '【檔案處理】',
+              1: '[S/V]發文 (T)改標題 (A)放棄 (E)繼續 (R/W/D)讀寫刪暫存檔',
+              2: '確定要儲存檔案嗎？ s',
+              3: defanony
+                ? '請輸入你想用的ID，或直接按[Enter]暱名，或按[r][R]用真名：'
+                : '請輸入你想用的ID，也可直接按[Enter]或[r]或[R]使用原ID：',
+            });
+          }, 20);
+        } else if (stage === 'anon_id') {
+          // Real pttbbs ignores Ctrl-C inside write_header()'s do/while loop!
+          if (text === '\x03') return;
+          if (text.endsWith('\r')) {
+            const raw = text.slice(0, -1).trim();
+            const resolved =
+              forceShownName ??
+              (raw.toLowerCase() === 'r'
+                ? 'demo'
+                : raw === ''
+                  ? defanony
+                    ? 'Anonymous'
+                    : 'demo'
+                  : raw);
+            publishedAuthor = resolved;
+            stage = 'anon_confirm';
+            ws.emitScreen({
+              0: '【檔案處理】',
+              1: '[S/V]發文 (T)改標題 (A)放棄 (E)繼續 (R/W/D)讀寫刪暫存檔',
+              2: '確定要儲存檔案嗎？ s',
+              3: `使用名稱: ${resolved}`,
+              4: '確定[y/N]? ',
+            });
+          }
+        } else if (stage === 'anon_confirm' && text === 'y\r') {
+          stage = 'board';
+          ws.emitScreen(BOARD_LIST_SCREEN);
+        }
+      });
+      cleanup = env.restore;
+
+      vi.useFakeTimers();
+      try {
+        const loginFresh = async (s: PttBbsSession) => {
+          stage = 'user';
+          const p = s.login('demo', 'secret', { remember: false });
+          await vi.advanceTimersByTimeAsync(20);
+          const ws = env.getWs();
+          const origClose = ws.close.bind(ws);
+          ws.close = (...args: Parameters<typeof origClose>) => {
+            closedCount++;
+            return origClose(...args);
+          };
+          ws.emitScreen({ 20: '請輸入代號，或以 guest 參觀：' });
+          await vi.advanceTimersByTimeAsync(200);
+          await p;
+        };
+
+        // 1. Optional-anonymous board (!defanony): anonymous: true MUST send 'Anonymous\r' (not '\r').
+        defanony = false;
+        const s = new PttBbsSession();
+        await loginFresh(s);
+        sent.length = 0;
+        const optAnonP = s.postArticle({ board: 'Test', title: 'Opt', body: 'hi', anonymous: true });
+        await vi.advanceTimersByTimeAsync(3_000);
+        await optAnonP;
+        expect(sent).toContain('Anonymous\r');
+        expect(sent).toContain('y\r');
+        expect(publishedAuthor).toBe('Anonymous');
+
+        // 2. Default-anonymous board: anonymous: false sends 'r\r' and confirms row-4 確定[y/N]?.
+        defanony = true;
+        sent.length = 0;
+        const realP = s.postArticle({ board: 'Test', title: 'Real', body: 'hi', anonymous: false });
+        await vi.advanceTimersByTimeAsync(3_000);
+        await realP;
+        expect(sent).toContain('r\r');
+        expect(sent).toContain('y\r');
+        expect(publishedAuthor).toBe('demo');
+
+        // 3. Privacy guard: if server echoes real ID when anonymous: true, refuse 'y\r' and tear down transport.
+        forceShownName = 'demo';
+        sent.length = 0;
+        const prevClosed = closedCount;
+        const leakP = s
+          .postArticle({ board: 'Test', title: 'Leak', body: 'hi', anonymous: true })
+          .catch((e) => e as Error);
+        await vi.advanceTimersByTimeAsync(3_000);
+        expect(asError(await leakP).message).toContain('避免身分外洩');
+        expect(sent).not.toContain('y\r');
+        expect(closedCount).toBeGreaterThan(prevClosed);
+        forceShownName = null;
+
+        // 4. anonymous: undefined when server ignores Ctrl-C: never sends 'a\r', tears down transport, keeps saved creds.
+        await loginFresh(s);
+        (s as unknown as { hasSavedCredentials: boolean; savedUsername: string }).hasSavedCredentials = true;
+        (s as unknown as { savedUsername: string }).savedUsername = 'demo';
+        sent.length = 0;
+        publishedAuthor = null;
+        const prevClosed2 = closedCount;
+        const undefP = s
+          .postArticle({ board: 'Test', title: 'Undef', body: 'hi' })
+          .catch((e) => e as Error);
+        await vi.advanceTimersByTimeAsync(3_000);
+        const undefErr = asError(await undefP);
+        expect(undefErr.name).toBe('AnonymousBoardRequiredError');
+        expect(sent).toContain('\x03');
+        expect(sent).not.toContain('a\r');
+        expect(sent).not.toContain('y\r');
+        expect(publishedAuthor).toBeNull();
+        expect(closedCount).toBeGreaterThan(prevClosed2);
+        expect(s.getSnapshot().hasSavedCredentials).toBe(true);
+        expect(s.getSnapshot().accountState).toBe('offline_ready');
+
+        s.disconnect(false);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it('replyArticle rejects when (F)看板 is absent and waits for KEY_CTRL_Y echo before typing custom title', async () => {
       let allowBoardReply = false;
       let stage = 'user';

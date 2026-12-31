@@ -27,10 +27,10 @@ Follow these steps strictly in order when cutting release `vX.Y.Z`. Never mentio
 
 ```bash
 node scripts/sync-version.mjs X.Y.Z
-npm run version:check && npm run typecheck && npm run test && npm run build:mobile && npm run build
+npm run version:check && npm run typecheck && npm run test && npm run build:mobile && npm run build && npm run perf -- --skip-build
 ```
 
-All 9 tracked version files must match and every check must exit `0` before committing.
+All 9 tracked version files must match and every check must exit `0` before committing (if legitimate multi-release bundle growth pushes `bundle.*` over the 5% gate against a stale `scripts/perf/baseline.json`, refresh it first with `npm run perf:update` and remember Ubuntu CI `gzip` can sit ~1 KiB higher than macOS).
 
 ## 3. Commit, Tag & Push
 

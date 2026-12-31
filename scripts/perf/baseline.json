@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "version": "0.5.1",
-  "gitSha": "b071800f0bd0",
-  "capturedAt": "2026-12-30T10:31:48.796Z",
+  "version": "0.5.10",
+  "gitSha": "fb4d06f52f50",
+  "capturedAt": "2026-12-31T07:57:31.086Z",
   "node": "v25.9.0",
   "platform": "darwin-arm64",
   "fixture": {
@@ -116,155 +116,155 @@
       "max": 0
     },
     "cpu.searchAllBoards.exact50": {
-      "value": 2.642,
-      "p95": 2.747,
+      "value": 2.739,
+      "p95": 2.881,
       "unit": "ms",
       "kind": "ms",
       "lowerIsBetter": true
     },
     "cpu.searchAllBoards.cjk50": {
-      "value": 2.885,
-      "p95": 3.083,
+      "value": 2.887,
+      "p95": 2.976,
       "unit": "ms",
       "kind": "ms",
       "lowerIsBetter": true
     },
     "cpu.searchAllBoards.miss50": {
-      "value": 2.535,
-      "p95": 2.598,
+      "value": 2.571,
+      "p95": 2.636,
       "unit": "ms",
       "kind": "ms",
       "lowerIsBetter": true
     },
     "cpu.demoSearch2000.recommend100": {
-      "value": 0.329,
-      "p95": 0.374,
+      "value": 0.31,
+      "p95": 0.373,
       "unit": "ms",
       "kind": "ms",
       "lowerIsBetter": true
     },
     "cpu.demoSearch2000.comboAuthor": {
-      "value": 0.335,
-      "p95": 0.377,
+      "value": 0.34,
+      "p95": 0.391,
       "unit": "ms",
       "kind": "ms",
       "lowerIsBetter": true
     },
     "cpu.demoSearch2000.thread": {
-      "value": 0.454,
-      "p95": 0.488,
+      "value": 0.458,
+      "p95": 0.513,
       "unit": "ms",
       "kind": "ms",
       "lowerIsBetter": true
     },
     "cpu.filter2000.comboKeyword20": {
-      "value": 4.085,
-      "p95": 4.125,
+      "value": 4.11,
+      "p95": 4.172,
       "unit": "ms",
       "kind": "ms",
       "lowerIsBetter": true
     },
     "cpu.queryHelpers.10k": {
-      "value": 9.135,
-      "p95": 9.451,
+      "value": 9.192,
+      "p95": 9.712,
       "unit": "ms",
       "kind": "ms",
       "lowerIsBetter": true
     },
     "cpu.rankHotArticles.2000": {
-      "value": 1.359,
-      "p95": 1.494,
+      "value": 1.367,
+      "p95": 1.506,
       "unit": "ms",
       "kind": "ms",
       "lowerIsBetter": true
     },
     "cpu.parseBoardPage.cheerio10x20": {
-      "value": 6.422,
-      "p95": 11.903,
+      "value": 6.292,
+      "p95": 11.923,
       "unit": "ms",
       "kind": "ms",
       "lowerIsBetter": true
     },
     "cpu.parseBoardPage.dom10x20": {
-      "value": 16.232,
-      "p95": 31.7,
+      "value": 16.725,
+      "p95": 32.715,
       "unit": "ms",
       "kind": "ms",
       "lowerIsBetter": true
     },
     "cpu.parseSearchPage.cheerio10x20": {
-      "value": 5.049,
-      "p95": 7.881,
+      "value": 5.214,
+      "p95": 8.266,
       "unit": "ms",
       "kind": "ms",
       "lowerIsBetter": true
     },
     "cpu.parseBoardClass.cheerio220": {
-      "value": 4.222,
-      "p95": 6.156,
+      "value": 4.514,
+      "p95": 7.513,
       "unit": "ms",
       "kind": "ms",
       "lowerIsBetter": true
     },
     "cpu.parseArticle.cheerioReal202kb": {
-      "value": 23.913,
-      "p95": 30.331,
+      "value": 24.824,
+      "p95": 27.898,
       "unit": "ms",
       "kind": "ms",
       "lowerIsBetter": true
     },
     "cpu.parseArticle.cheerio1500Pushes": {
-      "value": 51.599,
-      "p95": 53.152,
+      "value": 53.109,
+      "p95": 56.775,
       "unit": "ms",
       "kind": "ms",
       "lowerIsBetter": true
     },
     "cpu.parseArticle.dom1500Pushes": {
-      "value": 80.934,
-      "p95": 119.084,
+      "value": 90.395,
+      "p95": 145.771,
       "unit": "ms",
       "kind": "ms",
       "lowerIsBetter": true
     },
     "bundle.eagerJsRaw": {
-      "value": 801193,
+      "value": 838159,
       "unit": "B",
       "kind": "bytes",
       "lowerIsBetter": true
     },
     "bundle.eagerJsGzip": {
-      "value": 242130,
+      "value": 253686,
       "unit": "B",
       "kind": "bytes",
       "lowerIsBetter": true
     },
     "bundle.totalJsRaw": {
-      "value": 1448986,
+      "value": 1520814,
       "unit": "B",
       "kind": "bytes",
       "lowerIsBetter": true
     },
     "bundle.cssRaw": {
-      "value": 119498,
+      "value": 126146,
       "unit": "B",
       "kind": "bytes",
       "lowerIsBetter": true
     },
     "bundle.cssGzip": {
-      "value": 18964,
+      "value": 19958,
       "unit": "B",
       "kind": "bytes",
       "lowerIsBetter": true
     },
     "bundle.lazySessionRaw": {
-      "value": 205549,
+      "value": 215449,
       "unit": "B",
       "kind": "bytes",
       "lowerIsBetter": true
     },
     "bundle.lazySessionGzip": {
-      "value": 52236,
+      "value": 54487,
       "unit": "B",
       "kind": "bytes",
       "lowerIsBetter": true

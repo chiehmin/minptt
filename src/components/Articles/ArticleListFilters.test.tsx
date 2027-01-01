@@ -17,7 +17,14 @@ import {
   stepFilterDockScrollVisibility,
 } from './articleListUtils';
 import { getBoardCategorySeed } from '../../data/pttBoardCategorySeeds';
-import { areHotGroupedSectionPropsEqual, type HotGroupedSectionProps } from './HotGroupedSection';
+import { areHotGroupedSectionPropsEqual, PinnedArticleRow, type HotGroupedSectionProps } from './HotGroupedSection';
+import { ArticleRow } from './ArticleRow';
+import {
+  clearAllSearchHistory,
+  getSearchHistorySnapshot,
+  recordBoardArticleSearch,
+  SEARCH_HISTORY_STORAGE_KEY,
+} from '../../lib/searchHistory';
 import { articleIdToAid } from '../../../shared/aid';
 import { clearAllBackHandlers, dispatchBackButton } from '../../lib/backButton';
 
@@ -2592,6 +2599,226 @@ describe('ArticleList filters, search presets, #AID/URL jump, Escape, Over-18 & 
       view.unmount();
     } finally {
       window.matchMedia = origMatchMedia;
+    }
+  });
+
+  it('announces read/unread via sr-only on ArticleRow & PinnedArticleRow and omits deleted rows (#88)', () => {
+    const baseArt = makeArticle({
+      id: 'M.1735000099.A.A88',
+      title: '[情報] 無障礙已讀測試',
+      category: '情報',
+      cleanTitle: '無障礙已讀測試',
+      author: 'a11yUser',
+      pushRaw: '爆',
+      pushScore: 100,
+      date: '01/01',
+      isReply: true,
+    });
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    act(() => {
+      root.render(
+        <div>
+          <ArticleRow
+            article={baseArt}
+            selected={false}
+            read={false}
+            bookmarked={true}
+            isHotFeed={true}
+            showBoardBadge={true}
+            fontSize="md"
+            thumbKey="k1"
+            onSelect={vi.fn()}
+            onOpenActions={vi.fn()}
+            onLongPressTouchEnd={vi.fn()}
+            onThumbError={vi.fn()}
+          />
+          <ArticleRow
+            article={{ ...baseArt, id: 'M.1735000099.A.A89' }}
+            selected={false}
+            read={true}
+            isHotFeed={false}
+            fontSize="md"
+            thumbKey="k2"
+            onSelect={vi.fn()}
+            onOpenActions={vi.fn()}
+            onLongPressTouchEnd={vi.fn()}
+            onThumbError={vi.fn()}
+          />
+          <ArticleRow
+            article={{ ...baseArt, id: 'M.1735000099.A.DEL', isDeleted: true }}
+            selected={false}
+            read={true}
+            isHotFeed={false}
+            fontSize="md"
+            thumbKey="k3"
+            onSelect={vi.fn()}
+            onOpenActions={vi.fn()}
+            onLongPressTouchEnd={vi.fn()}
+            onThumbError={vi.fn()}
+          />
+          <PinnedArticleRow
+            article={{ ...baseArt, id: 'M.1735000099.A.P01', isPinned: true }}
+            selected={false}
+            read={false}
+            fontSize="md"
+            onSelect={vi.fn()}
+            onOpenActions={vi.fn()}
+            onLongPressTouchEnd={vi.fn()}
+          />
+          <PinnedArticleRow
+            article={{ ...baseArt, id: 'M.1735000099.A.P02', isPinned: true }}
+            selected={false}
+            read={true}
+            fontSize="md"
+            onSelect={vi.fn()}
+            onOpenActions={vi.fn()}
+            onLongPressTouchEnd={vi.fn()}
+          />
+          <PinnedArticleRow
+            article={{ ...baseArt, id: 'M.1735000099.A.P03', isPinned: true, isDeleted: true }}
+            selected={false}
+            read={false}
+            fontSize="md"
+            onSelect={vi.fn()}
+            onOpenActions={vi.fn()}
+            onLongPressTouchEnd={vi.fn()}
+          />
+        </div>,
+      );
+    });
+
+    const badges = Array.from(
+      container.querySelectorAll('[data-testid="article-row-read-status"]'),
+    );
+    expect(badges.map((b) => b.textContent)).toEqual(['未讀，', '已讀，', '未讀，', '已讀，']);
+    for (const b of badges) {
+      expect(b.className).toContain('sr-only');
+    }
+    const buttons = Array.from(container.querySelectorAll('button'));
+    expect(buttons).toHaveLength(6);
+    expect(buttons[0].textContent?.startsWith('未讀，')).toBe(true);
+    expect(buttons[0].textContent).toContain('無障礙已讀測試');
+    expect(buttons[0].textContent).toContain('a11yUser');
+    expect(buttons[0].textContent).toContain('Gossiping');
+    expect(buttons[0].textContent).toContain('01/01');
+    expect(buttons[1].textContent?.startsWith('已讀，')).toBe(true);
+    expect(buttons[2].querySelector('[data-testid="article-row-read-status"]')).toBeNull();
+    expect(buttons[5].querySelector('[data-testid="article-row-read-status"]')).toBeNull();
+
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  it('records, deduplicates, selects, removes, and clears board & global search history in BoardSearchSheet (#94)', () => {
+    clearAllSearchHistory();
+    recordBoardArticleSearch('NBA', 'Nuggets', { now: 1000 });
+    recordBoardArticleSearch('Gossiping', '共用詞', { now: 2000 });
+    recordBoardArticleSearch('NBA', '共用詞', { now: 2500 });
+    const onSearch = vi.fn();
+    const origMatchMedia = window.matchMedia;
+    window.matchMedia = ((query: string) => ({
+      matches: !query.includes('min-width'),
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    })) as typeof window.matchMedia;
+
+    try {
+      const view = renderWithStore(<ArticleList {...makeDefaultProps({ onSearch })} />);
+      const openSheet = () => {
+        const trigger = view.container.querySelector<HTMLButtonElement>(
+          '[data-testid="board-mobile-search-trigger"]',
+        )!;
+        act(() => trigger.click());
+      };
+
+      openSheet();
+      const localChips = () =>
+        Array.from(
+          document.querySelectorAll<HTMLButtonElement>('[data-testid="board-search-history-local-chip"]'),
+        ).map((b) => b.textContent?.trim());
+      const globalChips = () =>
+        Array.from(
+          document.querySelectorAll<HTMLButtonElement>('[data-testid="board-search-history-global-chip"]'),
+        ).map((b) => b.textContent?.trim());
+
+      expect(localChips()).toEqual(['共用詞']);
+      // Global deduplicates against current board's `共用詞`.
+      expect(globalChips()).toEqual(['Nuggets']);
+
+      // Submit a new keyword -> recorded & calls onSearch; bare preset `recommend:100` skipped.
+      const input = document.querySelector<HTMLInputElement>('[data-testid="board-search-sheet"] input')!;
+      const form = input.closest('form')!;
+      act(() => setNativeInputValue(input, '台積電'));
+      expect(document.querySelector('[data-testid="board-search-history-local"]')).toBeNull();
+      act(() => {
+        form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      });
+      expect(onSearch).toHaveBeenLastCalledWith('台積電');
+
+      openSheet();
+      expect(localChips()).toEqual(['台積電', '共用詞']);
+      const input2 = document.querySelector<HTMLInputElement>('[data-testid="board-search-sheet"] input')!;
+      act(() => setNativeInputValue(input2, 'recommend:100'));
+      act(() => {
+        input2.closest('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      });
+      openSheet();
+      expect(localChips()).toEqual(['台積電', '共用詞']);
+
+      // Remove one local chip, clear global strip.
+      act(() => {
+        document
+          .querySelector<HTMLButtonElement>('[data-testid="board-search-history-local-remove"]')!
+          .click();
+      });
+      expect(localChips()).toEqual(['共用詞']);
+      act(() => {
+        document
+          .querySelector<HTMLButtonElement>('[data-testid="board-search-history-global-clear"]')!
+          .click();
+      });
+      expect(document.querySelector('[data-testid="board-search-history-global"]')).toBeNull();
+
+      // Incomplete prefix seeded in storage fills input without submitting.
+      window.localStorage.setItem(
+        SEARCH_HISTORY_STORAGE_KEY,
+        JSON.stringify({
+          version: 1,
+          boards: { gossiping: [{ query: 'author:', updatedAt: 9000 }] },
+          global: [],
+          directory: [],
+          reader: [],
+        }),
+      );
+      getSearchHistorySnapshot();
+      // Trigger re-open so component reads fresh external storage snapshot.
+      const cancelBtn = Array.from(
+        document.querySelectorAll<HTMLButtonElement>('[data-testid="board-search-sheet"] button'),
+      ).find((b) => b.textContent?.trim() === '取消')!;
+      act(() => cancelBtn.click());
+      openSheet();
+      const prevCalls = onSearch.mock.calls.length;
+      act(() => {
+        document
+          .querySelector<HTMLButtonElement>('[data-testid="board-search-history-local-chip"]')!
+          .click();
+      });
+      expect(onSearch).toHaveBeenCalledTimes(prevCalls);
+      expect(
+        document.querySelector<HTMLInputElement>('[data-testid="board-search-sheet"] input')?.value,
+      ).toBe('author:');
+
+      view.unmount();
+    } finally {
+      window.matchMedia = origMatchMedia;
+      clearAllSearchHistory();
     }
   });
 });

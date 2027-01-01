@@ -92,6 +92,14 @@ vi.mock('../../native/pttNative', async () => {
 
 import { AppStoreProvider } from '../../store/useAppStore';
 import { SettingsPanel } from './SettingsPanel';
+import {
+  clearAllSearchHistory,
+  getSearchHistorySnapshot,
+  recordBoardArticleSearch,
+  recordDirectorySearch,
+  recordReaderSearch,
+  SEARCH_HISTORY_STORAGE_KEY,
+} from '../../lib/searchHistory';
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -310,6 +318,43 @@ describe('SettingsPanel Android app-link settings guide', () => {
     });
     expect(previewToggle.getAttribute('aria-checked')).toBe('false');
     expect(imgToggle.getAttribute('aria-checked')).toBe('true');
+    view.unmount();
+  });
+
+  it('clears all local search history when clicking 清除已讀與瀏覽紀錄 (#94)', async () => {
+    clearAllSearchHistory();
+    recordBoardArticleSearch('NBA', 'Lakers', { now: 100 });
+    recordDirectorySearch('Stock', 200);
+    recordReaderSearch('關鍵字', 'content', 300);
+    expect(window.localStorage.getItem(SEARCH_HISTORY_STORAGE_KEY)).not.toBeNull();
+
+    const view = await renderSettings();
+    expect(view.container.textContent).toContain('瀏覽與搜尋紀錄');
+    const labelEl = Array.from(view.container.querySelectorAll('div')).find(
+      (d) => d.textContent?.trim() === '清除已讀與瀏覽紀錄',
+    )!;
+    const clearBtn = labelEl.parentElement!.parentElement!.querySelector<HTMLButtonElement>('button')!;
+    expect(clearBtn).toBeTruthy();
+
+    await act(async () => {
+      clearBtn.click();
+      await flushMicrotasks();
+    });
+    const confirmBtn = view.container.querySelector<HTMLButtonElement>(
+      '[data-testid="confirm-clear-history"]',
+    )!;
+    expect(confirmBtn).toBeTruthy();
+    await act(async () => {
+      confirmBtn.click();
+      await flushMicrotasks();
+    });
+
+    const snap = getSearchHistorySnapshot();
+    expect(Object.keys(snap.boards)).toHaveLength(0);
+    expect(snap.global).toHaveLength(0);
+    expect(snap.directory).toHaveLength(0);
+    expect(snap.reader).toHaveLength(0);
+    expect(window.localStorage.getItem(SEARCH_HISTORY_STORAGE_KEY)).toBeNull();
     view.unmount();
   });
 });

@@ -57,6 +57,18 @@ import {
   type HotFeedLayout,
 } from '../../store/useAppStore';
 import { ToastHost, useScopedToast } from '../UI/ToastHost';
+import { SearchHistoryStrip, type SearchHistoryChipItem } from '../UI/SearchHistoryStrip';
+import {
+  clearBoardSearchHistory,
+  clearGlobalSearchHistory,
+  getBoardHistoryEntries,
+  getDeduplicatedGlobalHistory,
+  isIncompleteSearchPrefix,
+  recordBoardArticleSearch,
+  removeBoardSearchEntry,
+  removeGlobalSearchEntry,
+  useSearchHistory,
+} from '../../lib/searchHistory';
 import { clearWindowSelection, useGhostClickGuard } from '../../hooks/useGhostClickGuard';
 import {
   usePullToRefresh,
@@ -2218,6 +2230,9 @@ export const ArticleList = React.memo(function ArticleList({
       return prev;
     });
     onSearch(next);
+    if (next && !isHotFeed) {
+      recordBoardArticleSearch(board, next, { pushThreshold, isDirectJump: false });
+    }
     if (isMobileBoardSearch) {
       setSearchOpen(false);
     }
@@ -2259,7 +2274,7 @@ export const ArticleList = React.memo(function ArticleList({
       if (
         e.key !== 'Escape' ||
         e.defaultPrevented ||
-        document.querySelector('[role="dialog"], [data-testid="floor-ref-preview"]')
+        document.querySelector('[role="dialog"], [data-testid="floor-ref-preview"], [data-testid="reader-search-bar"]')
       ) {
         return;
       }
@@ -2428,6 +2443,82 @@ export const ArticleList = React.memo(function ArticleList({
     setSearchInput('');
     setSearchOpen(false);
   }, [mobileParsedJump, onJumpToArticle]);
+
+  const searchHistorySnapshot = useSearchHistory();
+  const boardSearchHistoryEntries = useMemo(
+    () => (isHotFeed ? [] : getBoardHistoryEntries(searchHistorySnapshot, board)),
+    [isHotFeed, searchHistorySnapshot, board],
+  );
+  const boardSearchHistoryChips = useMemo<SearchHistoryChipItem[]>(
+    () =>
+      boardSearchHistoryEntries.map((entry) => ({
+        key: `b:${entry.query.toLowerCase()}`,
+        query: entry.query,
+      })),
+    [boardSearchHistoryEntries],
+  );
+  const globalSearchHistoryChips = useMemo<SearchHistoryChipItem[]>(
+    () =>
+      isHotFeed
+        ? []
+        : getDeduplicatedGlobalHistory(searchHistorySnapshot, boardSearchHistoryEntries).map(
+            (entry) => ({
+              key: `g:${entry.query.toLowerCase()}`,
+              query: entry.query,
+            }),
+          ),
+    [isHotFeed, searchHistorySnapshot, boardSearchHistoryEntries],
+  );
+
+  const handleSelectSearchHistory = useCallback(
+    (rawQuery: string) => {
+      const next = rawQuery.trim();
+      if (!next) return;
+      if (isIncompleteSearchPrefix(next)) {
+        flushSync(() => {
+          setSearchInput(next);
+        });
+        const el = searchInputRef.current;
+        if (el) {
+          el.focus({ preventScroll: true });
+          el.setSelectionRange(next.length, next.length);
+        }
+        return;
+      }
+      const hadChipCat = chipCategoryQueryRef.current?.category ?? null;
+      chipRecommendQueryRef.current = null;
+      chipCategoryQueryRef.current = null;
+      suppressAutoOpenSearchForQueryRef.current = null;
+      const inlineRec = parseInlineRecommendThreshold(next);
+      setSelectedCategory((prev) => {
+        if (prev === hadChipCat) return '__all__';
+        if (inlineRec === 100) return '__boom__';
+        if (inlineRec !== null && inlineRec === pushThreshold) return '__hot30__';
+        if (prev === '__boom__' && inlineRec !== 100) return '__all__';
+        if (prev === '__hot30__' && inlineRec !== pushThreshold) return '__all__';
+        return prev;
+      });
+      setSearchInput(next);
+      recordBoardArticleSearch(board, next, { pushThreshold, isDirectJump: false });
+      onSearch(next);
+      if (isMobileBoardSearch) {
+        searchInputRef.current?.blur();
+        setSearchOpen(false);
+      }
+    },
+    [board, isMobileBoardSearch, onSearch, pushThreshold],
+  );
+
+  const handleRemoveBoardSearchHistory = useCallback(
+    (query: string) => {
+      removeBoardSearchEntry(board, query);
+    },
+    [board],
+  );
+
+  const handleClearBoardSearchHistory = useCallback(() => {
+    clearBoardSearchHistory(board);
+  }, [board]);
 
   const handleInsertMobileSearchPrefix = useCallback((prefix: string) => {
     flushSync(() => {
@@ -3032,6 +3123,32 @@ export const ArticleList = React.memo(function ArticleList({
                 ))}
               </div>
             )}
+            {!isHotFeed &&
+              !searchInput.trim() &&
+              (boardSearchHistoryChips.length > 0 || globalSearchHistoryChips.length > 0) && (
+                <div className="mt-2 space-y-1.5 border-t border-[var(--border-subtle)]/70 pt-1.5">
+                  {boardSearchHistoryChips.length > 0 && (
+                    <SearchHistoryStrip
+                      testId="board-search-history-local"
+                      label={`${board} 近期搜尋`}
+                      items={boardSearchHistoryChips}
+                      onSelect={(item) => handleSelectSearchHistory(item.query)}
+                      onRemove={(item) => handleRemoveBoardSearchHistory(item.query)}
+                      onClear={handleClearBoardSearchHistory}
+                    />
+                  )}
+                  {globalSearchHistoryChips.length > 0 && (
+                    <SearchHistoryStrip
+                      testId="board-search-history-global"
+                      label="跨板近期搜尋"
+                      items={globalSearchHistoryChips}
+                      onSelect={(item) => handleSelectSearchHistory(item.query)}
+                      onRemove={(item) => removeGlobalSearchEntry(item.query)}
+                      onClear={() => clearGlobalSearchHistory()}
+                    />
+                  )}
+                </div>
+              )}
           </form>
         )}
 
@@ -3953,6 +4070,13 @@ export const ArticleList = React.memo(function ArticleList({
           onSelectCategory={handleSelectMobileSearchCategory}
           parsedJump={mobileParsedJump}
           onJumpSubmit={mobileParsedJump ? handleJumpFromMobileSearch : undefined}
+          boardHistory={boardSearchHistoryChips}
+          globalHistory={globalSearchHistoryChips}
+          onSelectHistory={handleSelectSearchHistory}
+          onRemoveBoardHistory={handleRemoveBoardSearchHistory}
+          onClearBoardHistory={handleClearBoardSearchHistory}
+          onRemoveGlobalHistory={removeGlobalSearchEntry}
+          onClearGlobalHistory={clearGlobalSearchHistory}
         />
       )}
 

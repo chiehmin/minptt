@@ -30,6 +30,11 @@
   --thread-reply-bar: rgba(245, 158, 11, 0.4);
   --last-visited-bar: #34d399;
   --last-visited-row-bg: rgba(16, 185, 129, 0.035);
+  --search-mark-bg: rgba(250, 204, 21, 0.28);
+  --search-mark-ansi-bg: #4d3c00;
+  --search-mark-fg: #fef08a;
+  --search-mark-active-bg: #f59e0b;
+  --search-mark-active-fg: #020617;
   --accent: #10b981;
   --accent-strong: #34d399;
   --accent-soft: rgba(16, 185, 129, 0.15);
@@ -95,6 +100,11 @@
   --thread-reply-bar: rgba(245, 158, 11, 0.42);
   --last-visited-bar: #34d399;
   --last-visited-row-bg: rgba(16, 185, 129, 0.05);
+  --search-mark-bg: rgba(250, 204, 21, 0.3);
+  --search-mark-ansi-bg: #4d3c00;
+  --search-mark-fg: #fef08a;
+  --search-mark-active-bg: #f59e0b;
+  --search-mark-active-fg: #020617;
   --accent: #10b981;
   --accent-strong: #34d399;
   --accent-soft: rgba(16, 185, 129, 0.16);
@@ -160,6 +170,11 @@
   --thread-reply-bar: rgba(180, 83, 9, 0.36);
   --last-visited-bar: #047857;
   --last-visited-row-bg: rgba(4, 120, 87, 0.05);
+  --search-mark-bg: rgba(250, 204, 21, 0.48);
+  --search-mark-ansi-bg: #fef08a;
+  --search-mark-fg: #1e293b;
+  --search-mark-active-bg: #b45309;
+  --search-mark-active-fg: #ffffff;
   --accent: #047857;
   --accent-strong: #065f46;
   --accent-soft: rgba(4, 120, 87, 0.12);
@@ -486,6 +501,26 @@
      `position: fixed` descendants live inside `<section>`). */
   html[data-platform="android"] [data-testid="settings-panel-scroll"] section {
     transform: translateZ(0);
+  }
+
+  .reader-search-mark {
+    background-color: var(--search-mark-bg);
+    color: var(--search-mark-fg);
+    border-radius: 0.1875rem;
+    padding: 0 0.0625rem;
+  }
+
+  /* Use an opaque highlight over Reading Mode ANSI background spans so contrast stays >= WCAG AA. */
+  :where(.ptt-ansi-b0, .ptt-ansi-b1, .ptt-ansi-b2, .ptt-ansi-b3, .ptt-ansi-b4, .ptt-ansi-b5, .ptt-ansi-b6, .ptt-ansi-b7)
+    .reader-search-mark:not(.reader-search-mark-active) {
+    background-color: var(--search-mark-ansi-bg);
+  }
+
+  .reader-search-mark-active {
+    background-color: var(--search-mark-active-bg);
+    color: var(--search-mark-active-fg);
+    font-weight: 600;
+    box-shadow: 0 0 0 1px var(--search-mark-active-bg);
   }
 }
 

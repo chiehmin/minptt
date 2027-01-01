@@ -157,6 +157,7 @@ describe('readerUtils', () => {
       inlineReplies: [{ segments: [{ type: 'text', text: 'thanks' }] }],
     });
     expect(matchesPushUser(withInline, 'bob', 'Alice')).toBe(true);
+    expect(matchesPushUser(withInline, 'BOB', 'Alice')).toBe(true);
     expect(matchesPushUser(withInline, 'alice', 'Alice')).toBe(true);
     expect(matchesPushUser(withInline, 'carol', 'Alice')).toBe(false);
 

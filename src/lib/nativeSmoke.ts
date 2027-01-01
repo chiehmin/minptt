@@ -1034,6 +1034,89 @@ export async function runNativeSmokeSuite(): Promise<void> {
         'board-search-sheet closed',
       );
       await delay(200);
+
+      if (!isLiveHttp) {
+        // #88: Confirm sr-only read-status badge is mounted on article rows (TalkBack / VoiceOver)
+        const readStatus = document.querySelector(
+          'button[data-article-key] [data-testid="article-row-read-status"]',
+        ) as HTMLElement | null;
+        assert(readStatus, 'Missing article-row-read-status sr-only badge (#88)');
+        const rsStyle = getComputedStyle(readStatus);
+        assert(
+          (readStatus.textContent === '未讀，' || readStatus.textContent === '已讀，') &&
+            rsStyle.position === 'absolute' &&
+            rsStyle.display !== 'none',
+          `Invalid article-row-read-status: text="${readStatus.textContent}" pos=${rsStyle.position} display=${rsStyle.display}`,
+        );
+
+        // #94: Confirm deduplicated board & global recent search history inside native WebView
+        try {
+          const now = Date.now();
+          localStorage.setItem(
+            'minptt_search_history_v1',
+            JSON.stringify({
+              version: 1,
+              boards: { [searchBoard.toLowerCase()]: [{ query: '測試關鍵字', updatedAt: now }] },
+              global: [
+                { query: '測試關鍵字', updatedAt: now },
+                { query: '跨板紀錄', updatedAt: now - 1000 },
+              ],
+              directory: [],
+              reader: [],
+            }),
+          );
+          const reopenTrigger = await waitUntil(
+            () =>
+              document.querySelector(
+                '[data-testid="board-mobile-search-trigger"]',
+              ) as HTMLButtonElement | null,
+            4_000,
+            'reopen board-mobile-search-trigger',
+          );
+          reopenTrigger.click();
+          await waitUntil(
+            () => document.querySelector('[data-testid="board-search-history-local-chip"]'),
+            4_000,
+            'board-search-history-local-chip',
+          );
+          const localTexts = Array.from(
+            document.querySelectorAll('[data-testid="board-search-history-local-chip"]'),
+          ).map((b) => (b.textContent || '').trim());
+          const globalTexts = Array.from(
+            document.querySelectorAll('[data-testid="board-search-history-global-chip"]'),
+          ).map((b) => (b.textContent || '').trim());
+          assert(
+            localTexts.join(',') === '測試關鍵字' && globalTexts.join(',') === '跨板紀錄',
+            `Unexpected native search history chips: local=${JSON.stringify(localTexts)} global=${JSON.stringify(globalTexts)}`,
+          );
+          checkNoOverflow('board-search-history');
+          (
+            document.querySelector(
+              '[data-testid="board-search-history-local-remove"]',
+            ) as HTMLButtonElement
+          ).click();
+          await waitUntil(
+            () => !document.querySelector('[data-testid="board-search-history-local"]'),
+            3_000,
+            'local history removed',
+          );
+          const closeBtn = Array.from(
+            document.querySelectorAll('[data-testid="board-search-sheet"] button'),
+          ).find((b) => (b.textContent || '').trim() === '取消') as HTMLButtonElement | undefined;
+          closeBtn?.click();
+          await waitUntil(
+            () => !document.querySelector('[data-testid="board-search-sheet"]'),
+            4_000,
+            'board-search-sheet closed after history check',
+          );
+        } finally {
+          const strayCancel = Array.from(
+            document.querySelectorAll('[data-testid="board-search-sheet"] button'),
+          ).find((b) => (b.textContent || '').trim() === '取消') as HTMLButtonElement | undefined;
+          strayCancel?.click();
+          localStorage.removeItem('minptt_search_history_v1');
+        }
+      }
       return `scrollY=${scrollYOpen} ${overflowOpen}`;
     });
 
@@ -1061,6 +1144,113 @@ export async function runNativeSmokeSuite(): Promise<void> {
       const overflow = checkNoOverflow('nba-board-mode');
       await requestScreenshot('02-nba-board-mode');
       return overflow;
+    });
+
+    await runCheck('ui-reader-in-article-search', async () => {
+      if (isLiveHttp) return 'skipped: offline fixture search';
+      const setNativeVal = (el: HTMLInputElement, val: string) => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+        setter?.call(el, val);
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+      };
+      try {
+        const moreBtn = await waitUntil(
+          () => {
+            const bottom = document.querySelector(
+              '[data-testid="reader-bottom-more"]',
+            ) as HTMLButtonElement | null;
+            if (bottom && bottom.getBoundingClientRect().width > 0) return bottom;
+            const header = document.querySelector(
+              '[data-testid="reader-header-more"]',
+            ) as HTMLButtonElement | null;
+            return header && header.getBoundingClientRect().width > 0 ? header : null;
+          },
+          5_000,
+          'reader more button',
+        );
+        moreBtn.click();
+        const searchMenuItem = await waitUntil(
+          () =>
+            document.querySelector(
+              '[data-testid="reader-more-search-article"]',
+            ) as HTMLButtonElement | null,
+          4_000,
+          'reader-more-search-article',
+        );
+        searchMenuItem.click();
+        await waitUntil(
+          () => document.querySelector('[data-testid="reader-search-bar"]'),
+          4_000,
+          'reader-search-bar',
+        );
+        const hintBtn = await waitUntil(
+          () =>
+            document.querySelector(
+              '[data-testid="reader-search-boardmode-hint"] button',
+            ) as HTMLButtonElement | null,
+          4_000,
+          'board-mode hint switch button',
+        );
+        hintBtn.click();
+        await waitUntil(
+          () => !document.querySelector('[data-testid="reader-search-boardmode-hint"]'),
+          4_000,
+          'switched out of board mode',
+        );
+        const input = document.querySelector(
+          '[data-testid="reader-search-input"]',
+        ) as HTMLInputElement;
+        assert(input, 'Missing reader-search-input');
+        setNativeVal(input, 'Nuggets');
+        input.closest('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        const countEl = await waitUntil(
+          () => {
+            const el = document.querySelector('[data-testid="reader-search-count"]');
+            return el && /^1 \/ \d+/.test(el.textContent || '') ? el : null;
+          },
+          4_000,
+          'reader search match count for Nuggets',
+        );
+        const matchedCountText = countEl.textContent || '';
+        assert(
+          document.querySelectorAll('mark[data-reader-search-mark="active"]').length === 1,
+          'Expected 1 active <mark> highlight in reader search',
+        );
+        await delay(400);
+        const overflow = checkNoOverflow('reader-search');
+        await requestScreenshot('02b-reader-search');
+
+        (
+          document.querySelector('[data-testid="reader-search-mode-user"]') as HTMLButtonElement
+        ).click();
+        setNativeVal(input, 'zzz_no_such_user');
+        input.closest('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        await waitUntil(
+          () =>
+            (document.querySelector('[data-testid="reader-search-count"]')?.textContent || '') ===
+            '0 / 0',
+          4_000,
+          'reader search user 0 / 0',
+        );
+        (
+          document.querySelector('[data-testid="reader-search-close"]') as HTMLButtonElement
+        ).click();
+        await waitUntil(
+          () => !document.querySelector('[data-testid="reader-search-bar"]'),
+          4_000,
+          'reader-search-bar closed',
+        );
+        return `count=${matchedCountText} ${overflow}`;
+      } finally {
+        (
+          document.querySelector('[data-testid="reader-search-close"]') as HTMLButtonElement | null
+        )?.click();
+        (
+          (document.querySelector('button[aria-label="關閉更多功能選單"]') ??
+            document.querySelector('[role="dialog"][aria-label="文章更多功能"]')) as HTMLElement | null
+        )?.click();
+        localStorage.removeItem('minptt_search_history_v1');
+      }
     });
 
     await runCheck('ui-settings-light-and-bug-report-sheet', async () => {

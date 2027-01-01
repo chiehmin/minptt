@@ -52,6 +52,13 @@ import {
   tryVibrate,
 } from '../../lib/motion';
 import { scheduleScrollRestore } from '../../lib/scrollRestore';
+import {
+  clearDirectorySearchHistory,
+  recordDirectorySearch,
+  removeDirectorySearchEntry,
+  useSearchHistory,
+} from '../../lib/searchHistory';
+import { SearchHistoryStrip, type SearchHistoryChipItem } from '../UI/SearchHistoryStrip';
 import { makeArticleKey } from '../../store/appStorePersistence';
 import {
   useAppFavorites,
@@ -185,6 +192,25 @@ export const BoardsPanel = React.memo(function BoardsPanel({
   const tabIndex = Math.max(0, BOARD_TABS.indexOf(tab));
 
   const [filter, setFilter] = useState('');
+  const [searchFocused, setSearchFocused] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const searchHistorySnapshot = useSearchHistory();
+  const directoryHistoryChips = useMemo<SearchHistoryChipItem[]>(
+    () =>
+      searchHistorySnapshot.directory.map((entry) => ({
+        key: `d:${entry.query.toLowerCase()}`,
+        query: entry.query,
+      })),
+    [searchHistorySnapshot.directory],
+  );
+  const handleSelectBoardFromSearch = useCallback(
+    (boardName: string) => {
+      const q = filter.trim();
+      if (q) recordDirectorySearch(q);
+      onSelectBoard(boardName);
+    },
+    [filter, onSelectBoard],
+  );
   const [clsPath, setClsPath] = useState<BoardClassBreadcrumb[]>([
     { classId: PTT_ROOT_CLASS_ID, label: '全站分類' },
   ]);
@@ -835,6 +861,7 @@ export const BoardsPanel = React.memo(function BoardsPanel({
       setActionSheetSeparator(null);
       setSavedArticleAction(null);
       setConfirmBatchDelete(false);
+      setSearchFocused(false);
       exitSavedArticleSelect();
     }
   }, [isVisible, cancelAllDrag, exitSavedArticleSelect]);
@@ -1637,9 +1664,11 @@ export const BoardsPanel = React.memo(function BoardsPanel({
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!trimmed) return;
-    if (parsedJump && parsedJump.board) {
-      onSelectBookmark(parsedJump.board, parsedJump.articleId);
-      setFilter('');
+    if (parsedJump) {
+      if (parsedJump.board) {
+        onSelectBookmark(parsedJump.board, parsedJump.articleId);
+        setFilter('');
+      }
       return;
     }
     if (tab === 'bookmarks' || tab === 'history') {
@@ -1650,10 +1679,12 @@ export const BoardsPanel = React.memo(function BoardsPanel({
         siteSearch.matchedFavorites.find((b) => b.name.toLowerCase() === lower) ??
         siteSearch.matchedSiteBoards.find((b) => b.name.toLowerCase() === lower);
       if (exactMatch) {
+        recordDirectorySearch(trimmed);
         onSelectBoard(exactMatch.name);
         return;
       }
       if (activeLiveProbe?.status === 'found') {
+        recordDirectorySearch(trimmed);
         onSelectBoard(activeLiveProbe.board);
         return;
       }
@@ -1661,21 +1692,25 @@ export const BoardsPanel = React.memo(function BoardsPanel({
         return;
       }
       if (isValidBoardName(trimmed)) {
+        recordDirectorySearch(trimmed);
         onSelectBoard(trimmed);
         return;
       }
       const firstMatch = siteSearch.matchedFavorites[0] ?? siteSearch.matchedSiteBoards[0];
       if (firstMatch) {
+        recordDirectorySearch(trimmed);
         onSelectBoard(firstMatch.name);
       }
       return;
     }
     const exactHot = hotBoards.find((b) => b.name.toLowerCase() === lower);
     if (exactHot) {
+      recordDirectorySearch(trimmed);
       onSelectBoard(exactHot.name);
       return;
     }
     if (isValidBoardName(trimmed)) {
+      recordDirectorySearch(trimmed);
       onSelectBoard(trimmed);
     }
   };
@@ -1863,14 +1898,24 @@ export const BoardsPanel = React.memo(function BoardsPanel({
         </div>
 
         {/* Search / Direct Board & #AID Jump Input (shown across all 5 tabs to prevent tab-switch layout jump) */}
-        <form onSubmit={handleSearchSubmit} className="px-3 pt-2 pb-1.5">
+        <form
+          onSubmit={handleSearchSubmit}
+          onBlur={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+              setSearchFocused(false);
+            }
+          }}
+          className="px-3 pt-2 pb-1.5"
+        >
           <div className="flex items-stretch gap-1.5">
             <div className="relative flex min-w-0 flex-1 items-center">
               <Search className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-[var(--text-muted)]" />
               <input
+                ref={searchInputRef}
                 type="text"
                 value={filter}
                 onChange={(e) => setFilter(e.target.value)}
+                onFocus={() => setSearchFocused(true)}
                 placeholder={
                   tab === 'bookmarks'
                     ? '篩選收藏文章或貼上 #AID 網址...'
@@ -1885,7 +1930,11 @@ export const BoardsPanel = React.memo(function BoardsPanel({
               {filter && (
                 <button
                   type="button"
-                  onClick={() => setFilter('')}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    setFilter('');
+                    searchInputRef.current?.focus({ preventScroll: true });
+                  }}
                   aria-label="清除搜尋"
                   title="清除搜尋"
                   className="absolute right-0.5 flex h-8 w-8 items-center justify-center rounded-lg text-[var(--text-muted)] transition active:scale-95 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
@@ -1947,6 +1996,29 @@ export const BoardsPanel = React.memo(function BoardsPanel({
               ，請加上看板名稱（例：<span className="font-mono-num">{parsedJump.aid} Baseball</span>）
             </div>
           )}
+          {searchFocused &&
+            !trimmed &&
+            !isSavedArticleTab &&
+            !batchReorderMode &&
+            !savedArticleSelectActive &&
+            directoryHistoryChips.length > 0 && (
+              <SearchHistoryStrip
+                testId="boards-search-history"
+                label="近期搜尋看板"
+                items={directoryHistoryChips}
+                onSelect={(item) => {
+                  setFilter(item.query);
+                  recordDirectorySearch(item.query);
+                  searchInputRef.current?.focus({ preventScroll: true });
+                }}
+                onRemove={(item) => {
+                  removeDirectorySearchEntry(item.query);
+                  searchInputRef.current?.focus({ preventScroll: true });
+                }}
+                onClear={() => clearDirectorySearchHistory()}
+                className="mt-2"
+              />
+            )}
         </form>
 
         {/* Compact Favorite Sync / Saving Status Banner (directly under search input) */}
@@ -2046,7 +2118,7 @@ export const BoardsPanel = React.memo(function BoardsPanel({
                   >
                     <button
                       type="button"
-                      onClick={() => onSelectBoard(activeLiveProbe.board)}
+                      onClick={() => handleSelectBoardFromSearch(activeLiveProbe.board)}
                       className="no-touch-callout min-w-0 flex-1 select-none text-left"
                     >
                       <div className="flex min-w-0 items-center gap-1.5">
@@ -2104,7 +2176,7 @@ export const BoardsPanel = React.memo(function BoardsPanel({
                   <button
                     type="button"
                     data-search-quick-go="true"
-                    onClick={() => onSelectBoard(trimmed)}
+                    onClick={() => handleSelectBoardFromSearch(trimmed)}
                     className={`no-touch-callout flex w-full select-none items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-[var(--accent-soft)] px-3 text-left font-medium text-[var(--accent-strong)] transition active:scale-[0.99] hover:brightness-110 ${fontScale.rowPadding}`}
                   >
                     <span className="flex min-w-0 items-center gap-1.5">
@@ -2154,7 +2226,7 @@ export const BoardsPanel = React.memo(function BoardsPanel({
                       fav={isFavorite(board.name)}
                       boardRowPadding={boardRowPadding}
                       fontScale={fontScale}
-                      onSelectBoard={onSelectBoard}
+                      onSelectBoard={handleSelectBoardFromSearch}
                       onToggleFavorite={toggleFavorite}
                     />
                   ))}
@@ -2186,7 +2258,7 @@ export const BoardsPanel = React.memo(function BoardsPanel({
                       fav={isFavorite(board.name)}
                       boardRowPadding={boardRowPadding}
                       fontScale={fontScale}
-                      onSelectBoard={onSelectBoard}
+                      onSelectBoard={handleSelectBoardFromSearch}
                       onToggleFavorite={toggleFavorite}
                     />
                   ))}

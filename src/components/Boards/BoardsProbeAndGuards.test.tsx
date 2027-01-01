@@ -47,6 +47,7 @@ vi.mock('../../api/pttApi', async () => {
 
 import { AppStoreProvider, useAppStore } from '../../store/useAppStore';
 import { BoardsPanel } from './BoardsPanel';
+import { clearAllSearchHistory, recordDirectorySearch } from '../../lib/searchHistory';
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -375,5 +376,73 @@ describe('BoardsPanel live probe, Enter guard, and actionSheetBoard cleanup (#26
     expect(twoPaneFavRow.className.split(/\s+/)).toContain('bg-[var(--bg-active)]');
     expect(twoPaneFavRow.innerHTML).toContain('text-[var(--accent-strong)]');
     twoPaneView.unmount();
+  });
+
+  it('shows, selects, removes, and blurs directory search history in BoardsPanel (#94)', () => {
+    clearAllSearchHistory();
+    recordDirectorySearch('Stock', 1000);
+    recordDirectorySearch('NBA', 2000);
+    const onSelectBoard = vi.fn();
+    const view = mount(
+      <AppStoreProvider>
+        <BoardsPanel
+          hotBoards={[]}
+          loadingHot={false}
+          hotError={null}
+          selectedBoard="Stock"
+          onSelectBoard={onSelectBoard}
+          onSelectBookmark={vi.fn()}
+          onRefreshHot={vi.fn()}
+        />
+      </AppStoreProvider>,
+    );
+
+    const input = view.container.querySelector<HTMLInputElement>('form input[type="text"]')!;
+    expect(view.container.querySelector('[data-testid="boards-search-history"]')).toBeNull();
+
+    act(() => {
+      input.focus();
+      input.dispatchEvent(new FocusEvent('focus', { bubbles: false }));
+    });
+    const chips = () =>
+      Array.from(
+        view.container.querySelectorAll<HTMLButtonElement>('[data-testid="boards-search-history-chip"]'),
+      ).map((b) => b.textContent?.trim());
+    expect(chips()).toEqual(['NBA', 'Stock']);
+
+    // Focus moving onto a chip inside the form keeps the strip mounted (keyboard Tab).
+    const firstChip = view.container.querySelector<HTMLButtonElement>(
+      '[data-testid="boards-search-history-chip"]',
+    )!;
+    act(() => {
+      input.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: firstChip }));
+    });
+    expect(view.container.querySelector('[data-testid="boards-search-history"]')).not.toBeNull();
+
+    // Remove first item, then click remaining chip to fill input.
+    act(() => {
+      view.container
+        .querySelector<HTMLButtonElement>('[data-testid="boards-search-history-remove"]')!
+        .click();
+    });
+    expect(chips()).toEqual(['Stock']);
+    act(() => {
+      view.container
+        .querySelector<HTMLButtonElement>('[data-testid="boards-search-history-chip"]')!
+        .click();
+    });
+    expect(input.value).toBe('Stock');
+    expect(view.container.querySelector('[data-testid="boards-search-history"]')).toBeNull();
+
+    // Clear input and blur outside the form -> strip hides.
+    act(() => setInputValue(input, ''));
+    expect(view.container.querySelector('[data-testid="boards-search-history"]')).not.toBeNull();
+    act(() => {
+      input.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: document.body }));
+    });
+    expect(view.container.querySelector('[data-testid="boards-search-history"]')).toBeNull();
+
+    view.unmount();
+    clearAllSearchHistory();
   });
 });

@@ -1316,6 +1316,104 @@ async function main() {
       const sheetGone = await evalJs(cdp, `!document.querySelector('[data-testid="reader-more-bookmark"]')`);
       assert(sheetGone, 'Reader More bottom sheet should close on Escape');
 
+      // In-article search (#95): More sheet entry, iOS 18.5px placeholder fit, <mark> highlight, push-ID miss, dark + light screenshots
+      await navigateHash(cdp, '#/Test/M.1798000500.A.001');
+      await waitForArticleTitle(cdp, '500 樓長推文');
+      await waitUntil(cdp, `Boolean(document.querySelector('#minptt-floor-1'))`, 8_000, '500-push reader for search');
+      const prevThemeForSearch = await evalJs(cdp, `document.documentElement.getAttribute('data-theme') || 'dark'`);
+      try {
+        await clickSelector(cdp, '[data-testid="reader-bottom-more"]');
+        await waitUntil(cdp, `Boolean(document.querySelector('[data-testid="reader-more-search-article"]'))`, 5_000, 'reader-more-search-article');
+        await clickSelector(cdp, '[data-testid="reader-more-search-article"]');
+        await waitUntil(cdp, `Boolean(document.querySelector('[data-testid="reader-search-bar"]'))`, 5_000, 'reader-search-bar');
+        const phAudit = await evalJs(
+          cdp,
+          `(() => {
+            const input = document.querySelector('[data-testid="reader-search-input"]');
+            if (!input) return { ok: false, reason: 'missing input' };
+            const measure = () => {
+              const cs = getComputedStyle(input);
+              const ctx = document.createElement('canvas').getContext('2d');
+              ctx.font = \`\${cs.fontWeight} \${cs.fontSize} \${cs.fontFamily}\`;
+              const pw = ctx.measureText(input.placeholder).width;
+              const inner = input.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+              return { pw: Math.round(pw), inner: Math.round(inner), fits: pw <= inner - 2 };
+            };
+            const base = measure();
+            const prevFs = document.documentElement.style.fontSize;
+            let ios;
+            try {
+              document.documentElement.style.fontSize = '18.5px';
+              void input.offsetWidth;
+              ios = measure();
+            } finally {
+              document.documentElement.style.fontSize = prevFs;
+            }
+            return { ok: base.fits && ios.fits, base, ios, placeholder: input.placeholder };
+          })()`,
+        );
+        assert(phAudit.ok, `Reader search placeholder truncated: ${JSON.stringify(phAudit)}`);
+
+        const searchKw = '測試推文';
+        await evalJs(
+          cdp,
+          `(() => {
+            const input = document.querySelector('[data-testid="reader-search-input"]');
+            const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+            setter.call(input, ${JSON.stringify(searchKw)});
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            input.closest('form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+          })()`,
+        );
+        await waitUntil(
+          cdp,
+          `/^1 \\/ \\d+/.test(document.querySelector('[data-testid="reader-search-count"]')?.textContent || '')`,
+          4_000,
+          `reader search count for ${searchKw}`,
+        );
+        const activeMarks = await evalJs(cdp, `document.querySelectorAll('mark[data-reader-search-mark="active"]').length`);
+        assert(activeMarks === 1, `Expected 1 active search mark, got ${activeMarks}`);
+        await delay(400);
+        await assertNoHorizontalOverflow(cdp, 'mobile-reader-search-dark');
+        await saveShot(cdp, opts.outDir, 'mobile-reader-search-dark.png');
+
+        await evalJs(cdp, `document.documentElement.setAttribute('data-theme', 'light')`);
+        await delay(120);
+        await assertNoHorizontalOverflow(cdp, 'mobile-reader-search-light');
+        await saveShot(cdp, opts.outDir, 'mobile-reader-search-light.png');
+        await evalJs(cdp, `document.documentElement.setAttribute('data-theme', ${JSON.stringify(prevThemeForSearch)})`);
+
+        await clickSelector(cdp, '[data-testid="reader-search-mode-user"]');
+        await evalJs(
+          cdp,
+          `(() => {
+            const input = document.querySelector('[data-testid="reader-search-input"]');
+            const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+            setter.call(input, 'zzz_no_such_ptt_user');
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            input.closest('form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+          })()`,
+        );
+        await waitUntil(
+          cdp,
+          `(document.querySelector('[data-testid="reader-search-count"]')?.textContent || '') === '0 / 0'`,
+          4_000,
+          'reader user search 0 / 0',
+        );
+        await pressEscape(cdp);
+        await waitUntil(cdp, `!document.querySelector('[data-testid="reader-search-bar"]')`, 3_000, 'reader search bar closed');
+      } finally {
+        await evalJs(
+          cdp,
+          `(() => {
+            document.querySelector('[data-testid="reader-search-close"]')?.click();
+            document.querySelector('button[aria-label="關閉更多功能選單"]')?.click();
+            document.documentElement.setAttribute('data-theme', ${JSON.stringify(prevThemeForSearch)});
+            localStorage.removeItem('minptt_search_history_v1');
+          })()`,
+        );
+      }
+
       // Go back to root / navigate tabs
       await navigateHash(cdp, '#/_hot');
       await waitUntil(cdp, `Boolean(document.querySelector('[data-testid="mobile-bottom-nav"]'))`, 8_000, 'mobile bottom nav');
@@ -2566,6 +2664,97 @@ async function main() {
         'board search sheet closed',
       );
       await delay(150);
+
+      // #88: Verify read/unread status is visually sr-only yet exposed in Chromium's real AXTree
+      const readStatusDom = await evalJs(
+        cdp,
+        `(() => {
+          const btn = document.querySelector('button[data-article-key]');
+          const el = btn?.querySelector('[data-testid="article-row-read-status"]');
+          if (!el) return null;
+          const cs = getComputedStyle(el);
+          return {
+            text: el.textContent,
+            position: cs.position,
+            display: cs.display,
+            visibility: cs.visibility,
+            ariaHidden: el.getAttribute('aria-hidden'),
+            width: cs.width,
+          };
+        })()`,
+      );
+      assert(
+        readStatusDom &&
+          (readStatusDom.text === '未讀，' || readStatusDom.text === '已讀，') &&
+          readStatusDom.position === 'absolute' &&
+          readStatusDom.display !== 'none' &&
+          readStatusDom.visibility !== 'hidden' &&
+          readStatusDom.ariaHidden !== 'true',
+        `Expected sr-only read-status badge on article row, got ${JSON.stringify(readStatusDom)}`,
+      );
+      const { root: docRoot } = await cdp.send('DOM.getDocument', { depth: 0 });
+      const { nodeId: firstRowNodeId } = await cdp.send('DOM.querySelector', {
+        nodeId: docRoot.nodeId,
+        selector: 'button[data-article-key]',
+      });
+      assert(firstRowNodeId, 'Expected first button[data-article-key] DOM node for AXTree check');
+      const { nodes: axNodes } = await cdp.send('Accessibility.getPartialAXTree', {
+        nodeId: firstRowNodeId,
+        fetchRelatives: false,
+      });
+      const axName = axNodes?.[0]?.name?.value ?? '';
+      assert(
+        axName.includes('未讀') || axName.includes('已讀'),
+        `Expected Chromium AXTree name to include 未讀/已讀, got "${axName}"`,
+      );
+
+      // #94: Verify deduplicated board & global search history strips inside BoardSearchSheet
+      try {
+        await evalJs(
+          cdp,
+          `localStorage.setItem('minptt_search_history_v1', JSON.stringify({
+            version: 1,
+            boards: { c_chat: [{ query: '鋼彈', updatedAt: Date.now() }] },
+            global: [
+              { query: '鋼彈', updatedAt: Date.now() },
+              { query: '大谷翔平', updatedAt: Date.now() - 1000 },
+            ],
+            directory: [],
+            reader: [],
+          }))`,
+        );
+        await clickSelector(cdp, '[data-testid="board-mobile-search-trigger"]');
+        await waitUntil(cdp, `Boolean(document.querySelector('[data-testid="board-search-history-local"]'))`, 3_000, 'board search history local');
+        const historyCheck = await evalJs(
+          cdp,
+          `({
+            local: Array.from(document.querySelectorAll('[data-testid="board-search-history-local-chip"]')).map((b) => b.textContent.trim()),
+            global: Array.from(document.querySelectorAll('[data-testid="board-search-history-global-chip"]')).map((b) => b.textContent.trim()),
+          })`,
+        );
+        assert(
+          historyCheck.local.join(',') === '鋼彈' && historyCheck.global.join(',') === '大谷翔平',
+          `Unexpected board search history chips: ${JSON.stringify(historyCheck)}`,
+        );
+        await delay(280);
+        await assertNoHorizontalOverflow(cdp, 'mobile-board-search-history-dark');
+        await saveShot(cdp, opts.outDir, 'mobile-board-search-history-dark.png');
+        await clickSelector(cdp, '[data-testid="board-search-history-local-remove"]');
+        await waitUntil(cdp, `!document.querySelector('[data-testid="board-search-history-local"]')`, 2_000, 'local chip removed');
+        await clickSelector(cdp, '[data-testid="board-search-history-global-clear"]');
+        await waitUntil(cdp, `!document.querySelector('[data-testid="board-search-history-global"]')`, 2_000, 'global cleared');
+        await clickButtonByText(cdp, '[data-testid="board-search-sheet"]', '取消');
+        await waitUntil(cdp, `!document.querySelector('[data-testid="board-search-sheet"]')`, 3_000, 'history sheet closed');
+      } finally {
+        await evalJs(
+          cdp,
+          `(() => {
+            const cancel = Array.from(document.querySelectorAll('[data-testid="board-search-sheet"] button')).find((b) => b.textContent.trim() === '取消');
+            cancel?.click();
+            localStorage.removeItem('minptt_search_history_v1');
+          })()`,
+        );
+      }
 
       // Filter inside BoardSearchSheet via category chip, confirm active tag on trigger pill, clear via ×
       await clickSelector(cdp, '[data-testid="board-mobile-search-trigger"]');

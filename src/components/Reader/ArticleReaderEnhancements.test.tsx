@@ -124,6 +124,7 @@ vi.mock('../../store/useAppStore', async () => {
 import { SHEET_DISMISS_OUT_MS } from '../../hooks/useSheetSwipeDismiss';
 import { AppStoreProvider } from '../../store/useAppStore';
 import { ArticleReader } from './ArticleReader';
+import { clearAllSearchHistory, recordReaderSearch } from '../../lib/searchHistory';
 import { ImageLightbox } from './MediaWidgets';
 import {
   PUSH_LONG_PRESS_DELAY_MS,
@@ -2111,5 +2112,303 @@ describe('Inline Header Reading Mode <-> Board Mode Toggle', () => {
     expect(onConsume).toHaveBeenCalledWith(42);
     expect(view.container.querySelector('#minptt-new-pushes-divider')).not.toBeNull();
     view.unmount();
+  });
+
+  it('supports in-article content & push-ID search, shortcuts, marks, board-mode hint, LIFO back, and auto-clear (#95)', () => {
+    clearAllSearchHistory();
+    const setInput = (input: HTMLInputElement, value: string) => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      setter?.call(input, value);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+
+    const pushes: PushItem[] = [
+      makePush(1, { userId: 'Alice', content: '推一個 Pixel 好用' }),
+      makePush(2, {
+        userId: 'bob',
+        segments: [
+          { type: 'text', text: '參考 ' },
+          { type: 'floorRef', floor: 1, raw: '>>1' },
+          { type: 'text', text: ' 的 Pixel' },
+        ],
+        content: '參考 >>1 的 Pixel',
+      }),
+      makePush(3, { userId: 'ALICE', content: '再推一次' }),
+    ];
+    const article = makeArticle(pushes, {
+      id: 'M.1798372886.A.S95',
+      hasAnsiArt: true,
+      lines: [
+        {
+          segments: [
+            { type: 'text', text: '正文介紹 ' },
+            { type: 'link', label: 'Pixel 官網', url: 'https://store.google.com' },
+          ],
+        },
+      ],
+    });
+
+    const view = renderReader({ article });
+    expect(view.container.querySelector('[data-testid="reader-search-bar"]')).toBeNull();
+
+    // `/` ignored when a dialog is open.
+    const dlg = document.createElement('div');
+    dlg.setAttribute('role', 'dialog');
+    document.body.appendChild(dlg);
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true }));
+    });
+    expect(view.container.querySelector('[data-testid="reader-search-bar"]')).toBeNull();
+    dlg.remove();
+
+    // `/` opens search bar & shows Board Mode hint because hasAnsiArt=true.
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true }));
+    });
+    expect(view.container.querySelector('[data-testid="reader-search-bar"]')).not.toBeNull();
+    const hint = view.container.querySelector('[data-testid="reader-search-boardmode-hint"]')!;
+    expect(hint).not.toBeNull();
+    act(() => {
+      hint.querySelector('button')!.click();
+    });
+    expect(view.container.querySelector('[data-testid="reader-search-boardmode-hint"]')).toBeNull();
+
+    // Shift+Enter on brand-new query BEFORE debounce jumps straight to last match (3 / 3).
+    const input = view.container.querySelector<HTMLInputElement>('[data-testid="reader-search-input"]')!;
+    act(() => setInput(input, 'pixel'));
+    act(() => {
+      input.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', shiftKey: true, bubbles: true, cancelable: true }),
+      );
+    });
+    expect(view.container.querySelector('[data-testid="reader-search-count"]')?.textContent).toBe('3 / 3');
+    // Preserves <a> and <button data-testid="floor-ref-1"> alongside <mark>.
+    expect(
+      view.container.querySelector('a[href^="https://store.google.com"] mark.reader-search-mark'),
+    ).not.toBeNull();
+    expect(view.container.querySelector('[data-testid="floor-ref-1"]')).not.toBeNull();
+    expect(view.container.querySelectorAll('mark[data-reader-search-mark="active"]')).toHaveLength(1);
+
+    // Next wraps 3 / 3 -> 1 / 3.
+    act(() => {
+      view.container.querySelector<HTMLButtonElement>('[data-testid="reader-search-next"]')!.click();
+    });
+    expect(view.container.querySelector('[data-testid="reader-search-count"]')?.textContent).toBe('1 / 3');
+
+    // Nonexistent query -> 0 / 0 after 150ms debounce.
+    act(() => setInput(input, 'zzz_no_match'));
+    act(() => {
+      vi.advanceTimersByTime(160);
+    });
+    expect(view.container.querySelector('[data-testid="reader-search-count"]')?.textContent).toBe('0 / 0');
+
+    // Switch to push-ID mode, test suggestions, 凸顯, and 只看 (case-insensitive).
+    act(() => {
+      view.container.querySelector<HTMLButtonElement>('[data-testid="reader-search-clear"]')!.click();
+      view.container.querySelector<HTMLButtonElement>('[data-testid="reader-search-mode-user"]')!.click();
+    });
+    act(() => setInput(input, 'ali'));
+    const suggestion = view.container.querySelector<HTMLButtonElement>(
+      '[data-testid="reader-search-user-suggestion"]',
+    )!;
+    expect(suggestion.textContent?.trim()).toBe('Alice');
+    act(() => suggestion.click());
+    expect(view.container.querySelector('[data-testid="reader-search-count"]')?.textContent).toBe('1 / 2');
+    // Duplicate push-highlight-bar stays hidden while reader search user mode is active.
+    expect(view.container.querySelector('[data-testid="push-highlight-bar"]')).toBeNull();
+
+    // Toggle to 只看 (filter mode) -> 2 則, only 2 pushes rendered.
+    act(() => {
+      view.container.querySelector<HTMLButtonElement>('[data-testid="reader-search-user-filter"]')!.click();
+    });
+    expect(view.container.querySelector('[data-testid="reader-search-count"]')?.textContent).toBe('2 則');
+    expect(view.container.querySelectorAll('#minptt-floor-1, #minptt-floor-2, #minptt-floor-3')).toHaveLength(2);
+
+    // Clear input -> reader history chips visible; clicking `pixel` content chip from user filter clears filter & finds all 3 matches.
+    act(() => {
+      recordReaderSearch('pixel', 'content', 9000);
+      view.container.querySelector<HTMLButtonElement>('[data-testid="reader-search-clear"]')!.click();
+    });
+    const historyChips = Array.from(
+      view.container.querySelectorAll<HTMLButtonElement>('[data-testid="reader-search-history-chip"]'),
+    );
+    const pixelChip = historyChips.find((b) => b.textContent?.includes('pixel'))!;
+    act(() => pixelChip.click());
+    expect(view.container.querySelector('[data-testid="reader-search-count"]')?.textContent).toBe('1 / 3');
+
+    // Escape closes bar.
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    expect(view.container.querySelector('[data-testid="reader-search-bar"]')).toBeNull();
+
+    // Re-open via More sheet button, then verify LIFO dispatchBackButton closes bar and auto-clears on isVisible=false.
+    act(() => {
+      view.container.querySelector<HTMLButtonElement>('[data-testid="reader-header-more"]')!.click();
+    });
+    act(() => {
+      document.querySelector<HTMLButtonElement>('[data-testid="reader-more-search-article"]')!.click();
+    });
+    expect(view.container.querySelector('[data-testid="reader-search-bar"]')).not.toBeNull();
+    let backHandled = false;
+    act(() => {
+      backHandled = dispatchBackButton();
+    });
+    expect(backHandled).toBe(true);
+    expect(view.container.querySelector('[data-testid="reader-search-bar"]')).toBeNull();
+
+    // Auto-clear on article switch and on isVisible=false.
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true }));
+    });
+    expect(view.container.querySelector('[data-testid="reader-search-bar"]')).not.toBeNull();
+    view.rerender({ isVisible: false });
+    expect(view.container.querySelector('[data-testid="reader-search-bar"]')).toBeNull();
+
+    view.rerender({ isVisible: true });
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true }));
+    });
+    expect(view.container.querySelector('[data-testid="reader-search-bar"]')).not.toBeNull();
+    view.rerender({ article: makeArticle([], { id: 'M.1798372886.A.S96', aid: '#1eEnhTst2' }) });
+    expect(view.container.querySelector('[data-testid="reader-search-bar"]')).toBeNull();
+
+    view.unmount();
+    clearAllSearchHistory();
+  });
+
+  it('preserves pre-existing manual highlightUserId when opening and closing content search (#95)', () => {
+    clearAllSearchHistory();
+    const article = makeArticle([
+      makePush(1, { userId: 'bob', content: 'hello world' }),
+      makePush(2, { userId: 'carol', content: 'hello again' }),
+    ]);
+    const view = renderReader({ article });
+
+    // Open push user sheet on bob and enable 凸顯.
+    const bobBtn = findButtonByText(view.container, 'bob')!;
+    act(() => bobBtn.click());
+    const highlightBtn = Array.from(document.querySelectorAll<HTMLButtonElement>('button')).find(
+      (b) => b.textContent?.includes('凸顯'),
+    )!;
+    act(() => highlightBtn.click());
+    expect(view.container.querySelector('[data-testid="push-highlight-bar"]')).not.toBeNull();
+
+    // Open content search, close via Escape -> bob's manual highlight bar stays intact.
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true }));
+    });
+    act(() => {
+      view.container.querySelector<HTMLButtonElement>('[data-testid="reader-search-close"]')!.click();
+    });
+    expect(view.container.querySelector('[data-testid="push-highlight-bar"]')?.textContent).toContain('bob');
+
+    // Switching to 推文 ID with empty input keeps bob's manual bar visible (P1 #1d),
+    // clicking an absent history user does not wipe bob (P1 #1b),
+    // selecting alice overrides temporarily and single Back press closes bar + restores bob (P1 #1c & #4).
+    const setInput = (input: HTMLInputElement, value: string) => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      setter?.call(input, value);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    act(() => {
+      recordReaderSearch('nobody', 'user', 5000);
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true }));
+      view.container.querySelector<HTMLButtonElement>('[data-testid="reader-search-mode-user"]')!.click();
+    });
+    expect(view.container.querySelector('[data-testid="push-highlight-bar"]')?.textContent).toContain('bob');
+    const nobodyChip = Array.from(
+      view.container.querySelectorAll<HTMLButtonElement>('[data-testid="reader-search-history-chip"]'),
+    ).find((b) => b.textContent?.includes('nobody'))!;
+    act(() => nobodyChip.click());
+    expect(view.container.querySelector('[data-testid="reader-search-count"]')?.textContent).toBe('0 / 0');
+    expect(view.container.querySelector('[data-testid="push-highlight-bar"]')?.textContent).toContain('bob');
+
+    const input = view.container.querySelector<HTMLInputElement>('[data-testid="reader-search-input"]')!;
+    act(() => setInput(input, 'carol'));
+    act(() => {
+      input.closest('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    // Single-match user disables ↑/↓ (P2 #6b) and hides duplicate push-highlight-bar.
+    expect(
+      view.container.querySelector<HTMLButtonElement>('[data-testid="reader-search-next"]')?.disabled,
+    ).toBe(true);
+    expect(view.container.querySelector('[data-testid="push-highlight-bar"]')).toBeNull();
+
+    // Escape inside search input yields to open [role="dialog"] (P1 #3).
+    const dlg = document.createElement('div');
+    dlg.setAttribute('role', 'dialog');
+    document.body.appendChild(dlg);
+    act(() => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    expect(view.container.querySelector('[data-testid="reader-search-bar"]')).not.toBeNull();
+    dlg.remove();
+
+    // Single Android Back closes bar and restores bob's manual highlight (P1 #4 + #1c).
+    let handled = false;
+    act(() => {
+      handled = dispatchBackButton();
+    });
+    expect(handled).toBe(true);
+    expect(view.container.querySelector('[data-testid="reader-search-bar"]')).toBeNull();
+    expect(view.container.querySelector('[data-testid="push-highlight-bar"]')?.textContent).toContain('bob');
+
+    // R2 P1 #1: Tapping a push filter tab (推) while 推文 ID 凸顯 is owned preserves ownership.
+    // R2 P1 #2: Clearing input restores manual bob, and Back STILL closes search bar before clearing bob.
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true }));
+    });
+    act(() => {
+      view.container.querySelector<HTMLButtonElement>('[data-testid="reader-search-mode-user"]')!.click();
+    });
+    const input2 = view.container.querySelector<HTMLInputElement>('[data-testid="reader-search-input"]')!;
+    act(() => setInput(input2, 'carol'));
+    act(() => {
+      input2.closest('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    const pushTab = Array.from(view.container.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(
+      (b) => b.textContent?.trim().startsWith('推'),
+    )!;
+    act(() => pushTab.click());
+    expect(view.container.querySelector('[data-testid="reader-search-user-filter"]')).not.toBeNull();
+    expect(view.container.querySelector('[data-testid="push-highlight-bar"]')).toBeNull();
+
+    // Clear search -> bob restored, bar remains open; first Back closes bar, bob remains highlighted.
+    act(() => {
+      view.container.querySelector<HTMLButtonElement>('[data-testid="reader-search-clear"]')!.click();
+    });
+    expect(view.container.querySelector('[data-testid="push-highlight-bar"]')?.textContent).toContain('bob');
+
+    // R3 P2 #1: Switch carol to 只看 while bob is stashed, tap 推 tab -> bob's manual highlight restored.
+    act(() => setInput(input2, 'carol'));
+    act(() => {
+      input2.closest('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    act(() => {
+      view.container.querySelector<HTMLButtonElement>('[data-testid="reader-search-user-filter"]')!.click();
+    });
+    act(() => pushTab.click());
+    expect(view.container.querySelector('[data-testid="push-highlight-bar"]')?.textContent).toContain('bob');
+
+    // R3 P2 #4: Escape while IME is composing does NOT close ArticleSearchBar.
+    const imeEsc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    Object.defineProperty(imeEsc, 'isComposing', { value: true });
+    act(() => {
+      input2.dispatchEvent(imeEsc);
+    });
+    expect(view.container.querySelector('[data-testid="reader-search-bar"]')).not.toBeNull();
+
+    // First Back closes bar, bob remains highlighted.
+    handled = false;
+    act(() => {
+      handled = dispatchBackButton();
+    });
+    expect(handled).toBe(true);
+    expect(view.container.querySelector('[data-testid="reader-search-bar"]')).toBeNull();
+    expect(view.container.querySelector('[data-testid="push-highlight-bar"]')?.textContent).toContain('bob');
+
+    view.unmount();
+    clearAllSearchHistory();
   });
 });

@@ -79,6 +79,7 @@ export interface ArticleMoreSheetProps {
   onJumpToFloor: (floor: number) => void;
   onToggleBookmark: () => void;
   onShareArticle: () => void;
+  onSearchInArticle?: () => void;
   onSearchInBoard: (query: string, board?: string) => void;
   onOpenLightbox: () => void;
   onToggleBoardMode: () => void;
@@ -117,6 +118,7 @@ export function ArticleMoreSheet({
   onJumpToFloor,
   onToggleBookmark,
   onShareArticle,
+  onSearchInArticle,
   onSearchInBoard,
   onOpenLightbox,
   onToggleBoardMode,
@@ -306,6 +308,21 @@ export function ArticleMoreSheet({
             <Share2 className="h-4 w-4 shrink-0 text-[var(--text-secondary)]" />
             分享文章
           </button>
+          {onSearchInArticle && (
+            <button
+              type="button"
+              data-testid="reader-more-search-article"
+              disabled={deletingArticle}
+              onClick={() => {
+                onClose();
+                onSearchInArticle();
+              }}
+              className={`flex w-full items-center rounded-xl px-3 text-left font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] disabled:opacity-45 ${moreItemDensity}`}
+            >
+              <Search className="h-4 w-4 shrink-0 text-[var(--accent-strong)]" />
+              搜尋文章內容
+            </button>
+          )}
           {article.cleanTitle && (
             <button
               type="button"

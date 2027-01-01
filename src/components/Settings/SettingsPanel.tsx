@@ -58,6 +58,7 @@ import {
   isDemoMode,
 } from '../../lib/demoMode';
 import { getLoadedDemoSnapshotMeta } from '../../lib/demoSnapshot';
+import { clearAllSearchHistory } from '../../lib/searchHistory';
 import {
   isAnalyticsDisabledByBuild,
   isAnalyticsOptedOut,
@@ -305,6 +306,7 @@ export const SettingsPanel = React.memo(function SettingsPanel({
   const handleClearReadHistory = () => {
     setConfirmingClearHistory(false);
     clearReadHistory();
+    clearAllSearchHistory();
     setClearedHistory(true);
     if (clearedHistoryTimerRef.current) clearTimeout(clearedHistoryTimerRef.current);
     clearedHistoryTimerRef.current = setTimeout(() => {
@@ -1111,7 +1113,7 @@ export const SettingsPanel = React.memo(function SettingsPanel({
             <div className="min-w-0 flex-1">
               <div className="text-[0.8125rem] font-semibold">清除已讀與瀏覽紀錄</div>
               <div className="mt-0.5 text-[0.6875rem] text-[var(--text-muted)]">
-                重設文章已讀變暗狀態、上次樓層與瀏覽紀錄
+                重設文章已讀變暗狀態、上次樓層、瀏覽與搜尋紀錄
               </div>
             </div>
             {confirmingClearHistory ? (

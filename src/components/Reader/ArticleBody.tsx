@@ -6,7 +6,43 @@ import { ARTICLE_BODY_FONT_CLASS } from '../../lib/pushColorClasses';
 import { safeHttpUrl } from '../../lib/safeUrl';
 import { AutoImage, LinkPreviewCard, YouTubeCard } from './MediaWidgets';
 import { handleBoardModeCopy, renderBoardModeText } from './boardModeCells';
+import { findCaseInsensitiveRanges } from './articleSearch';
 import { ansiClassToCss, collectArticleLinkPreviews } from './readerUtils';
+
+export interface SegmentHighlightContext {
+  queryLower: string;
+  activeOccurrence: number;
+  cursor: number;
+}
+
+function renderHighlightedText(
+  text: string,
+  highlight: SegmentHighlightContext | undefined,
+): React.ReactNode {
+  if (!highlight || !highlight.queryLower || !text) return text;
+  const ranges = findCaseInsensitiveRanges(text, highlight.queryLower);
+  if (ranges.length === 0) return text;
+  const parts: React.ReactNode[] = [];
+  let last = 0;
+  for (let i = 0; i < ranges.length; i++) {
+    const r = ranges[i];
+    if (r.start > last) parts.push(text.slice(last, r.start));
+    const isActive = highlight.cursor === highlight.activeOccurrence;
+    highlight.cursor += 1;
+    parts.push(
+      <mark
+        key={`m-${i}-${r.start}`}
+        data-reader-search-mark={isActive ? 'active' : 'match'}
+        className={`reader-search-mark${isActive ? ' reader-search-mark-active' : ''}`}
+      >
+        {text.slice(r.start, r.end)}
+      </mark>,
+    );
+    last = r.end;
+  }
+  if (last < text.length) parts.push(text.slice(last));
+  return parts;
+}
 
 export function renderRichSegments(
   segments: RichSegment[],
@@ -15,12 +51,13 @@ export function renderRichSegments(
   compactImages = false,
   onJumpToFloor?: (floor: number) => void,
   onOpenLink?: (url: string) => void,
+  highlight?: SegmentHighlightContext,
 ) {
   return segments.map((seg, idx) => {
     if (seg.type === 'text') {
       return (
         <span key={idx} className={ansiClassToCss(seg.colorClass)}>
-          {seg.text}
+          {renderHighlightedText(seg.text, highlight)}
         </span>
       );
     }
@@ -32,7 +69,7 @@ export function renderRichSegments(
             data-testid={`floor-ref-${seg.floor}`}
             className="mx-0.5 inline-flex items-center rounded bg-[var(--accent)]/10 px-1.5 py-0.5 text-xs font-medium text-[var(--accent-strong)]"
           >
-            {seg.raw}
+            {renderHighlightedText(seg.raw, highlight)}
           </span>
         );
       }
@@ -45,14 +82,14 @@ export function renderRichSegments(
           title={`預覽或跳至 ${seg.floor}F`}
           className="mx-0.5 inline-flex items-center rounded bg-[var(--accent)]/10 px-1.5 py-0.5 text-xs font-medium text-[var(--accent-strong)] transition hover:bg-[var(--accent)]/20 active:scale-95"
         >
-          {seg.raw}
+          {renderHighlightedText(seg.raw, highlight)}
         </button>
       );
     }
     if (seg.type === 'link') {
       const safeUrl = safeHttpUrl(seg.url);
       if (!safeUrl) {
-        return <span key={idx}>{seg.label}</span>;
+        return <span key={idx}>{renderHighlightedText(seg.label, highlight)}</span>;
       }
       return (
         <a
@@ -67,7 +104,7 @@ export function renderRichSegments(
           }}
           className="break-all text-sky-400 underline decoration-sky-400/40 underline-offset-2 hover:text-sky-300"
         >
-          {seg.label}
+          {renderHighlightedText(seg.label, highlight)}
         </a>
       );
     }
@@ -203,6 +240,10 @@ export interface ArticleBodyProps {
   onOpenLightbox: (url: string) => void;
   onJumpToFloor?: (floor: number) => void;
   onOpenLink?: (url: string) => void;
+  searchQueryLower?: string;
+  matchedBodyLines?: ReadonlySet<number>;
+  activeSearchLineIndex?: number;
+  activeSearchOccurrence?: number;
 }
 
 export const ArticleBody = React.memo(function ArticleBody({
@@ -217,13 +258,17 @@ export const ArticleBody = React.memo(function ArticleBody({
   onOpenLightbox,
   onJumpToFloor,
   onOpenLink,
+  searchQueryLower,
+  matchedBodyLines,
+  activeSearchLineIndex = -1,
+  activeSearchOccurrence = -1,
 }: ArticleBodyProps) {
   // Memoize 80-col Board Mode line rendering independently of `boardModeZoomed` so
   // toggling 1x zoom never re-runs `renderBoardModeText` across thousands of cells.
   const boardModeLines = useMemo(() => {
     if (!boardMode) return null;
     return lines.map((line, idx) => (
-      <div key={idx} className="ptt-board-mode-line">
+      <div key={idx} data-body-line-idx={idx} className="ptt-board-mode-line">
         {line.segments.length > 0
           ? renderBoardModeSegments(line.segments, onOpenLightbox, onOpenLink)
           : '\u00A0'}
@@ -301,13 +346,22 @@ export const ArticleBody = React.memo(function ArticleBody({
           if (line.segments.length === 0) {
             return <div key={idx} className="h-3.5" />;
           }
+          const hasLineHit = Boolean(searchQueryLower && matchedBodyLines?.has(idx));
+          const lineHighlight: SegmentHighlightContext | undefined = hasLineHit
+            ? {
+                queryLower: searchQueryLower!,
+                activeOccurrence: activeSearchLineIndex === idx ? activeSearchOccurrence : -1,
+                cursor: 0,
+              }
+            : undefined;
           if (line.isMeta) {
             return (
               <div
                 key={idx}
+                data-body-line-idx={hasLineHit ? idx : undefined}
                 className="mt-0.5 text-xs leading-relaxed text-[var(--text-muted)]"
               >
-                {renderRichSegments(line.segments, autoLoadImages, onOpenLightbox, false, onJumpToFloor, onOpenLink)}
+                {renderRichSegments(line.segments, autoLoadImages, onOpenLightbox, false, onJumpToFloor, onOpenLink, lineHighlight)}
               </div>
             );
           }
@@ -315,9 +369,10 @@ export const ArticleBody = React.memo(function ArticleBody({
             return (
               <div
                 key={idx}
+                data-body-line-idx={hasLineHit ? idx : undefined}
                 className="text-xs leading-relaxed text-[var(--text-muted)]"
               >
-                {renderRichSegments(line.segments, autoLoadImages, onOpenLightbox, false, onJumpToFloor, onOpenLink)}
+                {renderRichSegments(line.segments, autoLoadImages, onOpenLightbox, false, onJumpToFloor, onOpenLink, lineHighlight)}
               </div>
             );
           }
@@ -325,9 +380,10 @@ export const ArticleBody = React.memo(function ArticleBody({
             return (
               <div
                 key={idx}
+                data-body-line-idx={hasLineHit ? idx : undefined}
                 className="border-l-2 border-emerald-500/40 pl-3 text-[0.94em] text-[var(--text-secondary)]"
               >
-                {renderRichSegments(line.segments, autoLoadImages, onOpenLightbox, false, onJumpToFloor, onOpenLink)}
+                {renderRichSegments(line.segments, autoLoadImages, onOpenLightbox, false, onJumpToFloor, onOpenLink, lineHighlight)}
               </div>
             );
           }
@@ -335,8 +391,8 @@ export const ArticleBody = React.memo(function ArticleBody({
           if (linePreviews && linePreviews.length > 0) {
             return (
               <React.Fragment key={idx}>
-                <div className="min-h-[1.3em]">
-                  {renderRichSegments(line.segments, autoLoadImages, onOpenLightbox, false, onJumpToFloor, onOpenLink)}
+                <div data-body-line-idx={hasLineHit ? idx : undefined} className="min-h-[1.3em]">
+                  {renderRichSegments(line.segments, autoLoadImages, onOpenLightbox, false, onJumpToFloor, onOpenLink, lineHighlight)}
                 </div>
                 {linePreviews.map((previewUrl) => (
                   <LinkPreviewCard
@@ -351,8 +407,8 @@ export const ArticleBody = React.memo(function ArticleBody({
             );
           }
           return (
-            <div key={idx} className="min-h-[1.3em]">
-              {renderRichSegments(line.segments, autoLoadImages, onOpenLightbox, false, onJumpToFloor, onOpenLink)}
+            <div key={idx} data-body-line-idx={hasLineHit ? idx : undefined} className="min-h-[1.3em]">
+              {renderRichSegments(line.segments, autoLoadImages, onOpenLightbox, false, onJumpToFloor, onOpenLink, lineHighlight)}
             </div>
           );
         })}

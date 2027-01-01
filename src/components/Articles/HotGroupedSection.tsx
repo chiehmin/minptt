@@ -319,6 +319,11 @@ export const PinnedArticleRow = React.memo(function PinnedArticleRow({
         selected ? 'bg-[var(--bg-active)]' : showLastVisited ? 'bg-[var(--last-visited-row-bg)]' : ''
       }`}
     >
+      {!art.isDeleted && (
+        <span className="sr-only" data-testid="article-row-read-status">
+          {read ? '已讀，' : '未讀，'}
+        </span>
+      )}
       {showLastVisited && (
         <span
           aria-hidden="true"

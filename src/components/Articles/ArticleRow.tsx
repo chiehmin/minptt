@@ -127,6 +127,11 @@ export const ArticleRow = React.memo(function ArticleRow({
                   : 'active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)]'
       }`}
     >
+      {!art.isDeleted && (
+        <span className="sr-only" data-testid="article-row-read-status">
+          {read ? '已讀，' : '未讀，'}
+        </span>
+      )}
       {showLastVisited && (
         <span
           aria-hidden="true"

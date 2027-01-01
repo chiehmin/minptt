@@ -44,6 +44,10 @@ import { resolveTrackedOwnerKey } from '../../lib/trackedThreads';
 import { trackedThreadsStore, useTrackedThread } from '../../lib/trackedThreadsStore';
 import { shareArticleNative } from '../../native/pttNative';
 import { useSheetSwipeDismiss } from '../../hooks/useSheetSwipeDismiss';
+import {
+  SearchHistoryStrip,
+  type SearchHistoryChipItem,
+} from '../UI/SearchHistoryStrip';
 import { categoriesMatch, resolveDeletableArticleAid } from './articleListUtils';
 
 export interface ArticleActionSheetProps {
@@ -663,6 +667,13 @@ export interface BoardSearchSheetProps {
   onSelectCategory: (cat: string) => void;
   parsedJump?: { board: string; aid: string } | null;
   onJumpSubmit?: () => void;
+  boardHistory?: readonly SearchHistoryChipItem[];
+  globalHistory?: readonly SearchHistoryChipItem[];
+  onSelectHistory?: (query: string) => void;
+  onRemoveBoardHistory?: (query: string) => void;
+  onClearBoardHistory?: () => void;
+  onRemoveGlobalHistory?: (query: string) => void;
+  onClearGlobalHistory?: () => void;
 }
 
 export function BoardSearchSheet({
@@ -683,6 +694,13 @@ export function BoardSearchSheet({
   onSelectCategory,
   parsedJump,
   onJumpSubmit,
+  boardHistory = [],
+  globalHistory = [],
+  onSelectHistory,
+  onRemoveBoardHistory,
+  onClearBoardHistory,
+  onRemoveGlobalHistory,
+  onClearGlobalHistory,
 }: BoardSearchSheetProps) {
   const sheetSwipe = useSheetSwipeDismiss({
     enabled: isVisible,
@@ -722,6 +740,30 @@ export function BoardSearchSheet({
       backdropClassName="bg-black/55"
     >
       <div ref={sheetSwipe.scrollRef} className="min-h-0 flex-1 overflow-y-auto px-4 pt-0.5 pb-2.5">
+        {!hasTrimmedDraft && onSelectHistory && (boardHistory.length > 0 || globalHistory.length > 0) && (
+          <div className="mb-3 space-y-2">
+            {boardHistory.length > 0 && onRemoveBoardHistory && onClearBoardHistory && (
+              <SearchHistoryStrip
+                testId="board-search-history-local"
+                label={`${board} 近期搜尋`}
+                items={boardHistory}
+                onSelect={(item) => onSelectHistory(item.query)}
+                onRemove={(item) => onRemoveBoardHistory(item.query)}
+                onClear={onClearBoardHistory}
+              />
+            )}
+            {globalHistory.length > 0 && onRemoveGlobalHistory && onClearGlobalHistory && (
+              <SearchHistoryStrip
+                testId="board-search-history-global"
+                label="跨板近期搜尋"
+                items={globalHistory}
+                onSelect={(item) => onSelectHistory(item.query)}
+                onRemove={(item) => onRemoveGlobalHistory(item.query)}
+                onClear={onClearGlobalHistory}
+              />
+            )}
+          </div>
+        )}
         <div>
           <div className="mb-1.5 flex items-center justify-between gap-2 text-[0.6875rem] font-semibold text-[var(--text-muted)]">
             <span className="shrink-0">推數與快捷</span>

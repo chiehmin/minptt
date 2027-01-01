@@ -467,10 +467,12 @@ export type PushColorStyle = 'modern' | 'classic';
 export type PushSheetOpenSource = 'click' | 'touch' | 'contextmenu';
 
 export function matchesPushUser(p: PushItem, targetUserId: string, authorId: string): boolean {
-  if (p.userId === targetUserId) return true;
+  const targetLower = targetUserId.trim().toLowerCase();
+  if (!targetLower) return false;
+  if (p.userId.trim().toLowerCase() === targetLower) return true;
   return (
     Boolean(authorId) &&
-    targetUserId.toLowerCase() === authorId.toLowerCase() &&
+    targetLower === authorId.trim().toLowerCase() &&
     Boolean(p.inlineReplies?.length)
   );
 }

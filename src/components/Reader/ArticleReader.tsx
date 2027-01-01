@@ -6,6 +6,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import { flushSync } from 'react-dom';
 import {
   ArrowDown,
   ArrowDownToLine,
@@ -90,7 +91,22 @@ import {
 import { useSheetSwipeDismiss } from '../../hooks/useSheetSwipeDismiss';
 import { PullToRefreshIndicator } from '../Layout/PullToRefreshIndicator';
 import { ArticleBody } from './ArticleBody';
+import { ArticleSearchBar } from './ArticleSearchBar';
+import {
+  buildArticleSearchIndex,
+  collectMatchingPushUserIds,
+  EMPTY_ARTICLE_SEARCH_INDEX,
+  resolveCanonicalPushUserId,
+  type ArticleSearchMatch,
+} from './articleSearch';
 import { PushRow } from './PushRow';
+import {
+  clearReaderSearchHistory,
+  recordReaderSearch,
+  removeReaderSearchEntry,
+  useSearchHistory,
+  type ReaderSearchMode,
+} from '../../lib/searchHistory';
 import { QuickPushBar, type QuickPushBarHandle } from './QuickPushBar';
 import {
   ArticleMoreSheet,
@@ -303,7 +319,77 @@ export const ArticleReader = React.memo(function ArticleReader({
   const [filterUserId, setFilterUserId] = useState<string | null>(null);
   const [filterIp, setFilterIp] = useState<string | null>(null);
   const [highlightUserId, setHighlightUserId] = useState<string | null>(null);
+  const highlightUserIdRef = useRef(highlightUserId);
+  highlightUserIdRef.current = highlightUserId;
   const [highlightCursor, setHighlightCursor] = useState(0);
+  const highlightCursorRef = useRef(highlightCursor);
+  highlightCursorRef.current = highlightCursor;
+  const [readerSearchOpen, setReaderSearchOpen] = useState(false);
+  const [readerSearchMode, setReaderSearchMode] = useState<ReaderSearchMode>('content');
+  const [readerSearchDraft, setReaderSearchDraft] = useState('');
+  const [readerSearchQuery, setReaderSearchQuery] = useState('');
+  const readerSearchQueryRef = useRef(readerSearchQuery);
+  readerSearchQueryRef.current = readerSearchQuery;
+  const [readerSearchCursor, setReaderSearchCursor] = useState(0);
+  const [readerSearchUserMode, setReaderSearchUserMode] = useState<'highlight' | 'filter'>(
+    'highlight',
+  );
+  const readerSearchInputRef = useRef<HTMLInputElement | null>(null);
+  const [readerSearchOwnedUser, setReaderSearchOwnedUser] = useState<{
+    kind: 'highlight' | 'filter';
+    userId: string;
+  } | null>(null);
+  const readerSearchUserOwnedRef = useRef(readerSearchOwnedUser);
+  readerSearchUserOwnedRef.current = readerSearchOwnedUser;
+  const readerSearchPrevManualRef = useRef<{
+    highlightUserId: string | null;
+    highlightCursor: number;
+    filterUserId: string | null;
+    filterIp: string | null;
+  } | null>(null);
+  const clearReaderSearchOwnership = useCallback(() => {
+    readerSearchUserOwnedRef.current = null;
+    readerSearchPrevManualRef.current = null;
+    setReaderSearchOwnedUser(null);
+  }, []);
+  const clearReaderSearchFilterOwnership = useCallback(
+    (ipOnly = false) => {
+      const owned = readerSearchUserOwnedRef.current;
+      const prev = readerSearchPrevManualRef.current;
+      if (!ipOnly && owned?.kind === 'filter') {
+        clearReaderSearchOwnership();
+        if (prev?.highlightUserId) {
+          setHighlightUserId(prev.highlightUserId);
+          setHighlightCursor(prev.highlightCursor);
+        }
+        return;
+      }
+      if (prev) {
+        readerSearchPrevManualRef.current = ipOnly
+          ? { ...prev, filterIp: null }
+          : { ...prev, filterUserId: null, filterIp: null };
+      }
+    },
+    [clearReaderSearchOwnership],
+  );
+  const releaseOwnedReaderSearchUser = useCallback(() => {
+    const owned = readerSearchUserOwnedRef.current;
+    if (!owned) {
+      readerSearchPrevManualRef.current = null;
+      return;
+    }
+    const prevManual = readerSearchPrevManualRef.current;
+    clearReaderSearchOwnership();
+    if (prevManual) {
+      setHighlightUserId(prevManual.highlightUserId);
+      setHighlightCursor(prevManual.highlightCursor);
+      setFilterUserId(prevManual.filterUserId);
+      setFilterIp(prevManual.filterIp);
+    }
+  }, [clearReaderSearchOwnership]);
+  const lastAutoScrolledQueryRef = useRef('');
+  const lastAutoAppliedUserKeyRef = useRef('');
+  const searchHistorySnapshot = useSearchHistory();
   const [pushUserSheet, setPushUserSheet] = useState<PushUserSheetTarget | null>(null);
   const pushUserSheetRef = useRef(pushUserSheet);
   pushUserSheetRef.current = pushUserSheet;
@@ -404,6 +490,8 @@ export const ArticleReader = React.memo(function ArticleReader({
   const sharedToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const highlightFloorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const highlightScrollRafRef = useRef<number | null>(null);
+  const readerSearchDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const readerSearchScrollRafRef = useRef<number | null>(null);
   const ratingFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const bottomFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const bottomRefreshFallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -704,6 +792,14 @@ export const ArticleReader = React.memo(function ArticleReader({
     if (highlightScrollRafRef.current !== null) {
       cancelAnimationFrame(highlightScrollRafRef.current);
       highlightScrollRafRef.current = null;
+    }
+    if (readerSearchDebounceRef.current !== null) {
+      clearTimeout(readerSearchDebounceRef.current);
+      readerSearchDebounceRef.current = null;
+    }
+    if (readerSearchScrollRafRef.current !== null) {
+      cancelAnimationFrame(readerSearchScrollRafRef.current);
+      readerSearchScrollRafRef.current = null;
     }
     if (ratingFeedbackTimerRef.current) {
       clearTimeout(ratingFeedbackTimerRef.current);
@@ -1046,6 +1142,9 @@ export const ArticleReader = React.memo(function ArticleReader({
 
   useEffect(() => {
     if (!highlightSameIpPushes) {
+      if (readerSearchPrevManualRef.current?.filterIp) {
+        readerSearchPrevManualRef.current = { ...readerSearchPrevManualRef.current, filterIp: null };
+      }
       setFilterIp(null);
     }
   }, [highlightSameIpPushes]);
@@ -1375,6 +1474,23 @@ export const ArticleReader = React.memo(function ArticleReader({
     (userId: string) => {
       addBlockedAuthor(userId);
       const lower = userId.toLowerCase();
+      const prev = readerSearchPrevManualRef.current;
+      if (prev) {
+        const nextFilter = prev.filterUserId?.toLowerCase() === lower ? null : prev.filterUserId;
+        const clearedHighlight = prev.highlightUserId?.toLowerCase() === lower;
+        if (nextFilter !== prev.filterUserId || clearedHighlight) {
+          readerSearchPrevManualRef.current = {
+            ...prev,
+            filterUserId: nextFilter,
+            highlightUserId: clearedHighlight ? null : prev.highlightUserId,
+            highlightCursor: clearedHighlight ? 0 : prev.highlightCursor,
+          };
+        }
+      }
+      if (readerSearchUserOwnedRef.current?.userId.toLowerCase() === lower) {
+        releaseOwnedReaderSearchUser();
+        return;
+      }
       if (filterUserId?.toLowerCase() === lower) {
         setFilterUserId(null);
       }
@@ -1383,7 +1499,7 @@ export const ArticleReader = React.memo(function ArticleReader({
         setHighlightCursor(0);
       }
     },
-    [addBlockedAuthor, filterUserId, highlightUserId],
+    [addBlockedAuthor, releaseOwnedReaderSearchUser, filterUserId, highlightUserId],
   );
 
   const handleToggleBlockAuthor = useCallback(
@@ -1489,6 +1605,49 @@ export const ArticleReader = React.memo(function ArticleReader({
     host: swipeBackHost ?? fallbackSwipeBackHost,
   });
 
+  const canSearchArticle = Boolean(article && !requiresOver18 && !isCurrentArticleHidden);
+
+  const clearReaderSearchTimers = useCallback(() => {
+    if (readerSearchDebounceRef.current !== null) {
+      clearTimeout(readerSearchDebounceRef.current);
+      readerSearchDebounceRef.current = null;
+    }
+    if (readerSearchScrollRafRef.current !== null) {
+      cancelAnimationFrame(readerSearchScrollRafRef.current);
+      readerSearchScrollRafRef.current = null;
+    }
+  }, []);
+
+  const resetReaderSearchState = useCallback(() => {
+    clearReaderSearchTimers();
+    clearReaderSearchOwnership();
+    lastAutoScrolledQueryRef.current = '';
+    lastAutoAppliedUserKeyRef.current = '';
+    setReaderSearchOpen(false);
+    setReaderSearchMode('content');
+    setReaderSearchDraft('');
+    setReaderSearchQuery('');
+    setReaderSearchCursor(0);
+    setReaderSearchUserMode('highlight');
+  }, [clearReaderSearchTimers, clearReaderSearchOwnership]);
+
+  const closeReaderSearch = useCallback(() => {
+    releaseOwnedReaderSearchUser();
+    resetReaderSearchState();
+  }, [releaseOwnedReaderSearchUser, resetReaderSearchState]);
+
+  const openReaderSearch = useCallback(() => {
+    if (!canSearchArticle) return;
+    flushSync(() => {
+      setReaderSearchOpen(true);
+    });
+    const el = readerSearchInputRef.current;
+    if (el) {
+      el.focus({ preventScroll: true });
+      el.select();
+    }
+  }, [canSearchArticle]);
+
   // Android back-button overlays in priority order (LIFO: lightbox > sheet > menus > user filter > user highlight),
   // strictly gated on `isVisible` so a CSS-hidden reader never swallows Back presses.
   useBackHandler(isVisible && floorPreview !== null, () => {
@@ -1499,16 +1658,27 @@ export const ArticleReader = React.memo(function ArticleReader({
       highlightUserId !== null &&
       filterUserId === null &&
       filterIp === null &&
-      !pushUserSheet,
+      !pushUserSheet &&
+      floorPreview === null &&
+      !readerSearchOpen,
     () => {
+      clearReaderSearchOwnership();
       setHighlightUserId(null);
       setHighlightCursor(0);
     },
   );
-  useBackHandler(isVisible && (filterUserId !== null || filterIp !== null), () => {
-    setFilterUserId(null);
-    setFilterIp(null);
-  });
+  useBackHandler(
+    isVisible &&
+      (filterUserId !== null || filterIp !== null) &&
+      floorPreview === null &&
+      !readerSearchOpen,
+    () => {
+      clearReaderSearchOwnership();
+      setFilterUserId(null);
+      setFilterIp(null);
+    },
+  );
+  useBackHandler(isVisible && readerSearchOpen, closeReaderSearch);
   useBackHandler(isVisible && showAuthorMenu, () => {
     setShowAuthorMenu(false);
   });
@@ -1547,8 +1717,50 @@ export const ArticleReader = React.memo(function ArticleReader({
       setCopyFallbackText(null);
       setFloorPreview(null);
       setReportTarget(null);
+      closeReaderSearch();
     }
-  }, [isVisible]);
+  }, [isVisible, closeReaderSearch]);
+
+  useEffect(() => {
+    if (readerSearchOpen && !canSearchArticle) {
+      closeReaderSearch();
+    }
+  }, [readerSearchOpen, canSearchArticle, closeReaderSearch]);
+
+  useEffect(() => {
+    if (!isVisible || !canSearchArticle || readerSearchOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.key !== '/' ||
+        e.isComposing ||
+        e.metaKey ||
+        e.ctrlKey ||
+        e.altKey ||
+        e.defaultPrevented ||
+        lightboxIdx !== null ||
+        reportTarget !== null ||
+        Boolean(document.querySelector('[role="dialog"]'))
+      ) {
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable ||
+          (target instanceof Element &&
+            Boolean(target.closest('[contenteditable="true"], [contenteditable=""]'))))
+      ) {
+        return;
+      }
+      e.preventDefault();
+      openReaderSearch();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isVisible, canSearchArticle, readerSearchOpen, lightboxIdx, reportTarget, openReaderSearch]);
 
   useEffect(() => {
     if (
@@ -1558,7 +1770,8 @@ export const ArticleReader = React.memo(function ArticleReader({
         !showAuthorMenu &&
         !showRatingDetails &&
         copyFallbackText === null &&
-        floorPreview === null)
+        floorPreview === null &&
+        !readerSearchOpen)
     ) {
       return;
     }
@@ -1571,6 +1784,8 @@ export const ArticleReader = React.memo(function ArticleReader({
     const onKeyDown = (e: KeyboardEvent) => {
       if (
         e.key !== 'Escape' ||
+        e.isComposing ||
+        e.keyCode === 229 ||
         e.defaultPrevented ||
         lightboxIdx !== null ||
         reportTarget !== null ||
@@ -1600,6 +1815,8 @@ export const ArticleReader = React.memo(function ArticleReader({
         setShowAuthorMenu(false);
       } else if (floorPreview !== null) {
         setFloorPreview(null);
+      } else if (readerSearchOpen) {
+        closeReaderSearch();
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -1616,6 +1833,8 @@ export const ArticleReader = React.memo(function ArticleReader({
     deletingArticle,
     copyFallbackText,
     floorPreview,
+    readerSearchOpen,
+    closeReaderSearch,
   ]);
 
   // Reset visual state & scroll offset before paint on article transitions (prevents 1-frame
@@ -1651,6 +1870,7 @@ export const ArticleReader = React.memo(function ArticleReader({
       setFilterIp(null);
       setHighlightUserId(null);
       setHighlightCursor(0);
+      resetReaderSearchState();
       setPushUserSheet(null);
       setShowAuthorMenu(false);
       setShowMoreMenu(false);
@@ -1725,6 +1945,7 @@ export const ArticleReader = React.memo(function ArticleReader({
       setFilterIp(null);
       setHighlightUserId(null);
       setHighlightCursor(0);
+      resetReaderSearchState();
       setPushUserSheet(null);
       setShowAuthorMenu(false);
       setShowMoreMenu(false);
@@ -1783,6 +2004,7 @@ export const ArticleReader = React.memo(function ArticleReader({
     clearBottomTimers,
     clearToastTimers,
     resetUserInteraction,
+    resetReaderSearchState,
     dismissScopedReaderToast,
   ]);
 
@@ -2224,14 +2446,18 @@ export const ArticleReader = React.memo(function ArticleReader({
   filterUserIdRef.current = filterUserId;
   const filterIpRef = useRef(filterIp);
   filterIpRef.current = filterIp;
-  const handleToggleFilterIp = useCallback((ip: string) => {
-    const normalized = ip.trim();
-    if (!normalized) return;
-    setFilterIp((prev) => (prev?.toLowerCase() === normalized.toLowerCase() ? null : normalized));
-    setFilterUserId(null);
-    setHighlightUserId(null);
-    setHighlightCursor(0);
-  }, []);
+  const handleToggleFilterIp = useCallback(
+    (ip: string) => {
+      const normalized = ip.trim();
+      if (!normalized) return;
+      clearReaderSearchOwnership();
+      setFilterIp((prev) => (prev?.toLowerCase() === normalized.toLowerCase() ? null : normalized));
+      setFilterUserId(null);
+      setHighlightUserId(null);
+      setHighlightCursor(0);
+    },
+    [clearReaderSearchOwnership],
+  );
   const onNotifyRef = useRef(onNotify);
   onNotifyRef.current = onNotify;
 
@@ -2354,6 +2580,7 @@ export const ArticleReader = React.memo(function ArticleReader({
     (target: PushUserSheetTarget) => {
       const curArticle = articleRef.current;
       if (!curArticle) return;
+      clearReaderSearchOwnership();
       if (highlightUserId === target.userId) {
         setHighlightUserId(null);
         setHighlightCursor(0);
@@ -2397,7 +2624,7 @@ export const ArticleReader = React.memo(function ArticleReader({
         }
       }
     },
-    [blockedSet, highlightUserId, pushFilter, scrollToHighlightPush],
+    [blockedSet, clearReaderSearchOwnership, highlightUserId, pushFilter, scrollToHighlightPush],
   );
 
   const handleStepHighlight = useCallback(
@@ -2428,6 +2655,504 @@ export const ArticleReader = React.memo(function ArticleReader({
       scrollToHighlightPush,
     ],
   );
+
+  // Debounce reader search input (150ms); clear immediately when empty.
+  useEffect(() => {
+    if (readerSearchDebounceRef.current !== null) {
+      clearTimeout(readerSearchDebounceRef.current);
+      readerSearchDebounceRef.current = null;
+    }
+    if (!readerSearchOpen) return;
+    const trimmed = readerSearchDraft.trim();
+    if (!trimmed) {
+      if (readerSearchQueryRef.current !== '') setReaderSearchQuery('');
+      return;
+    }
+    if (trimmed === readerSearchQueryRef.current) return;
+    readerSearchDebounceRef.current = setTimeout(() => {
+      readerSearchDebounceRef.current = null;
+      setReaderSearchQuery(trimmed);
+    }, 150);
+    return () => {
+      if (readerSearchDebounceRef.current !== null) {
+        clearTimeout(readerSearchDebounceRef.current);
+        readerSearchDebounceRef.current = null;
+      }
+    };
+  }, [readerSearchOpen, readerSearchDraft]);
+
+  const unblockedReaderPushes = useMemo(() => {
+    if (!article || !readerSearchOpen || readerSearchMode !== 'user') return [] as PushItem[];
+    const boardLower = article.board.toLowerCase();
+    return mergedPushes.filter(
+      (p) =>
+        !blockedSet.has(p.userId.toLowerCase()) &&
+        !hiddenPushKeySet.has(`${boardLower}:${article.id}:${p.floor}`),
+    );
+  }, [article, readerSearchOpen, readerSearchMode, mergedPushes, blockedSet, hiddenPushKeySet]);
+
+  const readerSearchIndex = useMemo(() => {
+    if (!article || !readerSearchOpen || readerSearchMode !== 'content' || !readerSearchQuery) {
+      return EMPTY_ARTICLE_SEARCH_INDEX;
+    }
+    return buildArticleSearchIndex(article.lines, filteredPushes, readerSearchQuery);
+  }, [article, readerSearchOpen, readerSearchMode, readerSearchQuery, filteredPushes]);
+
+  const readerContentMatchCount = readerSearchIndex.matches.length;
+  const readerContentSearchActive =
+    readerSearchOpen && readerSearchMode === 'content' && readerContentMatchCount > 0;
+  const safeReaderSearchCursor =
+    readerContentMatchCount > 0
+      ? Math.min(readerSearchCursor, readerContentMatchCount - 1)
+      : 0;
+  const activeReaderSearchMatch =
+    readerContentMatchCount > 0 ? readerSearchIndex.matches[safeReaderSearchCursor] : null;
+
+  useEffect(() => {
+    if (readerContentMatchCount === 0) {
+      setReaderSearchCursor(0);
+    } else {
+      setReaderSearchCursor((cur) =>
+        cur >= readerContentMatchCount ? readerContentMatchCount - 1 : cur,
+      );
+    }
+  }, [readerContentMatchCount]);
+
+  const scrollToContentSearchMatch = useCallback(
+    (match: ArticleSearchMatch | null | undefined) => {
+      if (!match) return;
+      cancelActiveScrollAnchor();
+      if (liveModeRef.current) {
+        liveFollowPinnedRef.current = false;
+        programmaticLiveScrollUntilRef.current = 0;
+        clearScrollToBottomTimers();
+      }
+      if (
+        typeof match.filteredIdx === 'number' &&
+        match.filteredIdx + 1 > visiblePushLimitRef.current
+      ) {
+        const needed = match.filteredIdx + 20;
+        setVisiblePushLimit((cur) => Math.max(cur, needed));
+      }
+      if (readerSearchScrollRafRef.current !== null) {
+        cancelAnimationFrame(readerSearchScrollRafRef.current);
+        readerSearchScrollRafRef.current = null;
+      }
+      const expectedKey = articleKeyRef.current;
+      const findTarget = (): HTMLElement | null => {
+        const root = articleContentElRef.current;
+        const activeMark = root?.querySelector<HTMLElement>(
+          'mark[data-reader-search-mark="active"]',
+        );
+        if (activeMark) return activeMark;
+        if (typeof match.lineIndex === 'number') {
+          return (
+            root?.querySelector<HTMLElement>(`[data-body-line-idx="${match.lineIndex}"]`) ?? null
+          );
+        }
+        if (typeof match.floor === 'number') {
+          return (
+            root?.querySelector<HTMLElement>(`[id="minptt-floor-${match.floor}"]`) ??
+            document.getElementById(`minptt-floor-${match.floor}`)
+          );
+        }
+        return null;
+      };
+      const scrollNow = (el: HTMLElement) => {
+        if (typeof el.scrollIntoView === 'function') {
+          el.scrollIntoView({
+            behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+            block: 'center',
+          });
+        }
+      };
+      readerSearchScrollRafRef.current = requestAnimationFrame(() => {
+        readerSearchScrollRafRef.current = null;
+        if (!mountedRef.current || trackedArticleKeyRef.current !== expectedKey) return;
+        const el = findTarget();
+        if (el) {
+          scrollNow(el);
+          return;
+        }
+        readerSearchScrollRafRef.current = requestAnimationFrame(() => {
+          readerSearchScrollRafRef.current = null;
+          if (!mountedRef.current || trackedArticleKeyRef.current !== expectedKey) return;
+          const retryEl = findTarget();
+          if (retryEl) scrollNow(retryEl);
+        });
+      });
+    },
+    [cancelActiveScrollAnchor, clearScrollToBottomTimers],
+  );
+
+  useEffect(() => {
+    if (!readerSearchOpen || readerSearchMode !== 'content') return;
+    const q = readerSearchIndex.queryLower;
+    if (!q) {
+      lastAutoScrolledQueryRef.current = '';
+      return;
+    }
+    if (lastAutoScrolledQueryRef.current === q) return;
+    lastAutoScrolledQueryRef.current = q;
+    setReaderSearchCursor(0);
+    if (readerSearchIndex.matches.length > 0) {
+      scrollToContentSearchMatch(readerSearchIndex.matches[0]);
+    }
+  }, [readerSearchOpen, readerSearchMode, readerSearchIndex, scrollToContentSearchMatch]);
+
+  const applyReaderUserSearch = useCallback(
+    (rawUserId: string, displayMode: 'highlight' | 'filter', record: boolean) => {
+      const curArticle = articleRef.current;
+      if (!curArticle) return;
+      const trimmed = rawUserId.trim();
+      if (!trimmed) return;
+      const boardLower = curArticle.board.toLowerCase();
+      const visiblePool = mergedPushesRef.current.filter(
+        (p) =>
+          !blockedSet.has(p.userId.toLowerCase()) &&
+          !hiddenPushKeySetRef.current.has(`${boardLower}:${curArticle.id}:${p.floor}`),
+      );
+      const visibleAuthorId = blockedSet.has(curArticle.authorId.trim().toLowerCase())
+        ? ''
+        : curArticle.authorId;
+      const canonical =
+        resolveCanonicalPushUserId(visiblePool, visibleAuthorId, trimmed) ?? trimmed;
+      if (record) recordReaderSearch(canonical, 'user');
+      if (readerSearchUserOwnedRef.current === null) {
+        readerSearchPrevManualRef.current = {
+          highlightUserId: highlightUserIdRef.current,
+          highlightCursor: highlightCursorRef.current,
+          filterUserId: filterUserIdRef.current,
+          filterIp: filterIpRef.current,
+        };
+      }
+      const nextOwned = { kind: displayMode, userId: canonical };
+      readerSearchUserOwnedRef.current = nextOwned;
+      setReaderSearchOwnedUser(nextOwned);
+      lastAutoAppliedUserKeyRef.current = `${displayMode}\0${canonical.toLowerCase()}`;
+      if (displayMode === 'filter') {
+        setHighlightUserId(null);
+        setHighlightCursor(0);
+        setFilterIp(null);
+        setFilterUserId(canonical);
+        return;
+      }
+      setFilterUserId(null);
+      setFilterIp(null);
+      setHighlightUserId(canonical);
+      setHighlightCursor(0);
+      let filteredIdx = 0;
+      let firstMatch: { filteredIdx: number; floor: number } | null = null;
+      for (const p of visiblePool) {
+        if (!matchesPushTabFilter(p, pushFilter)) continue;
+        if (matchesPushUser(p, canonical, curArticle.authorId)) {
+          firstMatch = { filteredIdx, floor: p.floor };
+          break;
+        }
+        filteredIdx++;
+      }
+      if (firstMatch) {
+        if (liveModeRef.current) {
+          liveFollowPinnedRef.current = false;
+          programmaticLiveScrollUntilRef.current = 0;
+          clearScrollToBottomTimers();
+        }
+        const needsExpansion = firstMatch.filteredIdx + 1 > visiblePushLimitRef.current;
+        if (needsExpansion) {
+          setVisiblePushLimit((cur) => Math.max(cur, firstMatch.filteredIdx + 20));
+        }
+        scrollToHighlightPush(firstMatch.floor, true);
+      }
+    },
+    [blockedSet, clearScrollToBottomTimers, pushFilter, scrollToHighlightPush],
+  );
+
+  useEffect(() => {
+    if (!readerSearchOpen || readerSearchMode !== 'user' || !article) return;
+    const trimmed = readerSearchQuery.trim();
+    if (!trimmed) {
+      lastAutoAppliedUserKeyRef.current = '';
+      releaseOwnedReaderSearchUser();
+      return;
+    }
+    const key = `${readerSearchUserMode}\0${trimmed.toLowerCase()}`;
+    if (lastAutoAppliedUserKeyRef.current === key) return;
+    lastAutoAppliedUserKeyRef.current = key;
+    const visibleAuthorId = blockedSet.has(article.authorId.trim().toLowerCase())
+      ? ''
+      : article.authorId;
+    const canonical = resolveCanonicalPushUserId(unblockedReaderPushes, visibleAuthorId, trimmed);
+    if (!canonical) {
+      releaseOwnedReaderSearchUser();
+      return;
+    }
+    applyReaderUserSearch(canonical, readerSearchUserMode, false);
+  }, [
+    readerSearchOpen,
+    readerSearchMode,
+    readerSearchQuery,
+    readerSearchUserMode,
+    article,
+    blockedSet,
+    unblockedReaderPushes,
+    applyReaderUserSearch,
+    releaseOwnedReaderSearchUser,
+  ]);
+
+  const activeReaderSearchUser = useMemo(() => {
+    if (!readerSearchOpen || readerSearchMode !== 'user' || !readerSearchOwnedUser) return null;
+    const current = readerSearchOwnedUser.kind === 'filter' ? filterUserId : highlightUserId;
+    if (!current || current.toLowerCase() !== readerSearchOwnedUser.userId.toLowerCase()) {
+      return null;
+    }
+    return current;
+  }, [readerSearchOpen, readerSearchMode, readerSearchOwnedUser, filterUserId, highlightUserId]);
+
+  const rawReaderUserSuggestions = useMemo(
+    () =>
+      readerSearchOpen && readerSearchMode === 'user'
+        ? collectMatchingPushUserIds(unblockedReaderPushes, readerSearchDraft, 6)
+        : [],
+    [readerSearchOpen, readerSearchMode, unblockedReaderPushes, readerSearchDraft],
+  );
+
+  const readerUserSuggestions = useMemo(() => {
+    if (!activeReaderSearchUser) return rawReaderUserSuggestions;
+    const activeLower = activeReaderSearchUser.toLowerCase();
+    return rawReaderUserSuggestions.filter((uid) => uid.toLowerCase() !== activeLower);
+  }, [rawReaderUserSuggestions, activeReaderSearchUser]);
+
+  const handleChangeReaderSearchMode = useCallback(
+    (next: ReaderSearchMode) => {
+      if (next === readerSearchMode) return;
+      if (readerSearchDebounceRef.current !== null) {
+        clearTimeout(readerSearchDebounceRef.current);
+        readerSearchDebounceRef.current = null;
+      }
+      if (readerSearchMode === 'user') {
+        releaseOwnedReaderSearchUser();
+        lastAutoAppliedUserKeyRef.current = '';
+      } else {
+        setReaderSearchCursor(0);
+        lastAutoScrolledQueryRef.current = '';
+      }
+      setReaderSearchMode(next);
+      setReaderSearchQuery(readerSearchDraft.trim());
+    },
+    [readerSearchMode, readerSearchDraft, releaseOwnedReaderSearchUser],
+  );
+
+  const handleClearReaderSearchDraft = useCallback(() => {
+    if (readerSearchDebounceRef.current !== null) {
+      clearTimeout(readerSearchDebounceRef.current);
+      readerSearchDebounceRef.current = null;
+    }
+    lastAutoScrolledQueryRef.current = '';
+    lastAutoAppliedUserKeyRef.current = '';
+    setReaderSearchDraft('');
+    setReaderSearchQuery('');
+    setReaderSearchCursor(0);
+    if (readerSearchMode === 'user') {
+      releaseOwnedReaderSearchUser();
+    }
+    readerSearchInputRef.current?.focus({ preventScroll: true });
+  }, [readerSearchMode, releaseOwnedReaderSearchUser]);
+
+  const handleStepReaderSearch = useCallback(
+    (delta: -1 | 1, record = true) => {
+      if (readerSearchMode === 'user') {
+        if (readerSearchUserMode === 'highlight' && activeReaderSearchUser) {
+          if (record) recordReaderSearch(activeReaderSearchUser, 'user');
+          handleStepHighlight(delta);
+        }
+        return;
+      }
+      const count = readerSearchIndex.matches.length;
+      if (count === 0) return;
+      const indexed = readerSearchQuery.trim();
+      if (record && indexed) recordReaderSearch(indexed, 'content');
+      const nextCursor = (safeReaderSearchCursor + delta + count) % count;
+      setReaderSearchCursor(nextCursor);
+      scrollToContentSearchMatch(readerSearchIndex.matches[nextCursor]);
+    },
+    [
+      readerSearchMode,
+      readerSearchUserMode,
+      activeReaderSearchUser,
+      handleStepHighlight,
+      readerSearchIndex,
+      readerSearchQuery,
+      safeReaderSearchCursor,
+      scrollToContentSearchMatch,
+    ],
+  );
+
+  const handleSubmitReaderSearch = useCallback(
+    (reverse = false) => {
+      const curArticle = articleRef.current;
+      if (!curArticle) return;
+      if (readerSearchDebounceRef.current !== null) {
+        clearTimeout(readerSearchDebounceRef.current);
+        readerSearchDebounceRef.current = null;
+      }
+      const trimmed = readerSearchDraft.trim();
+      if (!trimmed) return;
+      if (readerSearchMode === 'content') {
+        recordReaderSearch(trimmed, 'content');
+        if (trimmed.toLowerCase() === readerSearchIndex.queryLower) {
+          if (readerSearchIndex.matches.length > 0) {
+            handleStepReaderSearch(reverse ? -1 : 1, false);
+          }
+          return;
+        }
+        const nextIndex = buildArticleSearchIndex(curArticle.lines, filteredPushes, trimmed);
+        lastAutoScrolledQueryRef.current = nextIndex.queryLower;
+        const initialCursor =
+          reverse && nextIndex.matches.length > 0 ? nextIndex.matches.length - 1 : 0;
+        setReaderSearchQuery(trimmed);
+        setReaderSearchCursor(initialCursor);
+        if (nextIndex.matches.length > 0) {
+          scrollToContentSearchMatch(nextIndex.matches[initialCursor]);
+        }
+        return;
+      }
+      const visibleAuthorId = blockedSet.has(curArticle.authorId.trim().toLowerCase())
+        ? ''
+        : curArticle.authorId;
+      const canonical = resolveCanonicalPushUserId(
+        unblockedReaderPushes,
+        visibleAuthorId,
+        trimmed,
+      );
+      const targetUser = canonical ?? rawReaderUserSuggestions[0] ?? null;
+      if (!targetUser) {
+        setReaderSearchQuery(trimmed);
+        releaseOwnedReaderSearchUser();
+        return;
+      }
+      if (
+        activeReaderSearchUser &&
+        activeReaderSearchUser.toLowerCase() === targetUser.toLowerCase()
+      ) {
+        recordReaderSearch(activeReaderSearchUser, 'user');
+        if (readerSearchUserMode === 'highlight') {
+          handleStepHighlight(reverse ? -1 : 1);
+        }
+        return;
+      }
+      setReaderSearchDraft(targetUser);
+      setReaderSearchQuery(targetUser);
+      applyReaderUserSearch(targetUser, readerSearchUserMode, true);
+    },
+    [
+      readerSearchDraft,
+      readerSearchMode,
+      readerSearchIndex,
+      filteredPushes,
+      handleStepReaderSearch,
+      scrollToContentSearchMatch,
+      blockedSet,
+      unblockedReaderPushes,
+      rawReaderUserSuggestions,
+      activeReaderSearchUser,
+      readerSearchUserMode,
+      handleStepHighlight,
+      applyReaderUserSearch,
+      releaseOwnedReaderSearchUser,
+    ],
+  );
+
+  const handleSelectReaderUserSuggestion = useCallback(
+    (userId: string) => {
+      if (readerSearchDebounceRef.current !== null) {
+        clearTimeout(readerSearchDebounceRef.current);
+        readerSearchDebounceRef.current = null;
+      }
+      setReaderSearchDraft(userId);
+      setReaderSearchQuery(userId);
+      applyReaderUserSearch(userId, readerSearchUserMode, true);
+    },
+    [applyReaderUserSearch, readerSearchUserMode],
+  );
+
+  const handleChangeReaderUserDisplayMode = useCallback(
+    (next: 'highlight' | 'filter') => {
+      if (next === readerSearchUserMode) return;
+      setReaderSearchUserMode(next);
+      if (activeReaderSearchUser) {
+        applyReaderUserSearch(activeReaderSearchUser, next, false);
+      }
+    },
+    [readerSearchUserMode, activeReaderSearchUser, applyReaderUserSearch],
+  );
+
+  const handleSelectReaderSearchHistory = useCallback(
+    (entry: { query: string; mode: ReaderSearchMode }) => {
+      const curArticle = articleRef.current;
+      if (!curArticle) return;
+      if (readerSearchDebounceRef.current !== null) {
+        clearTimeout(readerSearchDebounceRef.current);
+        readerSearchDebounceRef.current = null;
+      }
+      setReaderSearchMode(entry.mode);
+      setReaderSearchDraft(entry.query);
+      setReaderSearchQuery(entry.query);
+      if (entry.mode === 'content') {
+        const wasUserMode = readerSearchMode === 'user';
+        releaseOwnedReaderSearchUser();
+        lastAutoAppliedUserKeyRef.current = '';
+        recordReaderSearch(entry.query, 'content');
+        setReaderSearchCursor(0);
+        if (wasUserMode) {
+          // Wait for any owned/restored filterUserId update before indexing & scrolling.
+          lastAutoScrolledQueryRef.current = '';
+        } else {
+          const nextIndex = buildArticleSearchIndex(curArticle.lines, filteredPushes, entry.query);
+          lastAutoScrolledQueryRef.current = nextIndex.queryLower;
+          if (nextIndex.matches.length > 0) {
+            scrollToContentSearchMatch(nextIndex.matches[0]);
+          }
+        }
+        return;
+      }
+      lastAutoScrolledQueryRef.current = '';
+      setReaderSearchCursor(0);
+      const boardLower = curArticle.board.toLowerCase();
+      const visiblePool = mergedPushesRef.current.filter(
+        (p) =>
+          !blockedSet.has(p.userId.toLowerCase()) &&
+          !hiddenPushKeySetRef.current.has(`${boardLower}:${curArticle.id}:${p.floor}`),
+      );
+      const visibleAuthorId = blockedSet.has(curArticle.authorId.trim().toLowerCase())
+        ? ''
+        : curArticle.authorId;
+      const canonical = resolveCanonicalPushUserId(visiblePool, visibleAuthorId, entry.query);
+      if (!canonical) {
+        recordReaderSearch(entry.query, 'user');
+        lastAutoAppliedUserKeyRef.current = `${readerSearchUserMode}\0${entry.query.trim().toLowerCase()}`;
+        releaseOwnedReaderSearchUser();
+        return;
+      }
+      applyReaderUserSearch(canonical, readerSearchUserMode, true);
+    },
+    [
+      blockedSet,
+      readerSearchMode,
+      filteredPushes,
+      releaseOwnedReaderSearchUser,
+      scrollToContentSearchMatch,
+      applyReaderUserSearch,
+      readerSearchUserMode,
+    ],
+  );
+
+  const handleSwitchReaderSearchToReadingMode = useCallback(() => {
+    if (!boardMode) return;
+    handleToggleBoardMode();
+    if (activeReaderSearchMatch) {
+      scrollToContentSearchMatch(activeReaderSearchMatch);
+    }
+  }, [boardMode, handleToggleBoardMode, activeReaderSearchMatch, scrollToContentSearchMatch]);
 
   const pushUserMergedGroup = useMemo(() => {
     if (!pushUserSheet || pushUserSheet.pushContent === undefined) return null;
@@ -2559,6 +3284,7 @@ export const ArticleReader = React.memo(function ArticleReader({
         filterUserIdRef.current !== null ||
         filterIpRef.current !== null;
       if (needsFilterReset) {
+        clearReaderSearchFilterOwnership();
         setPushFilter('all');
         setFilterUserId(null);
         setFilterIp(null);
@@ -2585,7 +3311,7 @@ export const ArticleReader = React.memo(function ArticleReader({
         fallbackScrollIntoView: { behavior: 'smooth', block: 'center' },
       });
     },
-    [clearScrollToBottomTimers, notifyReader, scrollToAnchoredElement],
+    [clearReaderSearchFilterOwnership, clearScrollToBottomTimers, notifyReader, scrollToAnchoredElement],
   );
 
   const handlePreviewFloorRef = useCallback(
@@ -2748,6 +3474,7 @@ export const ArticleReader = React.memo(function ArticleReader({
       programmaticLiveScrollUntilRef.current = 0;
       clearScrollToBottomTimers();
     }
+    clearReaderSearchFilterOwnership();
     setPushFilter('all');
     setFilterUserId(null);
     setFilterIp(null);
@@ -2760,7 +3487,7 @@ export const ArticleReader = React.memo(function ArticleReader({
       maxSettleMs: SCROLL_ANCHOR_MAX_SETTLE_MS,
       fallbackScrollIntoView: { block: 'start' },
     });
-  }, [baselineFloor, clearScrollToBottomTimers, scrollToAnchoredElement]);
+  }, [baselineFloor, clearReaderSearchFilterOwnership, clearScrollToBottomTimers, scrollToAnchoredElement]);
 
   const consumedJumpNonceRef = useRef<number | null>(null);
   useEffect(() => {
@@ -2792,6 +3519,7 @@ export const ArticleReader = React.memo(function ArticleReader({
       const base = initialJump.baselineFloor ?? 0;
       if (base > 0 && article.pushes.some((p) => p.floor > base)) {
         setBaselineFloor(base);
+        clearReaderSearchFilterOwnership();
         setPushFilter('all');
         setFilterUserId(null);
         setFilterIp(null);
@@ -2831,6 +3559,7 @@ export const ArticleReader = React.memo(function ArticleReader({
     loading,
     onConsumeInitialJump,
     handleJumpToFloor,
+    clearReaderSearchFilterOwnership,
     scrollToAnchoredElement,
   ]);
 
@@ -3333,6 +4062,7 @@ export const ArticleReader = React.memo(function ArticleReader({
 
       if (!mountedRef.current || !isCurrentArticle) return;
 
+      clearReaderSearchFilterOwnership();
       setPushFilter('all');
       setFilterUserId(null);
       setFilterIp(null);
@@ -3361,7 +4091,7 @@ export const ArticleReader = React.memo(function ArticleReader({
       }, 2400);
       postPushTimersRef.current.push(t1, t2);
     },
-    [scheduleScrollToBottom, clearPostPushTimers],
+    [clearReaderSearchFilterOwnership, scheduleScrollToBottom, clearPostPushTimers],
   );
 
   if (!article && !loading && !error && !requiresOver18) {
@@ -3785,6 +4515,52 @@ export const ArticleReader = React.memo(function ArticleReader({
           )}
         </div>
 
+        {/* In-Article Search Bar (zero-network, content + push ID) */}
+        {canSearchArticle && readerSearchOpen && (
+          <ArticleSearchBar
+            mode={readerSearchMode}
+            draft={readerSearchDraft}
+            inputRef={readerSearchInputRef}
+            hasQuery={
+              readerSearchMode === 'content'
+                ? readerSearchQuery.trim().length > 0
+                : Boolean(activeReaderSearchUser) ||
+                  (readerSearchQuery.trim().length > 0 && rawReaderUserSuggestions.length === 0)
+            }
+            matchCount={
+              readerSearchMode === 'content'
+                ? readerContentMatchCount
+                : activeReaderSearchUser
+                  ? readerSearchUserMode === 'filter'
+                    ? filteredPushes.length
+                    : highlightCount
+                  : 0
+            }
+            matchTruncated={readerSearchMode === 'content' && readerSearchIndex.truncated}
+            activeIndex={
+              readerSearchMode === 'content' ? safeReaderSearchCursor : safeHighlightCursor
+            }
+            boardMode={boardMode}
+            userDisplayMode={readerSearchUserMode}
+            hasActiveUser={Boolean(activeReaderSearchUser)}
+            userSuggestions={readerUserSuggestions}
+            historyItems={searchHistorySnapshot.reader}
+            onChangeMode={handleChangeReaderSearchMode}
+            onChangeDraft={setReaderSearchDraft}
+            onClearDraft={handleClearReaderSearchDraft}
+            onSubmit={handleSubmitReaderSearch}
+            onPrev={() => handleStepReaderSearch(-1)}
+            onNext={() => handleStepReaderSearch(1)}
+            onClose={closeReaderSearch}
+            onChangeUserDisplayMode={handleChangeReaderUserDisplayMode}
+            onSelectUserSuggestion={handleSelectReaderUserSuggestion}
+            onSelectHistory={handleSelectReaderSearchHistory}
+            onRemoveHistory={(entry) => removeReaderSearchEntry(entry.query, entry.mode)}
+            onClearHistory={() => clearReaderSearchHistory()}
+            onSwitchToReadingMode={handleSwitchReaderSearchToReadingMode}
+          />
+        )}
+
         {/* Scrollable Content (Pull-to-Refresh for pushes) */}
         <ScrollAnchorContext.Provider value={scrollAnchorContextValue}>
         <div
@@ -4190,6 +4966,26 @@ export const ArticleReader = React.memo(function ArticleReader({
                 onOpenLightbox={openLightboxByUrl}
                 onJumpToFloor={handleJumpToFloor}
                 onOpenLink={handleOpenArticleLink}
+                searchQueryLower={
+                  readerContentSearchActive && readerSearchIndex.matchedBodyLines.size > 0
+                    ? readerSearchIndex.queryLower
+                    : undefined
+                }
+                matchedBodyLines={
+                  readerContentSearchActive && readerSearchIndex.matchedBodyLines.size > 0
+                    ? readerSearchIndex.matchedBodyLines
+                    : undefined
+                }
+                activeSearchLineIndex={
+                  readerContentSearchActive && activeReaderSearchMatch?.kind === 'body'
+                    ? activeReaderSearchMatch.lineIndex
+                    : -1
+                }
+                activeSearchOccurrence={
+                  readerContentSearchActive && activeReaderSearchMatch?.kind === 'body'
+                    ? activeReaderSearchMatch.unitOccurrence
+                    : -1
+                }
               />
 
               {/* Clean Push / Comment Section */}
@@ -4442,6 +5238,7 @@ export const ArticleReader = React.memo(function ArticleReader({
                             role="tab"
                             aria-selected={isActive}
                             onClick={() => {
+                              clearReaderSearchFilterOwnership();
                               setFilterUserId(null);
                               setFilterIp(null);
                               setPushFilter(tab.id);
@@ -4485,7 +5282,10 @@ export const ArticleReader = React.memo(function ArticleReader({
                       {filterUserId && (
                         <button
                           type="button"
-                          onClick={() => setFilterUserId(null)}
+                          onClick={() => {
+                            clearReaderSearchFilterOwnership();
+                            setFilterUserId(null);
+                          }}
                           className="inline-flex min-h-[1.75rem] items-center gap-1 rounded-lg bg-sky-500/20 px-2.5 py-1 text-xs font-semibold text-sky-300 transition active:scale-95"
                         >
                           <span>只看 {filterUserId}</span>
@@ -4496,7 +5296,10 @@ export const ArticleReader = React.memo(function ArticleReader({
                         <button
                           type="button"
                           data-testid="push-filter-ip-chip"
-                          onClick={() => setFilterIp(null)}
+                          onClick={() => {
+                            clearReaderSearchFilterOwnership(true);
+                            setFilterIp(null);
+                          }}
                           className="font-mono-num inline-flex min-h-[1.75rem] items-center gap-1 rounded-lg bg-amber-500/15 px-2.5 py-1 text-xs font-semibold text-amber-300 transition active:scale-95"
                         >
                           <Globe className="h-3 w-3" aria-hidden="true" />
@@ -4512,7 +5315,7 @@ export const ArticleReader = React.memo(function ArticleReader({
                     </div>
                   )}
 
-                  {highlightUserId && (
+                  {highlightUserId && !(activeReaderSearchUser && readerSearchUserMode === 'highlight') && (
                     <div
                       role="status"
                       aria-live="polite"
@@ -4540,6 +5343,7 @@ export const ArticleReader = React.memo(function ArticleReader({
                           data-testid="push-highlight-only-btn"
                           onClick={() => {
                             const uid = highlightUserId;
+                            clearReaderSearchOwnership();
                             setHighlightUserId(null);
                             setHighlightCursor(0);
                             setFilterIp(null);
@@ -4576,6 +5380,7 @@ export const ArticleReader = React.memo(function ArticleReader({
                           type="button"
                           data-testid="push-highlight-clear"
                           onClick={() => {
+                            clearReaderSearchOwnership();
                             setHighlightUserId(null);
                             setHighlightCursor(0);
                           }}
@@ -4645,6 +5450,9 @@ export const ArticleReader = React.memo(function ArticleReader({
                         const rowHighlighted = highlightedPushIndexSet.has(idx);
                         const rowHighlightActive = idx === activeHighlightedPushIndex;
                         const pushLinkPreviews = pushLinkPreviewsByFloor.get(p.floor);
+                        const pushSearchMatched =
+                          readerContentSearchActive &&
+                          readerSearchIndex.matchedFloors.has(p.floor);
                         return (
                           <PushRow
                             key={rowKey}
@@ -4695,6 +5503,14 @@ export const ArticleReader = React.memo(function ArticleReader({
                             onCloseFloorPreview={handleCloseFloorPreview}
                             onEditComment={handleEditComment}
                             onDeleteComment={handleDeleteComment}
+                            searchQueryLower={
+                              pushSearchMatched ? readerSearchIndex.queryLower : undefined
+                            }
+                            searchActiveOccurrence={
+                              pushSearchMatched && activeReaderSearchMatch?.floor === p.floor
+                                ? activeReaderSearchMatch.unitOccurrence
+                                : -1
+                            }
                           />
                         );
                       })}
@@ -5001,6 +5817,7 @@ export const ArticleReader = React.memo(function ArticleReader({
           onJumpToFloor={handleJumpToFloor}
           onToggleBookmark={() => handleToggleBookmark(true)}
           onShareArticle={() => void handleShareArticle()}
+          onSearchInArticle={canSearchArticle ? openReaderSearch : undefined}
           onSearchInBoard={onSearchInBoard}
           onOpenLightbox={() => setLightboxIdx(0)}
           onToggleBoardMode={handleToggleBoardMode}
@@ -5034,6 +5851,7 @@ export const ArticleReader = React.memo(function ArticleReader({
           onClose={closeAuthorMenu}
           onSearchInBoard={onSearchInBoard}
           onFilterAuthorPushes={(authorId) => {
+            clearReaderSearchOwnership();
             setFilterIp(null);
             setFilterUserId(authorId);
             setHighlightUserId(null);
@@ -5065,6 +5883,7 @@ export const ArticleReader = React.memo(function ArticleReader({
           onToggleHighlightUser={handleToggleHighlightUser}
           onToggleFilterUser={(userId) => {
             const next = filterUserId === userId ? null : userId;
+            clearReaderSearchOwnership();
             setFilterIp(null);
             setFilterUserId(next);
             if (next) {

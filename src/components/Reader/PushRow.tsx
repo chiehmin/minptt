@@ -17,7 +17,7 @@ import {
   PUSH_TEXT_FONT_CLASS,
 } from '../../lib/pushColorClasses';
 import { splitPushIpAndTime } from '../../lib/pushSameIp';
-import { renderRichSegments } from './ArticleBody';
+import { renderRichSegments, type SegmentHighlightContext } from './ArticleBody';
 import { LinkPreviewCard } from './MediaWidgets';
 import {
   extractCommentPlainText,
@@ -154,6 +154,8 @@ export interface PushRowProps {
   onCloseFloorPreview?: () => void;
   onEditComment?: (floor: number, newText: string) => Promise<void>;
   onDeleteComment?: (floor: number) => Promise<void>;
+  searchQueryLower?: string;
+  searchActiveOccurrence?: number;
 }
 
 
@@ -197,6 +199,8 @@ export const PushRow = React.memo(function PushRow({
   onCloseFloorPreview,
   onEditComment,
   onDeleteComment,
+  searchQueryLower,
+  searchActiveOccurrence = -1,
 }: PushRowProps) {
   const handleFloorRefClick = useCallback(
     (targetFloor: number) => {
@@ -242,6 +246,10 @@ export const PushRow = React.memo(function PushRow({
 
   const isTombstone = Boolean(p.isDeleted || p.isRemoved);
   const isNestComment = p.mode === 'nest' || commentMode === 'nest';
+  const rowHighlight: SegmentHighlightContext | undefined =
+    searchQueryLower && !isTombstone && !editing
+      ? { queryLower: searchQueryLower, activeOccurrence: searchActiveOccurrence, cursor: 0 }
+      : undefined;
 
   const buildUserSheetTarget = useCallback((): PushUserSheetTarget => {
     const { ip } = splitPushIpAndTime(p.ipDatetime);
@@ -392,6 +400,7 @@ export const PushRow = React.memo(function PushRow({
                   true,
                   handleFloorRefClick,
                   onOpenLink,
+                  rowHighlight,
                 )}
               </div>
               {linkPreviewUrls && linkPreviewUrls.length > 0 && (
@@ -653,6 +662,7 @@ export const PushRow = React.memo(function PushRow({
                             true,
                             handleFloorRefClick,
                             onOpenLink,
+                            rowHighlight,
                           )}
                         </div>
                       ),
@@ -666,6 +676,7 @@ export const PushRow = React.memo(function PushRow({
                     true,
                     handleFloorRefClick,
                     onOpenLink,
+                    rowHighlight,
                   )
                 )}
               </div>
@@ -812,6 +823,7 @@ export const PushRow = React.memo(function PushRow({
                     true,
                     handleInlineReplyFloorRefClick,
                     onOpenLink,
+                    rowHighlight,
                   )}
                 </div>
               );

@@ -5,12 +5,12 @@ description: >-
   production server across Desktop (2-pane Dark & High-Contrast Light) and Mobile
   (Boards/History, Hot Articles with Thumbnails, Dark Reader, Light Reader) using
   Headless Chrome CDP, and composes framed README showcase mockups + OpenGraph card.
-  Use whenever UI changes require refreshing landing page, AltStore, or README preview images.
+  Use whenever UI changes require refreshing landing page or README preview images.
 ---
 
 # MinPtt Automated Screenshot & Mockup Generator
 
-Captures up-to-date landing page, AltStore, and README showcase images directly from the built MinPtt production app using **zero external npm dependencies** (Node 22+ built-in WebSocket CDP, system Chrome/Chromium, and `cwebp`/`ffmpeg`).
+Captures up-to-date landing page and README showcase images directly from the built MinPtt production app using **zero external npm dependencies** (Node 22+ built-in WebSocket CDP, system Chrome/Chromium, and `cwebp`/`ffmpeg`).
 
 ## 1. Run the Capture Script
 
@@ -31,7 +31,7 @@ What this automates:
    - `mobile-reader-light.webp` / `mobile-reader-light.png` — `414×810 @ 2x` (`828×1620`, High-Contrast Light theme, daytime reading & pushes)
    - `mobile-reader-dark.webp` / `mobile-reader-dark.png` — `414×810 @ 2x` (`828×1620`, Dark theme, text-rich article reader + push composer)
    - `mobile-board-mode.webp` / `mobile-board-mode.png` — `414×810 @ 2x` (`828×1620`, Dark theme, NBA Boxscore 80-column ANSI Board Mode with zero line wrapping)
-3. Encodes optimized WebP files into `site/screenshots/` and syncs PNGs to `docs/screenshots/` (for AltStore `altstore-source.json` and `scripts/build-site.mjs` `<img onerror>` fallbacks).
+3. Encodes optimized WebP files into `site/screenshots/` and syncs PNGs to `docs/screenshots/` (for README showcase images and `scripts/build-site.mjs` `<img onerror>` fallbacks).
 4. Composes framed showcase mockups directly in Headless Chrome:
    - `docs/screenshots/readme-hero.png` (`1800×1040` — macOS browser frame + floating Dynamic Island iPhone)
    - `docs/screenshots/readme-mobile.png` (`2240×1032` — 5 staggered iPhones including 80-column NBA Boxscore Board Mode)
@@ -73,4 +73,4 @@ Even when MinPtt carries a **16+ / 18+** UGC age rating, **store listing screens
 ## 4. Companion Store Asset Scripts & Copy Hygiene
 
 - For App Store and Google Play assets, use `npm run screenshots:ios` (iOS Simulator `simctl` captures) and `npm run playstore:assets` (`scripts/generate-playstore-assets.mjs`).
-- Never mention competing PTT clients in `README.md`, `site/`, AltStore/Obtainium metadata, or generated captions.
+- Never mention competing PTT clients in `README.md`, `site/`, store/release metadata, or generated captions.

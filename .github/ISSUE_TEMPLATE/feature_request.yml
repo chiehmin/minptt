@@ -33,7 +33,7 @@ body:
       options:
         - 全平台
         - Android (Google Play / APK)
-        - iOS / iPadOS (TestFlight / IPA)
+        - iOS / iPadOS (App Store / TestFlight / IPA)
         - Desktop / 自架 Web PWA
     validations:
       required: true

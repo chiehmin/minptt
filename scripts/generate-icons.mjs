@@ -110,7 +110,7 @@ try {
   writeFileSync(join(ROOT, 'site/favicon.svg'), svgSource, 'utf8');
   console.log('  ✓ site/favicon.svg (synced from public/favicon.svg)');
 
-  // Web / PWA / Landing Site / AltStore icons
+  // Web / PWA / Landing Site icons
   await renderSvgToPng(cdp, svgSource, 512, 'public/icons/icon-512.png', { transparent: true });
   await renderSvgToPng(cdp, svgSource, 192, 'public/icons/icon-192.png', { transparent: true });
   await renderSvgToPng(cdp, fullBleedSvg, 180, 'public/icons/apple-touch-icon.png', { transparent: false });

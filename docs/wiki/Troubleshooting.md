@@ -1,10 +1,10 @@
 # 常見問題與疑難排解
 
-本頁整理 MinPtt 在 iOS 側載、Android 更新、PTT 帳號註冊與多帳號切換、Anti-DDoS 冷卻以及自架 Web PWA 過程中最常見的問題與解法。
+本頁整理 MinPtt 在 iOS / Android 手動安裝與更新、PTT 帳號註冊與多帳號切換、Anti-DDoS 冷卻以及自架 Web PWA 過程中最常見的問題與解法。
 
 ---
 
-## iOS / iPadOS 側載排錯（Sideloadly / AltStore / SideStore）
+## iOS / iPadOS 手動安裝排錯（Sideloadly）
 
 ### 1. Windows 使用 Sideloadly 找不到 iPhone / iPad 或安裝失敗
 - Windows 必須安裝**蘋果官網提供的非 Microsoft Store 版本**的 **iTunes** 與 **iCloud**（微軟商店版本缺少 Sideloadly 所需的系統服務）。
@@ -18,11 +18,8 @@
 - 請至 **設定 → 隱私權與安全性 → 開發者模式**，開啟開關並依指示重新啟動裝置即可。
 
 ### 4. 免費 Apple ID 的 7 天續簽與 3 個 App 數量限制
-- **7 天自動續簽**：使用 Sideloadly 時可在安裝畫面啟用 Wi-Fi 自動續簽（電腦與手機在同一個區域網路時會自動續簽）；若使用 AltStore / SideStore 亦可透過 Wi-Fi 續簽。
-- **3 個側載 App 上限**：免費 Apple ID 同時最多只能啟用 3 個側載 App；若已滿額，可搭配 **LiveContainer** 匯入 MinPtt `.ipa` 執行。
-
-### 5. AltStore 安裝或續簽異常怎麼辦？
-- 若近期遇到 AltStore 簽章失敗或無法連線 AltServer，建議改用 **[Sideloadly](https://sideloadly.io/)**（免架設 AltServer，支援 Windows / macOS）直接拖入最新 `minptt-*-ios-unsigned.ipa` 安裝。詳見 [Android & iOS 安裝指南](Android-and-iOS-Install)。
+- **7 天續簽**：使用免費 Apple ID 透過 Sideloadly 安裝的 App 需每 7 天重新簽章一次，可在 Sideloadly 中啟用同區網 Wi-Fi 自動續簽。
+- **數量上限**：免費 Apple ID 同時最多只能啟用 3 個自簽 App。
 
 ---
 
@@ -30,7 +27,6 @@
 
 ### 1. 手動下載 APK 後無法安裝
 - 請於 Android 系統提示中開啟該瀏覽器或檔案管理員的 **「允許安裝未知應用程式」** 權限。
-- 更推薦使用 **Obtainium** 訂閱 `https://cmwang.dev/minptt/obtainium-stable.json` 自動追蹤更新。
 
 ### 2. 升級新版後，最愛看板、書籤、已存帳號與黑名單會不見嗎？
 - **不會**。MinPtt 正式版與 Nightly APK 皆採用相同的固定正式簽章金鑰建置，升級時直接覆蓋安裝，所有本機資料與 Keystore 憑證都會完整保留。

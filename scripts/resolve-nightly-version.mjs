@@ -1,5 +1,5 @@
 // Resolves the base 3-part SemVer (MAJOR.MINOR.PATCH) shared by all Nightly channels
-// (Android APK, Play Internal AAB, unsigned iOS IPA, TestFlight, AltStore, GitHub Release,
+// (Android APK, Play Internal AAB, unsigned iOS IPA, TestFlight, GitHub Release,
 // and Nightly Web Demo).
 //
 // Reads `package.json`:

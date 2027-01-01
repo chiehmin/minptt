@@ -1,24 +1,17 @@
 // Assembles the GitHub Pages distribution site in `_site/`:
-//   _site/index.html                   <- MinPtt download & AltStore/Obtainium landing page
+//   _site/index.html                   <- MinPtt landing & download page
 //   _site/zh-tw/index.html             <- Pure Traditional Chinese static SEO landing page
 //   _site/en/index.html                <- Pure English static SEO landing page
 //   _site/robots.txt & sitemap.xml     <- Crawler directives & multilingual XML sitemap
 //   _site/demo/                        <- Stable Web Demo build (dist-demo/) + demo-snapshot.json
 //   _site/demo/nightly/                <- Nightly Web Demo build (dist-demo-nightly/) + demo-snapshot.json
-//   _site/altstore-source.json         <- Stable AltStore source manifest
-//   _site/altstore-nightly-source.json <- Nightly AltStore source manifest (when nightly release exists)
-//   _site/obtainium-stable.json        <- Obtainium JSON import config (Stable)
-//   _site/obtainium-nightly.json       <- Obtainium JSON import config (Nightly)
 //   _site/latest-release.json          <- Latest APK/IPA direct download metadata
-//   _site/icon-*.png & screenshots/*   <- Assets referenced by AltStore & landing page
+//   _site/icon-*.png & screenshots/*   <- Assets referenced by landing page & Open Graph metadata
 //   _site/404.html & _site/.nojekyll   <- SPA fallback & raw GitHub Pages serving
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import {
-  buildObtainiumExportJson,
-  generateAltStoreSourceFile,
-} from './generate-altstore-source.mjs';
+import { fetchLatestReleaseMeta } from './fetch-latest-release.mjs';
 
 export const SITE_BASE_URL = 'https://cmwang.dev/minptt';
 
@@ -35,7 +28,7 @@ export const LOCALE_SEO = {
       '免費開源、無廣告的現代化批踢踢實業坊 PTT App（支援 iOS / Android / 平板 / Web）。進電梯或切換 Wi-Fi / 5G 也不斷線，自動偵測 80 欄 ANSI 看板模式、即時推文與流暢單手手勢，免安裝即可線上試用。',
     ogTitle: 'MinPtt — 開源無廣告 PTT App（iOS / Android / 平板 / Web）',
     ogDescription:
-      '免費開源、無廣告的批踢踢實業坊 PTT App。進電梯、切換 Wi-Fi / 5G 也不斷線，內建 80 欄 ANSI 看板模式與流暢手勢，支援 Obtainium／Sideloadly 安裝。',
+      '免費開源、無廣告的批踢踢實業坊 PTT App。進電梯、切換 Wi-Fi / 5G 也不斷線，內建 80 欄 ANSI 看板模式與流暢手勢，免安裝即可線上試用。',
     imageAlt:
       'MinPtt — 開源無廣告的現代化批踢踢實業坊 PTT App（支援 iOS、Android、摺疊機、平板與桌面雙欄）',
   },
@@ -606,14 +599,14 @@ export async function buildSite() {
     filter: (src) => src !== snapshotBaselinePath,
   });
 
-  // Copy icons to root of _site (for AltStore iconURL & favicon)
+  // Copy icons to root of _site (for JSON-LD, apple-touch-icon & favicon)
   cpSync(join(root, 'public/favicon.svg'), join(out, 'favicon.svg'));
   for (const f of ['icon-192.png', 'icon-512.png', 'apple-touch-icon.png']) {
     const src = join(root, 'public/icons', f);
     if (existsSync(src)) cpSync(src, join(out, f));
   }
 
-  // Merge PNG fallbacks & AltStore screenshots from docs/screenshots into _site/screenshots
+  // Merge PNG fallbacks from docs/screenshots into _site/screenshots
   const shotsDir = join(root, 'docs/screenshots');
   if (existsSync(shotsDir)) {
     mkdirSync(join(out, 'screenshots'), { recursive: true });
@@ -671,22 +664,9 @@ export async function buildSite() {
     includedDemos.push('/demo/nightly/');
   }
 
-  // Generate Obtainium JSON import configs (Stable & Nightly)
-  writeFileSync(
-    join(out, 'obtainium-stable.json'),
-    `${JSON.stringify(buildObtainiumExportJson({ nightly: false }), null, 2)}\n`,
-    'utf8',
-  );
-  writeFileSync(
-    join(out, 'obtainium-nightly.json'),
-    `${JSON.stringify(buildObtainiumExportJson({ nightly: true }), null, 2)}\n`,
-    'utf8',
-  );
-
-  // Generate AltStore manifests + latest release metadata from GitHub Releases
-  const { latestRelease } = await generateAltStoreSourceFile(join(out, 'altstore-source.json'), {
-    latestReleaseOutputPath: join(out, 'latest-release.json'),
-    nightlyOutputPath: join(out, 'altstore-nightly-source.json'),
+  // Fetch latest release metadata from GitHub Releases
+  const latestRelease = await fetchLatestReleaseMeta({
+    outputPath: join(out, 'latest-release.json'),
   });
 
   // Bake latest release URLs & version numbers into landing page HTML

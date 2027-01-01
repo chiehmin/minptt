@@ -6,12 +6,12 @@
 
 | 主題 | 說明 | 連結 |
 | --- | --- | --- |
-| **Android & iOS 安裝與自動更新** | iOS Sideloadly（推薦）與 AltStore / SideStore 側載、Android Obtainium 自動更新、線上靜態 Demo 與可插拔更新通道 | **[Android & iOS Install](Android-and-iOS-Install)** |
+| **Android & iOS 安裝指南** | Android APK 與 iOS IPA（Sideloadly）手動安裝、線上靜態 Demo 與可插拔更新通道 | **[Android & iOS Install](Android-and-iOS-Install)** |
 | **系統架構與自架部署** | 無狀態 HTTPS＋隨需連線（On-Demand）BBS 不斷線架構、統一四分頁響應式介面、iOS 鍵盤視窗鎖定、原生橋接與 Docker / Node.js 選配自架 | **[Architecture & Self-Hosting](Architecture-and-Self-Hosting)** |
 | **本機熱門文章排行演算法** | 零雲端、100% 裝置端計算全站與個人最愛熱門文章：選板策略、自適應推文門檻、時間衰減公式、多樣性降權與 48 KB 縮圖預載 | **[On-Device Hot Ranking](On-Device-Hot-Ranking)** |
 | **PTT 協議與核心引擎** | 自動 80 欄 `2ch` SVG 看板模式、即時推文輪詢、文章編修（`T` / `E`）、最愛拖曳排序（`M`）與分隔線同步（`L`）、Anti-DDoS 防護與 `#AID` 演算法 | **[PTT Protocol & Engine](PTT-Protocol-and-Engine)** |
 | **隱私與安全性** | v2 多帳號 Keychain / AndroidKeyStore 硬體加密儲存庫、網域白名單、零 XSS 結構化渲染與可關閉的無 Cookie 統計 | **[Privacy & Security](Privacy-and-Security)** |
-| **常見問題與疑難排解** | Sideloadly / AltStore 側載排錯、`term.ptt.cc` 註冊新帳號、多帳號切換、Anti-DDoS 冷卻與 Web PWA 反向代理排解 | **[Troubleshooting](Troubleshooting)** |
+| **常見問題與疑難排解** | iOS / Android 安裝排錯、`term.ptt.cc` 註冊新帳號、多帳號切換、Anti-DDoS 冷卻與 Web PWA 反向代理排解 | **[Troubleshooting](Troubleshooting)** |
 
 ## 核心設計重點
 
@@ -29,6 +29,3 @@
 - 🌐 **專案官網**：https://cmwang.dev/minptt/
 - 🖥️ **線上試用 Demo（每日靜態快照）**：https://cmwang.dev/minptt/demo/
 - 📦 **GitHub Releases（最新 APK / IPA）**：https://github.com/chiehmin/minptt/releases/latest
-- 📱 **iOS 側載指南（繁中 / EN）**：[docs/ios-sideload.md](https://github.com/chiehmin/minptt/blob/main/docs/ios-sideload.md)
-- 🍎 **AltStore 正式版軟體源**：`https://cmwang.dev/minptt/altstore-source.json`
-- 🤖 **Obtainium 正式版 JSON**：`https://cmwang.dev/minptt/obtainium-stable.json`

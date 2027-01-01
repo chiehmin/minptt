@@ -642,10 +642,10 @@ function buildOgImageHtml(iconDataUrl, desktopImg, phoneImg) {
       <div class="brand"><img src="${iconDataUrl}" alt="" /><span>MinPtt</span></div>
       <div class="pill">純淨開源 · 進電梯切網路也不斷線</div>
       <h1>把純淨與流暢<br /><span class="grad">還給 PTT 閱讀</span></h1>
-      <p>開源無廣告的現代化 PTT App（iOS / Android / Web），進電梯或切換 Wi-Fi / 5G 也不斷線，支援 Sideloadly &amp; Obtainium 安裝。</p>
+      <p>免費開源、無廣告的現代化 PTT App。進電梯或切換 Wi-Fi / 5G 也不斷線，免安裝即可線上試用。</p>
       <div class="tags">
-        <span class="tag">iOS IPA (Sideloadly)</span>
-        <span class="tag">Android APK</span>
+        <span class="tag">iOS</span>
+        <span class="tag">Android</span>
         <span class="tag">80 欄 ANSI 看板模式</span>
         <span class="tag">開源免費</span>
       </div>

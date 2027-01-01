@@ -1,4 +1,4 @@
-name: Deploy Site, Live Demo, AltStore & Obtainium Sources to GitHub Pages
+name: Deploy Site & Live Demo to GitHub Pages
 
 on:
   push:
@@ -8,7 +8,7 @@ on:
       - "docs/screenshots/**"
       - "scripts/build-site.mjs"
       - "scripts/generate-demo-snapshot.mjs"
-      - "scripts/generate-altstore-source.mjs"
+      - "scripts/fetch-latest-release.mjs"
       - ".github/workflows/pages.yml"
   schedule:
     # Refresh daily static PTT demo snapshot at 06:00 AM UTC+8 (Taipei)
@@ -53,8 +53,8 @@ jobs:
           node-version: "24"
           cache: "npm"
       - run: npm ci
-      - name: Verify Obtainium & AltStore link contracts
-        run: npx vitest run scripts/obtainium-links.test.mjs scripts/generate-altstore-source.test.mjs
+      - name: Verify store & direct-download link contracts
+        run: npx vitest run scripts/store-links.test.mjs scripts/fetch-latest-release.test.mjs
       - name: Generate daily static PTT Demo snapshot
         run: npm run demo:snapshot
       - name: Build Nightly Web Demo (from main)
@@ -119,7 +119,7 @@ jobs:
             echo "Building stable /minptt/demo/ from main..."
             VITE_DEMO_MODE=true VITE_DEMO_CHANNEL=stable VITE_ENABLE_SELF_UPDATE=false VITE_BASE_PATH=/minptt/demo/ VITE_OUT_DIR=dist-demo npx vite build
           fi
-      - name: Assemble landing page, Live Demo, Nightly Demo, AltStore & Obtainium sources
+      - name: Assemble landing page, Live Demo, Nightly Demo & release metadata
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           MINPTT_REQUIRE_DEMO: "1"

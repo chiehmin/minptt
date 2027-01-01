@@ -103,8 +103,8 @@ function recordRateLimitWindow(res: Response, nowMs: number): void {
 /**
  * Primary sideload/web update provider:
  * 1. Queries GitHub Releases API (`releases/latest`) for zero-lag release notes & asset metadata.
- * 2. Transparently fails over to our zero-rate-limit CDN feed (`cmwang.dev/minptt/latest-release.json`
- *    -> `altstore-source.json`) whenever GitHub returns HTTP 403/429 (e.g. carrier 5G CGNAT),
+ * 2. Transparently fails over to our zero-rate-limit CDN feed (`cmwang.dev/minptt/latest-release.json`)
+ *    whenever GitHub returns HTTP 403/429 (e.g. carrier 5G CGNAT),
  *    5xx, timeout, or network failure.
  */
 export function createGitHubReleaseProvider(

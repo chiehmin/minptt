@@ -16,4 +16,3 @@
 - [線上試用 Demo](https://cmwang.dev/minptt/demo/)
 - [GitHub Repository](https://github.com/chiehmin/minptt)
 - [Releases (APK / IPA)](https://github.com/chiehmin/minptt/releases/latest)
-- [iOS 側載教學 (docs)](https://github.com/chiehmin/minptt/blob/main/docs/ios-sideload.md)

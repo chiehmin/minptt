@@ -4,8 +4,8 @@ description: >-
   End-to-end MinPtt release runbook: inspect changes since the previous tag, rebuild hot-board
   article category seeds when stale, check whether docs/wiki need updates, sync all 9 version
   files, run the offline verification gate, push main and an annotated tag, verify GitHub Actions
-  + release assets, publish concise Traditional Chinese release notes, and confirm GitHub Pages /
-  AltStore / Obtainium deploy. Use whenever cutting a new MinPtt release (vX.Y.Z).
+  + release assets, publish concise Traditional Chinese release notes, and confirm GitHub Pages
+  deploy. Use whenever cutting a new MinPtt release (vX.Y.Z).
 ---
 
 # MinPtt Release Runbook
@@ -71,4 +71,4 @@ git push origin main vX.Y.Z
    ...
    EOF
    ```
-2. Wait for the `workflow_run` `Deploy Site` run triggered by the tag build to finish `success` so `https://cmwang.dev/minptt/`, `altstore-source.json`, and `obtainium-stable.json` update. Because `pages.yml` does **not** trigger on `release: edited`, run `gh workflow run pages.yml` and watch it to `success` if `Deploy Site` already started or finished before you edited the release notes.
+2. Wait for the `workflow_run` `Deploy Site` run triggered by the tag build to finish `success` so `https://cmwang.dev/minptt/` and `latest-release.json` update. Because `pages.yml` does **not** trigger on `release: edited`, run `gh workflow run pages.yml` and watch it to `success` if `Deploy Site` already started or finished before you edited the release notes.

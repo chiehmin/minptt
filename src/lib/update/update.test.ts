@@ -13,7 +13,6 @@ vi.mock('../../native/pttNative', () => ({
 }));
 
 import {
-  ALTSTORE_SOURCE_FEED_URL,
   GITHUB_LATEST_RELEASE_API,
   LATEST_RELEASE_FEED_URL,
   SNOOZE_DURATION_MS,
@@ -39,7 +38,6 @@ import {
   isValidSemver,
   isVersionDismissed,
   noopUpdateProvider,
-  parseAltStoreSourceFeed,
   parseGitHubReleasePayload,
   parseLatestReleaseFeed,
   parseSemver,
@@ -126,39 +124,6 @@ function makeLatestReleaseFeedJson(version: string) {
     ipaName: `minptt-${version}-ios-unsigned.ipa`,
     ipaVersion: version,
     ipaSizeBytes: 916_575,
-  };
-}
-
-function makeAltStoreSourceJson(version: string) {
-  return {
-    name: 'MinPtt',
-    identifier: 'dev.cmwang.minptt.source',
-    apps: [
-      {
-        name: 'MinPtt',
-        bundleIdentifier: 'dev.cmwang.minptt',
-        version,
-        versionDate: '2026-12-27T03:00:00Z',
-        versionDescription: `MinPtt v${version} release notes from AltStore`,
-        downloadURL: `https://github.com/chiehmin/minptt/releases/download/v${version}/minptt-${version}-ios-unsigned.ipa`,
-        size: 916_575,
-        versions: [
-          {
-            version,
-            date: '2026-12-27T03:00:00Z',
-            localizedDescription: `MinPtt v${version} release notes from AltStore`,
-            downloadURL: `https://github.com/chiehmin/minptt/releases/download/v${version}/minptt-${version}-ios-unsigned.ipa`,
-            size: 916_575,
-          },
-        ],
-      },
-    ],
-    news: [
-      {
-        title: `MinPtt v${version} 已發佈`,
-        url: `https://github.com/chiehmin/minptt/releases/tag/v${version}`,
-      },
-    ],
   };
 }
 
@@ -432,7 +397,7 @@ describe('GitHub Releases & zero-rate-limit static feed providers', () => {
       'https://github.com/chiehmin/minptt/releases/download/v0.3.7/minptt-0.3.7-ios-unsigned.ipa',
     );
     expect(iosUpdate?.downloadLabel).toBe('下載新版 IPA');
-    expect(iosUpdate?.downloadHint).toContain('AltStore');
+    expect(iosUpdate?.downloadHint).toContain('Sideloadly');
     expect(iosUpdate?.assetSizeLabel).toBe('1.5 MB');
 
     const webUpdate = await githubReleaseUpdateProvider.checkForUpdate({
@@ -526,7 +491,7 @@ describe('GitHub Releases & zero-rate-limit static feed providers', () => {
     expect(requestedUrls).toEqual([LATEST_RELEASE_FEED_URL]);
   });
 
-  it('falls back to altstore-source.json when both GitHub API and latest-release.json fail', async () => {
+  it('surfaces an error when both GitHub API and latest-release.json fail', async () => {
     const requestedUrls: string[] = [];
     const mockFetch = vi.fn<typeof fetch>(async (input) => {
       const url = String(input);
@@ -537,43 +502,18 @@ describe('GitHub Releases & zero-rate-limit static feed providers', () => {
       if (url === LATEST_RELEASE_FEED_URL) {
         return new Response('Service unavailable', { status: 503 });
       }
-      if (url === ALTSTORE_SOURCE_FEED_URL) {
-        return jsonResponse(makeAltStoreSourceJson('0.3.9'));
-      }
       return new Response('Not found', { status: 404 });
     });
 
-    const iosUpdate = await githubReleaseUpdateProvider.checkForUpdate({
-      currentVersion: '0.3.5',
-      platform: 'ios',
-      channel: 'sideload',
-      fetchImpl: mockFetch,
-    });
-    expect(iosUpdate?.latestVersion).toBe('0.3.9');
-    expect(iosUpdate?.downloadUrl).toContain('minptt-0.3.9-ios-unsigned.ipa');
-    expect(iosUpdate?.releaseNotes).toContain('AltStore');
-    expect(requestedUrls).toEqual([
-      GITHUB_LATEST_RELEASE_API,
-      LATEST_RELEASE_FEED_URL,
-      ALTSTORE_SOURCE_FEED_URL,
-    ]);
-
-    // On Android, altstore-source.json has no APK so it safely falls back to releaseUrl
-    const staticProvider = createStaticFeedProvider();
-    const androidFromAltStore = await staticProvider.checkForUpdate({
-      currentVersion: '0.3.5',
-      platform: 'android',
-      channel: 'sideload',
-      fetchImpl: async (input) => {
-        if (String(input) === ALTSTORE_SOURCE_FEED_URL) {
-          return jsonResponse(makeAltStoreSourceJson('0.3.9'));
-        }
-        throw new TypeError('network down');
-      },
-    });
-    expect(androidFromAltStore?.downloadUrl).toBe(
-      'https://github.com/chiehmin/minptt/releases/tag/v0.3.9',
-    );
+    await expect(
+      githubReleaseUpdateProvider.checkForUpdate({
+        currentVersion: '0.3.5',
+        platform: 'ios',
+        channel: 'sideload',
+        fetchImpl: mockFetch,
+      }),
+    ).rejects.toThrow();
+    expect(requestedUrls).toEqual([GITHUB_LATEST_RELEASE_API, LATEST_RELEASE_FEED_URL]);
   });
 
   it('parses static feed payloads directly and guards version-mismatched binary assets', () => {
@@ -584,11 +524,6 @@ describe('GitHub Releases & zero-rate-limit static feed providers', () => {
     expect(feed?.version).toBe('0.3.8');
     expect(feed?.apkUrl).toBeNull();
     expect(feed?.ipaUrl).toContain('minptt-0.3.8-ios-unsigned.ipa');
-
-    const alt = parseAltStoreSourceFeed(makeAltStoreSourceJson('0.3.8'));
-    expect(alt?.version).toBe('0.3.8');
-    expect(alt?.ipaUrl).toContain('minptt-0.3.8-ios-unsigned.ipa');
-    expect(alt?.apkUrl).toBeNull();
   });
 
   it('does not invoke fallback fetches when aborted by caller signal', async () => {
@@ -1093,7 +1028,7 @@ describe('useAppUpdate hook lifecycle, cooldown, dismiss, and store gating', () 
         downloadUrl:
           'https://github.com/chiehmin/minptt/releases/download/v0.3.7/minptt-0.3.7-ios-unsigned.ipa',
         downloadLabel: '下載新版 IPA',
-        downloadHint: '下載新版 IPA（支援 AltStore / Sideloadly）',
+        downloadHint: '下載新版 IPA（可自行以 Sideloadly 覆蓋安裝）',
         assetSizeBytes: 916_575,
         assetSizeLabel: '0.9 MB',
         releaseNotes: 'Fixes',
@@ -1489,15 +1424,15 @@ describe('useAppUpdate hook lifecycle, cooldown, dismiss, and store gating', () 
     });
     expect(hook.current.status).toBe('checking');
 
-    // Primary GitHub (100ms) + latest-release.json (100ms) + altstore-source.json (100ms)
+    // Primary GitHub (100ms) + latest-release.json (100ms)
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(350);
+      await vi.advanceTimersByTimeAsync(250);
       await pending;
     });
 
     expect(hook.current.status).toBe('error');
     expect(hook.current.error).toBe('檢查更新逾時，請稍後重試');
-    expect(hangingFetch).toHaveBeenCalledTimes(3);
+    expect(hangingFetch).toHaveBeenCalledTimes(2);
     hook.unmount();
   });
 
@@ -1536,12 +1471,12 @@ describe('useAppUpdate hook lifecycle, cooldown, dismiss, and store gating', () 
 
     // Even though headers resolved immediately, stalled res.json() must still time out
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(350);
+      await vi.advanceTimersByTimeAsync(250);
       await pending;
     });
     expect(hook.current.status).toBe('error');
     expect(hook.current.error).toBe('檢查更新逾時，請稍後重試');
-    expect(stalledBodyFetch).toHaveBeenCalledTimes(3);
+    expect(stalledBodyFetch).toHaveBeenCalledTimes(2);
     hook.unmount();
 
     // Auto-check with internal AbortError stays silent (idle) and records error backoff

@@ -6,7 +6,6 @@ import {
   fetchJsonWithTimeout,
   isTrustedGitHubUrl,
   isTrustedUpdateUrl,
-  parseAltStoreSourceFeed,
   parseLatestReleaseFeed,
   sanitizeReleaseNotesSummary,
 } from './staticFeedProvider';
@@ -71,28 +70,6 @@ describe('staticFeedProvider security & parsing contracts', () => {
     });
   });
 
-  it('parses altstore-source.json preferring dev.cmwang.minptt and leaving apkUrl null', () => {
-    expect(parseAltStoreSourceFeed({ apps: [] })).toBeNull();
-    const parsed = parseAltStoreSourceFeed({
-      apps: [
-        { bundleIdentifier: 'com.other.app', version: '9.9.9' },
-        {
-          bundleIdentifier: 'dev.cmwang.minptt',
-          version: '0.5.13',
-          downloadURL: 'https://github.com/chiehmin/minptt/releases/download/v0.5.13/minptt.ipa',
-          size: 4096,
-          versionDescription: 'AltStore 更新',
-          versionDate: '2026-12-31',
-        },
-      ],
-      news: [{ url: 'https://github.com/chiehmin/minptt/releases/tag/v0.5.13' }],
-    });
-    expect(parsed?.version).toBe('0.5.13');
-    expect(parsed?.apkUrl).toBeNull();
-    expect(parsed?.ipaSizeBytes).toBe(4096);
-    expect(parsed?.releaseNotes).toBe('AltStore 更新');
-  });
-
   it('builds platform-specific UpdateInfo and returns null when already up to date', () => {
     const release = parseLatestReleaseFeed({
       version: '0.5.13',
@@ -140,27 +117,20 @@ describe('staticFeedProvider security & parsing contracts', () => {
     expect(web.downloadUrl).toBe(release.releaseUrl);
   });
 
-  it('falls back from primary feed to AltStore feed and respects external AbortSignal', async () => {
+  it('throws on non-OK primary feed responses and respects external AbortSignal', async () => {
     const fetchImpl = vi
       .fn<typeof fetch>()
-      .mockResolvedValueOnce(new Response('err', { status: 503 }))
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            apps: [{ bundleIdentifier: 'dev.cmwang.minptt', version: '0.5.13' }],
-          }),
-          { status: 200, headers: { 'Content-Type': 'application/json' } },
-        ),
-      );
+      .mockResolvedValueOnce(new Response('err', { status: 503 }));
     const provider = createStaticFeedProvider({ timeoutMs: 2_000 });
-    const info = await provider.checkForUpdate({
-      currentVersion: '0.5.12',
-      platform: 'ios',
-      channel: 'sideload',
-      fetchImpl,
-    });
-    expect(info?.latestVersion).toBe('0.5.13');
-    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    await expect(
+      provider.checkForUpdate({
+        currentVersion: '0.5.12',
+        platform: 'ios',
+        channel: 'sideload',
+        fetchImpl,
+      }),
+    ).rejects.toThrow(/HTTP 503/);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
 
     const ac = new AbortController();
     ac.abort();

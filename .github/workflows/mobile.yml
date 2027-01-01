@@ -479,7 +479,7 @@ jobs:
             AD_HOC_CODE_SIGNING_ALLOWED=NO \
             build
 
-      - name: Package unsigned IPA for sideloading
+      - name: Package unsigned IPA (manual install)
         env:
           ARTIFACT_VERSION: ${{ steps.meta.outputs.artifact_version }}
         run: |
@@ -730,12 +730,6 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: "24"
-
       - name: Download Android APK artifact
         uses: actions/download-artifact@v8
         with:
@@ -748,28 +742,13 @@ jobs:
           name: minptt-ios-ipa
           path: nightly-raw
 
-      - name: Stage nightly asset filenames & Nightly AltStore manifest
-        env:
-          APP_VERSION_CODE: ${{ needs.ios.outputs.version_code }}
-          IOS_MARKETING_VERSION: ${{ needs.ios.outputs.ios_marketing_version }}
-          SHA: ${{ github.sha }}
-          REF_NAME: ${{ github.ref_name }}
-          REPO: ${{ github.repository }}
+      - name: Stage nightly asset filenames
         run: |
           mkdir -p nightly-assets
           APK_SRC="$(ls nightly-raw/*.apk | head -n 1)"
           IPA_SRC="$(ls nightly-raw/*.ipa | head -n 1)"
           cp "${APK_SRC}" "nightly-assets/minptt-nightly-android.apk"
           cp "${IPA_SRC}" "nightly-assets/minptt-nightly-ios-unsigned.ipa"
-          IPA_SIZE="$(wc -c < "nightly-assets/minptt-nightly-ios-unsigned.ipa" | tr -d '[:space:]')"
-          node scripts/generate-altstore-source.mjs --nightly nightly-assets/altstore-nightly-source.json \
-            --version "${IOS_MARKETING_VERSION}" \
-            --build-version "${APP_VERSION_CODE}" \
-            --ipa-size "${IPA_SIZE}" \
-            --ipa-asset "minptt-nightly-ios-unsigned.ipa" \
-            --sha "${SHA}" \
-            --ref "${REF_NAME}" \
-            --repo "${REPO}"
           ls -lh nightly-assets
 
       - name: Update rolling nightly tag & pre-release
@@ -796,10 +775,8 @@ jobs:
           NOTES=$(cat <<EOF
           Rolling **Nightly Preview** (\`v${NIGHTLY_VERSION}\`, built from \`${REF_NAME}\` @ \`${SHORT_SHA}\`, run #${RUN_NUMBER}).
 
-          - **Android APK:** \`minptt-nightly-android.apk\` (${SIGN_NOTE}; track via Obtainium)
-          - **iOS IPA (Unsigned):** \`minptt-nightly-ios-unsigned.ipa\` (cutting-edge latest; track via AltStore)
-          - **iOS Nightly AltStore Source:** \`https://cmwang.dev/minptt/altstore-nightly-source.json\`
-          - **Android Nightly Obtainium JSON:** \`https://cmwang.dev/minptt/obtainium-nightly.json\`
+          - **Android APK:** \`minptt-nightly-android.apk\` (${SIGN_NOTE})
+          - **iOS IPA (Unsigned):** \`minptt-nightly-ios-unsigned.ipa\` (cutting-edge latest; install manually via Sideloadly)
           - **Workflow Run:** https://github.com/${REPO}/actions/runs/${RUN_ID}
           EOF
           )
@@ -808,8 +785,6 @@ jobs:
             gh release upload nightly --repo "${REPO}" --clobber \
               nightly-assets/minptt-nightly-android.apk \
               nightly-assets/minptt-nightly-ios-unsigned.ipa
-            gh release upload nightly --repo "${REPO}" --clobber \
-              nightly-assets/altstore-nightly-source.json
             gh release edit nightly --repo "${REPO}" \
               --title "${RELEASE_TITLE}" \
               --notes "${NOTES}" \
@@ -827,7 +802,6 @@ jobs:
               --notes "${NOTES}" \
               --prerelease \
               nightly-assets/minptt-nightly-android.apk \
-              nightly-assets/minptt-nightly-ios-unsigned.ipa \
-              nightly-assets/altstore-nightly-source.json
+              nightly-assets/minptt-nightly-ios-unsigned.ipa
             gh api --method PATCH "repos/${REPO}/git/refs/tags/nightly" -f sha="${SHA}" -F force=true >/dev/null 2>&1 || true
           fi

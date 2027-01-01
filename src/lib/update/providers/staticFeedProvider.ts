@@ -12,7 +12,6 @@ import type {
 export const GITHUB_REPO_SLUG = 'chiehmin/minptt';
 export const GITHUB_RELEASES_URL = `https://github.com/${GITHUB_REPO_SLUG}/releases`;
 export const LATEST_RELEASE_FEED_URL = 'https://cmwang.dev/minptt/latest-release.json';
-export const ALTSTORE_SOURCE_FEED_URL = 'https://cmwang.dev/minptt/altstore-source.json';
 export const MINPTT_BUNDLE_ID = 'dev.cmwang.minptt';
 
 export interface NormalizedReleaseMetadata {
@@ -136,11 +135,11 @@ export function buildUpdateInfoFromRelease(params: {
     if (release.ipaUrl) {
       downloadUrl = release.ipaUrl;
       downloadLabel = '下載新版 IPA';
-      downloadHint = '下載新版 IPA（支援 AltStore / Sideloadly 覆蓋安裝）';
+      downloadHint = '下載新版 IPA（可自行以 Sideloadly 覆蓋安裝）';
       assetSizeBytes = release.ipaSizeBytes;
     } else {
       downloadLabel = '前往下載';
-      downloadHint = '前往 GitHub Releases 下載新版 IPA（支援 AltStore / Sideloadly）';
+      downloadHint = '前往 GitHub Releases 下載新版 IPA（可自行以 Sideloadly 安裝）';
     }
   } else {
     downloadLabel = '前往查看';
@@ -325,168 +324,44 @@ export function parseLatestReleaseFeed(payload: unknown): NormalizedReleaseMetad
   };
 }
 
-/**
- * Parses MinPtt's AltStore CDN feed (`https://cmwang.dev/minptt/altstore-source.json`).
- */
-export function parseAltStoreSourceFeed(payload: unknown): NormalizedReleaseMetadata | null {
-  if (!payload || typeof payload !== 'object') return null;
-  const obj = payload as Record<string, unknown>;
-  const apps = Array.isArray(obj.apps) ? obj.apps : [];
-  if (apps.length === 0) return null;
-
-  const appEntry =
-    apps.find(
-      (item): item is Record<string, unknown> =>
-        Boolean(item) &&
-        typeof item === 'object' &&
-        (item as Record<string, unknown>).bundleIdentifier === MINPTT_BUNDLE_ID,
-    ) ??
-    (apps[0] && typeof apps[0] === 'object' ? (apps[0] as Record<string, unknown>) : null);
-
-  if (!appEntry) return null;
-
-  const versions = Array.isArray(appEntry.versions) ? appEntry.versions : [];
-  const latestEntry =
-    versions[0] && typeof versions[0] === 'object'
-      ? (versions[0] as Record<string, unknown>)
-      : null;
-
-  const rawVersion =
-    typeof appEntry.version === 'string' && appEntry.version.trim()
-      ? appEntry.version.trim()
-      : typeof latestEntry?.version === 'string'
-        ? latestEntry.version.trim()
-        : '';
-  const version = rawVersion.replace(/^[vV]/, '');
-  if (!parseSemver(version)) return null;
-
-  const news = Array.isArray(obj.news) ? obj.news : [];
-  const firstNews =
-    news[0] && typeof news[0] === 'object' ? (news[0] as Record<string, unknown>) : null;
-  const newsUrl = firstNews?.url;
-
-  const releaseUrl = isTrustedGitHubUrl(newsUrl)
-    ? newsUrl.trim()
-    : buildDefaultReleaseTagUrl(version);
-
-  const rawIpaUrl =
-    typeof appEntry.downloadURL === 'string'
-      ? appEntry.downloadURL
-      : typeof latestEntry?.downloadURL === 'string'
-        ? latestEntry.downloadURL
-        : null;
-  const ipaUrl = isTrustedGitHubUrl(rawIpaUrl) ? rawIpaUrl.trim() : null;
-
-  const rawSize =
-    typeof appEntry.size === 'number'
-      ? appEntry.size
-      : typeof latestEntry?.size === 'number'
-        ? latestEntry.size
-        : null;
-  const ipaSizeBytes = ipaUrl && rawSize && rawSize > 0 ? rawSize : null;
-
-  const publishedAt =
-    typeof appEntry.versionDate === 'string' && appEntry.versionDate
-      ? appEntry.versionDate
-      : typeof latestEntry?.date === 'string' && latestEntry.date
-        ? latestEntry.date
-        : null;
-
-  const notesRaw =
-    typeof appEntry.versionDescription === 'string'
-      ? appEntry.versionDescription
-      : typeof latestEntry?.localizedDescription === 'string'
-        ? latestEntry.localizedDescription
-        : '';
-
-  return {
-    version,
-    releaseUrl,
-    apkUrl: null, // AltStore feed carries iOS IPA only; Android falls back safely to releaseUrl
-    apkSizeBytes: null,
-    ipaUrl,
-    ipaSizeBytes,
-    releaseNotes: sanitizeReleaseNotesSummary(notesRaw),
-    publishedAt,
-  };
-}
-
 export interface StaticFeedProviderOptions {
   id?: string;
   latestReleaseFeedUrl?: string;
-  altStoreSourceFeedUrl?: string;
   timeoutMs?: number;
 }
 
 /**
- * Zero-rate-limit static CDN provider backed by `https://cmwang.dev/minptt/latest-release.json`
- * with fallback to `https://cmwang.dev/minptt/altstore-source.json`.
+ * Zero-rate-limit static CDN provider backed by `https://cmwang.dev/minptt/latest-release.json`.
  */
 export function createStaticFeedProvider(options: StaticFeedProviderOptions = {}): UpdateProvider {
   const id = options.id ?? 'static-feed';
   const latestFeedUrl = options.latestReleaseFeedUrl ?? LATEST_RELEASE_FEED_URL;
-  const altStoreUrl = options.altStoreSourceFeedUrl ?? ALTSTORE_SOURCE_FEED_URL;
   const timeoutMs = options.timeoutMs ?? DEFAULT_FETCH_TIMEOUT_MS;
 
   return {
     id,
     supportsAutoCheck: true,
     async checkForUpdate(ctx: UpdateCheckContext): Promise<UpdateInfo | null> {
-      let lastError: Error | null = null;
-
-      // 1. Primary static feed (has both APK + IPA metadata & sizes)
-      try {
-        const res = await fetchJsonWithTimeout(latestFeedUrl, {
-          headers: { Accept: 'application/json' },
-          signal: ctx.signal,
-          fetchImpl: ctx.fetchImpl,
-          timeoutMs,
-        });
-        if (!res.ok) {
-          throw new Error(`Static release feed returned HTTP ${res.status}`);
-        }
-        const parsed = parseLatestReleaseFeed(await res.json());
-        if (!parsed) {
-          throw new Error('Could not parse latest-release.json payload');
-        }
-        return buildUpdateInfoFromRelease({
-          release: parsed,
-          currentVersion: ctx.currentVersion,
-          platform: ctx.platform,
-          channel: ctx.channel,
-          providerId: id,
-        });
-      } catch (err) {
-        if (ctx.signal?.aborted) throw err;
-        lastError = err instanceof Error ? err : new Error(String(err));
+      const res = await fetchJsonWithTimeout(latestFeedUrl, {
+        headers: { Accept: 'application/json' },
+        signal: ctx.signal,
+        fetchImpl: ctx.fetchImpl,
+        timeoutMs,
+      });
+      if (!res.ok) {
+        throw new Error(`Static release feed returned HTTP ${res.status}`);
       }
-
-      // 2. Secondary static feed (AltStore source manifest — includes release notes & IPA URL)
-      try {
-        const res = await fetchJsonWithTimeout(altStoreUrl, {
-          headers: { Accept: 'application/json' },
-          signal: ctx.signal,
-          fetchImpl: ctx.fetchImpl,
-          timeoutMs,
-        });
-        if (!res.ok) {
-          throw new Error(`AltStore feed returned HTTP ${res.status}`);
-        }
-        const parsed = parseAltStoreSourceFeed(await res.json());
-        if (!parsed) {
-          throw new Error('Could not parse altstore-source.json payload');
-        }
-        return buildUpdateInfoFromRelease({
-          release: parsed,
-          currentVersion: ctx.currentVersion,
-          platform: ctx.platform,
-          channel: ctx.channel,
-          providerId: id,
-        });
-      } catch (err) {
-        if (ctx.signal?.aborted) throw err;
-        throw lastError ?? (err instanceof Error ? err : new Error(String(err)));
+      const parsed = parseLatestReleaseFeed(await res.json());
+      if (!parsed) {
+        throw new Error('Could not parse latest-release.json payload');
       }
+      return buildUpdateInfoFromRelease({
+        release: parsed,
+        currentVersion: ctx.currentVersion,
+        platform: ctx.platform,
+        channel: ctx.channel,
+        providerId: id,
+      });
     },
   };
 }

@@ -58,7 +58,6 @@ export {
 } from './storage';
 
 export {
-  ALTSTORE_SOURCE_FEED_URL,
   GITHUB_LATEST_RELEASE_API,
   GITHUB_RELEASES_URL,
   GITHUB_REPO_SLUG,
@@ -73,7 +72,6 @@ export {
   isTrustedGitHubUrl,
   isTrustedUpdateUrl,
   noopUpdateProvider,
-  parseAltStoreSourceFeed,
   parseGitHubReleasePayload,
   parseLatestReleaseFeed,
   registerUpdateProvider,

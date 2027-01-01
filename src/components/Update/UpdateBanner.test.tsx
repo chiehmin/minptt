@@ -203,7 +203,7 @@ describe('UpdateBanner', () => {
       downloadUrl:
         'https://github.com/chiehmin/minptt/releases/download/v0.4.0/minptt-0.4.0-ios-unsigned.ipa',
       downloadLabel: '下載新版 IPA',
-      downloadHint: '下載新版 IPA（支援 AltStore / Sideloadly 覆蓋安裝）',
+      downloadHint: '下載新版 IPA（可自行以 Sideloadly 覆蓋安裝）',
       assetSizeLabel: '4.1 MB',
     });
 
@@ -212,7 +212,7 @@ describe('UpdateBanner', () => {
     );
 
     try {
-      expect(mounted.container.textContent).toContain('AltStore / Sideloadly');
+      expect(mounted.container.textContent).toContain('Sideloadly');
       const btn = Array.from(mounted.container.querySelectorAll('button')).find((b) =>
         b.textContent?.includes('下載新版 IPA'),
       )!;

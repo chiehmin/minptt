@@ -1,6 +1,6 @@
 # MinPtt — Engineering & Agent Guide
 
-MinPtt is a zero-ad, zero-server, open-source cross-platform PTT client packaged as a standalone **Android APK**, signed **Google Play AAB**, **unsigned ARM64 iOS IPA** (AltStore / Sideloadly), signed **App Store / TestFlight IPA**, and optional **Web PWA** (`chiehmin/minptt`, site at `https://cmwang.dev/minptt/`).
+MinPtt is a zero-ad, zero-server, open-source cross-platform PTT client packaged as a standalone **Android APK**, signed **Google Play AAB**, **unsigned ARM64 iOS IPA** (manual install via Sideloadly), signed **App Store / TestFlight IPA**, and optional **Web PWA** (`chiehmin/minptt`, site at `https://cmwang.dev/minptt/`).
 
 ---
 
@@ -67,7 +67,7 @@ npm run categories:sync # Rebuild hot-board initial category seeds (www.ptt.cc H
 npm run build:demo    # Build Stable Web Demo (/minptt/demo/, VITE_DEMO_MODE=true)
 npm run build:demo:nightly  # Build Nightly Web Demo (/minptt/demo/nightly/)
 npm run build:pages   # Snapshot + Stable/Nightly demos + assemble full _site/ distribution
-npm run build:site    # Assemble GitHub Pages distribution (_site/, AltStore & Obtainium manifests)
+npm run build:site    # Assemble GitHub Pages distribution (_site/ & latest-release.json)
 npm run version:sync -- <X.Y.Z>  # Sync version across all 9 tracked files (package/lock, Android, iOS, fallbacks)
 npm run version:check # Verify all 9 tracked version files match
 npm run icons         # Regenerate Web PWA, iOS 1024px AppIcon & Android Adaptive PNGs from public/favicon.svg
@@ -184,7 +184,7 @@ PTT enforces strict server-side rate-limiting and `[PTT DDoS/BOT 偵測系統]` 
 - **Store Screenshot 4+ Compliance (Apple Guideline 2.3.8 / 2.3.9 & Google Play)**: Even with a 16+/18+ UGC app rating, all App Store (`docs/screenshots/appstore/iphone-6.9/*.png` via `npm run screenshots:ios`) and Google Play (`docs/screenshots/playstore/`) screenshots MUST remain 4+-safe — zero 18+ boards or `滿 18 歲並納入` banners, zero military/violent/political/tragic headlines (exclude `Stock`), zero profanity or `(本文已被移除)` rows, and opaque PNGs (`hasAlpha: no`). Always visually inspect every regenerated store PNG with `read_file` before committing or uploading (see `.agents/skills/site-screenshots/SKILL.md` Section 3).
 
 ### Copywriting & Security
-- **Never mention competing PTT clients** by name in `README.md`, `site/`, `docs/`, `AGENTS.md`, `.agents/skills/`, AltStore/Obtainium metadata, UI strings, or code comments.
+- **Never mention competing PTT clients** by name in `README.md`, `site/`, `docs/`, `AGENTS.md`, `.agents/skills/`, release/store metadata, UI strings, or code comments.
 - **Never commit or print signing keystores, passwords, or user PTT credentials.** Release signing and store uploads use GitHub Actions Secrets (`ANDROID_KEYSTORE_*`, `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON`, `APPLE_TEAM_ID`, and `ASC_API_KEY_*`).
 
 ---
@@ -202,4 +202,4 @@ Before tagging a release (`vX.Y.Z`) — see `.agents/skills/release-minptt/SKILL
    - Update `docs/wiki/*.md` (and publish via `npm run wiki:push`), `README.md`, or `site/index.html` **only when substantive behavior changed** — **skip when no docs need updating** (do NOT force-edit docs on pure bugfix/patch releases).
    - **Never hardcode `vX.Y.Z` version stamps inside `docs/wiki/*.md` prose** (link to GitHub Releases instead) so wiki pages never drift out of sync across patch releases.
 4. Visually inspect mobile `390×844` changes (Dark & Light themes) before shipping UI changes, and complete the Tier 0/1 device checks in `docs/manual-qa.md` against the latest Nightly build (keeping total live PTT logins minimal).
-5. Push `main` and annotated tag `vX.Y.Z`; `.github/workflows/mobile.yml` runs the `verify` job (`version:check`, `typecheck`, `test`, and `npm run build`), builds signed APK + signed Play Store AAB + unsigned ARM64 IPA, publishes the GitHub Release (with auto-generated notes), and — on non-prerelease `v*` tags when `AUTO_STORE_RELEASE=true` — automatically runs `ios-appstore` (signed IPA upload to App Store Connect) and `playstore-draft` (Production draft AAB upload). Nightly `main` builds also trigger `.github/workflows/testflight-nightly.yml` (`AUTO_TESTFLIGHT_NIGHTLY=true`) and `.github/workflows/playstore-nightly.yml` (`AUTO_PLAYSTORE_NIGHTLY=true`). `.github/workflows/pages.yml` deploys the dark-only `site/` landing and legal pages (`https://cmwang.dev/minptt/`), `altstore-source.json`, and `obtainium-stable.json` via `workflow_run` or `release: [published]`. Update the release with `gh release edit vX.Y.Z --title "MinPtt vX.Y.Z"` and concise Traditional Chinese release notes; if `Deploy Site` already finished before editing the notes, trigger `gh workflow run pages.yml` so `altstore-source.json` picks up the updated copy.
+5. Push `main` and annotated tag `vX.Y.Z`; `.github/workflows/mobile.yml` runs the `verify` job (`version:check`, `typecheck`, `test`, and `npm run build`), builds signed APK + signed Play Store AAB + unsigned ARM64 IPA, publishes the GitHub Release (with auto-generated notes), and — on non-prerelease `v*` tags when `AUTO_STORE_RELEASE=true` — automatically runs `ios-appstore` (signed IPA upload to App Store Connect) and `playstore-draft` (Production draft AAB upload). Nightly `main` builds also trigger `.github/workflows/testflight-nightly.yml` (`AUTO_TESTFLIGHT_NIGHTLY=true`) and `.github/workflows/playstore-nightly.yml` (`AUTO_PLAYSTORE_NIGHTLY=true`). `.github/workflows/pages.yml` deploys the dark-only `site/` landing and legal pages (`https://cmwang.dev/minptt/`) and `latest-release.json` via `workflow_run` or `release: [published]`. Update the release with `gh release edit vX.Y.Z --title "MinPtt vX.Y.Z"` and concise Traditional Chinese release notes; if `Deploy Site` already finished before editing the notes, trigger `gh workflow run pages.yml` so `latest-release.json` picks up the updated copy.

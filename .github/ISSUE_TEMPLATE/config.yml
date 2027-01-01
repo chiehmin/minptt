@@ -2,7 +2,7 @@ blank_issues_enabled: true
 contact_links:
   - name: MinPtt Wiki（架構、安裝與常見排錯）
     url: https://github.com/chiehmin/minptt/wiki
-    about: 查閱 iOS 側載、Android 安裝、自架 Web PWA 與常見問題排除指南
+    about: 查閱 Android / iOS 安裝、自架 Web PWA 與常見問題排除指南
   - name: 專案官網與線上試用 Demo
     url: https://cmwang.dev/minptt/
     about: 查看最新下載連結並直接於瀏覽器免安裝體驗 MinPtt

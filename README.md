@@ -24,7 +24,7 @@
 MinPtt 是一款免費、無廣告且採 MIT 授權的現代化批踢踢實業坊（PTT）第三方客戶端，支援 **Android**、**iOS / iPadOS**、摺疊機與選配自架 **Web PWA**。沒有開發者中繼伺服器、免登入即可純瀏覽，進電梯或切換 Wi-Fi / 5G 也不會動不動彈出斷線視窗。
 
 > [!NOTE]
-> **Google Play 與 App Store 正積極準備上架中。** 在正式上架前，Android 與 iOS 皆由 GitHub Actions 公開自動編譯；想先試滑手感也可以直接開啟免安裝的 **[線上試用版（Live Demo）](https://cmwang.dev/minptt/demo/)**。覺得不錯或想等上架的話，歡迎先點右上角 **★ Star** 收藏追蹤。
+> **Google Play 與 App Store 目前審核中，即將上架。** 正式上架前可直接從 [GitHub Releases](https://github.com/chiehmin/minptt/releases/latest) 下載 APK / IPA，或開啟免安裝的 **[線上試用版（Live Demo）](https://cmwang.dev/minptt/demo/)** 搶先體驗。覺得不錯的話，歡迎先點右上角 **★ Star** 收藏追蹤。
 
 ## 核心亮點
 
@@ -106,33 +106,25 @@ MinPtt 是一款免費、無廣告且採 MIT 授權的現代化批踢踢實業�
 | 平台 | 商店狀態 | 目前取得方式 |
 | :--- | :--- | :--- |
 | **Web 線上試用** | 免安裝立即可用（定期更新快照） | [正式版 Demo](https://cmwang.dev/minptt/demo/) · [Nightly Demo](https://cmwang.dev/minptt/demo/nightly/) |
-| **Android** | 🟡 **Google Play 上架準備中** | [Obtainium 自動更新 / 下載 APK](#android) |
-| **iOS / iPadOS** | 🟡 **App Store 上架準備中** | [Sideloadly / AltStore 側載](#ios) |
+| **Android** | 🟡 **Google Play 審核中** | [下載 APK](#android) |
+| **iOS / iPadOS** | 🟡 **App Store 審核中** | [下載 IPA（Sideloadly）](#ios) |
 | **桌面端 / NAS** | 選配自架 Web PWA | [自架部署指南 (Wiki)](https://github.com/chiehmin/minptt/wiki/Architecture-and-Self-Hosting) |
 
 ### 加入測試志工（Android / iOS 統一申請）
 
-如果你想幫忙提前測試 **Android（Google Play 測試版）** 或 **iOS（TestFlight）**，並願意在遇到問題時回到 [GitHub Issues](https://github.com/chiehmin/minptt/issues/new/choose)（或透過 TestFlight 截圖／信箱）回報，歡迎填寫**[測試志工申請表單](https://docs.google.com/forms/d/e/1FAIpQLSe7pkQ0tFsaO2Ty8qqfpOG7ztDZS7KtHQEjl16NQZrKYmy7MQ/viewform)**。表單內可直接選擇平台，不用在公開 Issue 留下個人信箱；我會人工查看後寄出邀請（填寫的 Email 僅供開通測試資格使用）。
+如果想幫忙提前測試 **Android（Google Play 測試版）** 或 **iOS（TestFlight）**，並願意在遇到問題時回到 [GitHub Issues](https://github.com/chiehmin/minptt/issues/new/choose)（或透過 TestFlight 截圖／信箱）回報，歡迎填寫**[測試志工申請表單](https://docs.google.com/forms/d/e/1FAIpQLSe7pkQ0tFsaO2Ty8qqfpOG7ztDZS7KtHQEjl16NQZrKYmy7MQ/viewform)**。表單內可直接選擇平台，無需在公開 Issue 留下個人信箱；確認後將寄出邀請（填寫的 Email 僅供開通測試資格使用）。
 
 <a id="android"></a>
 
 ### Android
 
-- **推薦（自動更新）：** [一鍵加入 Obtainium 正式版](https://apps.obtainium.imranr.dev/redirect?r=obtainium%3A%2F%2Fapp%2F%257B%2522id%2522%253A%2522dev.cmwang.minptt%2522%252C%2522url%2522%253A%2522https%253A%252F%252Fgithub.com%252Fchiehmin%252Fminptt%2522%252C%2522author%2522%253A%2522chiehmin%2522%252C%2522name%2522%253A%2522MinPtt%2522%252C%2522additionalSettings%2522%253A%2522%257B%255C%2522includePrereleases%255C%2522%253Afalse%252C%255C%2522fallbackToOlderReleases%255C%2522%253Atrue%252C%255C%2522apkFilterRegEx%255C%2522%253A%255C%2522minptt-%255B0-9%255D%252B%255C%255C%255C%255C.%255B0-9%255D%252B%255C%255C%255C%255C.%255B0-9%255D%252B-android%255C%255C%255C%255C.apk%2524%255C%2522%257D%2522%257D)（設定檔：`https://cmwang.dev/minptt/obtainium-stable.json`）
-- **手動安裝：** 前往 [GitHub Releases](https://github.com/chiehmin/minptt/releases/latest) 下載最新 `minptt-*-android.apk`。採用固定簽章金鑰，日後新版 APK 可直接覆蓋升級並保留最愛看板、書籤、紀錄與黑名單。
+Google Play 審核通過前，可前往 **[GitHub Releases](https://github.com/chiehmin/minptt/releases/latest)** 直接下載最新 `minptt-*-android.apk` 安裝（支援 Android 7.0+）。採用固定正式簽章金鑰，日後新版 APK 可直接覆蓋升級並保留最愛看板、書籤、紀錄與黑名單。
 
 <a id="ios"></a>
 
 ### iOS / iPadOS
 
-App Store 正式上架前提供未簽章 `.ipa`（iOS 15+）供搶先體驗。使用免費 Apple ID 側載需每 7 天重新續簽，完整圖文步驟見 **[iOS 側載指南](docs/ios-sideload.md#繁體中文指南)**。
-
-- **Sideloadly（推薦，免架設 AltServer）：**
-  1. 安裝 [Sideloadly](https://sideloadly.io/)（Windows 需使用非 Microsoft Store 版 iTunes 與 iCloud）。
-  2. 從 [GitHub Releases](https://github.com/chiehmin/minptt/releases/latest) 下載最新 `minptt-*-ios-unsigned.ipa`。
-  3. USB 連接裝置，拖入 `.ipa`、登入 Apple ID 並點擊 **Start** 安裝（支援同區網 Wi-Fi 自動續簽）。
-  4. 首次安裝至 **設定 → 一般 → VPN 與裝置管理** 信任憑證（iOS 16+ 需於 **隱私權與安全性 → 開發者模式** 開啟）。
-- **AltStore / SideStore：** 在 iPhone Safari 點擊 **[一鍵加入 AltStore 軟體源](https://cmwang.dev/minptt/#altstore-source)**（`https://cmwang.dev/minptt/altstore-source.json`），亦支援 **LiveContainer** 匯入 `.ipa`。
+App Store 審核通過前，可前往 **[GitHub Releases](https://github.com/chiehmin/minptt/releases/latest)** 下載未簽章的 `minptt-*-ios-unsigned.ipa`（支援 iOS 15.0+），並自行使用 **[Sideloadly](https://sideloadly.io/)** 安裝。詳細注意事項請見 **[Wiki 安裝指南](https://github.com/chiehmin/minptt/wiki/Android-and-iOS-Install)**。
 
 ### 桌面端 / NAS
 
@@ -147,8 +139,8 @@ App Store 正式上架前提供未簽章 `.ipa`（iOS 15+）供搶先體驗。�
 
 - **Web Demo Nightly：** https://cmwang.dev/minptt/demo/nightly/
 - **GitHub Nightly Release：** https://github.com/chiehmin/minptt/releases/tag/nightly
-- **Android Nightly（Obtainium）：** [一鍵加入 MinPtt Nightly](https://apps.obtainium.imranr.dev/redirect?r=obtainium%3A%2F%2Fapp%2F%257B%2522id%2522%253A%2522dev.cmwang.minptt%2522%252C%2522url%2522%253A%2522https%253A%252F%252Fgithub.com%252Fchiehmin%252Fminptt%2522%252C%2522author%2522%253A%2522chiehmin%2522%252C%2522name%2522%253A%2522MinPtt%2520Nightly%2522%252C%2522additionalSettings%2522%253A%2522%257B%255C%2522includePrereleases%255C%2522%253Atrue%252C%255C%2522fallbackToOlderReleases%255C%2522%253Atrue%252C%255C%2522filterReleaseTitlesByRegEx%255C%2522%253A%255C%2522%255ENightly%2520Preview%255C%2522%252C%255C%2522releaseTitleAsVersion%255C%2522%253Atrue%252C%255C%2522versionExtractionRegEx%255C%2522%253A%255C%2522%255B0-9%255D%252B%255C%255C%255C%255C.%255B0-9%255D%252B%255C%255C%255C%255C.%255B0-9%255D%252B-nightly%255C%255C%255C%255C%252B%255B0-9%255D%252B%255C%2522%252C%255C%2522versionDetection%255C%2522%253Atrue%252C%255C%2522refreshBeforeDownload%255C%2522%253Atrue%252C%255C%2522apkFilterRegEx%255C%2522%253A%255C%2522minptt-nightly-android%255C%255C%255C%255C.apk%2524%255C%2522%257D%2522%257D)（JSON：`https://cmwang.dev/minptt/obtainium-nightly.json`）
-- **iOS Nightly（AltStore）：** `https://cmwang.dev/minptt/altstore-nightly-source.json`
+- **Android Nightly APK：** [minptt-nightly-android.apk](https://github.com/chiehmin/minptt/releases/download/nightly/minptt-nightly-android.apk)
+- **iOS Nightly IPA（未簽章，可自行以 Sideloadly 安裝）：** [minptt-nightly-ios-unsigned.ipa](https://github.com/chiehmin/minptt/releases/download/nightly/minptt-nightly-ios-unsigned.ipa)
 
 </details>
 

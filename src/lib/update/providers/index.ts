@@ -1,7 +1,6 @@
 export { noopUpdateProvider } from './noopProvider';
 
 export {
-  ALTSTORE_SOURCE_FEED_URL,
   GITHUB_RELEASES_URL,
   GITHUB_REPO_SLUG,
   LATEST_RELEASE_FEED_URL,
@@ -12,7 +11,6 @@ export {
   fetchJsonWithTimeout,
   isTrustedGitHubUrl,
   isTrustedUpdateUrl,
-  parseAltStoreSourceFeed,
   parseLatestReleaseFeed,
   sanitizeReleaseNotesSummary,
   staticFeedUpdateProvider,

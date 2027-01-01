@@ -5,14 +5,24 @@ import { isAbortError } from '../../api/http';
 import {
   HORIZONTAL_SWIPE_TRIGGER_DISTANCE,
   useHorizontalSwipe,
+  type UseHorizontalSwipeOptions,
 } from '../../hooks/useHorizontalSwipe';
-import { EASE_OUT_EXPO, prefersReducedMotion, replayCssAnimation, tryVibrate } from '../../lib/motion';
+import {
+  clearCssAnimation,
+  EASE_OUT_EXPO,
+  prefersReducedMotion,
+  replayCssAnimation,
+  tryVibrate,
+} from '../../lib/motion';
+import { getBoardInvalidationEpoch } from '../../lib/boardPageCache';
 import {
   buildSeededThreadSnapshot,
   doesArticleMatchThread,
+  filterThreadSnapshot,
   findThreadEntryIndex,
   formatThreadPositionLabel,
   getCachedThreadSnapshot,
+  isThreadSnapshotCurrent,
   loadThreadPage,
   resolveAdjacentThreadArticle,
   resolveThreadTarget,
@@ -26,9 +36,13 @@ import type { ArticlePreviewMeta } from './readerUtils';
 
 /** Right-edge exclusion in CSS px so Android edge-to-edge system Back is never intercepted. */
 export const READER_THREAD_RIGHT_EDGE_EXCLUSION_PX = 36;
-const PEEK_PILL_COLOR_TRANSITION =
-  'background-color 140ms ease, border-color 140ms ease, color 140ms ease';
 const PEEK_PILL_SETTLE_MS = 180;
+const THREAD_ENTER_CLASSES = [
+  'minptt-thread-enter-next',
+  'minptt-thread-enter-prev',
+  'minptt-thread-body-settle',
+] as const;
+const THREAD_NUDGE_CLASSES = ['minptt-thread-nudge-prev', 'minptt-thread-nudge-next'] as const;
 
 export interface UseArticleThreadNavOptions {
   article: ArticleDetail | null;
@@ -37,14 +51,20 @@ export interface UseArticleThreadNavOptions {
   isVisible: boolean;
   boardMode: boolean;
   requiresOver18: boolean;
+  over18Confirmed?: boolean;
   isCurrentArticleHidden: boolean;
   isPushing: boolean;
+  deletingArticle?: boolean;
   readerSearchOpen: boolean;
   hasOtherOverlay: boolean;
   hasExternalModal: boolean;
   scrollEl: HTMLDivElement | null;
   articleContentEl: HTMLElement | null;
   sameThreadArticles: readonly ArticleSummary[];
+  isBlockedAuthor?: (authorId: string) => boolean;
+  isHiddenArticle?: (board: string, articleId: string) => boolean;
+  /** When false, return `swipeBinding` so the caller can attach `useHorizontalSwipe` after sibling gesture hooks. */
+  attachSwipe?: boolean;
   onCloseOtherSheets: () => void;
   onSwitchArticle?: (
     board: string,
@@ -73,14 +93,19 @@ export function useArticleThreadNav({
   isVisible,
   boardMode,
   requiresOver18,
+  over18Confirmed = false,
   isCurrentArticleHidden,
   isPushing,
+  deletingArticle = false,
   readerSearchOpen,
   hasOtherOverlay,
   hasExternalModal,
   scrollEl,
   articleContentEl,
   sameThreadArticles,
+  isBlockedAuthor,
+  isHiddenArticle,
+  attachSwipe = true,
   onCloseOtherSheets,
   onSwitchArticle,
   onNotify,
@@ -92,13 +117,54 @@ export function useArticleThreadNav({
   const [threadError, setThreadError] = useState<string | null>(null);
   const [threadCapsuleVisible, setThreadCapsuleVisible] = useState(false);
 
+  const isEntryHidden = useCallback(
+    (entry: ArticleSummary): boolean => {
+      const author = entry.author?.trim() || '';
+      return Boolean(
+        (author && author !== '-' && isBlockedAuthor?.(author)) ||
+          isHiddenArticle?.(entry.board, entry.id),
+      );
+    },
+    [isBlockedAuthor, isHiddenArticle],
+  );
+  const visibleSameThreadArticles = useMemo(
+    () =>
+      isBlockedAuthor || isHiddenArticle
+        ? sameThreadArticles.filter((entry) => !isEntryHidden(entry))
+        : sameThreadArticles,
+    [sameThreadArticles, isBlockedAuthor, isHiddenArticle, isEntryHidden],
+  );
+
   const mountedRef = useRef(true);
   const reqSeqRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
+  const inFlightThreadKeyRef = useRef<string | null>(null);
+  const inFlightKindRef = useRef<'hydrate' | 'step' | null>(null);
+  const inFlightEpochRef = useRef<number | null>(null);
   const snapshotRef = useRef<ThreadSnapshot | null>(null);
   snapshotRef.current = threadSnapshot;
-  const sameThreadArticlesRef = useRef(sameThreadArticles);
-  sameThreadArticlesRef.current = sameThreadArticles;
+  const showThreadSheetRef = useRef(showThreadSheet);
+  showThreadSheetRef.current = showThreadSheet;
+  const threadLoadingRef = useRef(threadLoading);
+  threadLoadingRef.current = threadLoading;
+  const threadLoadingPageRef = useRef(threadLoadingPage);
+  threadLoadingPageRef.current = threadLoadingPage;
+  const isVisibleRef = useRef(isVisible);
+  isVisibleRef.current = isVisible;
+  const requiresOver18Ref = useRef(requiresOver18);
+  requiresOver18Ref.current = requiresOver18;
+  const isCurrentArticleHiddenRef = useRef(isCurrentArticleHidden);
+  isCurrentArticleHiddenRef.current = isCurrentArticleHidden;
+  const isPushingRef = useRef(isPushing);
+  isPushingRef.current = isPushing;
+  const deletingArticleRef = useRef(deletingArticle);
+  deletingArticleRef.current = deletingArticle;
+  const over18ConfirmedRef = useRef(over18Confirmed);
+  over18ConfirmedRef.current = over18Confirmed;
+  const isEntryHiddenRef = useRef(isEntryHidden);
+  isEntryHiddenRef.current = isEntryHidden;
+  const sameThreadArticlesRef = useRef(visibleSameThreadArticles);
+  sameThreadArticlesRef.current = visibleSameThreadArticles;
   const articleContentElRef = useRef(articleContentEl);
   articleContentElRef.current = articleContentEl;
   const onCloseOtherSheetsRef = useRef(onCloseOtherSheets);
@@ -175,14 +241,32 @@ export function useArticleThreadNav({
     previewThreadTarget?.threadKey,
   ]);
 
-  const activeTarget = activeThreadSnapshot?.target ?? articleThreadTarget ?? previewThreadTarget;
+  const visibleThreadSnapshot = useMemo<ThreadSnapshot | null>(
+    () =>
+      activeThreadSnapshot ? filterThreadSnapshot(activeThreadSnapshot, isEntryHidden) : null,
+    [activeThreadSnapshot, isEntryHidden],
+  );
+
+  const resolvedTarget = article ? articleThreadTarget : previewThreadTarget;
+  const activeTarget = activeThreadSnapshot?.target ?? resolvedTarget;
+  const currentThreadKey = resolvedTarget?.threadKey ?? null;
   const activeArticleId = !article && preview?.id ? preview.id : article?.id ?? '';
+  const activeArticleKey = article
+    ? `${article.board.toLowerCase()}:${article.id}`
+    : preview?.board && preview?.id
+      ? `${preview.board.toLowerCase()}:${preview.id}`
+      : null;
+  const activeArticleKeyRef = useRef<string | null>(activeArticleKey);
+  activeArticleKeyRef.current = activeArticleKey;
   const activeAuthorId = article?.authorId ?? '';
 
   const cancelPendingFetch = useCallback(() => {
     reqSeqRef.current += 1;
     abortRef.current?.abort();
     abortRef.current = null;
+    inFlightThreadKeyRef.current = null;
+    inFlightKindRef.current = null;
+    inFlightEpochRef.current = null;
   }, []);
 
   const hidePeekPillImmediate = useCallback(() => {
@@ -194,7 +278,7 @@ export function useArticleThreadNav({
     const el = peekPillRef.current;
     if (!el) return;
     el.dataset.armed = 'false';
-    el.style.transition = PEEK_PILL_COLOR_TRANSITION;
+    el.style.transition = prefersReducedMotion() ? 'none' : '';
     el.style.opacity = '0';
     el.style.visibility = 'hidden';
     el.style.transform = 'translate3d(28px, -50%, 0) scale(0.86)';
@@ -217,64 +301,91 @@ export function useArticleThreadNav({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      abortRef.current?.abort();
-      abortRef.current = null;
+      cancelPendingFetch();
       if (peekHideTimerRef.current !== null) {
         clearTimeout(peekHideTimerRef.current);
         peekHideTimerRef.current = null;
       }
     };
-  }, []);
+  }, [cancelPendingFetch]);
 
   // Reset entire thread session whenever the Reader pane closes so re-opening starts fresh.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!isVisible) {
       resetThreadSession();
       hidePeekPillImmediate();
     }
   }, [isVisible, resetThreadSession, hidePeekPillImmediate]);
 
-  // Keep the thread session intact across same-thread article switches (including the brief
-  // `article === null && loading` preview window), and clear it when jumping to an unrelated post.
-  const prevArticleIdRef = useRef<string | null>(null);
+  // Immediately clear thread state and close the sheet when an 18+ gate or hidden/blocked article state becomes active.
   useLayoutEffect(() => {
-    const nextKey = article ? `${article.board.toLowerCase()}:${article.id}` : null;
-    const snap = snapshotRef.current;
+    if (requiresOver18 || isCurrentArticleHidden) {
+      resetThreadSession();
+      hidePeekPillImmediate();
+    }
+  }, [requiresOver18, isCurrentArticleHidden, resetThreadSession, hidePeekPillImmediate]);
 
-    if (!article) {
-      prevArticleIdRef.current = null;
-      setShowThreadSheet(false);
-      if (snap) {
-        // Keep session across the pre-effect commit where `activateArticleReaderState` has already
-        // cleared `articleDetail` to `null` and updated `preview`, before `loadArticle` sets `loading=true`.
-        const matchesPreview = Boolean(
-          preview?.board &&
-            preview?.id &&
-            doesArticleMatchThread(
-              snap,
-              preview.board,
-              preview.id,
-              previewThreadTarget?.threadKey ?? null,
-            ),
-        );
-        if (!matchesPreview) {
-          resetThreadSession();
-        }
+  // Keep the thread session intact across same-thread article switches (including keeping the
+  // sheet open when `preview` resolves into the matching `article`), cancel stale in-flight
+  // step requests on any article switch, and clear the session when leaving the thread.
+  const prevActiveKeyRef = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const prevKey = prevActiveKeyRef.current;
+    prevActiveKeyRef.current = activeArticleKey;
+    const keyChanged = prevKey !== null && prevKey !== activeArticleKey;
+    const snap = snapshotRef.current;
+    const inFlightThreadKey = inFlightThreadKeyRef.current;
+
+    if (!activeArticleKey) {
+      if (snap || abortRef.current || showThreadSheetRef.current || prevKey !== null) {
+        resetThreadSession();
+      } else {
+        setShowThreadSheet(false);
       }
       return;
     }
 
-    if (prevArticleIdRef.current !== nextKey) {
-      prevArticleIdRef.current = nextKey;
+    const matchesSnap = snap
+      ? article
+        ? doesArticleMatchThread(
+            snap,
+            article.board,
+            article.id,
+            articleThreadTarget?.threadKey ?? null,
+          )
+        : Boolean(
+            preview?.board &&
+              preview?.id &&
+              doesArticleMatchThread(
+                snap,
+                preview.board,
+                preview.id,
+                previewThreadTarget?.threadKey ?? null,
+              ),
+          )
+      : true;
+
+    const matchesInFlight =
+      !inFlightThreadKey ||
+      (currentThreadKey !== null && currentThreadKey === inFlightThreadKey) ||
+      (snap !== null && snap.target.threadKey === inFlightThreadKey && matchesSnap);
+
+    if (!matchesSnap || (!snap && !matchesInFlight)) {
+      resetThreadSession();
+      return;
+    }
+
+    if (keyChanged) {
       setShowThreadSheet(false);
-      if (
-        snap &&
-        !doesArticleMatchThread(snap, article.board, article.id, articleThreadTarget?.threadKey ?? null)
-      ) {
-        resetThreadSession();
+      if (inFlightKindRef.current === 'step') {
+        cancelPendingFetch();
+        setThreadLoading(false);
+        setThreadLoadingPage(null);
       }
     }
   }, [
+    activeArticleKey,
+    currentThreadKey,
     article?.board,
     article?.id,
     articleThreadTarget?.threadKey,
@@ -282,6 +393,7 @@ export function useArticleThreadNav({
     preview?.id,
     previewThreadTarget?.threadKey,
     resetThreadSession,
+    cancelPendingFetch,
   ]);
 
   // Play directional GPU slide-in on the preview wrapper or cached <article>, and a gentle
@@ -295,6 +407,9 @@ export function useArticleThreadNav({
       const previewKey = `${preview.board.toLowerCase()}:${preview.id}`;
       if (pending.targetKey === previewKey && !pending.slidOnPreview && loadingPreviewWrapRef.current) {
         pending.slidOnPreview = true;
+        for (const cls of THREAD_ENTER_CLASSES) {
+          clearCssAnimation(loadingPreviewWrapRef.current, cls);
+        }
         replayCssAnimation(
           loadingPreviewWrapRef.current,
           pending.direction === 'next' ? 'minptt-thread-enter-next' : 'minptt-thread-enter-prev',
@@ -306,6 +421,9 @@ export function useArticleThreadNav({
     if (article && articleContentEl) {
       if (pending.targetKey === articleKey) {
         pendingSlideRef.current = null;
+        for (const cls of THREAD_ENTER_CLASSES) {
+          clearCssAnimation(articleContentEl, cls);
+        }
         replayCssAnimation(
           articleContentEl,
           pending.slidOnPreview
@@ -320,13 +438,28 @@ export function useArticleThreadNav({
     }
   }, [article, articleKey, articleContentEl, loading, preview?.board, preview?.id]);
 
-  const beginRequest = useCallback(() => {
-    cancelPendingFetch();
-    const seq = reqSeqRef.current;
-    const controller = new AbortController();
-    abortRef.current = controller;
-    return { seq, signal: controller.signal };
-  }, [cancelPendingFetch]);
+  const beginRequest = useCallback(
+    (board: string, threadKey: string, kind: 'hydrate' | 'step') => {
+      cancelPendingFetch();
+      const seq = reqSeqRef.current;
+      const controller = new AbortController();
+      abortRef.current = controller;
+      inFlightThreadKeyRef.current = threadKey;
+      inFlightKindRef.current = kind;
+      inFlightEpochRef.current = getBoardInvalidationEpoch(board);
+      return { seq, signal: controller.signal };
+    },
+    [cancelPendingFetch],
+  );
+
+  const clearInFlightIfCurrent = useCallback((seq: number) => {
+    if (reqSeqRef.current === seq) {
+      abortRef.current = null;
+      inFlightThreadKeyRef.current = null;
+      inFlightKindRef.current = null;
+      inFlightEpochRef.current = null;
+    }
+  }, []);
 
   const isStale = useCallback(
     (seq: number) => !mountedRef.current || reqSeqRef.current !== seq,
@@ -337,23 +470,58 @@ export function useArticleThreadNav({
     async (
       target: ThreadTarget,
       locateArticleId: string,
-      opts: { refresh?: boolean; base?: ThreadSnapshot | null; seq: number; signal: AbortSignal },
+      opts: {
+        refresh?: boolean;
+        base?: ThreadSnapshot | null;
+        over18?: boolean;
+        skipLocate?: boolean;
+        budget?: { remaining: number };
+        seq: number;
+        signal: AbortSignal;
+      },
     ): Promise<ThreadSnapshot | null> => {
-      let snap = opts.refresh ? null : opts.base?.hydrated ? opts.base : getCachedThreadSnapshot(target.threadKey, true) ?? null;
+      const over18 = opts.over18 ?? over18ConfirmedRef.current;
+      const budget = opts.budget ?? { remaining: THREAD_AUTO_SCAN_MAX_PAGES };
+      let snap = opts.refresh
+        ? null
+        : isThreadSnapshotCurrent(opts.base, target, over18)
+          ? opts.base
+          : getCachedThreadSnapshot(target.threadKey, over18) ?? null;
       if (!snap || !snap.pages.has(1)) {
+        if (budget.remaining <= 0) return snap;
+        budget.remaining -= 1;
         snap = await loadThreadPage({
           target,
           page: 1,
           base: snap,
-          over18: true,
+          over18,
           refresh: Boolean(opts.refresh),
           signal: opts.signal,
         });
         if (isStale(opts.seq)) return null;
+        // Retry page 1 once if a board cache invalidation landed mid-flight so we neither commit
+        // stale pre-invalidation rows nor issue a doomed page-2 scan against an outdated epoch.
+        if (!isThreadSnapshotCurrent(snap, target, over18, true) && budget.remaining > 0) {
+          budget.remaining -= 1;
+          inFlightEpochRef.current = getBoardInvalidationEpoch(target.board);
+          snap = await loadThreadPage({
+            target,
+            page: 1,
+            base: null,
+            over18,
+            refresh: Boolean(opts.refresh),
+            signal: opts.signal,
+          });
+          if (isStale(opts.seq)) return null;
+        }
+        if (!isThreadSnapshotCurrent(snap, target, over18, true)) {
+          setThreadSnapshot((prev) => (prev && !prev.hydrated ? null : prev));
+          return null;
+        }
         setThreadSnapshot(snap);
       }
 
-      if (snap.requiresOver18) return snap;
+      if (snap.requiresOver18 || opts.skipLocate) return snap;
 
       // Bounded scan so older bookmarked/#AID posts on page 2–3 are located automatically
       // without ever triggering unbounded pagination bursts against www.ptt.cc.
@@ -362,17 +530,30 @@ export function useArticleThreadNav({
         findThreadEntryIndex(snap, locateArticleId) < 0 &&
         snap.hasUnloadedOlder &&
         snap.nextOlderPage !== null &&
-        snap.pages.size < THREAD_AUTO_SCAN_MAX_PAGES
+        snap.pages.size < THREAD_AUTO_SCAN_MAX_PAGES &&
+        budget.remaining > 0
       ) {
-        snap = await loadThreadPage({
+        if (!isThreadSnapshotCurrent(snap, target, over18, true)) {
+          return null;
+        }
+        budget.remaining -= 1;
+        const nextSnap = await loadThreadPage({
           target,
           page: snap.nextOlderPage,
           base: snap,
-          over18: true,
+          over18,
           signal: opts.signal,
         });
         if (isStale(opts.seq)) return null;
+        if (!isThreadSnapshotCurrent(nextSnap, target, over18, true)) {
+          return null;
+        }
+        if (!nextSnap.requiresOver18 && !nextSnap.pages.has(1)) {
+          return null;
+        }
+        snap = nextSnap;
         setThreadSnapshot(snap);
+        if (snap.requiresOver18) return snap;
       }
 
       return snap;
@@ -390,6 +571,9 @@ export function useArticleThreadNav({
 
   const triggerBoundaryFeedback = useCallback((edge: 'oldest' | 'newest', message: string) => {
     const nudgeTarget = capsuleRef.current ?? articleContentElRef.current;
+    for (const cls of THREAD_NUDGE_CLASSES) {
+      clearCssAnimation(nudgeTarget, cls);
+    }
     replayCssAnimation(
       nudgeTarget,
       edge === 'oldest' ? 'minptt-thread-nudge-prev' : 'minptt-thread-nudge-next',
@@ -399,7 +583,7 @@ export function useArticleThreadNav({
 
   const selectThreadArticle = useCallback(
     (targetArticle: ArticleSummary, slide: ThreadSlideDirection) => {
-      if (!onSwitchArticleRef.current) return;
+      if (!onSwitchArticleRef.current || isPushingRef.current || deletingArticleRef.current) return;
       const targetKey = `${targetArticle.board.toLowerCase()}:${targetArticle.id}`;
       pendingSlideRef.current = { targetKey, direction: slide, slidOnPreview: false };
       setShowThreadSheet(false);
@@ -415,17 +599,37 @@ export function useArticleThreadNav({
 
   const openThreadSheet = useCallback(() => {
     const target = activeTarget;
-    if (!target) return;
+    if (
+      !target ||
+      !isVisibleRef.current ||
+      requiresOver18Ref.current ||
+      isCurrentArticleHiddenRef.current ||
+      isPushingRef.current ||
+      deletingArticleRef.current
+    ) {
+      return;
+    }
+    if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
     onCloseOtherSheetsRef.current();
     setShowThreadSheet(true);
     setThreadError(null);
 
-    const existing =
-      activeThreadSnapshot?.hydrated
-        ? activeThreadSnapshot
-        : getCachedThreadSnapshot(target.threadKey, true) ?? null;
+    const over18 = over18ConfirmedRef.current;
+    const currentEpoch = getBoardInvalidationEpoch(target.board);
+    const hasSameThreadInFlight =
+      abortRef.current !== null && inFlightThreadKeyRef.current === target.threadKey;
+    const hasSameThreadHydrateInFlight =
+      hasSameThreadInFlight &&
+      inFlightKindRef.current === 'hydrate' &&
+      inFlightEpochRef.current === currentEpoch;
 
-    if (existing) {
+    const existing = isThreadSnapshotCurrent(activeThreadSnapshot, target, over18)
+      ? activeThreadSnapshot
+      : getCachedThreadSnapshot(target.threadKey, over18) ?? null;
+
+    if (existing && existing.pages.has(1)) {
       setThreadSnapshot(existing);
       const needsLocate =
         Boolean(activeArticleId) &&
@@ -433,50 +637,98 @@ export function useArticleThreadNav({
         existing.hasUnloadedOlder &&
         existing.pages.size < THREAD_AUTO_SCAN_MAX_PAGES;
       if (!needsLocate) {
+        if (hasSameThreadHydrateInFlight) return;
+        if (hasSameThreadInFlight) {
+          cancelPendingFetch();
+        }
         setThreadLoading(false);
         setThreadLoadingPage(null);
         return;
       }
-      const { seq, signal } = beginRequest();
+      if (hasSameThreadHydrateInFlight) return;
+      const { seq, signal } = beginRequest(target.board, target.threadKey, 'hydrate');
       setThreadLoading(true);
-      void hydrateAndLocate(target, activeArticleId, { base: existing, seq, signal })
+      setThreadLoadingPage(null);
+      void hydrateAndLocate(target, activeArticleId, { base: existing, over18, seq, signal })
         .catch((err) => {
           if (isStale(seq) || isAbortError(err)) return;
           setThreadError(err instanceof Error ? err.message : '載入同標題討論串失敗');
         })
         .finally(() => {
+          clearInFlightIfCurrent(seq);
           if (!isStale(seq)) setThreadLoading(false);
         });
       return;
     }
 
+    if (hasSameThreadHydrateInFlight) {
+      if (!snapshotRef.current) {
+        setThreadSnapshot(buildSeededThreadSnapshot(target, sameThreadArticlesRef.current));
+      }
+      return;
+    }
+
     // Instant zero-network preview seed while fetching the canonical thread: search page.
     setThreadSnapshot(buildSeededThreadSnapshot(target, sameThreadArticlesRef.current));
-    const { seq, signal } = beginRequest();
+    const { seq, signal } = beginRequest(target.board, target.threadKey, 'hydrate');
     setThreadLoading(true);
-    void hydrateAndLocate(target, activeArticleId, { seq, signal })
+    setThreadLoadingPage(null);
+    void hydrateAndLocate(target, activeArticleId, { over18, seq, signal })
       .catch((err) => {
         if (isStale(seq) || isAbortError(err)) return;
         setThreadError(err instanceof Error ? err.message : '載入同標題討論串失敗');
       })
       .finally(() => {
+        clearInFlightIfCurrent(seq);
         if (!isStale(seq)) setThreadLoading(false);
       });
-  }, [activeTarget, activeThreadSnapshot, activeArticleId, beginRequest, hydrateAndLocate, isStale]);
+  }, [
+    activeTarget,
+    activeThreadSnapshot,
+    activeArticleId,
+    beginRequest,
+    cancelPendingFetch,
+    clearInFlightIfCurrent,
+    hydrateAndLocate,
+    isStale,
+  ]);
 
   const refreshThread = useCallback(() => {
     const target = activeTarget;
-    if (!target) return;
-    const { seq, signal } = beginRequest();
+    if (
+      !target ||
+      !isVisibleRef.current ||
+      requiresOver18Ref.current ||
+      isCurrentArticleHiddenRef.current ||
+      isPushingRef.current ||
+      deletingArticleRef.current
+    ) {
+      return;
+    }
+    const over18 = over18ConfirmedRef.current;
+    const { seq, signal } = beginRequest(target.board, target.threadKey, 'hydrate');
     setThreadError(null);
     setThreadLoading(true);
     setThreadLoadingPage(null);
-    void hydrateAndLocate(target, activeArticleId, { refresh: true, seq, signal })
+    void hydrateAndLocate(target, activeArticleId, {
+      refresh: true,
+      over18,
+      seq,
+      signal,
+    })
       .then((snap) => {
-        if (!snap || isStale(seq)) return;
+        if (
+          !snap ||
+          isStale(seq) ||
+          snap.requiresOver18 ||
+          !isThreadSnapshotCurrent(snap, target, over18, true)
+        ) {
+          return;
+        }
+        const visible = filterThreadSnapshot(snap, isEntryHiddenRef.current);
         onNotifyRef.current(
           'ok',
-          `已更新討論串（${snap.items.length}${snap.hasUnloadedOlder ? '+' : ''} 篇）`,
+          `已更新討論串（${visible.items.length}${visible.hasUnloadedOlder ? '+' : ''} 篇）`,
         );
       })
       .catch((err) => {
@@ -484,26 +736,84 @@ export function useArticleThreadNav({
         setThreadError(err instanceof Error ? err.message : '重新整理討論串失敗');
       })
       .finally(() => {
+        clearInFlightIfCurrent(seq);
         if (!isStale(seq)) setThreadLoading(false);
       });
-  }, [activeTarget, activeArticleId, beginRequest, hydrateAndLocate, isStale]);
+  }, [
+    activeTarget,
+    activeArticleId,
+    beginRequest,
+    clearInFlightIfCurrent,
+    hydrateAndLocate,
+    isStale,
+  ]);
+
+  const prevOver18Ref = useRef(over18Confirmed);
+  useEffect(() => {
+    const prev = prevOver18Ref.current;
+    prevOver18Ref.current = over18Confirmed;
+    if (!prev && over18Confirmed && activeTarget && !requiresOver18) {
+      const snap = snapshotRef.current;
+      const sameThreadInFlight =
+        abortRef.current !== null && inFlightThreadKeyRef.current === activeTarget.threadKey;
+      const openUngated = Boolean(
+        showThreadSheetRef.current && snap?.hydrated && snap.over18 === false,
+      );
+      if (snap?.requiresOver18 || sameThreadInFlight || openUngated) {
+        refreshThread();
+      }
+    } else if (prev && !over18Confirmed) {
+      resetThreadSession();
+    }
+  }, [over18Confirmed, activeTarget, requiresOver18, refreshThread, resetThreadSession]);
 
   const loadMoreThreadPage = useCallback(
     (page: number) => {
       const target = activeTarget;
-      if (!target || page <= 0) return;
-      const { seq, signal } = beginRequest();
+      if (
+        !target ||
+        page <= 0 ||
+        !isVisibleRef.current ||
+        requiresOver18Ref.current ||
+        isCurrentArticleHiddenRef.current ||
+        isPushingRef.current ||
+        deletingArticleRef.current
+      ) {
+        return;
+      }
+      const over18 = over18ConfirmedRef.current;
+      const currentBase = isThreadSnapshotCurrent(activeThreadSnapshot, target, over18)
+        ? activeThreadSnapshot
+        : null;
+      if (!currentBase || !currentBase.pages.has(1)) {
+        refreshThread();
+        return;
+      }
+      const { seq, signal } = beginRequest(target.board, target.threadKey, 'hydrate');
       setThreadError(null);
+      setThreadLoading(false);
       setThreadLoadingPage(page);
+      let restartedRefresh = false;
       void loadThreadPage({
         target,
         page,
-        base: activeThreadSnapshot?.hydrated ? activeThreadSnapshot : null,
-        over18: true,
+        base: currentBase,
+        over18,
         signal,
       })
         .then((snap) => {
           if (isStale(seq)) return;
+          if (
+            !isThreadSnapshotCurrent(snap, target, over18, true) ||
+            (!snap.requiresOver18 && !snap.pages.has(1))
+          ) {
+            // Board cache was invalidated mid-flight; re-hydrate cleanly from page 1.
+            restartedRefresh = true;
+            clearInFlightIfCurrent(seq);
+            setThreadLoadingPage(null);
+            refreshThread();
+            return;
+          }
           setThreadSnapshot(snap);
         })
         .catch((err) => {
@@ -511,25 +821,60 @@ export function useArticleThreadNav({
           setThreadError(err instanceof Error ? err.message : '載入討論串分頁失敗');
         })
         .finally(() => {
-          if (!isStale(seq)) setThreadLoadingPage(null);
+          if (!restartedRefresh) {
+            clearInFlightIfCurrent(seq);
+            if (!isStale(seq)) setThreadLoadingPage(null);
+          }
         });
     },
-    [activeTarget, activeThreadSnapshot, beginRequest, isStale],
+    [
+      activeTarget,
+      activeThreadSnapshot,
+      beginRequest,
+      clearInFlightIfCurrent,
+      isStale,
+      refreshThread,
+    ],
   );
 
   const stepThread = useCallback(
     (direction: ThreadStepDirection) => {
       const target = activeTarget;
-      if (!target || !activeArticleId) return;
+      if (
+        !target ||
+        !activeArticleId ||
+        !isVisibleRef.current ||
+        requiresOver18Ref.current ||
+        isCurrentArticleHiddenRef.current ||
+        isPushingRef.current ||
+        deletingArticleRef.current
+      ) {
+        return;
+      }
+      if (threadLoadingRef.current || threadLoadingPageRef.current !== null || abortRef.current !== null) {
+        return;
+      }
 
+      const over18 = over18ConfirmedRef.current;
+      const candidateSnap = isThreadSnapshotCurrent(activeThreadSnapshot, target, over18, true)
+        ? activeThreadSnapshot
+        : getCachedThreadSnapshot(target.threadKey, over18) ?? null;
       const currentSnap =
-        activeThreadSnapshot?.hydrated
-          ? activeThreadSnapshot
-          : getCachedThreadSnapshot(target.threadKey, true) ?? null;
+        candidateSnap && (candidateSnap.requiresOver18 || candidateSnap.pages.has(1))
+          ? candidateSnap
+          : null;
+
+      if (currentSnap?.requiresOver18) {
+        onCloseOtherSheetsRef.current();
+        setShowThreadSheet(true);
+        onNotifyRef.current('err', '請先確認已滿 18 歲後再查看討論串');
+        return;
+      }
 
       // Fast synchronous path when the adjacent article is already cached in memory.
       if (currentSnap) {
-        const quick = resolveAdjacentThreadArticle(currentSnap, activeArticleId, direction);
+        const visibleCurrent = filterThreadSnapshot(currentSnap, isEntryHiddenRef.current);
+        const quick = resolveAdjacentThreadArticle(visibleCurrent, activeArticleId, direction);
         if (quick.kind === 'article') {
           if (currentSnap !== threadSnapshot) {
             setThreadSnapshot(currentSnap);
@@ -539,7 +884,9 @@ export function useArticleThreadNav({
         }
         if (quick.kind === 'boundary') {
           const isSingle =
-            currentSnap.reachedOldest && !currentSnap.hasPageGap && currentSnap.items.length <= 1;
+            visibleCurrent.reachedOldest &&
+            !visibleCurrent.hasPageGap &&
+            visibleCurrent.items.length <= 1;
           triggerBoundaryFeedback(
             quick.edge,
             isSingle
@@ -552,34 +899,53 @@ export function useArticleThreadNav({
         }
       }
 
-      const { seq, signal } = beginRequest();
+      const originKey = activeArticleKeyRef.current;
+      const canCommitStep = (seq: number) =>
+        !isStale(seq) &&
+        isVisibleRef.current &&
+        !requiresOver18Ref.current &&
+        !isCurrentArticleHiddenRef.current &&
+        activeArticleKeyRef.current === originKey &&
+        !isPushingRef.current &&
+        !deletingArticleRef.current;
+
+      const { seq, signal } = beginRequest(target.board, target.threadKey, 'step');
+      const budget = { remaining: THREAD_AUTO_SCAN_MAX_PAGES };
       setThreadError(null);
       setThreadLoading(true);
+      setThreadLoadingPage(null);
 
       void (async () => {
         try {
           let snap = await hydrateAndLocate(target, activeArticleId, {
             base: currentSnap,
+            over18,
+            skipLocate: direction === 'first',
+            budget,
             seq,
             signal,
           });
-          if (!snap || isStale(seq)) return;
+          if (!snap || !canCommitStep(seq)) return;
 
           if (snap.requiresOver18) {
+            onCloseOtherSheetsRef.current();
             setShowThreadSheet(true);
             onNotifyRef.current('err', '請先確認已滿 18 歲後再查看討論串');
             return;
           }
 
-          let extraFetches = 0;
-          while (extraFetches < THREAD_AUTO_SCAN_MAX_PAGES) {
-            const res = resolveAdjacentThreadArticle(snap, activeArticleId, direction);
+          while (true) {
+            const visibleSnap = filterThreadSnapshot(snap, isEntryHiddenRef.current);
+            const res = resolveAdjacentThreadArticle(visibleSnap, activeArticleId, direction);
             if (res.kind === 'article') {
               selectThreadArticle(res.article, res.slide);
               return;
             }
             if (res.kind === 'boundary') {
-              const isSingle = snap.reachedOldest && !snap.hasPageGap && snap.items.length <= 1;
+              const isSingle =
+                visibleSnap.reachedOldest &&
+                !visibleSnap.hasPageGap &&
+                visibleSnap.items.length <= 1;
               triggerBoundaryFeedback(
                 res.edge,
                 isSingle
@@ -591,33 +957,55 @@ export function useArticleThreadNav({
               return;
             }
             if (res.kind === 'need_page') {
-              if (snap.pages.has(res.page)) break;
+              if (snap.pages.has(res.page) || budget.remaining <= 0) break;
+              if (!isThreadSnapshotCurrent(snap, target, over18, true)) return;
+              budget.remaining -= 1;
               setThreadLoadingPage(res.page);
-              snap = await loadThreadPage({
+              const nextSnap = await loadThreadPage({
                 target,
                 page: res.page,
                 base: snap,
-                over18: true,
+                over18,
                 signal,
               });
-              if (isStale(seq)) return;
+              if (!canCommitStep(seq)) return;
+              if (!isThreadSnapshotCurrent(nextSnap, target, over18, true)) return;
+              if (!nextSnap.requiresOver18 && !nextSnap.pages.has(1)) return;
+              snap = nextSnap;
               setThreadSnapshot(snap);
-              extraFetches += 1;
+              if (snap.requiresOver18) {
+                onCloseOtherSheetsRef.current();
+                setShowThreadSheet(true);
+                onNotifyRef.current('err', '請先確認已滿 18 歲後再查看討論串');
+                return;
+              }
               continue;
             }
             if (res.kind === 'scan_oldest') {
-              if (!snap.hasUnloadedOlder || snap.nextOlderPage === null) break;
+              if (!snap.hasUnloadedOlder || snap.nextOlderPage === null || budget.remaining <= 0) {
+                break;
+              }
+              if (!isThreadSnapshotCurrent(snap, target, over18, true)) return;
+              budget.remaining -= 1;
               setThreadLoadingPage(snap.nextOlderPage);
-              snap = await loadThreadPage({
+              const nextSnap = await loadThreadPage({
                 target,
                 page: snap.nextOlderPage,
                 base: snap,
-                over18: true,
+                over18,
                 signal,
               });
-              if (isStale(seq)) return;
+              if (!canCommitStep(seq)) return;
+              if (!isThreadSnapshotCurrent(nextSnap, target, over18, true)) return;
+              if (!nextSnap.requiresOver18 && !nextSnap.pages.has(1)) return;
+              snap = nextSnap;
               setThreadSnapshot(snap);
-              extraFetches += 1;
+              if (snap.requiresOver18) {
+                onCloseOtherSheetsRef.current();
+                setShowThreadSheet(true);
+                onNotifyRef.current('err', '請先確認已滿 18 歲後再查看討論串');
+                return;
+              }
               continue;
             }
             // not_found
@@ -627,6 +1015,7 @@ export function useArticleThreadNav({
             return;
           }
 
+          if (!canCommitStep(seq)) return;
           onCloseOtherSheetsRef.current();
           setShowThreadSheet(true);
           onNotifyRef.current('ok', '討論串較長，請於清單繼續載入較舊頁面');
@@ -636,6 +1025,7 @@ export function useArticleThreadNav({
           setThreadError(msg);
           onNotifyRef.current('err', msg);
         } finally {
+          clearInFlightIfCurrent(seq);
           if (!isStale(seq)) {
             setThreadLoading(false);
             setThreadLoadingPage(null);
@@ -651,6 +1041,7 @@ export function useArticleThreadNav({
       selectThreadArticle,
       triggerBoundaryFeedback,
       beginRequest,
+      clearInFlightIfCurrent,
       hydrateAndLocate,
       isStale,
     ],
@@ -679,7 +1070,7 @@ export function useArticleThreadNav({
       el.style.willChange = 'transform, opacity';
     }
     el.style.visibility = 'visible';
-    el.style.transition = PEEK_PILL_COLOR_TRANSITION;
+    el.style.transition = reduced ? 'none' : '';
     el.style.opacity = String(Math.min(1, Number((progress * 1.25).toFixed(3))));
     el.style.transform = `translate3d(${tx}px, -50%, 0) scale(${scale})`;
     el.dataset.armed = armed ? 'true' : 'false';
@@ -725,36 +1116,58 @@ export function useArticleThreadNav({
       !requiresOver18 &&
       !isCurrentArticleHidden &&
       !isPushing &&
+      !deletingArticle &&
       !readerSearchOpen &&
       !showThreadSheet &&
       !hasOtherOverlay,
   );
 
+  const swipeBinding = useMemo<UseHorizontalSwipeOptions>(
+    () => ({
+      target: scrollEl,
+      onSwipeLeft: openThreadSheet,
+      canSwipeLeft: true,
+      canSwipeRight: false,
+      enabled: canSwipeOpenThread,
+      rightEdgeExclusionPx: READER_THREAD_RIGHT_EDGE_EXCLUSION_PX,
+      ignoreUnboundDirections: true,
+      ignoreWhenTextSelected: true,
+      trackReactState: false,
+      onDragMove: handleSwipeDragMove,
+      onDragEnd: handleSwipeDragEnd,
+    }),
+    [scrollEl, openThreadSheet, canSwipeOpenThread, handleSwipeDragMove, handleSwipeDragEnd],
+  );
+
   useHorizontalSwipe({
-    target: scrollEl,
-    onSwipeLeft: openThreadSheet,
-    canSwipeLeft: true,
-    canSwipeRight: false,
-    enabled: canSwipeOpenThread,
-    rightEdgeExclusionPx: READER_THREAD_RIGHT_EDGE_EXCLUSION_PX,
-    ignoreUnboundDirections: true,
-    ignoreWhenTextSelected: true,
-    trackReactState: false,
-    onDragMove: handleSwipeDragMove,
-    onDragEnd: handleSwipeDragEnd,
+    ...swipeBinding,
+    target: attachSwipe ? scrollEl : null,
+    enabled: attachSwipe && canSwipeOpenThread,
   });
 
   // Classic PTT desktop/hardware keyboard shortcuts: `[` (older), `]` (newer), `=` (first/oldest)
   useEffect(() => {
-    if (!isVisible || !activeTarget || requiresOver18 || isCurrentArticleHidden) return;
+    if (
+      !isVisible ||
+      !activeTarget ||
+      (!article && !activeThreadSnapshot) ||
+      requiresOver18 ||
+      isCurrentArticleHidden
+    ) {
+      return;
+    }
     const onKeyDown = (e: KeyboardEvent) => {
       if (
         (e.key !== '[' && e.key !== ']' && e.key !== '=') ||
+        e.repeat ||
         e.isComposing ||
+        e.keyCode === 229 ||
         e.metaKey ||
         e.ctrlKey ||
         e.altKey ||
         e.defaultPrevented ||
+        isPushingRef.current ||
+        deletingArticleRef.current ||
         hasExternalModal ||
         isEditableKeyboardTarget(e.target)
       ) {
@@ -776,6 +1189,8 @@ export function useArticleThreadNav({
   }, [
     isVisible,
     activeTarget,
+    article,
+    activeThreadSnapshot,
     requiresOver18,
     isCurrentArticleHidden,
     hasExternalModal,
@@ -784,38 +1199,42 @@ export function useArticleThreadNav({
 
   const position = useMemo(
     () =>
-      activeThreadSnapshot && activeArticleId
-        ? formatThreadPositionLabel(activeThreadSnapshot, activeArticleId)
+      visibleThreadSnapshot && activeArticleId
+        ? formatThreadPositionLabel(visibleThreadSnapshot, activeArticleId)
         : null,
-    [activeThreadSnapshot, activeArticleId],
+    [visibleThreadSnapshot, activeArticleId],
   );
 
   const compactChipLabel = useMemo(() => {
-    if (activeThreadSnapshot?.hydrated && position) {
+    if (visibleThreadSnapshot?.hydrated && !visibleThreadSnapshot.requiresOver18 && position) {
       return `同標題 ${position.text.replace(/\s*\/\s*/g, '/')}`;
     }
     return '同標題';
-  }, [activeThreadSnapshot?.hydrated, position]);
+  }, [visibleThreadSnapshot?.hydrated, visibleThreadSnapshot?.requiresOver18, position]);
 
   const hasMultiThread = Boolean(
-    activeThreadSnapshot &&
-      (activeThreadSnapshot.items.length >= 2 || activeThreadSnapshot.hasUnloadedOlder),
+    visibleThreadSnapshot &&
+      !visibleThreadSnapshot.requiresOver18 &&
+      (visibleThreadSnapshot.items.length >= 2 || visibleThreadSnapshot.hasUnloadedOlder),
   );
   const isArticleReply = Boolean(article?.title && extractTitleParts(article.title).isReply);
   const chipVisible = Boolean(
     article &&
       articleThreadTarget &&
-      (isArticleReply || sameThreadArticles.length >= 2 || hasMultiThread),
+      (isArticleReply || visibleSameThreadArticles.length >= 2 || hasMultiThread),
   );
   const previewChipLabel =
-    !article && loading && activeThreadSnapshot ? compactChipLabel : null;
+    !article && loading && visibleThreadSnapshot && !visibleThreadSnapshot.requiresOver18
+      ? compactChipLabel
+      : null;
 
   const showCapsule = Boolean(
     threadCapsuleVisible &&
-      activeThreadSnapshot &&
+      visibleThreadSnapshot &&
       hasMultiThread &&
       !showThreadSheet &&
       !isPushing &&
+      !deletingArticle &&
       !readerSearchOpen &&
       !requiresOver18 &&
       !isCurrentArticleHidden,
@@ -834,18 +1253,18 @@ export function useArticleThreadNav({
   }, [showCapsule, positionLabel]);
 
   const prevStep =
-    activeThreadSnapshot?.hydrated && activeArticleId
-      ? resolveAdjacentThreadArticle(activeThreadSnapshot, activeArticleId, 'prev')
+    visibleThreadSnapshot?.hydrated && activeArticleId
+      ? resolveAdjacentThreadArticle(visibleThreadSnapshot, activeArticleId, 'prev')
       : null;
   const nextStep =
-    activeThreadSnapshot?.hydrated && activeArticleId
-      ? resolveAdjacentThreadArticle(activeThreadSnapshot, activeArticleId, 'next')
+    visibleThreadSnapshot?.hydrated && activeArticleId
+      ? resolveAdjacentThreadArticle(visibleThreadSnapshot, activeArticleId, 'next')
       : null;
 
   return {
     threadTarget: articleThreadTarget,
     activeTarget,
-    activeSnapshot: activeThreadSnapshot,
+    activeSnapshot: visibleThreadSnapshot,
     activeArticleId,
     activeAuthorId,
     showThreadSheet,
@@ -858,13 +1277,14 @@ export function useArticleThreadNav({
     chipLabel: compactChipLabel,
     previewChipLabel,
     canStepPrev: !(
-      activeThreadSnapshot?.hydrated &&
+      visibleThreadSnapshot?.hydrated &&
       (prevStep?.kind === 'boundary' || prevStep?.kind === 'not_found')
     ),
     canStepNext: !(
-      activeThreadSnapshot?.hydrated &&
+      visibleThreadSnapshot?.hydrated &&
       (nextStep?.kind === 'boundary' || nextStep?.kind === 'not_found')
     ),
+    swipeBinding,
     loadingPreviewWrapRef,
     capsuleRef,
     capsuleCountRef,

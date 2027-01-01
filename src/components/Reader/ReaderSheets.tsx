@@ -82,6 +82,7 @@ export interface ArticleMoreSheetProps {
   onShareArticle: () => void;
   onSearchInArticle?: () => void;
   canSearchThread?: boolean;
+  isPushing?: boolean;
   onOpenThreadSheet?: () => void;
   onSearchInBoard: (query: string, board?: string) => void;
   onOpenLightbox: () => void;
@@ -124,6 +125,7 @@ export function ArticleMoreSheet({
   onShareArticle,
   onSearchInArticle,
   canSearchThread = true,
+  isPushing = false,
   onOpenThreadSheet,
   onSearchInBoard,
   onOpenLightbox,
@@ -334,7 +336,7 @@ export function ArticleMoreSheet({
             <button
               type="button"
               data-testid="reader-more-thread"
-              disabled={deletingArticle}
+              disabled={deletingArticle || isPushing}
               onClick={() => {
                 onClose();
                 if (onOpenThreadSheet) {

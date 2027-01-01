@@ -7,6 +7,7 @@ import {
   Loader2,
   RefreshCw,
   Search,
+  ShieldAlert,
   User,
   X,
 } from 'lucide-react';
@@ -43,6 +44,7 @@ export interface ThreadNavSheetProps {
   error: string | null;
   swipe: SheetSwipeBinding;
   isRead?: (board: string, articleId: string) => boolean;
+  onConfirmOver18?: () => void;
   onClose: () => void;
   onRefresh: () => void;
   onLoadPage: (page: number) => void;
@@ -63,6 +65,7 @@ export function ThreadNavSheet({
   error,
   swipe,
   isRead,
+  onConfirmOver18,
   onClose,
   onRefresh,
   onLoadPage,
@@ -90,30 +93,38 @@ export function ThreadNavSheet({
   );
 
   const hydrated = Boolean(snapshot?.hydrated);
+  const needsOver18 = Boolean(snapshot?.requiresOver18);
   const entries = snapshot?.entries ?? [];
   const items = snapshot?.items ?? [];
-  const position = snapshot
-    ? formatThreadPositionLabel(snapshot, currentArticleId)
-    : { text: loading ? '載入中' : '0 篇', isExact: false, currentIndex: -1 };
+  const position = needsOver18
+    ? { text: '需滿 18 歲', isExact: false, currentIndex: -1 }
+    : snapshot && (hydrated || loading || items.length > 0)
+      ? formatThreadPositionLabel(snapshot, currentArticleId)
+      : { text: loading ? '載入中' : '0 篇', isExact: false, currentIndex: -1 };
 
   // Center the active article row inside the sheet list once on open and once after hydration
-  // (using direct scrollTop math so outer reader/list panes are never scrolled).
+  // (using direct scrollTop math so outer reader/list panes are never scrolled, and keeping the
+  // user's scroll position intact when older pages are manually prepended).
   useLayoutEffect(() => {
     const listEl = listElRef.current;
-    if (!listEl || entries.length === 0) return;
-    const sig = `${currentArticleId}:${hydrated ? 'h' : 's'}:${items.length}`;
+    if (!listEl || entries.length === 0 || needsOver18) {
+      lastScrolledSigRef.current = '';
+      return;
+    }
+    const sig = `${currentArticleId}:${hydrated ? 'h' : 's'}`;
     if (lastScrolledSigRef.current === sig) return;
     const activeRow = listEl.querySelector<HTMLElement>('[data-thread-current="true"]');
     if (!activeRow) return;
+    if (listEl.clientHeight <= 0) return;
     lastScrolledSigRef.current = sig;
-    if (listEl.clientHeight <= 0 || listEl.scrollHeight <= listEl.clientHeight) return;
+    if (listEl.scrollHeight <= listEl.clientHeight) return;
     const centeredTop =
       activeRow.offsetTop - Math.round((listEl.clientHeight - activeRow.offsetHeight) / 2);
     listEl.scrollTop = Math.max(
       0,
       Math.min(listEl.scrollHeight - listEl.clientHeight, centeredTop),
     );
-  }, [currentArticleId, hydrated, entries.length, items.length]);
+  }, [currentArticleId, hydrated, needsOver18, entries]);
 
   const busy = loading || loadingPage !== null;
   const firstStep = snapshot && hydrated
@@ -128,26 +139,38 @@ export function ThreadNavSheet({
 
   const isFirstDisabled =
     busy ||
-    (hydrated &&
-      (items.length === 0 || firstStep?.kind === 'boundary' || firstStep?.kind === 'not_found'));
+    needsOver18 ||
+    (hydrated && (firstStep?.kind === 'boundary' || firstStep?.kind === 'not_found'));
   const isPrevDisabled =
     busy ||
+    needsOver18 ||
     (hydrated &&
       (items.length === 0 || prevStep?.kind === 'boundary' || prevStep?.kind === 'not_found'));
   const isNextDisabled =
     busy ||
+    needsOver18 ||
     (hydrated &&
       (items.length === 0 || nextStep?.kind === 'boundary' || nextStep?.kind === 'not_found'));
 
   const currentItemIndex = position.currentIndex;
   const showSinglePostHint =
     hydrated &&
+    !needsOver18 &&
     !loading &&
     !error &&
     !snapshot?.hasUnloadedOlder &&
     !snapshot?.hasPageGap &&
     items.length === 1;
-  const showEmptyHint = hydrated && !loading && !error && items.length === 0;
+  const showEmptyHint =
+    hydrated &&
+    !needsOver18 &&
+    !loading &&
+    !error &&
+    !snapshot?.hasUnloadedOlder &&
+    !snapshot?.hasPageGap &&
+    items.length === 0;
+  const showUnhydratedRetryHint =
+    !hydrated && !needsOver18 && !busy && !error && entries.length === 0;
   const cleanAuthor = currentAuthorId?.trim() || '';
 
   return (
@@ -208,7 +231,7 @@ export function ThreadNavSheet({
           <button
             type="button"
             onClick={onRefresh}
-            className="shrink-0 rounded-lg bg-rose-500/20 px-2.5 py-1 font-semibold transition-[background-color,opacity] hover:bg-rose-500/30"
+            className="min-h-[2rem] shrink-0 whitespace-nowrap rounded-lg bg-rose-500/20 px-2.5 py-1 font-semibold transition-[background-color,opacity] hover:bg-rose-500/30"
           >
             重試
           </button>
@@ -226,7 +249,7 @@ export function ThreadNavSheet({
             data-testid="thread-sheet-load-older"
             disabled={busy}
             onClick={() => onLoadPage(snapshot.nextOlderPage!)}
-            className="flex min-h-[2.25rem] w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/70 px-3 py-1.5 text-xs font-semibold text-[var(--text-secondary)] transition-[background-color,opacity] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-50"
+            className="flex min-h-[2.375rem] w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/70 px-3 py-1.5 text-xs font-semibold text-[var(--text-secondary)] transition-[background-color,opacity] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-50"
           >
             {loadingPage === snapshot.nextOlderPage ? (
               <>
@@ -272,7 +295,7 @@ export function ThreadNavSheet({
                   data-testid="thread-sheet-load-gap"
                   disabled={busy}
                   onClick={() => onLoadPage(targetPage)}
-                  className="my-1 flex min-h-[2.25rem] w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-elevated)]/45 px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] transition-[background-color,opacity] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-50"
+                  className="my-1 flex min-h-[2.375rem] w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-elevated)]/45 px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] transition-[background-color,opacity] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-50"
                 >
                   {isLoadingGap ? (
                     <>
@@ -399,6 +422,28 @@ export function ThreadNavSheet({
           });
         })()}
 
+        {needsOver18 && !loading && (
+          <div
+            data-testid="thread-sheet-over18"
+            className="flex flex-col items-center gap-2.5 rounded-xl border border-amber-500/25 bg-amber-500/10 px-4 py-4 text-center"
+          >
+            <ShieldAlert className="h-5 w-5 text-amber-400" aria-hidden="true" />
+            <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
+              此看板包含十八歲以上內容，確認已滿 18 歲後即可查看同標題討論串。
+            </p>
+            {onConfirmOver18 && (
+              <button
+                type="button"
+                data-testid="thread-sheet-confirm-over18"
+                onClick={onConfirmOver18}
+                className="min-h-[2.375rem] rounded-xl bg-[var(--accent)] px-4 text-xs font-bold text-[var(--accent-fg)] transition-[filter,transform] hover:brightness-110 active:scale-[0.98]"
+              >
+                我已年滿 18 歲，繼續查看
+              </button>
+            )}
+          </div>
+        )}
+
         {showSinglePostHint && (
           <p className="px-2 py-2 text-center text-xs text-[var(--text-muted)]">
             目前沒有其他同標題回文
@@ -410,6 +455,22 @@ export function ThreadNavSheet({
             目前查無同標題討論串文章
           </p>
         )}
+
+        {showUnhydratedRetryHint && (
+          <div
+            data-testid="thread-sheet-retry-empty"
+            className="flex flex-col items-center gap-2 px-2 py-4 text-center"
+          >
+            <p className="text-xs text-[var(--text-muted)]">討論串內容尚未載入完成</p>
+            <button
+              type="button"
+              onClick={onRefresh}
+              className="min-h-[2.25rem] whitespace-nowrap rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 text-xs font-semibold text-[var(--text-secondary)] transition-[background-color,color] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            >
+              重新整理
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Bottom thumb-reachable quick controls */}
@@ -420,7 +481,7 @@ export function ThreadNavSheet({
             data-testid="thread-sheet-first"
             disabled={isFirstDisabled}
             onClick={() => onStep('first')}
-            className="inline-flex min-h-[2.375rem] items-center justify-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 text-xs font-semibold text-[var(--text-primary)] transition-[background-color,opacity,transform] hover:bg-[var(--bg-hover)] active:scale-[0.97] disabled:opacity-40"
+            className="inline-flex min-h-[2.375rem] items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 text-xs font-semibold text-[var(--text-primary)] transition-[background-color,opacity,transform] hover:bg-[var(--bg-hover)] active:scale-[0.97] disabled:opacity-40"
           >
             <ArrowLeftToLine className="h-3.5 w-3.5 shrink-0" />
             <span>第一篇</span>
@@ -433,7 +494,7 @@ export function ThreadNavSheet({
             data-testid="thread-sheet-prev"
             disabled={isPrevDisabled}
             onClick={() => onStep('prev')}
-            className="inline-flex min-h-[2.375rem] items-center justify-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 text-xs font-semibold text-[var(--text-primary)] transition-[background-color,opacity,transform] hover:bg-[var(--bg-hover)] active:scale-[0.97] disabled:opacity-40"
+            className="inline-flex min-h-[2.375rem] items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 text-xs font-semibold text-[var(--text-primary)] transition-[background-color,opacity,transform] hover:bg-[var(--bg-hover)] active:scale-[0.97] disabled:opacity-40"
           >
             <ChevronLeft className="h-3.5 w-3.5 shrink-0" />
             <span>上一篇</span>
@@ -446,7 +507,7 @@ export function ThreadNavSheet({
             data-testid="thread-sheet-next"
             disabled={isNextDisabled}
             onClick={() => onStep('next')}
-            className="inline-flex min-h-[2.375rem] items-center justify-center gap-1 rounded-xl border border-emerald-500/30 bg-[var(--accent-soft)] px-2 text-xs font-semibold text-[var(--accent-strong)] transition-[background-color,opacity,transform] hover:brightness-105 active:scale-[0.97] disabled:border-[var(--border-subtle)] disabled:bg-[var(--bg-elevated)] disabled:text-[var(--text-muted)] disabled:opacity-40"
+            className="inline-flex min-h-[2.375rem] items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-emerald-500/30 bg-[var(--accent-soft)] px-2 text-xs font-semibold text-[var(--accent-strong)] transition-[background-color,opacity,transform] hover:brightness-105 active:scale-[0.97] disabled:border-[var(--border-subtle)] disabled:bg-[var(--bg-elevated)] disabled:text-[var(--text-muted)] disabled:opacity-40"
           >
             <span>下一篇</span>
             <ChevronRight className="h-3.5 w-3.5 shrink-0" />

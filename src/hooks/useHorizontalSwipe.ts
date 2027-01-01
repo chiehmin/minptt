@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { EASE_OUT_EXPO, prefersReducedMotion } from '../lib/motion';
 import {
   isInsideHorizontallyScrollableChild,
@@ -8,6 +8,8 @@ import {
 export const HORIZONTAL_SWIPE_EDGE_EXCLUSION_PX = 28;
 export const HORIZONTAL_SWIPE_LOCK_DX = 14;
 export const HORIZONTAL_SWIPE_DIRECTION_RATIO = 1.45;
+export const HORIZONTAL_SWIPE_UNBOUND_YIELD_DX = 12;
+export const HORIZONTAL_SWIPE_UNBOUND_YIELD_RATIO = 1.4;
 export const HORIZONTAL_SWIPE_VERTICAL_LOCK_DY = 10;
 export const HORIZONTAL_SWIPE_TRIGGER_DISTANCE = 56;
 export const HORIZONTAL_SWIPE_FLICK_DISTANCE = 30;
@@ -88,6 +90,8 @@ export interface UseHorizontalSwipeOptions {
   canSwipeRight?: boolean;
   /** Enable/disable the gesture listener (default true) */
   enabled?: boolean;
+  /** Optional synchronous ref indicating another gesture (e.g. swipe-back / pull-to-refresh) owns the touch. */
+  isBlockedRef?: { readonly current: boolean };
   /** Left-edge back-gesture exclusion zone in px (default 28) */
   edgeExclusionPx?: number;
   /** Right-edge OS back-gesture exclusion zone in px measured from `window.innerWidth` (default 0) */
@@ -135,6 +139,7 @@ export function useHorizontalSwipe(
     canSwipeLeft = true,
     canSwipeRight = true,
     enabled = true,
+    isBlockedRef,
     edgeExclusionPx = HORIZONTAL_SWIPE_EDGE_EXCLUSION_PX,
     rightEdgeExclusionPx = 0,
     ignoreUnboundDirections = false,
@@ -170,6 +175,20 @@ export function useHorizontalSwipe(
   onDragMoveRef.current = onDragMove;
   const onDragEndRef = useRef(onDragEnd);
   onDragEndRef.current = onDragEnd;
+  const isBlockedRefRef = useRef(isBlockedRef);
+  isBlockedRefRef.current = isBlockedRef;
+
+  const clickGuardCleanupRef = useRef<(() => void) | null>(null);
+  const disarmClickGuard = useCallback(() => {
+    if (clickGuardCleanupRef.current) {
+      clickGuardCleanupRef.current();
+      clickGuardCleanupRef.current = null;
+    }
+  }, []);
+
+  // Keep an armed synthetic-click guard alive when `enabled` flips false right after triggering
+  // (e.g. opening a sheet), releasing it only on next touch, target change, timeout, or unmount.
+  useEffect(() => () => disarmClickGuard(), [target, disarmClickGuard]);
 
   useEffect(() => {
     const el = target;
@@ -187,19 +206,11 @@ export function useHorizontalSwipe(
     let lastOffset = 0;
     let startTarget: EventTarget | null = null;
     let snapBackTimer: ReturnType<typeof setTimeout> | null = null;
-    let clickGuardCleanup: (() => void) | null = null;
 
     const clearSnapBackTimer = () => {
       if (snapBackTimer !== null) {
         clearTimeout(snapBackTimer);
         snapBackTimer = null;
-      }
-    };
-
-    const disarmClickGuard = () => {
-      if (clickGuardCleanup) {
-        clickGuardCleanup();
-        clickGuardCleanup = null;
       }
     };
 
@@ -213,8 +224,8 @@ export function useHorizontalSwipe(
           clearTimeout(timer);
           timer = null;
         }
-        if (clickGuardCleanup === cleanup) {
-          clickGuardCleanup = null;
+        if (clickGuardCleanupRef.current === cleanup) {
+          clickGuardCleanupRef.current = null;
         }
       };
 
@@ -226,7 +237,7 @@ export function useHorizontalSwipe(
 
       el.addEventListener('click', onCaptureClick, true);
       timer = setTimeout(cleanup, 350);
-      clickGuardCleanup = cleanup;
+      clickGuardCleanupRef.current = cleanup;
     };
 
     const startSnapBack = () => {
@@ -277,20 +288,32 @@ export function useHorizontalSwipe(
       onDragEndRef.current?.(triggered, dir);
     };
 
+    const onTouchCancel = () => {
+      if (!active) return;
+      const wasLocked = directionLock === 'horizontal';
+      const hadOffset = lastOffset !== 0;
+      const prevDir = lockedDirection;
+      resetGestureState();
+      if (!wasLocked) return;
+      finishUnlockedState(hadOffset, false, prevDir);
+    };
+
+    const onVisibilityChange = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        onTouchCancel();
+      }
+    };
+
     const onTouchStart = (e: TouchEvent) => {
       disarmClickGuard();
+      if (active && directionLock === 'horizontal') {
+        onTouchCancel();
+      }
       if (e.touches.length !== 1) {
-        if (active && directionLock === 'horizontal') {
-          const hadOffset = lastOffset !== 0;
-          const prevDir = lockedDirection;
-          resetGestureState();
-          finishUnlockedState(hadOffset, false, prevDir);
-        } else {
-          resetGestureState();
-        }
+        resetGestureState();
         return;
       }
-      if (isInteractiveFormControl(e.target) || hasActiveTextSelection()) {
+      if (isBlockedRefRef.current?.current || isInteractiveFormControl(e.target) || hasActiveTextSelection()) {
         resetGestureState();
         return;
       }
@@ -339,7 +362,7 @@ export function useHorizontalSwipe(
       const absDy = Math.abs(dy);
 
       if (directionLock === 'undecided') {
-        if (e.defaultPrevented) {
+        if (e.defaultPrevented || isBlockedRefRef.current?.current) {
           directionLock = 'vertical';
           active = false;
           return;
@@ -349,19 +372,23 @@ export function useHorizontalSwipe(
           active = false;
           return;
         }
+        // Yield at `useSwipeBack`'s earlier 12px / 1.4x threshold on unbound directions so a
+        // same-frame right-then-left reversal before React commits cannot dual-lock both gestures.
+        if (
+          ignoreUnboundRef.current &&
+          absDx >= HORIZONTAL_SWIPE_UNBOUND_YIELD_DX &&
+          absDx >= absDy * HORIZONTAL_SWIPE_UNBOUND_YIELD_RATIO &&
+          ((dx < 0 && !onSwipeLeftRef.current) || (dx > 0 && !onSwipeRightRef.current))
+        ) {
+          directionLock = 'vertical';
+          active = false;
+          return;
+        }
         if (
           absDx >= HORIZONTAL_SWIPE_LOCK_DX &&
           absDx > absDy * HORIZONTAL_SWIPE_DIRECTION_RATIO
         ) {
           if ((startedInLeftEdge && dx > 0) || (startedInRightEdge && dx < 0)) {
-            directionLock = 'vertical';
-            active = false;
-            return;
-          }
-          if (
-            ignoreUnboundRef.current &&
-            ((dx < 0 && !onSwipeLeftRef.current) || (dx > 0 && !onSwipeRightRef.current))
-          ) {
             directionLock = 'vertical';
             active = false;
             return;
@@ -461,20 +488,16 @@ export function useHorizontalSwipe(
       }
     };
 
-    const onTouchCancel = () => {
-      if (!active) return;
-      const wasLocked = directionLock === 'horizontal';
-      const hadOffset = lastOffset !== 0;
-      const prevDir = lockedDirection;
-      resetGestureState();
-      if (!wasLocked) return;
-      finishUnlockedState(hadOffset, false, prevDir);
-    };
-
     el.addEventListener('touchstart', onTouchStart, { passive: true });
     el.addEventListener('touchmove', onTouchMove, { passive: false });
     el.addEventListener('touchend', onTouchEnd, { passive: true });
     el.addEventListener('touchcancel', onTouchCancel, { passive: true });
+    if (typeof window !== 'undefined') {
+      window.addEventListener('blur', onTouchCancel);
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibilityChange);
+    }
 
     return () => {
       const wasLocked = directionLock === 'horizontal';
@@ -482,8 +505,13 @@ export function useHorizontalSwipe(
       el.removeEventListener('touchmove', onTouchMove);
       el.removeEventListener('touchend', onTouchEnd);
       el.removeEventListener('touchcancel', onTouchCancel);
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('blur', onTouchCancel);
+      }
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+      }
       clearSnapBackTimer();
-      disarmClickGuard();
       resetGestureState();
       if (trackReactStateRef.current) {
         setIsSwiping(false);
@@ -494,7 +522,7 @@ export function useHorizontalSwipe(
         onDragEndRef.current?.(false, null);
       }
     };
-  }, [target, enabled]);
+  }, [target, enabled, disarmClickGuard]);
 
   const swipeStyle = useMemo<CSSProperties>(() => {
     if (isSwiping && dragOffset !== 0) {

@@ -3,10 +3,12 @@ import { LruTtlCache } from '../../shared/ttlCache';
 import type { ArticleSummary, BoardPageResponse } from '../../shared/types';
 import { createAbortError } from '../api/http';
 import { fetchBoardPage } from '../api/pttApi';
+import { isMeaningfulArticleTitle } from '../app/appOptimistic';
 import {
   getArticleThreadKey,
   normalizeThreadTitleText,
 } from '../components/Articles/articleListUtils';
+import { getBoardInvalidationEpoch } from './boardPageCache';
 
 export const THREAD_CACHE_MAX_ENTRIES = 30;
 export const THREAD_CACHE_TTL_MS = 3 * 60 * 1000;
@@ -80,6 +82,10 @@ export interface ThreadSnapshot {
   items: readonly ArticleSummary[];
   /** Epoch ms when last hydrated (`0` for seed-only snapshots). */
   fetchedAt: number;
+  /** Whether the snapshot was fetched with the over-18 confirmation flag. */
+  over18?: boolean;
+  /** Board invalidation epoch when this snapshot was loaded (for cache coherence). */
+  boardEpoch?: number;
   requiresOver18?: boolean;
 }
 
@@ -90,25 +96,46 @@ export type ThreadStepResolution =
   | { kind: 'boundary'; edge: 'oldest' | 'newest' }
   | { kind: 'not_found' };
 
-const threadSnapshotCache = new LruTtlCache<string, ThreadSnapshot>({
+interface CachedThreadSnapshotEntry {
+  snapshot: ThreadSnapshot;
+  epoch: number;
+}
+
+interface InFlightThreadPageEntry {
+  controller: AbortController;
+  waiters: number;
+  promise: Promise<BoardPageResponse>;
+}
+
+const threadSnapshotCache = new LruTtlCache<string, CachedThreadSnapshotEntry>({
   maxEntries: THREAD_CACHE_MAX_ENTRIES,
   defaultTtlMs: THREAD_CACHE_TTL_MS,
 });
 
-const inFlightPageFetches = new Map<string, Promise<BoardPageResponse>>();
+const inFlightPageFetches = new Map<string, InFlightThreadPageEntry>();
 
-/** Clears cached thread snapshots and in-flight coalescing state (for tests). */
+/** Clears cached thread snapshots and aborts in-flight coalescing state (for tests). */
 export function clearThreadNavCache(): void {
   threadSnapshotCache.clear();
+  for (const entry of inFlightPageFetches.values()) {
+    entry.controller.abort();
+  }
   inFlightPageFetches.clear();
 }
 
-/** Returns a cached hydrated snapshot for `(threadKey, over18)` if still fresh. */
+/** Returns a cached hydrated snapshot for `(threadKey, over18)` if still fresh and un-invalidated. */
 export function getCachedThreadSnapshot(
   threadKey: string,
   over18 = true,
 ): ThreadSnapshot | undefined {
-  return threadSnapshotCache.get(makeCacheKey(threadKey, over18));
+  const cacheKey = makeCacheKey(threadKey, over18);
+  const entry = threadSnapshotCache.get(cacheKey);
+  if (!entry) return undefined;
+  if (entry.epoch !== getBoardInvalidationEpoch(entry.snapshot.target.board)) {
+    threadSnapshotCache.delete(cacheKey);
+    return undefined;
+  }
+  return entry.snapshot;
 }
 
 function makeCacheKey(threadKey: string, over18: boolean): string {
@@ -135,10 +162,14 @@ export function resolveThreadTarget(input: {
   if (!rawSource) return null;
   const normalizedTitle = normalizeThreadTitleText(rawSource);
   if (!normalizedTitle) return null;
+  const normalizedSubject = normalizedTitle.replace(/^\[[^\]]{0,12}\]\s*/, '').trim();
+  if (!isMeaningfulArticleTitle(normalizedTitle) || !isMeaningfulArticleTitle(normalizedSubject)) {
+    return null;
+  }
 
   const preferredClean = input.cleanTitle?.trim() || rawSource;
   const queryTitle = extractTitleParts(preferredClean).cleanTitle.trim() || extractTitleParts(rawSource).cleanTitle.trim();
-  if (!queryTitle) return null;
+  if (!isMeaningfulArticleTitle(queryTitle)) return null;
 
   return {
     board,
@@ -238,6 +269,8 @@ export function buildThreadSnapshot(
   pages: ReadonlyMap<number, ThreadPageChunk>,
   fetchedAt: number,
   requiresOver18?: boolean,
+  over18 = true,
+  boardEpoch?: number,
 ): ThreadSnapshot {
   // PTT search pages are numbered 1 = newest, N = oldest.
   // Walk highest (oldest) page down to lowest (newest) page to build chronological order.
@@ -267,13 +300,14 @@ export function buildThreadSnapshot(
 
   const maxLoadedPage = pageNumsDesc.length > 0 ? pageNumsDesc[0] : 0;
   const oldestLoadedChunk = maxLoadedPage > 0 ? pages.get(maxLoadedPage) ?? null : null;
-  const nextOlderPage =
-    oldestLoadedChunk?.olderPage ??
-    (oldestPageKnown !== null && maxLoadedPage > 0 && oldestPageKnown > maxLoadedPage
-      ? maxLoadedPage + 1
-      : null);
+  // Trust explicit `olderPage === null` on the oldest loaded chunk instead of fabricating
+  // `maxLoadedPage + 1` from a stale `oldestPageKnown` captured before the thread shrank.
+  const nextOlderPage = oldestLoadedChunk?.olderPage ?? null;
   const reachedOldest = Boolean(oldestLoadedChunk && nextOlderPage === null);
   const hasUnloadedOlder = nextOlderPage !== null;
+  if (reachedOldest && oldestPageKnown !== null && oldestPageKnown > maxLoadedPage) {
+    oldestPageKnown = maxLoadedPage;
+  }
 
   const entries: ThreadListEntry[] = [];
   const items: ArticleSummary[] = [];
@@ -328,31 +362,156 @@ export function buildThreadSnapshot(
     entries,
     items,
     fetchedAt,
+    over18,
+    ...(boardEpoch !== undefined ? { boardEpoch } : {}),
     ...(requiresOver18 ? { requiresOver18: true } : {}),
   };
 }
 
-function waitWithSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
-  if (!signal) return promise;
-  if (signal.aborted) return Promise.reject(createAbortError());
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = () => reject(createAbortError());
-    signal.addEventListener('abort', onAbort, { once: true });
-    promise.then(
-      (val) => {
-        signal.removeEventListener('abort', onAbort);
-        resolve(val);
+/**
+ * Returns a view of `snapshot` with hidden/blocked articles removed without mutating
+ * the shared `threadSnapshotCache` entry (preserving `gap` markers and pagination state).
+ */
+export function filterThreadSnapshot(
+  snapshot: ThreadSnapshot,
+  isHidden: (article: ArticleSummary) => boolean,
+): ThreadSnapshot {
+  let changed = false;
+  const entries: ThreadListEntry[] = [];
+  const items: ArticleSummary[] = [];
+  for (let i = 0; i < snapshot.entries.length; i++) {
+    const entry = snapshot.entries[i];
+    if (entry.kind === 'gap') {
+      entries.push(entry);
+      continue;
+    }
+    if (isHidden(entry.article)) {
+      changed = true;
+      continue;
+    }
+    entries.push(entry);
+    items.push(entry.article);
+  }
+  if (!changed) return snapshot;
+  return {
+    ...snapshot,
+    entries,
+    items,
+  };
+}
+
+function runCoalescedThreadPage(
+  flightKey: string,
+  factory: (signal: AbortSignal) => Promise<BoardPageResponse>,
+  signal?: AbortSignal,
+): Promise<BoardPageResponse> {
+  if (signal?.aborted) {
+    return Promise.reject(createAbortError());
+  }
+
+  let entry = inFlightPageFetches.get(flightKey);
+  if (!entry) {
+    const controller = new AbortController();
+    const created: InFlightThreadPageEntry = {
+      controller,
+      waiters: 0,
+      promise: Promise.resolve(null as unknown as BoardPageResponse),
+    };
+    inFlightPageFetches.set(flightKey, created);
+    let rawPromise: Promise<BoardPageResponse>;
+    try {
+      rawPromise = factory(controller.signal);
+    } catch (syncErr) {
+      if (inFlightPageFetches.get(flightKey) === created) {
+        inFlightPageFetches.delete(flightKey);
+      }
+      return Promise.reject(syncErr);
+    }
+    created.promise = rawPromise.finally(() => {
+      if (inFlightPageFetches.get(flightKey) === created) {
+        inFlightPageFetches.delete(flightKey);
+      }
+    });
+    // Prevent unhandled rejection when every waiter aborts before the underlying request settles.
+    created.promise.catch(() => {});
+    entry = created;
+  }
+
+  const activeEntry = entry;
+  activeEntry.waiters += 1;
+
+  return new Promise<BoardPageResponse>((resolve, reject) => {
+    let settled = false;
+    const detach = (fromAbort: boolean): boolean => {
+      if (settled) return false;
+      settled = true;
+      signal?.removeEventListener('abort', onAbort);
+      activeEntry.waiters = Math.max(0, activeEntry.waiters - 1);
+      if (fromAbort && activeEntry.waiters === 0 && !activeEntry.controller.signal.aborted) {
+        if (inFlightPageFetches.get(flightKey) === activeEntry) {
+          inFlightPageFetches.delete(flightKey);
+        }
+        activeEntry.controller.abort();
+      }
+      return true;
+    };
+    const onAbort = () => {
+      if (detach(true)) reject(createAbortError());
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    activeEntry.promise.then(
+      (value) => {
+        if (!detach(false)) return;
+        if (activeEntry.controller.signal.aborted) {
+          reject(createAbortError());
+        } else {
+          resolve(value);
+        }
       },
       (err) => {
-        signal.removeEventListener('abort', onAbort);
-        reject(err);
+        if (!detach(false)) return;
+        reject(activeEntry.controller.signal.aborted ? createAbortError() : err);
       },
     );
   });
 }
 
+function isCompatibleBaseSnapshot(
+  base: ThreadSnapshot | null | undefined,
+  target: ThreadTarget,
+  over18: boolean,
+  boardEpoch: number,
+  allowRequiresOver18 = false,
+): base is ThreadSnapshot {
+  if (!base || !base.hydrated) return false;
+  if (!allowRequiresOver18 && base.requiresOver18) return false;
+  if (base.target.threadKey !== target.threadKey) return false;
+  if ((base.over18 ?? true) !== over18) return false;
+  if (base.boardEpoch !== undefined && base.boardEpoch !== boardEpoch) return false;
+  return true;
+}
+
 /**
- * Fetches one `thread:` search page (with in-flight coalescing unless `refresh` is set),
+ * Returns true when `snapshot` is hydrated for `(target, over18)` and has not been
+ * invalidated by a subsequent board cache invalidation epoch.
+ */
+export function isThreadSnapshotCurrent(
+  snapshot: ThreadSnapshot | null | undefined,
+  target: ThreadTarget,
+  over18: boolean,
+  allowRequiresOver18 = false,
+): snapshot is ThreadSnapshot {
+  return isCompatibleBaseSnapshot(
+    snapshot,
+    target,
+    over18,
+    getBoardInvalidationEpoch(target.board),
+    allowRequiresOver18,
+  );
+}
+
+/**
+ * Fetches one `thread:` search page (with refcounted in-flight coalescing unless `refresh` is set),
  * merges it into the target's cached `ThreadSnapshot`, and returns the updated snapshot.
  */
 export async function loadThreadPage(params: {
@@ -365,49 +524,78 @@ export async function loadThreadPage(params: {
 }): Promise<ThreadSnapshot> {
   const { target, page = 1, base = null, over18 = true, refresh = false, signal } = params;
   if (signal?.aborted) throw createAbortError();
+  const startEpoch = getBoardInvalidationEpoch(target.board);
   const cacheKey = makeCacheKey(target.threadKey, over18);
-  const existing = refresh ? null : base?.hydrated ? base : threadSnapshotCache.get(cacheKey) ?? null;
+  const validBase = refresh
+    ? null
+    : isCompatibleBaseSnapshot(base, target, over18, startEpoch)
+      ? base
+      : null;
+  const cachedBefore = refresh ? null : getCachedThreadSnapshot(target.threadKey, over18) ?? null;
+  const existing = validBase ?? cachedBefore;
 
   if (!refresh && existing && existing.pages.has(page)) {
     return existing;
   }
 
-  const flightKey = `${cacheKey}\0p=${page}`;
-  let promise = !refresh ? inFlightPageFetches.get(flightKey) : undefined;
-  if (!promise) {
-    // Do not bind a single caller's AbortSignal to a shared coalesced fetch so cancelling
-    // one caller cannot abort another waiter; instead detach via `waitWithSignal`.
-    promise = fetchBoardPage({
-      board: target.board,
-      page,
-      query: target.searchQuery,
-      over18,
-      refresh,
-      signal: refresh ? signal : undefined,
-    }).finally(() => {
-      if (inFlightPageFetches.get(flightKey) === promise) {
-        inFlightPageFetches.delete(flightKey);
+  const flightKeyPrefix = `${cacheKey}\0p=${page}\0`;
+  const flightKey = `${flightKeyPrefix}e=${startEpoch}`;
+  if (refresh) {
+    for (const [key, prior] of Array.from(inFlightPageFetches.entries())) {
+      if (key.startsWith(flightKeyPrefix)) {
+        inFlightPageFetches.delete(key);
+        prior.controller.abort();
       }
-    });
-    if (!refresh) {
-      inFlightPageFetches.set(flightKey, promise);
     }
   }
 
-  const res = await (refresh ? promise : waitWithSignal(promise, signal));
+  const res = refresh
+    ? await fetchBoardPage({
+        board: target.board,
+        page,
+        query: target.searchQuery,
+        over18,
+        refresh: true,
+        signal,
+      })
+    : await runCoalescedThreadPage(
+        flightKey,
+        (sharedSignal) =>
+          fetchBoardPage({
+            board: target.board,
+            page,
+            query: target.searchQuery,
+            over18,
+            refresh: false,
+            signal: sharedSignal,
+          }),
+        signal,
+      );
+
+  if (signal?.aborted) throw createAbortError();
+
   if (res.requiresOver18) {
-    return buildThreadSnapshot(target, new Map(), Date.now(), true);
+    if (getBoardInvalidationEpoch(target.board) === startEpoch) {
+      threadSnapshotCache.delete(cacheKey);
+    }
+    return buildThreadSnapshot(target, new Map(), Date.now(), true, over18, startEpoch);
   }
 
   const chunk = pageResponseToChunk(res, page);
+  const currentEpoch = getBoardInvalidationEpoch(target.board);
   // Re-read cache after awaiting so concurrent page loads merge instead of overwriting each other.
-  const latestBase = refresh
-    ? null
-    : threadSnapshotCache.get(cacheKey) ?? (base?.hydrated ? base : null);
+  const latestBase =
+    refresh || currentEpoch !== startEpoch
+      ? null
+      : getCachedThreadSnapshot(target.threadKey, over18) ?? validBase;
   const nextPages = new Map<number, ThreadPageChunk>(latestBase ? latestBase.pages : undefined);
   nextPages.set(chunk.page, chunk);
-  const snapshot = buildThreadSnapshot(target, nextPages, Date.now());
-  threadSnapshotCache.set(cacheKey, snapshot);
+  const snapshot = buildThreadSnapshot(target, nextPages, Date.now(), undefined, over18, startEpoch);
+  // Only cache snapshots anchored by page 1 so an orphan `page > 1` fetch after mid-flight
+  // invalidation cannot hide newer replies behind a false newest-edge boundary.
+  if (currentEpoch === startEpoch && nextPages.has(1)) {
+    threadSnapshotCache.set(cacheKey, { snapshot, epoch: startEpoch });
+  }
   return snapshot;
 }
 
@@ -435,6 +623,11 @@ export function resolveAdjacentThreadArticle(
 ): ThreadStepResolution {
   if (direction === 'first') {
     if (snapshot.reachedOldest) {
+      // If the oldest loaded page had no visible articles, stop at the leading gap before jumping.
+      const firstEntry = snapshot.entries[0];
+      if (firstEntry?.kind === 'gap') {
+        return { kind: 'need_page', page: firstEntry.olderPageToLoad };
+      }
       const oldest = snapshot.items[0];
       if (!oldest) return { kind: 'not_found' };
       if (oldest.id === currentArticleId) return { kind: 'boundary', edge: 'oldest' };

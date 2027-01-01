@@ -43,7 +43,10 @@ const boardPageLru = new LruTtlCache<string, StoredBoardPageRecord>({
 
 const over18SkippedBoards = new Set<string>();
 const listeners = new Set<() => void>();
+const boardInvalidationEpochs = new Map<string, number>();
 
+let globalCacheEpoch = 0;
+let nextInvalidationEpoch = 1;
 let latestMetaHydrated = false;
 let latestMetaMap: Record<string, BoardLatestMetaEntry> = {};
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
@@ -215,9 +218,16 @@ export function recordBoardPageSnapshot(
   }
 }
 
+export function getBoardInvalidationEpoch(board: string): number {
+  const boardLower = normalizeBoardKey(board);
+  if (!boardLower) return globalCacheEpoch;
+  return boardInvalidationEpochs.get(boardLower) ?? globalCacheEpoch;
+}
+
 export function invalidateBoardPageCache(board: string): void {
   const boardLower = normalizeBoardKey(board);
   if (!boardLower) return;
+  boardInvalidationEpochs.set(boardLower, nextInvalidationEpoch++);
   boardPageLru.delete(getPageCacheKey(boardLower, true));
   boardPageLru.delete(getPageCacheKey(boardLower, false));
 
@@ -272,6 +282,8 @@ export function subscribeBoardLatestMeta(listener: () => void): () => void {
 export function clearBoardPageCacheForTests(clearStorage = false): void {
   boardPageLru.clear();
   over18SkippedBoards.clear();
+  globalCacheEpoch = nextInvalidationEpoch++;
+  boardInvalidationEpochs.clear();
   if (persistTimer !== null) {
     clearTimeout(persistTimer);
     persistTimer = null;

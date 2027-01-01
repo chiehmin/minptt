@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ArticleDetail, ArticleSummary, BbsAuthStatus, BoardPageResponse } from '../../../shared/types';
 import { clearAllBackHandlers, dispatchBackButton } from '../../lib/backButton';
+import { invalidateBoardPageCache } from '../../lib/boardPageCache';
 import { clearThreadNavCache } from '../../lib/threadNav';
 
 const mocks = vi.hoisted(() => ({
@@ -72,8 +73,9 @@ vi.mock('../../lib/demoMode', () => ({
   DEMO_APP_DOWNLOAD_URL: 'https://github.com/example/minptt/releases',
 }));
 
-import { AppStoreProvider } from '../../store/useAppStore';
+import { AppStoreProvider, useAppStoreActions } from '../../store/useAppStore';
 import { ArticleReader, type ArticlePreviewMeta } from './ArticleReader';
+import { useArticleThreadNav } from './useArticleThreadNav';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -175,9 +177,11 @@ describe('ArticleReader same-title thread navigation (Issue #90)', () => {
     article: ArticleDetail | null;
     preview?: ArticlePreviewMeta | null;
     loading?: boolean;
+    requiresOver18?: boolean;
     isVisible?: boolean;
     showBackButton?: boolean;
     sameThreadArticles?: readonly ArticleSummary[];
+    onConfirmOver18?: () => void;
     onBack?: () => void;
     onSearchInBoard?: (query: string, board?: string) => void;
     onSwitchArticleInReader?: (
@@ -194,17 +198,25 @@ describe('ArticleReader same-title thread navigation (Issue #90)', () => {
     activeRoot = root;
 
     const onBack = vi.fn();
+    const onConfirmOver18 = vi.fn();
     const onSearchInBoard = vi.fn();
     const onSwitchArticleInReader = vi.fn();
     const onNotify = vi.fn();
+    let capturedActions!: ReturnType<typeof useAppStoreActions>;
+    function StoreActionsProbe() {
+      capturedActions = useAppStoreActions();
+      return null;
+    }
     const defaults = {
       error: null,
       loading: false,
+      requiresOver18: false,
       isVisible: true,
       showBackButton: true,
       preferCompactDock: true,
       onRefresh: vi.fn(),
       onOpenLogin: vi.fn(),
+      onConfirmOver18,
       onBack,
       onSearchInBoard,
       onSwitchArticleInReader,
@@ -216,6 +228,7 @@ describe('ArticleReader same-title thread navigation (Issue #90)', () => {
       React.createElement(
         AppStoreProvider,
         null,
+        React.createElement(StoreActionsProbe),
         React.createElement(ArticleReader, current),
       );
 
@@ -225,8 +238,10 @@ describe('ArticleReader same-title thread navigation (Issue #90)', () => {
 
     return {
       container,
+      actions: () => capturedActions,
       spies: {
         onBack,
+        onConfirmOver18,
         onSearchInBoard,
         onSwitchArticleInReader,
         onNotify,
@@ -277,7 +292,7 @@ describe('ArticleReader same-title thread navigation (Issue #90)', () => {
         board: 'MobileComm',
         page: 1,
         query: 'thread:[討論] 大家換機怎麼轉資料',
-        over18: true,
+        over18: false,
       }),
     );
     expect(view.container.querySelector('[data-testid="reader-thread-sheet"]')).toBeTruthy();
@@ -595,5 +610,597 @@ describe('ArticleReader same-title thread navigation (Issue #90)', () => {
     view.rerender({ isVisible: false });
     view.rerender({ isVisible: true });
     expect(view.container.querySelector('[data-testid="thread-nav-capsule"]')).toBeNull();
+  });
+
+  it('respects over18Confirmed, renders 18+ notice instead of empty hint, suppresses refresh toast, and closes on requiresOver18 prop', async () => {
+    const a1 = makeSummary('M.1798700100.A.001', { isReply: false, author: 'op', board: 'Gossiping' });
+    mocks.fetchBoardPage.mockResolvedValueOnce({
+      board: 'Gossiping',
+      page: 1,
+      prevPage: null,
+      nextPage: null,
+      query: 'thread:[討論] 大家換機怎麼轉資料',
+      articles: [],
+      pinnedArticles: [],
+      requiresOver18: true,
+    });
+
+    const view = mountReader({
+      article: makeDetail(a1.id, { board: 'Gossiping', title: 'Re: [討論] 大家換機怎麼轉資料' }),
+    });
+
+    await act(async () => {
+      (view.container.querySelector('[data-testid="reader-thread-chip"]') as HTMLButtonElement).click();
+      await flushMicrotasks();
+    });
+    expect(mocks.fetchBoardPage).toHaveBeenLastCalledWith(expect.objectContaining({ over18: false }));
+    expect(view.container.querySelector('[data-testid="thread-sheet-over18"]')).toBeTruthy();
+    expect(view.container.textContent).not.toContain('目前查無同標題討論串文章');
+
+    // Refresh while still gated must not emit "已更新討論串" toast
+    mocks.fetchBoardPage.mockResolvedValueOnce({
+      board: 'Gossiping',
+      page: 1,
+      prevPage: null,
+      nextPage: null,
+      query: 'thread:[討論] 大家換機怎麼轉資料',
+      articles: [],
+      pinnedArticles: [],
+      requiresOver18: true,
+    });
+    await act(async () => {
+      (view.container.querySelector('[data-testid="thread-sheet-refresh"]') as HTMLButtonElement).click();
+      await flushMicrotasks();
+    });
+    expect(view.spies.onNotify).not.toHaveBeenCalledWith('ok', expect.stringContaining('已更新討論串'));
+
+    // Confirming over18 triggers onConfirmOver18 and updating store passes over18: true
+    act(() => {
+      (view.container.querySelector('[data-testid="thread-sheet-confirm-over18"]') as HTMLButtonElement).click();
+    });
+    expect(view.spies.onConfirmOver18).toHaveBeenCalledTimes(1);
+
+    mocks.fetchBoardPage.mockResolvedValueOnce({
+      board: 'Gossiping',
+      page: 1,
+      prevPage: null,
+      nextPage: null,
+      query: 'thread:[討論] 大家換機怎麼轉資料',
+      articles: [a1],
+      pinnedArticles: [],
+    });
+    await act(async () => {
+      view.actions().updateSettings({ over18Confirmed: true });
+      await flushMicrotasks();
+    });
+    expect(mocks.fetchBoardPage).toHaveBeenLastCalledWith(expect.objectContaining({ over18: true }));
+    expect(view.container.querySelector(`[data-testid="thread-sheet-row-${a1.id}"]`)).toBeTruthy();
+
+    // Switching requiresOver18 prop to true closes the sheet immediately
+    view.rerender({ requiresOver18: true });
+    expect(view.container.querySelector('[data-testid="reader-thread-sheet"]')).toBeNull();
+  });
+
+  it('filters blocked authors and hidden articles from sheet rows and keyboard stepping without dropping non-blocked replies', async () => {
+    const a1 = makeSummary('M.1798700100.A.001', { isReply: false, author: 'op' });
+    const a2 = makeSummary('M.1798700200.A.002', { author: 'troll' });
+    const a3 = makeSummary('M.1798700300.A.003', { author: 'alice' });
+    const a4 = makeSummary('M.1798700400.A.004', { author: 'bob' });
+
+    mocks.fetchBoardPage.mockResolvedValueOnce({
+      board: 'MobileComm',
+      page: 1,
+      prevPage: null,
+      nextPage: null,
+      query: 'thread:[討論] 大家換機怎麼轉資料',
+      articles: [a4, a3, a2, a1],
+      pinnedArticles: [],
+    });
+
+    const view = mountReader({
+      article: makeDetail(a1.id, { title: 'Re: [討論] 大家換機怎麼轉資料', author: 'op', authorId: 'op' }),
+    });
+    act(() => {
+      view.actions().addBlockedAuthor('troll');
+      view.actions().hideArticle('MobileComm', a3.id);
+    });
+
+    // `]` from a1 skips blocked a2 and hidden a3, landing directly on a4
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: ']', bubbles: true, cancelable: true }));
+      await flushMicrotasks();
+    });
+    expect(view.spies.onSwitchArticleInReader).toHaveBeenCalledWith(
+      'MobileComm',
+      a4.id,
+      expect.objectContaining({ author: 'bob' }),
+    );
+    expect(view.container.querySelector('[data-testid="reader-thread-chip"]')?.textContent).toContain('1/2');
+  });
+
+  it('cancels in-flight stepThread on article switch, caps combined scan to 3 pages (skipping locate for =), ignores repeat/IME/unverified-preview keys, and keeps sheet open on preview resolve', async () => {
+    const a1 = makeSummary('M.1798700100.A.001', { isReply: false, author: 'op' });
+    const a2 = makeSummary('M.1798700200.A.002', { author: 'u2' });
+    const a3 = makeSummary('M.1798700300.A.003', { author: 'u3' });
+
+    // Unverified preview without active snapshot ignores keyboard shortcut
+    const view = mountReader({
+      article: null,
+      loading: true,
+      preview: { board: 'MobileComm', id: a2.id, title: a2.title, author: a2.author, date: a2.date },
+    });
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: '[', bubbles: true, cancelable: true }));
+    });
+    expect(mocks.fetchBoardPage).not.toHaveBeenCalled();
+
+    // Switch to full article a2; repeat and IME keyCode 229 are ignored
+    view.rerender({ article: makeDetail(a2.id), loading: false });
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: '[', repeat: true, bubbles: true, cancelable: true }));
+      const imeEv = new KeyboardEvent('keydown', { key: '[', bubbles: true, cancelable: true });
+      Object.defineProperty(imeEv, 'keyCode', { value: 229 });
+      window.dispatchEvent(imeEv);
+    });
+    expect(mocks.fetchBoardPage).not.toHaveBeenCalled();
+
+    // Start in-flight stepThread on a2, then switch to unrelated article -> aborted & no navigation
+    let resolvePending!: (v: BoardPageResponse) => void;
+    mocks.fetchBoardPage.mockImplementationOnce(
+      () => new Promise<BoardPageResponse>((r) => { resolvePending = r; }),
+    );
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: ']', bubbles: true, cancelable: true }));
+    });
+    expect(mocks.fetchBoardPage).toHaveBeenCalledTimes(1);
+    view.rerender({
+      article: makeDetail('M.1798799999.A.999', {
+        title: '[情報] 另一篇',
+        cleanTitle: '[情報] 另一篇',
+      }),
+    });
+    await act(async () => {
+      resolvePending({
+        board: 'MobileComm',
+        page: 1,
+        prevPage: null,
+        nextPage: null,
+        query: 'thread:[討論] 大家換機怎麼轉資料',
+        articles: [a3, a2, a1],
+        pinnedArticles: [],
+      });
+      await flushMicrotasks();
+    });
+    expect(view.spies.onSwitchArticleInReader).not.toHaveBeenCalled();
+
+    // `=` on a long thread without oldestPage makes at most 3 fetches total and skips locate scan when oldestPage is known
+    clearThreadNavCache();
+    mocks.fetchBoardPage.mockReset();
+    const oldPost = makeSummary('M.1798600001.A.001', { isReply: false, author: 'first_op' });
+    mocks.fetchBoardPage
+      .mockResolvedValueOnce({
+        board: 'MobileComm',
+        page: 1,
+        prevPage: 2,
+        nextPage: null,
+        oldestPage: 10,
+        query: 'thread:[討論] 大家換機怎麼轉資料',
+        articles: [a3],
+        pinnedArticles: [],
+      })
+      .mockResolvedValueOnce({
+        board: 'MobileComm',
+        page: 10,
+        prevPage: null,
+        nextPage: 9,
+        oldestPage: 10,
+        query: 'thread:[討論] 大家換機怎麼轉資料',
+        articles: [oldPost],
+        pinnedArticles: [],
+      });
+    // Current article `a2` is NOT on page 1, yet `=` skips scanning pages 2–3 and jumps straight to page 10 (2 requests total)
+    view.rerender({ article: makeDetail(a2.id) });
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: '=', bubbles: true, cancelable: true }));
+      await flushMicrotasks();
+    });
+    expect(mocks.fetchBoardPage).toHaveBeenCalledTimes(2);
+    expect(mocks.fetchBoardPage.mock.calls.map((c) => (c[0] as { page: number }).page)).toEqual([1, 10]);
+
+    // Opening the sheet while preview is loading stays open once preview resolves to the matching article, and blurs active input
+    view.rerender({
+      article: null,
+      loading: true,
+      preview: { board: 'MobileComm', id: oldPost.id, title: oldPost.title, author: oldPost.author, date: oldPost.date },
+    });
+    const probeInput = document.createElement('input');
+    document.body.appendChild(probeInput);
+    probeInput.focus();
+    const blurSpy = vi.spyOn(probeInput, 'blur');
+    act(() => {
+      (view.container.querySelector('[data-testid="thread-capsule-open"]') as HTMLButtonElement).click();
+    });
+    expect(blurSpy).toHaveBeenCalled();
+    expect(view.container.querySelector('[data-testid="reader-thread-sheet"]')).toBeTruthy();
+    view.rerender({ article: makeDetail(oldPost.id, { author: 'first_op', authorId: 'first_op' }), loading: false });
+    expect(view.container.querySelector('[data-testid="reader-thread-sheet"]')).toBeTruthy();
+    probeInput.remove();
+  });
+
+  it('preserves ThreadNavSheet scrollTop when loading an older page, caps unhinted = scan at 3 pages, and preserves loading on reopen during refresh', async () => {
+    const a1 = makeSummary('M.1798700100.A.001', { isReply: false, author: 'op' });
+    const a2 = makeSummary('M.1798700200.A.002', { author: 'u2' });
+    const a3 = makeSummary('M.1798700300.A.003', { author: 'u3' });
+    const a4 = makeSummary('M.1798700400.A.004', { author: 'u4' });
+    mocks.fetchBoardPage
+      .mockResolvedValueOnce({
+        board: 'MobileComm',
+        page: 1,
+        prevPage: 2,
+        nextPage: null,
+        query: 'thread:[討論] 大家換機怎麼轉資料',
+        articles: [a4],
+        pinnedArticles: [],
+      })
+      .mockResolvedValueOnce({
+        board: 'MobileComm',
+        page: 2,
+        prevPage: 3,
+        nextPage: null,
+        query: 'thread:[討論] 大家換機怎麼轉資料',
+        articles: [a3],
+        pinnedArticles: [],
+      })
+      .mockResolvedValueOnce({
+        board: 'MobileComm',
+        page: 3,
+        prevPage: 4,
+        nextPage: null,
+        query: 'thread:[討論] 大家換機怎麼轉資料',
+        articles: [a2],
+        pinnedArticles: [],
+      })
+      .mockResolvedValueOnce({
+        board: 'MobileComm',
+        page: 4,
+        prevPage: null,
+        nextPage: null,
+        query: 'thread:[討論] 大家換機怎麼轉資料',
+        articles: [a1],
+        pinnedArticles: [],
+      });
+
+    const view = mountReader({ article: makeDetail(a4.id) });
+    const chSpy = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(200);
+    const shSpy = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(1000);
+    const otSpy = vi.spyOn(HTMLElement.prototype, 'offsetTop', 'get').mockReturnValue(450);
+    const ohSpy = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(50);
+
+    try {
+      // Unhinted `=` scan stops at 3 total requests (pages 1, 2, 3) and opens sheet
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: '=', bubbles: true, cancelable: true }));
+        await flushMicrotasks(8);
+      });
+      expect(mocks.fetchBoardPage).toHaveBeenCalledTimes(3);
+      const listEl = view.container.querySelector('[data-testid="thread-sheet-list"]') as HTMLDivElement;
+      expect(listEl).toBeTruthy();
+      // Initial centering ran once (450 - (200 - 50) / 2 = 375)
+      expect(listEl.scrollTop).toBe(375);
+
+      // User scrolls to top to tap "載入較舊的回文" -> loading page 4 must preserve scrollTop
+      listEl.scrollTop = 18;
+      await act(async () => {
+        (view.container.querySelector('[data-testid="thread-sheet-load-older"]') as HTMLButtonElement).click();
+        await flushMicrotasks();
+      });
+      expect(view.container.querySelector(`[data-testid="thread-sheet-row-${a1.id}"]`)).toBeTruthy();
+      expect(listEl.scrollTop).toBe(18);
+
+      // Trigger refresh, close sheet, reopen while refresh is in flight -> refresh button stays disabled/loading
+      mocks.fetchBoardPage.mockImplementationOnce(() => new Promise<BoardPageResponse>(() => {}));
+      act(() => {
+        (view.container.querySelector('[data-testid="thread-sheet-refresh"]') as HTMLButtonElement).click();
+      });
+      act(() => {
+        (view.container.querySelector('[data-testid="thread-sheet-close"]') as HTMLButtonElement).click();
+      });
+      act(() => {
+        (view.container.querySelector('[data-testid="reader-thread-chip"]') as HTMLButtonElement).click();
+      });
+      const refreshBtn = view.container.querySelector('[data-testid="thread-sheet-refresh"]') as HTMLButtonElement;
+      expect(refreshBtn.disabled).toBe(true);
+    } finally {
+      chSpy.mockRestore();
+      shSpy.mockRestore();
+      otSpy.mockRestore();
+      ohSpy.mockRestore();
+    }
+  });
+
+  it('clears threadLoadingPage when opening sheet cancels an in-flight stepThread, re-hydrates from page 1 after invalidation, and keeps first (=) enabled when visible items are empty above unloaded older pages', async () => {
+    const a1 = makeSummary('M.1798700100.A.001', { isReply: false, author: 'op' });
+    const a2 = makeSummary('M.1798700200.A.002', { author: 'u2' });
+    const a3 = makeSummary('M.1798700300.A.003', { author: 'troll' });
+    const a4 = makeSummary('M.1798700400.A.004', { author: 'u4' });
+
+    // 1. Page 1 hydrated without a1; `=` starts fetching page 4 (`threadLoadingPage = 4`);
+    //    opening sheet cancels stepThread and MUST clear threadLoadingPage so controls don't deadlock.
+    let resolvePage4!: (v: BoardPageResponse) => void;
+    mocks.fetchBoardPage
+      .mockResolvedValueOnce({
+        board: 'MobileComm',
+        page: 1,
+        prevPage: 2,
+        nextPage: null,
+        oldestPage: 4,
+        query: 'thread:[討論] 大家換機怎麼轉資料',
+        articles: [a4],
+        pinnedArticles: [],
+      })
+      .mockImplementationOnce(
+        () => new Promise<BoardPageResponse>((r) => { resolvePage4 = r; }),
+      )
+      .mockResolvedValueOnce({
+        board: 'MobileComm',
+        page: 2,
+        prevPage: null,
+        nextPage: 1,
+        query: 'thread:[討論] 大家換機怎麼轉資料',
+        articles: [a2, a1],
+        pinnedArticles: [],
+      });
+
+    // Hydrate page 1 into cache first (so stepThread('first') immediately jumps to page 4)
+    const view = mountReader({ article: makeDetail(a2.id, { author: 'u2', authorId: 'u2' }) });
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: '=', bubbles: true, cancelable: true }));
+      await flushMicrotasks(2);
+    });
+    // Now stepThread is waiting on page 4 with threadLoadingPage = 4; open sheet to cancel it
+    await act(async () => {
+      (view.container.querySelector('[data-testid="reader-thread-chip"]') as HTMLButtonElement).click();
+      await flushMicrotasks(6);
+    });
+    resolvePage4({
+      board: 'MobileComm',
+      page: 4,
+      prevPage: null,
+      nextPage: 3,
+      query: 'thread:[討論] 大家換機怎麼轉資料',
+      articles: [a1],
+      pinnedArticles: [],
+    });
+    await act(async () => {
+      await flushMicrotasks(4);
+    });
+    const refreshBtn = view.container.querySelector('[data-testid="thread-sheet-refresh"]') as HTMLButtonElement;
+    expect(refreshBtn.disabled).toBe(false);
+
+    // 2. When page 1 only contains blocked/hidden articles while older pages remain,
+    //    do not show "目前查無同標題討論串文章" and keep `第一篇` enabled.
+    clearThreadNavCache();
+    mocks.fetchBoardPage.mockReset();
+    mocks.fetchBoardPage
+      .mockResolvedValueOnce({
+        board: 'MobileComm',
+        page: 1,
+        prevPage: 2,
+        nextPage: null,
+        query: 'thread:[討論] 大家換機怎麼轉資料',
+        articles: [a3],
+        pinnedArticles: [],
+      })
+      .mockResolvedValueOnce({
+        board: 'MobileComm',
+        page: 2,
+        prevPage: 3,
+        nextPage: 1,
+        query: 'thread:[討論] 大家換機怎麼轉資料',
+        articles: [makeSummary('M.1798700290.A.003', { author: 'troll' })],
+        pinnedArticles: [],
+      })
+      .mockResolvedValueOnce({
+        board: 'MobileComm',
+        page: 3,
+        prevPage: 4,
+        nextPage: 2,
+        query: 'thread:[討論] 大家換機怎麼轉資料',
+        articles: [makeSummary('M.1798700280.A.003', { author: 'troll' })],
+        pinnedArticles: [],
+      })
+      .mockResolvedValueOnce({
+        board: 'MobileComm',
+        page: 1,
+        prevPage: null,
+        nextPage: null,
+        query: 'thread:[討論] 大家換機怎麼轉資料',
+        articles: [a4, a1],
+        pinnedArticles: [],
+      });
+    act(() => {
+      view.actions().addBlockedAuthor('troll');
+      (view.container.querySelector('[data-testid="thread-sheet-close"]') as HTMLButtonElement).click();
+    });
+    invalidateBoardPageCache('MobileComm');
+    await act(async () => {
+      (view.container.querySelector('[data-testid="reader-thread-chip"]') as HTMLButtonElement).click();
+      await flushMicrotasks(4);
+    });
+    expect(view.container.textContent).not.toContain('目前查無同標題討論串文章');
+    const firstBtn = view.container.querySelector('[data-testid="thread-sheet-first"]') as HTMLButtonElement;
+    expect(firstBtn.disabled).toBe(false);
+
+    // 3. Clicking load-older after board cache invalidation re-hydrates from page 1 instead of fetching orphan page 2
+    invalidateBoardPageCache('MobileComm');
+    await act(async () => {
+      (view.container.querySelector('[data-testid="thread-sheet-load-older"]') as HTMLButtonElement).click();
+      await flushMicrotasks(4);
+    });
+    expect(mocks.fetchBoardPage).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1, refresh: true }));
+    expect(view.container.querySelector(`[data-testid="thread-sheet-row-${a4.id}"]`)).toBeTruthy();
+
+    // 4. Reopening the sheet after mid-flight board invalidation cancels the stale-epoch hydrate and starts a fresh fetch
+    let resolveStaleHydrate!: (v: BoardPageResponse) => void;
+    mocks.fetchBoardPage.mockImplementationOnce(
+      () => new Promise<BoardPageResponse>((r) => { resolveStaleHydrate = r; }),
+    );
+    mocks.fetchBoardPage.mockResolvedValueOnce({
+      board: 'MobileComm',
+      page: 1,
+      prevPage: null,
+      nextPage: null,
+      query: 'thread:[討論] 大家換機怎麼轉資料',
+      articles: [a4, a2, a1],
+      pinnedArticles: [],
+    });
+    const callsBeforeStale = mocks.fetchBoardPage.mock.calls.length;
+    act(() => {
+      (view.container.querySelector('[data-testid="thread-sheet-refresh"]') as HTMLButtonElement).click();
+    });
+    act(() => {
+      (view.container.querySelector('[data-testid="thread-sheet-close"]') as HTMLButtonElement).click();
+    });
+    invalidateBoardPageCache('MobileComm');
+    await act(async () => {
+      (view.container.querySelector('[data-testid="reader-thread-chip"]') as HTMLButtonElement).click();
+      await flushMicrotasks(4);
+    });
+    expect(mocks.fetchBoardPage.mock.calls.length).toBe(callsBeforeStale + 2);
+    resolveStaleHydrate({
+      board: 'MobileComm',
+      page: 1,
+      prevPage: null,
+      nextPage: null,
+      query: 'thread:[討論] 大家換機怎麼轉資料',
+      articles: [a4],
+      pinnedArticles: [],
+    });
+    await act(async () => {
+      await flushMicrotasks(4);
+    });
+    expect(view.container.querySelector(`[data-testid="thread-sheet-row-${a1.id}"]`)).toBeTruthy();
+
+    // 5. Hiding the current article closes the sheet and omits reader-more-thread on desktop More menu
+    view.rerender({ article: makeDetail(a2.id, { author: 'u2', authorId: 'u2' }), preferCompactDock: false } as never);
+    act(() => {
+      view.actions().hideArticle('MobileComm', a2.id);
+    });
+    expect(view.container.querySelector('[data-testid="reader-thread-sheet"]')).toBeNull();
+    const headerMore = view.container.querySelector('[data-testid="reader-header-more"]') as HTMLButtonElement | null;
+    expect(headerMore).toBeTruthy();
+    act(() => headerMore!.click());
+    expect(view.container.querySelector('[data-testid="reader-more-thread"]')).toBeNull();
+
+    // 6. Two consecutive mid-flight board invalidations clear the unhydrated seed and surface an inline retry prompt
+    clearThreadNavCache();
+    mocks.fetchBoardPage.mockReset();
+    mocks.fetchBoardPage
+      .mockImplementationOnce(async () => {
+        invalidateBoardPageCache('MobileComm');
+        return {
+          board: 'MobileComm',
+          page: 1,
+          prevPage: null,
+          nextPage: null,
+          query: 'thread:[討論] 大家換機怎麼轉資料',
+          articles: [a4],
+          pinnedArticles: [],
+        };
+      })
+      .mockImplementationOnce(async () => {
+        invalidateBoardPageCache('MobileComm');
+        return {
+          board: 'MobileComm',
+          page: 1,
+          prevPage: null,
+          nextPage: null,
+          query: 'thread:[討論] 大家換機怎麼轉資料',
+          articles: [a4],
+          pinnedArticles: [],
+        };
+      });
+    view.rerender({ article: makeDetail(a4.id, { author: 'u4', authorId: 'u4' }), sameThreadArticles: [a4] });
+    await act(async () => {
+      (view.container.querySelector('[data-testid="reader-thread-chip"]') as HTMLButtonElement).click();
+      await flushMicrotasks(16);
+    });
+    expect(mocks.fetchBoardPage).toHaveBeenCalledTimes(2);
+    expect(view.container.querySelector('[data-testid="thread-sheet-retry-empty"]')).toBeTruthy();
+    expect(view.container.querySelector('[data-testid="thread-sheet-count"]')?.textContent).toBe('0 篇');
+
+    // 7. Non-discrete batched openThreadSheet() settles both stale fetches before React commits the
+    //    seeded snapshot (snapshotRef.current is still null), verifying the functional updater clears it.
+    clearThreadNavCache();
+    mocks.fetchBoardPage.mockReset();
+    mocks.fetchBoardPage
+      .mockImplementationOnce(async () => {
+        invalidateBoardPageCache('MobileComm');
+        return {
+          board: 'MobileComm',
+          page: 1,
+          prevPage: null,
+          nextPage: null,
+          query: 'thread:[討論] 大家換機怎麼轉資料',
+          articles: [a4],
+          pinnedArticles: [],
+        };
+      })
+      .mockImplementationOnce(async () => {
+        invalidateBoardPageCache('MobileComm');
+        return {
+          board: 'MobileComm',
+          page: 1,
+          prevPage: null,
+          nextPage: null,
+          query: 'thread:[討論] 大家換機怎麼轉資料',
+          articles: [a4],
+          pinnedArticles: [],
+        };
+      });
+    let hookApi!: ReturnType<typeof useArticleThreadNav>;
+    const detail4 = makeDetail(a4.id, { author: 'u4', authorId: 'u4' });
+    const seed4 = [a4];
+    const noop = () => {};
+    function HookHarness() {
+      hookApi = useArticleThreadNav({
+        article: detail4,
+        loading: false,
+        isVisible: true,
+        boardMode: false,
+        requiresOver18: false,
+        over18Confirmed: false,
+        isCurrentArticleHidden: false,
+        isPushing: false,
+        readerSearchOpen: false,
+        hasOtherOverlay: false,
+        hasExternalModal: false,
+        scrollEl: null,
+        articleContentEl: null,
+        sameThreadArticles: seed4,
+        attachSwipe: false,
+        onCloseOtherSheets: noop,
+        onNotify: noop,
+      });
+      return null;
+    }
+    const hookHost = document.createElement('div');
+    document.body.appendChild(hookHost);
+    const hookRoot = createRoot(hookHost);
+    try {
+      act(() => {
+        hookRoot.render(React.createElement(HookHarness));
+      });
+      await act(async () => {
+        hookApi.openThreadSheet();
+        await flushMicrotasks(16);
+      });
+      expect(mocks.fetchBoardPage).toHaveBeenCalledTimes(2);
+      expect(hookApi.threadLoading).toBe(false);
+      expect(hookApi.activeSnapshot).toBeNull();
+    } finally {
+      act(() => hookRoot.unmount());
+      hookHost.remove();
+    }
   });
 });

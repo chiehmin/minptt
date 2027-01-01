@@ -217,7 +217,7 @@ export function normalizeThreadTitleText(rawTitle: string | null | undefined): s
   if (!trimmed) return null;
   const base = extractTitleParts(trimmed).cleanTitle.replace(/\s+/g, ' ').trim();
   if (!base) return null;
-  const subject = base.replace(/^\[[^\]]{1,12}\]\s*/, '').trim();
+  const subject = base.replace(/^\[[^\]]{0,12}\]\s*/, '').trim();
   if (!subject) return null;
   return base.toLowerCase();
 }

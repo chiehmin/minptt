@@ -1288,4 +1288,112 @@ describe('useHorizontalSwipe right-edge exclusion, unbound direction yield & zer
 
     h.unmount();
   });
+
+  it('yields at dx=+12 on unbound right direction so same-frame reversal to left cannot dual-lock', () => {
+    const onSwipeLeft = vi.fn();
+    const onDragMove = vi.fn();
+    const h = mountImperative({
+      onSwipeLeft,
+      ignoreUnboundDirections: true,
+      trackReactState: false,
+      onDragMove,
+    });
+
+    act(() => {
+      dispatchSingleTouch(h.el, 'touchstart', 120, 200);
+      vi.advanceTimersByTime(16);
+      dispatchSingleTouch(h.el, 'touchmove', 132, 200); // dx = +12 (useSwipeBack lock threshold)
+      dispatchSingleTouch(h.el, 'touchmove', 40, 200); // dx = -80 same-frame reversal
+      dispatchSingleTouch(h.el, 'touchend', 40, 200);
+    });
+
+    expect(onDragMove).not.toHaveBeenCalled();
+    expect(onSwipeLeft).not.toHaveBeenCalled();
+    h.unmount();
+  });
+
+  it('cleans up dropped touchend on next touchstart, blur, and visibilitychange in imperative mode', () => {
+    const onDragEnd = vi.fn();
+    const h = mountImperative({
+      onSwipeLeft: vi.fn(),
+      ignoreUnboundDirections: true,
+      trackReactState: false,
+      onDragEnd,
+    });
+
+    // 1. Dropped touchend followed by a fresh touchstart
+    act(() => {
+      dispatchSingleTouch(h.el, 'touchstart', 300, 200);
+      dispatchSingleTouch(h.el, 'touchmove', 260, 200);
+      dispatchSingleTouch(h.el, 'touchstart', 280, 200);
+    });
+    expect(onDragEnd).toHaveBeenCalledTimes(1);
+    expect(onDragEnd).toHaveBeenLastCalledWith(false, 'left');
+
+    // 2. Dropped touchend followed by window blur
+    act(() => {
+      dispatchSingleTouch(h.el, 'touchmove', 240, 200);
+      window.dispatchEvent(new Event('blur'));
+    });
+    expect(onDragEnd).toHaveBeenCalledTimes(2);
+    expect(onDragEnd).toHaveBeenLastCalledWith(false, 'left');
+
+    // 3. Dropped touchend followed by document visibilitychange -> hidden
+    const origVis = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+    act(() => {
+      dispatchSingleTouch(h.el, 'touchstart', 300, 200);
+      dispatchSingleTouch(h.el, 'touchmove', 250, 200);
+      Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    if (origVis) {
+      Object.defineProperty(document, 'visibilityState', origVis);
+    } else {
+      Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+    }
+    expect(onDragEnd).toHaveBeenCalledTimes(3);
+    expect(onDragEnd).toHaveBeenLastCalledWith(false, 'left');
+    h.unmount();
+  });
+
+  it('keeps the synthetic click guard armed when enabled flips false right after onSwipeLeft triggers', () => {
+    const child = document.createElement('button');
+    const onClick = vi.fn();
+    child.addEventListener('click', onClick);
+
+    const onSwipeLeft = vi.fn();
+    const baseOpts: Omit<UseHorizontalSwipeOptions, 'target'> = {
+      onSwipeLeft,
+      ignoreUnboundDirections: true,
+      trackReactState: false,
+      enabled: true,
+    };
+    const h = mountImperative(baseOpts);
+    h.el.appendChild(child);
+
+    act(() => {
+      dispatchSingleTouch(h.el, 'touchstart', 300, 200);
+      vi.advanceTimersByTime(30);
+      dispatchSingleTouch(h.el, 'touchmove', 220, 200);
+      dispatchSingleTouch(h.el, 'touchend', 220, 200);
+    });
+    expect(onSwipeLeft).toHaveBeenCalledTimes(1);
+
+    // Flip enabled -> false as when ThreadNavSheet opens synchronously
+    h.rerender({ ...baseOpts, enabled: false });
+
+    // Stray synthetic click inside target must still be swallowed
+    act(() => {
+      child.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    });
+    expect(onClick).not.toHaveBeenCalled();
+
+    // After 350ms guard window expires, clicks pass through again
+    act(() => {
+      vi.advanceTimersByTime(360);
+      child.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    });
+    expect(onClick).toHaveBeenCalledTimes(1);
+    h.unmount();
+  });
 });

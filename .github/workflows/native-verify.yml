@@ -105,6 +105,9 @@ jobs:
     name: Android Emulator Smoke (Offline)
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read
     steps:
       - uses: actions/checkout@v7
 
@@ -154,6 +157,14 @@ jobs:
         # Compiling before launching the emulator avoids CPU contention and Launcher ANRs.
         run: node scripts/verify-android-emu.mjs --build-only --skip-typecheck
 
+      - name: Log in to GitHub Container Registry (for Docker pttbbs)
+        if: inputs.docker_bbs == true
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Run Android Emulator smoke suite
         uses: reactivecircus/android-emulator-runner@v2
         env:
@@ -171,11 +182,7 @@ jobs:
             adb shell settings put global hide_error_dialogs 1 || true
             adb shell settings put secure anr_show_background 0 || true
             node scripts/verify-android-emu.mjs --skip-build --keep-booted
-            if [ "${RUN_DOCKER_BBS}" = "true" ]; then
-              npm run bbs:docker:up
-              node scripts/verify-android-emu.mjs --docker-bbs --skip-typecheck --keep-booted --out-dir artifacts/verify-android/docker-classic || { npm run bbs:docker:down; exit 1; }
-              npm run bbs:docker:down
-            fi
+            test "${RUN_DOCKER_BBS}" != "true" || (trap 'npm run bbs:docker:down || true' EXIT; npm run bbs:docker:up && node scripts/verify-android-emu.mjs --docker-bbs --skip-typecheck --keep-booted --out-dir artifacts/verify-android/docker-classic)
             test "${RUN_LIVE_HTTP}" != "true" || node scripts/verify-android-emu.mjs --live-http --skip-typecheck --keep-booted --warn-on-ip-block
 
       - name: Tear down Docker pttbbs (if started)

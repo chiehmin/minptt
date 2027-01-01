@@ -2075,6 +2075,24 @@ describe('BBS 24x80 bottom-line prompt detection', () => {
     expect(
       detectMailSendRejection(makeScreen({ 23: ' 您保存信件數目 205 超出上限 200, 請整理' })),
     ).toContain('超出上限');
+    // Real pttbbs `vmsg(err_uid)` row-23 overlay when sendMail targets a non-existent user:
+    const errUidScreen = makeScreen({
+      0: '【站內寄信】',
+      1: '請輸入使用者代號: nosuchuser99',
+      23: ' ◆ 這裡沒有這個人啦！                                          [按任意鍵繼續]',
+    });
+    expect(detectMailSendRejection(errUidScreen)).toBe('找不到收件人，無法寄出');
+    expect(isMailComposePrompt(errUidScreen)).toBe(false);
+    // Subject row containing the same phrase must NOT trigger a false recipient rejection:
+    expect(
+      detectMailSendRejection(
+        makeScreen({
+          0: '【站內寄信】',
+          1: '收信人：alice',
+          2: '主題：這裡沒有這個人',
+        }),
+      ),
+    ).toBeNull();
   });
 
   it('detects empty vs non-empty Nest single-line and multiline comment editors (#18)', () => {

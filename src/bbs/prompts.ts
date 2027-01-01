@@ -525,7 +525,11 @@ export function detectMailSendRejection(lines: string[]): string | null {
   if (topBottom.includes('信箱已滿') || topBottom.includes('對方信箱已滿')) {
     return '對方信箱已滿，無法寄出';
   }
-  if (topBottom.includes('無此使用者') || topBottom.includes('查無此人')) {
+  if (
+    topBottom.includes('無此使用者') ||
+    topBottom.includes('查無此人') ||
+    bottom.includes('這裡沒有這個人')
+  ) {
     return '找不到收件人，無法寄出';
   }
   if (topBottom.includes('拒絕') || topBottom.includes('拒收') || topBottom.includes('壞人名單')) {

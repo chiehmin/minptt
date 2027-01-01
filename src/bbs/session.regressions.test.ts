@@ -5721,5 +5721,69 @@ describe('PttBbsSession protocol state machine (regressions)', () => {
         env.restore();
       }
     });
+
+    it('rejects sendMail immediately on real pttbbs err_uid row-23 prompt (這裡沒有這個人啦！) without 5s timeout', async () => {
+      const sent: string[] = [];
+      let stage: 'login_user' | 'login_pass' | 'main' | 'mail_menu' | 'ask_user' | 'err_uid' = 'login_user';
+      const env = installMockWs((raw, ws) => {
+        sent.push(raw);
+        if (stage === 'login_user' && raw.includes(',')) {
+          stage = 'login_pass';
+          ws.emitScreen({ 20: '請輸入您的密碼：' });
+        } else if (stage === 'login_pass') {
+          stage = 'main';
+          ws.emitScreen(MAIN_MENU_SCREEN);
+        } else if (stage === 'main' && raw.startsWith('m')) {
+          stage = 'mail_menu';
+          ws.emitScreen({
+            0: '【私人信件區】                     新批踢踢',
+            12: '> (R)ead          我的信箱',
+            13: '  (S)end          站內寄信',
+            23: ' 電子郵件  (←)回到上層 (h)說明',
+          });
+        } else if (stage === 'mail_menu' && raw.startsWith('s')) {
+          stage = 'ask_user';
+          ws.emitScreen({
+            0: '【站內寄信】',
+            1: '請輸入使用者代號:',
+          });
+        } else if (stage === 'ask_user' && raw.startsWith('nosuchuser99')) {
+          stage = 'err_uid';
+          ws.emitScreen({
+            0: '【站內寄信】',
+            1: '請輸入使用者代號: nosuchuser99',
+            23: ' ◆ 這裡沒有這個人啦！                                          [按任意鍵繼續]',
+          });
+        } else if (stage === 'err_uid' && raw === ' ') {
+          stage = 'mail_menu';
+          ws.emitScreen({
+            0: '【私人信件區】                     新批踢踢',
+            13: '> (S)end          站內寄信',
+            23: ' 電子郵件  (←)回到上層 (h)說明',
+          });
+        } else if (stage === 'mail_menu' && (raw === '\x1b[D' || raw === 'q' || raw === 'e')) {
+          stage = 'main';
+          ws.emitScreen(MAIN_MENU_SCREEN);
+        }
+      });
+      const session = new PttBbsSession();
+      try {
+        const loginP = session.login('testertwo', 'secret', { remember: false });
+        await new Promise((r) => setTimeout(r, 10));
+        env.getWs().emitScreen({ 20: '請輸入代號，或以 guest 參觀：' });
+        await loginP;
+
+        const t0 = Date.now();
+        await expect(
+          session.sendMail({ to: 'nosuchuser99', subject: '測試', body: '內文', saveCopy: false }),
+        ).rejects.toThrow('找不到收件人，無法寄出');
+        expect(Date.now() - t0).toBeLessThan(1_500);
+        expect(sent).toContain(' ');
+        expect(session.getSnapshot().status).toBe('logged_in');
+      } finally {
+        session.disconnect(false);
+        env.restore();
+      }
+    });
   });
 });

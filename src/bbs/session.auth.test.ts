@@ -63,6 +63,7 @@ import {
 } from './session';
 import { base64ToBytes, bytesToBase64 } from '../native/pttNative';
 import {
+  createFastIt,
   BOARD_LIST_SCREEN,
   FakePttWebSocket,
   installMockWs,
@@ -70,10 +71,13 @@ import {
   MAIN_MENU_SCREEN,
 } from './sessionTestHelpers';
 
+const fastIt = createFastIt(it, vi);
+
 describe('PttBbsSession protocol state machine (auth & concurrency)', () => {
   let cleanup: (() => void) | null = null;
 
   afterEach(() => {
+    vi.useRealTimers();
     cleanup?.();
     cleanup = null;
     nativeBridge.isNative = false;
@@ -250,7 +254,7 @@ describe('PttBbsSession protocol state machine (auth & concurrency)', () => {
       };
     }
 
-    it('transitions cleanly across all 4 accountStates, hydrates savedUsername safely, and wipes on wrong password or explicit logout', async () => {
+    fastIt('transitions cleanly across all 4 accountStates, hydrates savedUsername safely, and wipes on wrong password or explicit logout', async () => {
       let stage: 'login_user' | 'login_pass' | 'main' = 'login_user';
       let failNextConnect = false;
       let wrongPasswordMode = false;
@@ -445,7 +449,7 @@ describe('PttBbsSession protocol state machine (auth & concurrency)', () => {
       expect(env.storageMap.get('minptt_bbs_saved_user')).toBeUndefined();
     });
 
-    it('auto-waits for reconnect on favorite mutations and BBS actions (moveFavoriteBoard & fetchMailList) with clear statusMessage phases', async () => {
+    fastIt('auto-waits for reconnect on favorite mutations and BBS actions (moveFavoriteBoard & fetchMailList) with clear statusMessage phases', async () => {
       let stage: 'login_user' | 'login_pass' | 'main' | 'fav' | 'move_prompt' | 'mail_menu' | 'inbox' =
         'login_user';
       const favBoards = ['Gossiping', 'C_Chat', 'Stock'];
@@ -660,7 +664,7 @@ describe('PttBbsSession protocol state machine (auth & concurrency)', () => {
       expect(remaining).toBe(0);
     });
 
-    it('runs full native offline_ready -> auto-reconnect (duplicate + wrong attempt + unfinished draft + anykey) -> post -> editTitle -> push -> delete E2E', async () => {
+    fastIt('runs full native offline_ready -> auto-reconnect (duplicate + wrong attempt + unfinished draft + anykey) -> post -> editTitle -> push -> delete E2E', async () => {
       let stage:
         | 'login_user'
         | 'login_pass'
@@ -1368,7 +1372,7 @@ describe('PttBbsSession protocol state machine (auth & concurrency)', () => {
       expect(env.storageMap.get('minptt_bbs_saved_accounts')).toBeUndefined();
     });
 
-    it('supports multi-account MRU ordering, switchAccount with cache clearing, removeSavedAccount, targeted wrong-password removal, and per-account DDoS cooldown isolation', async () => {
+    fastIt('supports multi-account MRU ordering, switchAccount with cache clearing, removeSavedAccount, targeted wrong-password removal, and per-account DDoS cooldown isolation', async () => {
       let stage: 'login_user' | 'login_pass' | 'main' | 'fav' | 'mail_menu' | 'inbox' = 'login_user';
       let currentLoginUser = '';
       let connectCount = 0;
@@ -1603,7 +1607,7 @@ describe('PttBbsSession protocol state machine (auth & concurrency)', () => {
       coldSessionB.disconnect(true);
     });
 
-    it('isolates failed switchAccount / manual login errors and per-account cooldowns so cmturtle DDoS never bleeds onto gorilla1234', async () => {
+    fastIt('isolates failed switchAccount / manual login errors and per-account cooldowns so cmturtle DDoS never bleeds onto gorilla1234', async () => {
       let stage: 'login_user' | 'login_pass' | 'main' = 'login_user';
       let currentLoginUser = '';
       let connectCount = 0;
@@ -1968,7 +1972,7 @@ describe('PttBbsSession protocol state machine (auth & concurrency)', () => {
       }
     });
 
-    it('rejects queued userA ops on switchAccount(userB) and prevents cache poisoning during ensureMainMenu (Issue #13)', async () => {
+    fastIt('rejects queued userA ops on switchAccount(userB) and prevents cache poisoning during ensureMainMenu (Issue #13)', async () => {
       let activeUser = 'userA';
       let stage = 'login_user';
       let releaseFirstOp: (() => void) | null = null;
@@ -2267,7 +2271,7 @@ describe('PttBbsSession protocol state machine (auth & concurrency)', () => {
       expect(sentAll).toContain('\x03');
     });
 
-    it('edits article title via T (row 22 標題： -> Ctrl-Y -> new title -> 確定(Y/N)?[n] -> y), validates limits, and handles permission denial', async () => {
+    fastIt('edits article title via T (row 22 標題： -> Ctrl-Y -> new title -> 確定(Y/N)?[n] -> y), validates limits, and handles permission denial', async () => {
       let stage: 'login_user' | 'login_pass' | 'main' | 'select_board' | 'board' | 'edit_title' | 'edit_confirm' =
         'login_user';
       let mode: 'ok' | 'not_author' | 'locked' = 'ok';
@@ -2401,16 +2405,13 @@ describe('PttBbsSession protocol state machine (auth & concurrency)', () => {
 
       // 4. Silent non-author DONOTHING rejection
       mode = 'not_author';
-      vi.useFakeTimers();
-      const denyP = session.editArticleTitle({
-        board: 'Test',
-        aid: '#1Kd-77xF',
-        title: '[測試] NotAuthor',
-      });
-      const denyErr = denyP.catch((e) => e as Error);
-      await vi.advanceTimersByTimeAsync(6_000);
-      vi.useRealTimers();
-      const err = await denyErr;
+      const err = await session
+        .editArticleTitle({
+          board: 'Test',
+          aid: '#1Kd-77xF',
+          title: '[測試] NotAuthor',
+        })
+        .catch((e) => e as Error);
       expect(err).toBeInstanceOf(Error);
       expect((err as Error).message).toContain('無法修改標題，請確認您為該篇文章作者');
       expect(session.getSnapshot().status).toBe('logged_in');
@@ -2418,7 +2419,7 @@ describe('PttBbsSession protocol state machine (auth & concurrency)', () => {
       session.disconnect(false);
     });
 
-    it('edits article body via E (vedit) preserving header, body dividers, origin footer, and pushes on both short and multi-screen posts', async () => {
+    fastIt('edits article body via E (vedit) preserving header, body dividers, origin footer, and pushes on both short and multi-screen posts', async () => {
       let stage: 'login_user' | 'login_pass' | 'main' | 'select_board' | 'board' | 'vedit' | 'save_menu' =
         'login_user';
       let mode: 'ok' | 'not_author' = 'ok';
@@ -2614,16 +2615,13 @@ describe('PttBbsSession protocol state machine (auth & concurrency)', () => {
 
       // 3. Permission denial when not author (E produces no screen change)
       mode = 'not_author';
-      vi.useFakeTimers();
-      const denyP = session.editArticleBody({
-        board: 'Test',
-        aid: '#1Kd-77xF',
-        body: 'Should fail',
-      });
-      const denyErr = denyP.catch((e) => e as Error);
-      await vi.advanceTimersByTimeAsync(6_000);
-      vi.useRealTimers();
-      const err = await denyErr;
+      const err = await session
+        .editArticleBody({
+          board: 'Test',
+          aid: '#1Kd-77xF',
+          body: 'Should fail',
+        })
+        .catch((e) => e as Error);
       expect(err).toBeInstanceOf(Error);
       expect((err as Error).message).toContain('無法編輯內文，請確認您為該篇文章作者');
 

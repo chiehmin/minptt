@@ -1,6 +1,7 @@
 package dev.cmwang.minptt;
 
 import android.content.Intent;
+import android.content.pm.ApplicationInfo;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -95,6 +96,9 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        boolean isDebuggable = (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+        // Inspect the original intent before stripStaleDeepLinkIntent rewrites ACTION_VIEW -> ACTION_MAIN.
+        PttNativeDebugLoopback.configureFromIntent(getIntent(), isDebuggable, savedInstanceState != null);
         // Prevent Android Recents and Activity recreation (e.g. fontScale change) from replaying a stale ACTION_VIEW deep link.
         stripStaleDeepLinkIntent(getIntent(), savedInstanceState != null);
         registerPlugin(PttNativePlugin.class);

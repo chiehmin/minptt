@@ -18,11 +18,12 @@ description: >-
 
 `npm run verify:ui` runs inside desktop Headless Chrome CDP and cannot compile Swift/Java, verify `PttNative` plugin registration (`SceneDelegate` / `MainActivity`), test Apple Keychain / `AndroidKeyStore`, test real `saveImage` (`PHPhotoLibrary` vs. Android `MediaStore`), catch `WKWebView` / Android `WebView` quirks, or test iPhone Duo / iOS Dynamic Type / Android `KEYCODE_BACK` / native `connectNative` WebSocket token correlation.
 
-## 1. Three Verification Modes
+## 1. Four Verification Modes
 
 | Mode | Commands | Network / PTT | When to Run |
 | :--- | :--- | :--- | :--- |
 | **Offline (default)** | `npm run verify:ios` / `npm run verify:android` | **0 network, 0 BBS logins** (bundled `demo-snapshot.json` + golden fixtures; `DemoBanner` hidden) | Mandatory after any `ios/`, `android/`, `src/native/`, `capacitor.config.ts`, `connectNative`, or native-only CSS/hook edit. |
+| **Isolated Test Site (`--docker-bbs`)** | `npm run verify:ios:docker` / `npm run verify:android:docker` (add `-- --profile nest` or `-- --mock-bbs`) | **100% loopback `127.0.0.1` only, 0 formal PTT hits** (routes `https://www.ptt.cc` & `wss://ws.ptt.cc/bbs` via debug-only `#if DEBUG` / `src/debug/` transport rewrite to `scripts/lib/ptt-test-site.mjs` ↔ local Docker `pttbbs` `:3023`; never touches `liveGuard`) | Whenever verifying real native `PttNative` HTTP HTML parsing, Over-18 redirects, `Origin` pinning, or full post/push/edit/delete/favorites/mail flows on iOS/Android. Pass `--mock-bbs` only to smoke-test the native bridge when Docker is absent locally (clearly tagged `isMock: true`). |
 | **Live HTTPS (`--live-http`)** | `npm run verify:ios:live` / `npm run verify:android:live` | Stateless `www.ptt.cc` HTTPS + `cmwang.dev/minptt/apple-touch-icon.png` (`7.2 KB`), **0 BBS logins, 0 writes** | **ONLY** when modifying `saveImage`, `httpGet`, TLS/cookies, `over18`, or `www.ptt.cc` parsing (or explicitly asked). Do NOT run reflexively on unrelated changes. |
 | **Live BBS (`--live-bbs`)** | `npm run verify:ios:live-bbs -- --scope=readonly` / `verify:android:live-bbs` | **Strictly 1 native BBS login, readonly only** (shares `src/bbs/liveGuard.ts` **24h cooldown** & **`1/h`, `1/24h`** budget; write scopes & `PTT_LIVE_FORCE=1` permanently disabled) | **NEVER agent-initiated.** Human-only when explicitly requested for that exact single device after `npm run test:live:status` is `READY`. **NEVER** run in CI, retry loops, `--all-devices`, or back-to-back iOS + Android on the same day. |
 
@@ -60,7 +61,7 @@ npm run verify:android:live-bbs -- --scope=readonly   # same on Android Emulator
    - Real WebView rendering & zero horizontal overflow across Hot Articles (Dark), Boards, NBA `[BOX ]` (`M.1798265140.A.C62`) auto 80-col Board Mode (`.ptt-board-mode`), and Settings (Light theme toggle + Bug Report `BottomSheet` open / `Escape` close + restore Dark & Hot root).
    - Android additionally sends `adb shell input keyevent KEYCODE_BACK` at the root screen and asserts the app stays alive (double-back-to-exit).
    - Zero uncaught `window.error` or `unhandledrejection`.
-   - Saves `report.json`, console/logcat logs, and PNG screenshots (`01-hot-dark.png`, `02-nba-board-mode.png`, `03-settings-light.png`, `04-bug-report-light.png`) under `artifacts/verify-ios/<device>/` or `artifacts/verify-android/<device>/`. **Always inspect changed screenshots with `read_file`.**
+   - Saves `report.json`, console/logcat logs, and PNG screenshots (`01-hot-dark.png`, `02-nba-board-mode.png`, `03-settings-light.png`, `04-bug-report-light.png` in offline/live modes; `01-docker-optimistic-404.png`, `02-docker-tombstone.png` in `--docker-bbs` mode) under `artifacts/verify-ios/<device>/` or `artifacts/verify-android/<device>/`. **Always inspect changed screenshots with `read_file` (or batched `npm run ui:triage` contact sheets).**
 2. **Additional in `--live-http` / `--live-bbs`**:
    - Built with `VITE_DEMO_MODE=false` (authentic native UI; Bug Report preview asserts real iOS/iPadOS/Android platform, NOT Demo).
    - Real `PttNative.httpGet('https://www.ptt.cc/bbs/hotboards.html')` → HTTP 200.

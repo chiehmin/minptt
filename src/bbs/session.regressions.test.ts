@@ -64,6 +64,7 @@ import {
 } from './session';
 import { base64ToBytes, bytesToBase64 } from '../native/pttNative';
 import {
+  createFastIt,
   BOARD_LIST_SCREEN,
   FakePttWebSocket,
   installMockWs,
@@ -71,10 +72,13 @@ import {
   MAIN_MENU_SCREEN,
 } from './sessionTestHelpers';
 
+const fastIt = createFastIt(it, vi);
+
 describe('PttBbsSession protocol state machine (regressions)', () => {
   let cleanup: (() => void) | null = null;
 
   afterEach(() => {
+    vi.useRealTimers();
     cleanup?.();
     cleanup = null;
     nativeBridge.isNative = false;
@@ -700,7 +704,7 @@ describe('PttBbsSession protocol state machine (regressions)', () => {
       }
     });
 
-    it('waits for multi-packet k arrival past 4 pinned posts, detects row-22 pressanykey AID errors, falls back via $ + Q for freshly published posts, verifies 0-byte redraw via Q, and cancels with bare Ctrl-C', async () => {
+    fastIt('waits for multi-packet k arrival past 4 pinned posts, detects row-22 pressanykey AID errors, falls back via $ + Q for freshly published posts, verifies 0-byte redraw via Q, and cancels with bare Ctrl-C', async () => {
       let stage = 'login_user';
       let cursorRow = 8; // 4 pinned posts at rows 5..8, regular posts at rows 3 (demo) & 4 (bob)
       let aidBehavior: 'not_found_row22' | 'invalid_row22' | 'unavailable_row22' | 'hang_prompt' | 'silent_noop' =
@@ -1513,7 +1517,7 @@ describe('PttBbsSession protocol state machine (regressions)', () => {
       env4.restore();
     });
 
-    it('v0.5.3 follow-up: ensureMainMenu avoids Ctrl-U on Favorites/any-key/partial mail reader, tryAutoLogin clears pendingRememberCreds, cancelPendingAuth preserves session, and fetchOlderMails marks shifted cache stale', async () => {
+    fastIt('v0.5.3 follow-up: ensureMainMenu avoids Ctrl-U on Favorites/any-key/partial mail reader, tryAutoLogin clears pendingRememberCreds, cancelPendingAuth preserves session, and fetchOlderMails marks shifted cache stale', async () => {
       // 1. ensureMainMenu on Favorites with 主題： / 收信人： sends KEY_LEFT, never Ctrl-U or Ctrl-C
       const favSent: string[] = [];
       let envFav!: ReturnType<typeof setupNativeTestHarness>;
@@ -1905,7 +1909,7 @@ describe('PttBbsSession protocol state machine (regressions)', () => {
       env9.restore();
     });
 
-    it('v0.5.3 Option A: supersedes concurrent loginSavedAccount, blocks rate_limit cooldown, guards 2FA/kick with activeLoginPromise, cancels removed pending account, and detects disjoint fetchOlderMails shrink', async () => {
+    fastIt('v0.5.3 Option A: supersedes concurrent loginSavedAccount, blocks rate_limit cooldown, guards 2FA/kick with activeLoginPromise, cancels removed pending account, and detects disjoint fetchOlderMails shrink', async () => {
       // 1. Newer loginSavedAccount('bob') supersedes earlier pending loginSavedAccount('alice')
       //    while alice's loadCredentials IPC is still unresolved, avoiding any wasted alice WS.
       let resolveAliceCreds!: (v: { username: string; password: string }) => void;
@@ -3437,7 +3441,7 @@ describe('PttBbsSession protocol state machine (regressions)', () => {
       }
     });
 
-    it('APP-1, UI-8 & UI-9: reconnectNow preserves 2FA/kick prompt, connectNative emits connecting before IPC awaits, and moveFavoriteBoard splices across folders', async () => {
+    fastIt('APP-1, UI-8 & UI-9: reconnectNow preserves 2FA/kick prompt, connectNative emits connecting before IPC awaits, and moveFavoriteBoard splices across folders', async () => {
       // APP-1 & UI-8 (native mode)
       const nativeEnv = installMockWs(() => {});
       const nativeStorage = new Map<string, string>([
@@ -3700,7 +3704,7 @@ describe('PttBbsSession protocol state machine (regressions)', () => {
       expect(qCount).toBe(1);
     });
 
-    it('fails fast when MAIL submenu chkmailbox() blocks leaving and still allows enterMailInbox() to re-enter directly (#49)', async () => {
+    fastIt('fails fast when MAIL submenu chkmailbox() blocks leaving and still allows enterMailInbox() to re-enter directly (#49)', async () => {
       let stage: 'user' | 'pass' | 'main' | 'mail_menu' | 'mail_menu_warn' | 'inbox' = 'user';
       let leftAttempts = 0;
 
@@ -5181,7 +5185,7 @@ describe('PttBbsSession protocol state machine (regressions)', () => {
   });
 
   describe('PTT Favorites native separators (FAVT_LINE)', () => {
-    it('adds separators before/after boards (including append-at-bottom via L + M), handles limit vmsg, preserves folder items, and safely removes separators with fingerprint & cursor guards', async () => {
+    fastIt('adds separators before/after boards (including append-at-bottom via L + M), handles limit vmsg, preserves folder items, and safely removes separators with fingerprint & cursor guards', async () => {
       type MockItem =
         | { kind: 'board'; board: string }
         | { kind: 'separator' }
@@ -5494,7 +5498,7 @@ describe('PttBbsSession protocol state machine (regressions)', () => {
       }
     });
 
-    it('rejects anonymous=false on trailing-dot Anonymous. and skips captureLatestPublishedMeta on anonymous=true', async () => {
+    fastIt('rejects anonymous=false on trailing-dot Anonymous. and skips captureLatestPublishedMeta on anonymous=true', async () => {
       let stage = 'login_user';
       let sentQ = false;
       const runPost = async (anonymous: boolean, shown: string) => {
@@ -5586,7 +5590,7 @@ describe('PttBbsSession protocol state machine (regressions)', () => {
       expect(sentQ).toBe(false);
     });
 
-    it('pushArticle does not resolve on transiently cleared row 23 before rejection vmsg', async () => {
+    fastIt('pushArticle does not resolve on transiently cleared row 23 before rejection vmsg', async () => {
       let stage = 'login_user';
       const env = installMockWs((text, ws) => {
         if (stage === 'login_user' && text.includes(',')) {
@@ -5645,7 +5649,7 @@ describe('PttBbsSession protocol state machine (regressions)', () => {
       }
     });
 
-    it('editArticleBody refuses to skip mismatched boundary lines when originalBody is stale', async () => {
+    fastIt('editArticleBody refuses to skip mismatched boundary lines when originalBody is stale', async () => {
       let stage = 'login_user';
       let ctrlYCount = 0;
       const env = installMockWs((text, ws) => {

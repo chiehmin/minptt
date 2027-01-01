@@ -8,6 +8,10 @@ const mocks = vi.hoisted(() => ({
   openBrowser: vi.fn<(opts: { url: string }) => Promise<void>>(),
   share: vi.fn(),
   copyToClipboard: vi.fn(),
+  cancelHttpRequest: vi.fn(),
+  getDeviceInfo: vi.fn(),
+  getAppLinkStatus: vi.fn(),
+  openAppLinkSettings: vi.fn(),
 }));
 
 vi.mock('@capacitor/core', () => ({
@@ -20,16 +24,35 @@ vi.mock('@capacitor/core', () => ({
     openBrowser: (opts: { url: string }) => mocks.openBrowser(opts),
     share: (opts: unknown) => mocks.share(opts),
     copyToClipboard: (opts: unknown) => mocks.copyToClipboard(opts),
+    cancelHttpRequest: (opts: unknown) => mocks.cancelHttpRequest(opts),
+    getDeviceInfo: () => mocks.getDeviceInfo(),
+    getAppLinkStatus: () => mocks.getAppLinkStatus(),
+    openAppLinkSettings: () => mocks.openAppLinkSettings(),
   }),
 }));
 
-import { deriveImageFilename, openExternalUrl, saveImageNative, shareArticleNative } from './pttNative';
+import {
+  base64ToBytes,
+  bytesToBase64,
+  cancelNativeHttpRequest,
+  copyTextNative,
+  deriveImageFilename,
+  getAndroidAppLinkStatus,
+  getNativeDeviceInfo,
+  getNativePlatform,
+  isPttWebUrl,
+  openAndroidAppLinkSettings,
+  openExternalUrl,
+  saveImageNative,
+  shareArticleNative,
+} from './pttNative';
 
 describe('deriveImageFilename & saveImageNative', () => {
   const origFetch = globalThis.fetch;
   const origOpen = window.open;
   const origCreateObjectUrl = URL.createObjectURL;
   const origRevokeObjectUrl = URL.revokeObjectURL;
+  const origClipboardDesc = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
 
   beforeEach(() => {
     mocks.isNativePlatform.mockReset().mockReturnValue(false);
@@ -38,6 +61,10 @@ describe('deriveImageFilename & saveImageNative', () => {
     mocks.openBrowser.mockReset().mockResolvedValue(undefined);
     mocks.share.mockReset();
     mocks.copyToClipboard.mockReset();
+    mocks.cancelHttpRequest.mockReset();
+    mocks.getDeviceInfo.mockReset();
+    mocks.getAppLinkStatus.mockReset();
+    mocks.openAppLinkSettings.mockReset();
     window.open = vi.fn();
   });
 
@@ -46,6 +73,11 @@ describe('deriveImageFilename & saveImageNative', () => {
     window.open = origOpen;
     URL.createObjectURL = origCreateObjectUrl;
     URL.revokeObjectURL = origRevokeObjectUrl;
+    if (origClipboardDesc) {
+      Object.defineProperty(navigator, 'clipboard', origClipboardDesc);
+    } else {
+      delete (navigator as unknown as { clipboard?: unknown }).clipboard;
+    }
     vi.useRealTimers();
   });
 
@@ -227,5 +259,95 @@ describe('deriveImageFilename & saveImageNative', () => {
       '_blank',
       'noopener,noreferrer',
     );
+
+    // Non-http schemes are ignored completely
+    mocks.openBrowser.mockClear();
+    await openExternalUrl('javascript:alert(1)');
+    expect(mocks.openBrowser).not.toHaveBeenCalled();
+  });
+
+  it('covers device info, app-link status/settings, cancellation, clipboard, web share, and base64 helpers', async () => {
+    expect(getNativePlatform()).toBe('web');
+    expect(isPttWebUrl('https://www.ptt.cc/bbs/NBA/index.html')).toBe(true);
+    expect(isPttWebUrl('http://ptt.cc/bbs/NBA/index.html')).toBe(true);
+    expect(isPttWebUrl('https://evil.example/')).toBe(false);
+    expect(isPttWebUrl('ftp://www.ptt.cc/')).toBe(false);
+    expect(isPttWebUrl('not-a-url')).toBe(false);
+
+    // Web no-ops
+    cancelNativeHttpRequest('req-1');
+    expect(mocks.cancelHttpRequest).not.toHaveBeenCalled();
+    expect(await getNativeDeviceInfo()).toBeNull();
+    expect(await getAndroidAppLinkStatus()).toBeNull();
+    expect(await openAndroidAppLinkSettings()).toBeNull();
+
+    // Native helpers
+    mocks.isNativePlatform.mockReturnValue(true);
+    mocks.getPlatform.mockReturnValue('android');
+    cancelNativeHttpRequest('  ');
+    expect(mocks.cancelHttpRequest).not.toHaveBeenCalled();
+    mocks.cancelHttpRequest.mockRejectedValueOnce(new Error('boom'));
+    cancelNativeHttpRequest(' req-2 ');
+    expect(mocks.cancelHttpRequest).toHaveBeenCalledWith({ requestId: 'req-2' });
+
+    mocks.getDeviceInfo.mockResolvedValueOnce({ platform: 'android', model: 'Pixel 8', manufacturer: 'Google' });
+    expect(await getNativeDeviceInfo()).toEqual({ platform: 'android', model: 'Pixel 8', manufacturer: 'Google' });
+    mocks.getDeviceInfo.mockResolvedValueOnce({ platform: 'ios', model: '  ' });
+    expect(await getNativeDeviceInfo()).toBeNull();
+    mocks.getDeviceInfo.mockRejectedValueOnce(new Error('fail'));
+    expect(await getNativeDeviceInfo()).toBeNull();
+
+    mocks.getAppLinkStatus.mockResolvedValueOnce({
+      supported: true,
+      linkHandlingAllowed: true,
+      enabled: false,
+      allEnabled: false,
+      enabledDomains: ['www.ptt.cc', 42],
+    });
+    expect(await getAndroidAppLinkStatus()).toEqual({
+      supported: true,
+      linkHandlingAllowed: true,
+      enabled: false,
+      allEnabled: false,
+      enabledDomains: ['www.ptt.cc'],
+    });
+    mocks.getAppLinkStatus.mockRejectedValueOnce(new Error('err'));
+    expect(await getAndroidAppLinkStatus()).toBeNull();
+
+    mocks.openAppLinkSettings.mockResolvedValueOnce({ target: 'open_by_default' });
+    expect(await openAndroidAppLinkSettings()).toBe('open_by_default');
+    mocks.openAppLinkSettings.mockResolvedValueOnce({});
+    expect(await openAndroidAppLinkSettings()).toBe('app_details');
+    mocks.openAppLinkSettings.mockRejectedValueOnce(new Error('err'));
+    expect(await openAndroidAppLinkSettings()).toBeNull();
+
+    // Clipboard native success & fallback
+    mocks.copyToClipboard.mockResolvedValueOnce({ copied: true });
+    expect(await copyTextNative('hi')).toBe(true);
+    mocks.copyToClipboard.mockRejectedValueOnce(new Error('no'));
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    expect(await copyTextNative('fallback')).toBe(true);
+    expect(writeText).toHaveBeenCalledWith('fallback');
+
+    // Share fallback to clipboard when native share throws non-cancel error
+    mocks.share.mockRejectedValueOnce(new Error('failed'));
+    mocks.copyToClipboard.mockResolvedValueOnce({ copied: true });
+    expect(await shareArticleNative({ title: 'T', url: 'https://www.ptt.cc/bbs/Test/M.1.A.1.html' })).toBe('copied');
+
+    // Remaining saveImage error codes
+    for (const [code, msg] of [
+      ['UNSUPPORTED_CONTENT_TYPE', '不支援此圖片格式'],
+      ['REQUEST_TIMEOUT', '下載逾時，請稍後再試'],
+      ['FORBIDDEN_REDIRECT', '不支援此圖片來源網址'],
+      ['PRESENTATION_BUSY', '已有另一個儲存視窗開啟中'],
+      ['UNKNOWN', '儲存圖片失敗，請稍後再試'],
+    ] as const) {
+      mocks.saveImage.mockRejectedValueOnce(Object.assign(new Error('x'), { code }));
+      expect((await saveImageNative('https://example.com/a.png')).message).toBe(msg);
+    }
+
+    const raw = new Uint8Array([0, 1, 2, 127, 128, 255]);
+    expect(Array.from(base64ToBytes(bytesToBase64(raw)))).toEqual([0, 1, 2, 127, 128, 255]);
   });
 });

@@ -322,6 +322,84 @@ extension PttNativePlugin {
         return Self.isAllowedHttpUrl(url)
     }
 
+    static func hasRawUserInfo(_ rawUrl: String) -> Bool {
+        let trimmed = rawUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let schemeRange = trimmed.range(of: "://") else {
+            if trimmed.hasPrefix("//") {
+                let after = trimmed.dropFirst(2)
+                let endIdx = after.firstIndex(where: { $0 == "/" || $0 == "?" || $0 == "#" }) ?? after.endIndex
+                return after[..<endIdx].contains("@")
+            }
+            return false
+        }
+        let after = trimmed[schemeRange.upperBound...]
+        let endIdx = after.firstIndex(where: { $0 == "/" || $0 == "?" || $0 == "#" }) ?? after.endIndex
+        return after[..<endIdx].contains("@")
+    }
+
+    #if DEBUG
+    /// Debug-only loopback port (`1024..65535`) injected exclusively via
+    /// `SIMCTL_CHILD_MINPTT_DEBUG_LOOPBACK_PORT` by `scripts/verify-ios-sim.mjs --docker-bbs`.
+    /// Compiled out completely in Release builds. Never relaxes `isAllowedHttpUrl` / `isAllowedWsUrl`.
+    /// Fails closed (returns `nil`) if rewriting fails while loopback mode is active.
+    static func debugLoopbackPort() -> Int? {
+        guard let raw = ProcessInfo.processInfo.environment["MINPTT_DEBUG_LOOPBACK_PORT"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+              let port = Int(raw),
+              port >= 1024 && port <= 65535 else {
+            return nil
+        }
+        return port
+    }
+
+    static func rewriteHttpUrlForDebugLoopback(_ url: URL) -> URL? {
+        guard let port = debugLoopbackPort() else { return url }
+        guard var comps = URLComponents(url: url, resolvingAgainstBaseURL: true) else {
+            return nil
+        }
+        comps.scheme = "http"
+        comps.host = "127.0.0.1"
+        comps.port = port
+        return comps.url
+    }
+
+    static func rewriteWsUrlForDebugLoopback(_ url: URL) -> URL? {
+        guard let port = debugLoopbackPort() else { return url }
+        guard var comps = URLComponents(url: url, resolvingAgainstBaseURL: true) else {
+            return nil
+        }
+        comps.scheme = "ws"
+        comps.host = "127.0.0.1"
+        comps.port = port
+        return comps.url
+    }
+
+    static func isAllowedDebugLoopbackRedirect(_ url: URL) -> Bool {
+        guard let port = debugLoopbackPort() else { return false }
+        return url.scheme?.lowercased() == "http"
+            && url.host == "127.0.0.1"
+            && url.port == port
+            && url.user == nil
+            && url.password == nil
+    }
+
+    static func restoreLogicalPttUrl(_ url: URL) -> String {
+        guard isAllowedDebugLoopbackRedirect(url),
+              var comps = URLComponents(url: url, resolvingAgainstBaseURL: true) else {
+            return url.absoluteString
+        }
+        comps.scheme = "https"
+        comps.host = "www.ptt.cc"
+        comps.port = nil
+        return comps.url?.absoluteString ?? url.absoluteString
+    }
+    #else
+    static func rewriteHttpUrlForDebugLoopback(_ url: URL) -> URL? { return url }
+    static func rewriteWsUrlForDebugLoopback(_ url: URL) -> URL? { return url }
+    static func isAllowedDebugLoopbackRedirect(_ url: URL) -> Bool { return false }
+    static func restoreLogicalPttUrl(_ url: URL) -> String { return url.absoluteString }
+    #endif
+
     func isAllowedWsUrl(_ url: URL) -> Bool {
         guard url.scheme?.lowercased() == "wss" && url.host?.lowercased() == "ws.ptt.cc" else {
             return false

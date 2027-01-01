@@ -24,7 +24,7 @@ import {
 } from './corsImageBlob';
 import { stripGifMetadata, stripImageMetadata } from './imageMetadataStrip';
 
-export type NativeSmokeMode = 'offline' | 'live-http' | 'live-bbs';
+export type NativeSmokeMode = 'offline' | 'live-http' | 'live-bbs' | 'docker-bbs';
 export type NativeBbsScope = 'readonly' | 'standard' | 'full';
 export type NativeSmokeBlockReason = 'ptt_http' | 'upload_host' | 'ios_photos_daemon';
 
@@ -385,16 +385,38 @@ function findNavButton(label: string): HTMLButtonElement | null {
 }
 
 async function requestScreenshot(name: string): Promise<void> {
-  await delay(600);
+  if (import.meta.env.VITE_NATIVE_SMOKE_SKIP_SHOTS === '1') return;
+  await delay(250);
   await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
   console.log(`MINPTT_NATIVE_SMOKE_SHOT:${name}`);
-  // Give the host simctl/adb driver time to capture before navigating away.
-  await delay(1_800);
+  // Give the host simctl/adb driver time to capture before navigating away (~400-500ms typical).
+  await delay(1_000);
+}
+
+async function setReactInputValue(el: HTMLInputElement | HTMLTextAreaElement, value: string): Promise<void> {
+  const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+  const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+  el.focus();
+  if (setter) setter.call(el, value);
+  else el.value = value;
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+  el.dispatchEvent(new Event('change', { bubbles: true }));
+  await delay(50);
+  await new Promise<void>((r) => requestAnimationFrame(() => r()));
+}
+
+function clickButtonByText(root: ParentNode, text: string, exact = false): void {
+  const btn = Array.from(root.querySelectorAll('button')).find((b) => {
+    const t = (b.textContent || '').trim();
+    return exact ? t === text : t.includes(text);
+  });
+  assert(btn && !btn.disabled, `Button "${text}" not found or disabled`);
+  btn.click();
 }
 
 function resolveMode(): NativeSmokeMode {
   const raw = (import.meta.env.VITE_NATIVE_SMOKE_MODE || 'offline').trim();
-  if (raw === 'live-http' || raw === 'live-bbs') return raw;
+  if (raw === 'live-http' || raw === 'live-bbs' || raw === 'docker-bbs') return raw;
   return 'offline';
 }
 
@@ -418,6 +440,7 @@ export async function runNativeSmokeSuite(): Promise<void> {
   const mode = resolveMode();
   const scope = resolveScope();
   const isLiveHttp = mode === 'live-http' || mode === 'live-bbs';
+  const isDockerBbs = mode === 'docker-bbs';
   const secretsToRedact: string[] = [];
   let savedImageFilename: string | null = null;
   let presentedNativeSheet = false;
@@ -458,7 +481,7 @@ export async function runNativeSmokeSuite(): Promise<void> {
 
   try {
     // Allow React root & Capacitor bridge to settle after initial mount.
-    await delay(500);
+    await delay(200);
 
     const platform = getNativePlatform();
 
@@ -890,6 +913,7 @@ export async function runNativeSmokeSuite(): Promise<void> {
       });
     }
 
+    if (!isDockerBbs) {
     await runCheck('ui-hot-articles-dark', async () => {
       await waitUntil(
         () => findNavButton('熱門') && findNavButton('看板') && findNavButton('設定'),
@@ -1129,6 +1153,7 @@ export async function runNativeSmokeSuite(): Promise<void> {
       }
       return overflowSettings;
     });
+    } // end !isDockerBbs
 
     // Run clipboard check after UI screenshots so Android's system clipboard overlay doesn't cover the nav bar.
     await runCheck('ptt-native-clipboard', async () => {
@@ -1137,6 +1162,465 @@ export async function runNativeSmokeSuite(): Promise<void> {
       assert(res && res.copied !== false, `copyToClipboard returned ${JSON.stringify(res)}`);
       return 'copied OK';
     });
+
+    if (isDockerBbs) {
+      const controlUrl = (import.meta.env.VITE_NATIVE_SMOKE_CONTROL_URL || '').trim();
+      const controlToken = (import.meta.env.VITE_NATIVE_SMOKE_CONTROL_TOKEN || '').trim();
+      const testPort = (import.meta.env.VITE_NATIVE_SMOKE_TEST_PORT || '').trim();
+      if (controlToken) secretsToRedact.push(controlToken);
+      const { pttBbsSession } = await import('../bbs/session');
+      const controlHeaders = { 'X-Test-Site-Token': controlToken, 'Content-Type': 'application/json' };
+
+      const getControl = async <T,>(path: string): Promise<T> => {
+        const res = await fetch(`${controlUrl}${path}`, { headers: controlHeaders, cache: 'no-store' });
+        assert(res.ok, `Control GET ${path} failed (${res.status})`);
+        return (await res.json()) as T;
+      };
+      const patchControl = async (patch: Record<string, unknown>): Promise<void> => {
+        const res = await fetch(`${controlUrl}/state`, {
+          method: 'POST',
+          headers: controlHeaders,
+          body: JSON.stringify(patch),
+          cache: 'no-store',
+        });
+        assert(res.ok, `Control POST /state failed (${res.status})`);
+      };
+
+      let testUser = '';
+      let testPass = '';
+      let testProfile = 'classic';
+      let isMock = false;
+      let publishedId = '';
+      const publishedTitle = '原生測試站發文';
+      const bodyLine1 = '原生第一行內文';
+      const bodyLine2 = '原生第二行內文';
+      const pushText = '原生即時推文一';
+
+      try {
+        await runCheck('docker-bbs-loopback-isolation-guards', async () => {
+          assert(controlUrl.startsWith('http://127.0.0.1:'), 'Missing loopback control URL');
+          assert(/^\d+$/.test(testPort) && Number(testPort) >= 1024, `Invalid testPort: ${testPort}`);
+          // Even with debug loopback active, direct 127.0.0.1 calls remain strictly rejected!
+          await expectReject(
+            () => PttNative.httpGet({ url: `http://127.0.0.1:${testPort}/bbs/hotboards.html` }),
+            'direct loopback httpGet',
+            ['INVALID_URL'],
+          );
+          await expectReject(
+            () => PttNative.wsConnect({ url: `ws://127.0.0.1:${testPort}/bbs`, origin: 'https://term.ptt.cc' }),
+            'direct loopback wsConnect',
+            ['INVALID_URL'],
+          );
+          await expectReject(
+            () => PttNative.httpGet({ url: 'https://www.ptt.cc/__control/redirect-evil' }),
+            'redirect to evil.example',
+            ['FORBIDDEN_REDIRECT'],
+          );
+          await expectReject(
+            () => PttNative.httpGet({ url: 'https://www.ptt.cc/__control/redirect-other-port' }),
+            'redirect to 127.0.0.1:9999',
+            ['FORBIDDEN_REDIRECT'],
+          );
+          const absRedir = await PttNative.httpGet({ url: 'https://www.ptt.cc/__control/redirect-ptt-abs' });
+          assert(absRedir.status === 200, `Expected 200 from abs redirect, got ${absRedir.status}`);
+          assert(
+            absRedir.url === 'https://www.ptt.cc/bbs/hotboards.html',
+            `Expected restored logical URL, got ${absRedir.url}`,
+          );
+          return `port=${testPort} direct loopback & evil/other-port redirects blocked`;
+        });
+
+        await runCheck('docker-bbs-http-hotboards-and-over18', async () => {
+          const hot = await PttNative.httpGet({ url: 'https://www.ptt.cc/bbs/hotboards.html' });
+          assert(hot.status === 200 && hot.body.includes('TestClassic'), 'hotboards.html missing TestClassic');
+          assert(hot.url === 'https://www.ptt.cc/bbs/hotboards.html', `Unexpected hot URL: ${hot.url}`);
+
+          const gated = await PttNative.httpGet({ url: 'https://www.ptt.cc/bbs/TestOver18/index.html' });
+          assert(gated.status === 200 && gated.body.includes('over18-notice'), 'Expected Over-18 notice page');
+          assert(
+            gated.url.startsWith('https://www.ptt.cc/ask/over18'),
+            `Expected restored Over-18 URL, got ${gated.url}`,
+          );
+
+          const unlocked = await PttNative.httpGet({
+            url: 'https://www.ptt.cc/bbs/TestOver18/index.html',
+            headers: { Cookie: 'over18=1' },
+          });
+          assert(unlocked.status === 200 && unlocked.body.includes('Over18 已通過測試'), 'Over-18 cookie failed');
+          return 'hotboards + Over-18 redirect & cookie OK';
+        });
+
+        await runCheck('docker-bbs-ui-over18-gate', async () => {
+          await waitUntil(() => findNavButton('設定') && findNavButton('看板'), 10_000, '4-tab navigation');
+          window.location.hash = '#/TestOver18';
+          await waitUntil(
+            () => Array.from(document.querySelectorAll('button')).some((b) => (b.textContent || '').includes('我已年滿 18 歲')),
+            10_000,
+            'TestOver18 gate button',
+          );
+          clickButtonByText(document, '我已年滿 18 歲');
+          await waitUntil(
+            () => (document.querySelector('[data-testid="article-list-scroll"]')?.textContent || '').includes('Over18 已通過測試'),
+            10_000,
+            'TestOver18 unlocked row',
+          );
+          return checkNoOverflow('docker-over18');
+        });
+
+        await runCheck('docker-bbs-ui-login-and-origin-pin', async () => {
+          const cfg = await getControl<{ username: string; password: string; profile: string; isMock: boolean }>('/config');
+          testUser = cfg.username;
+          testPass = cfg.password;
+          if (testPass) secretsToRedact.push(testPass);
+          testProfile = cfg.profile;
+          isMock = Boolean(cfg.isMock);
+
+          const settingsBtn = await waitUntil(() => findNavButton('設定'), 8_000, '設定 tab');
+          settingsBtn.click();
+          await waitUntil(
+            () => (document.body.textContent || '').includes('尚未登入 PTT'),
+            10_000,
+            'Settings logged-out state',
+          );
+          clickButtonByText(document, '登入', true);
+          const userInput = await waitUntil(
+            () => document.querySelector('input[placeholder="輸入你的 PTT 帳號"]') as HTMLInputElement | null,
+            8_000,
+            'LoginModal username input',
+          );
+          let passInput = document.querySelector('input[placeholder="輸入密碼"]') as HTMLInputElement | null;
+          assert(passInput, 'Missing password input');
+          await setReactInputValue(userInput, testUser);
+          const cb = document.querySelector('[data-testid="login-accept-terms-checkbox"]') as HTMLInputElement | null;
+          if (cb && !cb.checked) {
+            cb.click();
+            await delay(40);
+          }
+
+          // Wrong password fast error
+          await setReactInputValue(passInput, 'badpw99');
+          clickButtonByText(document, '登入 PTT');
+          await waitUntil(() => {
+            const dlg = document.querySelector('[role="dialog"]');
+            const submit = Array.from(document.querySelectorAll('button')).find((b) =>
+              (b.textContent || '').includes('登入 PTT'),
+            );
+            return Boolean(dlg && submit && !submit.disabled && /密碼不對|密碼錯誤|無此帳號|登入失敗/.test(dlg.textContent || ''));
+          }, 15_000, 'wrong-password error');
+
+          // Valid login (re-query password input after LoginModal error re-render)
+          passInput = document.querySelector('input[placeholder="輸入密碼"]') as HTMLInputElement | null;
+          assert(passInput, 'Missing password input after wrong-password error');
+          await setReactInputValue(passInput, testPass);
+          assert(passInput.value === testPass, 'Password input did not update before submit');
+          clickButtonByText(document, '登入 PTT');
+          await waitUntil(
+            () =>
+              !document.querySelector('input[placeholder="輸入你的 PTT 帳號"]') &&
+              (document.body.textContent || '').includes(testUser) &&
+              pttBbsSession.getSnapshot().isAuthenticated,
+            20_000,
+            `authenticated native UI state (status=${pttBbsSession.getSnapshot().status})`,
+          ).catch((err) => {
+            const snap = pttBbsSession.getSnapshot();
+            throw new Error(`${getErrorMessage(err)} [status=${snap.status} lastError=${snap.lastError || 'none'}]`);
+          });
+
+          const st = await getControl<{ counters: { wsConnections: number }; wsOrigins: string[] }>('/state');
+          assert(st.counters.wsConnections >= 1, 'No WS connection recorded by test site');
+          assert(
+            st.wsOrigins.every((o) => o === 'https://term.ptt.cc'),
+            `Unexpected WS Origin header(s): ${JSON.stringify(st.wsOrigins)}`,
+          );
+          return `backend=${isMock ? 'mock-tcp' : `docker-${testProfile}`} wsConnections=${st.counters.wsConnections} origin=https://term.ptt.cc`;
+        });
+
+        await runCheck('docker-bbs-post-404-push-200-dedup', async () => {
+          window.location.hash = '#/TestClassic';
+          const composeBtn = await waitUntil(() => {
+            const btn = document.querySelector('button[title="在 TestClassic 板發表文章"]') as HTMLButtonElement | null;
+            return btn && btn.getBoundingClientRect().width > 0 ? btn : null;
+          }, 10_000, 'compose button on TestClassic');
+          composeBtn.click();
+          const titleInput = await waitUntil(() => {
+            const dlg = document.querySelector('[role="dialog"]');
+            if (!dlg || !(dlg.textContent || '').includes('發表文章 · TestClassic')) return null;
+            return dlg.querySelector('input[placeholder="輸入文章標題..."]') as HTMLInputElement | null;
+          }, 8_000, 'PostComposerModal title input for TestClassic');
+          const bodyInput = document.querySelector('textarea[placeholder^="輸入文章內文"]') as HTMLTextAreaElement | null;
+          assert(bodyInput, 'Missing body textarea');
+          await setReactInputValue(titleInput, publishedTitle);
+          await setReactInputValue(bodyInput, `${bodyLine1}\n${bodyLine2}`);
+          const dialog = document.querySelector('[role="dialog"]');
+          assert(dialog, 'Missing composer dialog');
+          clickButtonByText(dialog, '發表');
+
+          const row = await waitUntil(() => {
+            if (document.querySelector('input[placeholder="輸入文章標題..."]')) return null;
+            return Array.from(document.querySelectorAll('[data-article-key^="TestClassic:"]')).find((r) =>
+              (r.textContent || '').includes(publishedTitle),
+            ) as HTMLElement | null;
+          }, 25_000, 'optimistic post row in TestClassic').catch((err) => {
+            const dlgTxt = (document.querySelector('[role="dialog"]')?.textContent || '').replace(/\s+/g, ' ').slice(0, 160);
+            const keys = Array.from(document.querySelectorAll('[data-article-key]')).map((e) => e.getAttribute('data-article-key'));
+            const snap = pttBbsSession.getSnapshot();
+            throw new Error(
+              `${getErrorMessage(err)} [status=${snap.status} msg=${snap.statusMessage || 'none'} err=${snap.lastError || 'none'} keys=${keys.join(',')} dlg=${dlgTxt || 'closed'}]`,
+            );
+          });
+          publishedId = (row.getAttribute('data-article-key') || '').replace(/^TestClassic:/, '');
+          assert(/^M\.\d+\.A\.[0-9A-F]{3}$/.test(publishedId), `Unexpected article id: ${publishedId}`);
+
+          row.click();
+          await waitUntil(
+            () => (document.querySelector('article')?.textContent || '').includes(bodyLine1),
+            12_000,
+            'optimistic body while 404',
+          );
+          assert(!(document.body.textContent || '').includes('文章不存在或已被刪除'), 'False 404 shown');
+
+          const pushInput = await waitUntil(
+            () => document.querySelector('[data-testid="quick-push-input"], [data-testid="nest-comment-input"]') as HTMLTextAreaElement | HTMLInputElement | null,
+            8_000,
+            'quick push input',
+          );
+          await setReactInputValue(pushInput, pushText);
+          await delay(40);
+          const submitBtn = document.querySelector('[data-testid="quick-push-submit"], [data-testid="nest-comment-submit"]') as HTMLButtonElement | null;
+          assert(submitBtn, 'Missing push submit button');
+          submitBtn.click();
+          await waitUntil(() => {
+            const container = document.querySelector('[data-testid="push-list-container"]');
+            return Boolean(pushInput.value === '' && container && (container.textContent || '').includes(pushText));
+          }, 25_000, 'immediate push rendered');
+          await requestScreenshot('01-docker-optimistic-404');
+
+          // Flip test-site to HTTP 200 with synced push -> refresh -> zero duplicates.
+          await patchControl({
+            articleMode: '200',
+            boardArticles: [
+              { id: publishedId, title: publishedTitle, author: testUser, date: ' 1/01', pushRaw: '1', isDeleted: false },
+            ],
+            articles: {
+              [`testclassic:${publishedId}`]: {
+                title: publishedTitle,
+                author: `${testUser} (Tester12)`,
+                bodyLines: [bodyLine1, bodyLine2],
+                pushes: [{ tag: '→', userId: testUser, content: pushText, ipDatetime: '127.0.0.1 01/01 12:00' }],
+              },
+            },
+          });
+          const before = (await getControl<{ counters: { articleFetches: number } }>('/state')).counters.articleFetches;
+          const refreshBtn = document.querySelector('[data-testid="reader-bottom-refresh"]') as HTMLButtonElement | null;
+          assert(refreshBtn, 'Missing reader-bottom-refresh');
+          refreshBtn.click();
+          const deadline = Date.now() + 8_000;
+          let refreshed = false;
+          while (Date.now() < deadline) {
+            const cur = (await getControl<{ counters: { articleFetches: number } }>('/state')).counters.articleFetches;
+            if (cur > before) {
+              refreshed = true;
+              break;
+            }
+            await delay(100);
+          }
+          assert(refreshed, `Expected reader-bottom-refresh to fetch article (articleFetches stayed ${before})`);
+          await delay(300);
+          const pushesTxt = document.querySelector('[data-testid="push-list-container"]')?.textContent || '';
+          const matches = pushesTxt.split(pushText).length - 1;
+          assert(matches === 1, `Expected push exactly once after 200 refresh, got ${matches}`);
+          return `id=${publishedId} dedup=1 ${checkNoOverflow('docker-reader')}`;
+        });
+
+        await runCheck('docker-bbs-edit-delete-tombstone', async () => {
+          if (!isMock) {
+            const moreBtn = document.querySelector('[data-testid="reader-bottom-more"]') as HTMLButtonElement | null;
+            assert(moreBtn, 'Missing reader-bottom-more');
+            moreBtn.click();
+            await waitUntil(
+              () => Array.from(document.querySelectorAll('button')).some((b) => (b.textContent || '').trim() === '編輯文章'),
+              6_000,
+              '編輯文章 button',
+            );
+            clickButtonByText(document, '編輯文章', true);
+            const editTitle = await waitUntil(
+              () => document.querySelector('[role="dialog"] input[placeholder="文章標題"]') as HTMLInputElement | null,
+              15_000,
+              'edit title input',
+            );
+            const editBody = await waitUntil(
+              () => document.querySelector('[role="dialog"] textarea[placeholder="輸入修改後的文章內文..."]:not(:disabled)') as HTMLTextAreaElement | null,
+              15_000,
+              'edit body textarea',
+            );
+            await setReactInputValue(editTitle, '原生編輯後標題');
+            await setReactInputValue(editBody, '原生編輯後第一行');
+            clickButtonByText(document.querySelector('[role="dialog"]')!, '儲存修改');
+            await waitUntil(
+              () =>
+                !document.querySelector('[role="dialog"] input[placeholder="文章標題"]') &&
+                (document.querySelector('article')?.textContent || '').includes('原生編輯後標題'),
+              25_000,
+              'edited title rendered',
+            );
+          }
+
+          const moreBtn = document.querySelector('[data-testid="reader-bottom-more"]') as HTMLButtonElement | null;
+          assert(moreBtn, 'Missing reader-bottom-more for delete');
+          moreBtn.click();
+          await waitUntil(
+            () => Array.from(document.querySelectorAll('button')).some((b) => (b.textContent || '').trim() === '刪除文章'),
+            6_000,
+            '刪除文章 button',
+          );
+          clickButtonByText(document, '刪除文章', true);
+          await waitUntil(
+            () => Array.from(document.querySelectorAll('button')).some((b) => (b.textContent || '').trim() === '確認刪除'),
+            6_000,
+            '確認刪除 button',
+          );
+          clickButtonByText(document, '確認刪除', true);
+          await waitUntil(
+            () => Boolean(document.querySelector('[data-testid="article-list-scroll"]')) && !document.querySelector('article'),
+            25_000,
+            'return to list after delete',
+          );
+          await delay(250);
+          const listText = document.querySelector('[data-testid="article-list-scroll"]')?.textContent || '';
+          assert(listText.includes('(本文已被刪除)'), 'Missing immediate tombstone after delete');
+          await requestScreenshot('02-docker-tombstone');
+          return isMock ? 'delete+tombstone OK (mock-tcp)' : 'edit+delete+tombstone OK (real pttbbs)';
+        });
+
+        await runCheck('docker-bbs-favorites-and-mail', async () => {
+          const favs = await pttBbsSession.fetchFavoriteTree({ force: true });
+          assert(Array.isArray(favs.boards), 'Invalid favorites tree');
+          const mails = await pttBbsSession.fetchMailList(1);
+          assert(Array.isArray(mails), 'Invalid mail list');
+          if (!isMock) {
+            await pttBbsSession.addFavoriteBoard('TestFavA');
+            const afterAdd = await pttBbsSession.fetchFavoriteTree({ force: true });
+            assert(afterAdd.boards.includes('TestFavA'), 'TestFavA missing after addFavoriteBoard');
+            await pttBbsSession.removeFavoriteBoard('TestFavA');
+            const subj = `NativeMail ${Date.now().toString(36).slice(-5)}`;
+            await pttBbsSession.sendMail({ to: testUser, subject: subj, body: 'Native test-site mail.', saveCopy: false });
+            const inbox = await pttBbsSession.fetchMailList(1);
+            const hit = inbox.find((m) => m.title.includes(subj));
+            assert(hit, `Self-mail "${subj}" not found`);
+            await pttBbsSession.deleteMail(hit.index, { author: hit.author, title: hit.title });
+            return `favs CRUD + mail CRUD OK (base favs=${favs.boards.length}, mails=${mails.length})`;
+          }
+          return `favs=${favs.boards.length} mails=${mails.length} (mock-tcp)`;
+        });
+
+        if (testProfile === 'nest' && !isMock) {
+          await runCheck('docker-bbs-nest-multiline-and-rating', async () => {
+            const nestTitle = '原生巢狀留言測試';
+            window.location.hash = '#/TestNest';
+            const composeBtn = await waitUntil(() => {
+              const btn = document.querySelector('button[title="在 TestNest 板發表文章"]') as HTMLButtonElement | null;
+              return btn && btn.getBoundingClientRect().width > 0 ? btn : null;
+            }, 10_000, 'TestNest compose button');
+            composeBtn.click();
+            const titleInput = await waitUntil(() => {
+              const dlg = document.querySelector('[role="dialog"]');
+              if (!dlg || !(dlg.textContent || '').includes('發表文章 · TestNest')) return null;
+              return dlg.querySelector('input[placeholder="輸入文章標題..."]') as HTMLInputElement | null;
+            }, 8_000, 'Nest title input');
+            const bodyInput = document.querySelector('textarea[placeholder^="輸入文章內文"]') as HTMLTextAreaElement | null;
+            assert(bodyInput, 'Missing Nest body textarea');
+            await setReactInputValue(titleInput, nestTitle);
+            await setReactInputValue(bodyInput, '驗證原生巢狀留言與評分。');
+            clickButtonByText(document.querySelector('[role="dialog"]')!, '發表');
+            const row = await waitUntil(
+              () =>
+                !document.querySelector('input[placeholder="輸入文章標題..."]')
+                  ? (Array.from(document.querySelectorAll('[data-article-key^="TestNest:"]')).find((r) =>
+                      (r.textContent || '').includes(nestTitle),
+                    ) as HTMLElement | null)
+                  : null,
+              25_000,
+              'optimistic TestNest row',
+            );
+            const nestId = (row.getAttribute('data-article-key') || '').replace(/^TestNest:/, '');
+            await patchControl({
+              articleMode: '200',
+              articles: {
+                [`testnest:${nestId}`]: {
+                  title: nestTitle,
+                  author: `${testUser} (Tester12)`,
+                  bodyLines: ['驗證原生巢狀留言與評分。'],
+                  commentMode: 'nest',
+                  rating: { upvotes: 0, downvotes: 0, score: 0 },
+                },
+              },
+            });
+            row.click();
+            const nestInput = await waitUntil(
+              () => document.querySelector('[data-testid="nest-comment-input"]') as HTMLTextAreaElement | null,
+              15_000,
+              'nest-comment-input',
+            );
+            await setReactInputValue(nestInput, '原生巢狀第一行\n原生巢狀第二行');
+            await delay(40);
+            (document.querySelector('[data-testid="nest-comment-submit"]') as HTMLButtonElement | null)?.click();
+            await waitUntil(
+              () =>
+                nestInput.value === '' &&
+                (document.querySelector('[data-testid="push-list-container"]')?.textContent || '').includes('原生巢狀第二行'),
+              25_000,
+              'nest multiline comment rendered',
+            );
+            (document.querySelector('[data-testid="rating-upvote-btn"]') as HTMLButtonElement | null)?.click();
+            await waitUntil(
+              () => document.querySelector('[data-testid="rating-upvote-btn"]')?.getAttribute('aria-pressed') === 'true',
+              15_000,
+              'nest upvote aria-pressed',
+            );
+            (document.querySelector('[data-testid="reader-bottom-more"]') as HTMLButtonElement | null)?.click();
+            await waitUntil(
+              () => Array.from(document.querySelectorAll('button')).some((b) => (b.textContent || '').trim() === '刪除文章'),
+              6_000,
+              'Nest delete button',
+            );
+            clickButtonByText(document, '刪除文章', true);
+            await waitUntil(
+              () => Array.from(document.querySelectorAll('button')).some((b) => (b.textContent || '').trim() === '確認刪除'),
+              6_000,
+              'Nest confirm delete',
+            );
+            clickButtonByText(document, '確認刪除', true);
+            await waitUntil(
+              () => !document.querySelector('article'),
+              25_000,
+              'return to TestNest list',
+            );
+            return `id=${nestId} multiline + rating upvote + delete OK`;
+          });
+        }
+      } finally {
+        if (testUser) {
+          await pttBbsSession.removeSavedAccount(testUser).catch(() => {});
+        }
+        pttBbsSession.disconnect(false);
+        if (testUser) {
+          try {
+            if (window.localStorage.getItem('minptt_last_username') === testUser) {
+              window.localStorage.removeItem('minptt_last_username');
+            }
+          } catch {
+            // ignore storage errors
+          }
+        }
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        await delay(80);
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        await delay(80);
+        window.location.hash = '#/_hot';
+        findNavButton('熱門')?.click();
+        await delay(150);
+      }
+    }
 
     if (mode === 'live-bbs') {
       const credsUrl = (import.meta.env.VITE_NATIVE_SMOKE_CREDS_URL || '').trim();

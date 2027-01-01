@@ -297,9 +297,20 @@ async function assertNoHorizontalOverflow(cdp, label) {
   );
 }
 
+async function waitFrames(cdp, count = 2) {
+  await evalJs(
+    cdp,
+    `new Promise((resolve) => {
+      let left = ${Math.max(1, count)};
+      const step = () => { if (--left <= 0) resolve(true); else requestAnimationFrame(step); };
+      requestAnimationFrame(step);
+    })`,
+  );
+}
+
 async function navigateHash(cdp, hash) {
   await evalJs(cdp, `window.location.hash = ${JSON.stringify(hash)}; true`);
-  await delay(120);
+  await waitFrames(cdp, 2);
 }
 
 async function waitForArticleTitle(cdp, expectedSubstr, timeoutMs = 10_000) {
@@ -312,7 +323,7 @@ async function waitForArticleTitle(cdp, expectedSubstr, timeoutMs = 10_000) {
     timeoutMs,
     `article title containing "${expectedSubstr}"`,
   );
-  await delay(180);
+  await waitFrames(cdp, 2);
 }
 
 async function clickSelector(cdp, selector) {
@@ -365,12 +376,127 @@ async function pressEscape(cdp) {
     windowsVirtualKeyCode: 27,
     nativeVirtualKeyCode: 27,
   });
-  await delay(150);
+  await waitFrames(cdp, 2);
 }
 
+const telemetryEntries = [];
+
+async function collectTier0Telemetry(cdp, screenName) {
+  try {
+    const sample = await evalJs(
+      cdp,
+      `(() => {
+        const cw = document.documentElement.clientWidth;
+        const ch = document.documentElement.clientHeight;
+        const sw = document.documentElement.scrollWidth;
+        const bsw = document.body.scrollWidth;
+        const bcw = document.body.clientWidth;
+        const overflow = sw > cw + 1 || bsw > bcw + 1;
+        const isHiddenOrInert = (node) => {
+          if (!node || typeof node.closest !== 'function') return true;
+          if (node.closest('[aria-hidden="true"], [inert]')) return true;
+          let cur = node;
+          while (cur && cur.nodeType === 1) {
+            const s = getComputedStyle(cur);
+            if (s.display === 'none' || s.visibility === 'hidden' || s.opacity === '0') return true;
+            cur = cur.parentElement;
+          }
+          return false;
+        };
+        const isInViewport = (r) => r.right > 0 && r.left < cw && r.bottom > 0 && r.top < ch;
+        const clippedPanes = [];
+        for (const el of document.querySelectorAll('[data-testid$="-pane"], [data-testid="settings-panel-root"], [role="dialog"] > div:not([aria-hidden="true"])')) {
+          if (isHiddenOrInert(el)) continue;
+          const cs = getComputedStyle(el);
+          if (cs.transform !== 'none') continue;
+          const r = el.getBoundingClientRect();
+          if (r.width > 0 && r.height > 0 && (r.right > cw + 1.5 || r.left < -1.5)) {
+            clippedPanes.push((el.getAttribute('data-testid') || el.tagName) + ':' + Math.round(r.left) + '..' + Math.round(r.right) + '/' + cw);
+          }
+        }
+        const canvas = document.createElement('canvas');
+        const ctx = canvas.getContext('2d');
+        const truncatedPlaceholders = [];
+        for (const el of document.querySelectorAll('input[placeholder], textarea[placeholder]')) {
+          const ph = el.getAttribute('placeholder') || '';
+          if (!ph || el.value || isHiddenOrInert(el)) continue;
+          const cs = getComputedStyle(el);
+          const r = el.getBoundingClientRect();
+          if (r.width < 20 || r.height < 12 || !isInViewport(r)) continue;
+          const avail = el.clientWidth - parseFloat(cs.paddingLeft || '0') - parseFloat(cs.paddingRight || '0');
+          if (avail <= 0 || !ctx) continue;
+          ctx.font = (cs.fontWeight || '400') + ' ' + (cs.fontSize || '14px') + ' ' + (cs.fontFamily || 'sans-serif');
+          const measured = ctx.measureText(ph).width;
+          if (measured > avail + 3) {
+            truncatedPlaceholders.push({
+              ph: ph.slice(0, 32),
+              measured: Math.round(measured),
+              avail: Math.round(avail),
+            });
+          }
+        }
+        const truncatedPills = [];
+        const smallTouchTargets = [];
+        for (const el of document.querySelectorAll('button, [role="tab"]')) {
+          if (isHiddenOrInert(el)) continue;
+          const cs = getComputedStyle(el);
+          const r = el.getBoundingClientRect();
+          if (r.width <= 0 || r.height <= 0 || !isInViewport(r)) continue;
+          if (r.width < 24 || r.height < 24) {
+            const tid = el.getAttribute('data-testid') || '';
+            const aria = el.getAttribute('aria-label') || '';
+            const inPushList = Boolean(el.closest('[data-testid="push-list-container"]'));
+            const isInlineChip = tid.startsWith('floor-badge-') || tid.startsWith('floor-ref-') || (inPushList && r.height >= 14);
+            const isStubImgBtn = aria === '檢視圖片' && el.querySelector('img')?.naturalWidth === 1;
+            if (!isInlineChip && !isStubImgBtn) {
+              smallTouchTargets.push((tid || aria || (el.textContent || '').trim()).slice(0, 28) + ':' + Math.round(r.width) + 'x' + Math.round(r.height));
+            }
+          }
+          const txt = (el.textContent || '').trim();
+          if (txt.length > 0 && txt.length <= 16 && cs.whiteSpace === 'nowrap' && (cs.overflowX === 'hidden' || cs.overflowX === 'clip') && el.scrollWidth > el.clientWidth + 2) {
+            truncatedPills.push(txt + ':' + el.scrollWidth + '/' + el.clientWidth);
+          }
+        }
+        const lingeringAnimations = [];
+        for (const el of document.querySelectorAll('[class*="animate-"]')) {
+          if (isHiddenOrInert(el)) continue;
+          const cs = getComputedStyle(el);
+          if (cs.animationName === 'none' || cs.animationIterationCount === 'infinite') continue;
+          const anims = typeof el.getAnimations === 'function' ? el.getAnimations() : [];
+          if (anims.some((a) => a.playState === 'running')) continue;
+          const cls = el.getAttribute('class') || '';
+          lingeringAnimations.push(cls.split(/\\s+/).filter((c) => c.startsWith('animate-')).join(','));
+        }
+        return {
+          viewport: cw + 'x' + ch,
+          overflow,
+          clippedPanes,
+          truncatedPlaceholders,
+          truncatedPills: truncatedPills.slice(0, 10),
+          smallTouchTargets: smallTouchTargets.slice(0, 10),
+          lingeringAnimations: lingeringAnimations.filter(Boolean).slice(0, 10),
+        };
+      })()`,
+    );
+    telemetryEntries.push({ screen: screenName, ...sample });
+  } catch {
+    // best effort telemetry; never abort screenshot capture
+  }
+}
+
+let totalShotMs = 0;
+let totalTelemetryMs = 0;
+let totalShots = 0;
+
 async function saveShot(cdp, outDir, name) {
+  const t0 = Date.now();
+  await collectTier0Telemetry(cdp, name);
+  totalTelemetryMs += Date.now() - t0;
+  const t1 = Date.now();
   const buf = await screenshotPng(cdp);
   writeFileSync(join(outDir, name), buf);
+  totalShotMs += Date.now() - t1;
+  totalShots += 1;
 }
 
 async function main() {
@@ -3076,9 +3202,45 @@ async function main() {
       assert(sizes.duoOuterPx > 17 && sizes.duoOuterPx <= 19, `Expected iOS Duo outer fontSize in (17, 19], got ${JSON.stringify(sizes)}`);
     });
 
+    // Guard missing/unknown board in demo mode renders cleanly without console.error or overflow.
+    await runCheck('Mobile Dark: Unknown board shows graceful notice without overflow or crash', async () => {
+      await setViewport(cdp, 390, 844, 2, true);
+      await navigateHash(cdp, '#/NoSuchDemoBoard999');
+      await waitUntil(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="article-list-error"]'))`,
+        8_000,
+        'article-list-error for unknown demo board',
+      );
+      await assertNoHorizontalOverflow(cdp, 'mobile-unknown-board-error');
+    });
+
     await runCheck('Zero runtime console.error & uncaught page exceptions', async () => {
       assert(consoleErrors.length === 0, `console.error (${consoleErrors.length}):\n${consoleErrors.join('\n')}`);
       assert(pageErrors.length === 0, `pageerror (${pageErrors.length}):\n${pageErrors.join('\n')}`);
+    });
+
+    await runCheck('Tier 0 telemetry: zero overflow, clippedPanes, or truncated placeholders across all screens', async () => {
+      const summary = {
+        screens: telemetryEntries.length,
+        overflowCount: telemetryEntries.filter((e) => e.overflow).length,
+        clippedPaneCount: telemetryEntries.reduce((n, e) => n + e.clippedPanes.length, 0),
+        truncatedPlaceholderCount: telemetryEntries.reduce((n, e) => n + e.truncatedPlaceholders.length, 0),
+        truncatedPillCount: telemetryEntries.reduce((n, e) => n + e.truncatedPills.length, 0),
+        smallTouchTargetCount: telemetryEntries.reduce((n, e) => n + e.smallTouchTargets.length, 0),
+        lingeringAnimationCount: telemetryEntries.reduce((n, e) => n + e.lingeringAnimations.length, 0),
+      };
+      writeFileSync(
+        join(opts.outDir, 'telemetry.json'),
+        `${JSON.stringify({ generatedAt: new Date().toISOString(), summary, screens: telemetryEntries }, null, 2)}\n`,
+        'utf8',
+      );
+      const badOverflow = telemetryEntries.filter((e) => e.overflow).map((e) => e.screen);
+      const badClip = telemetryEntries.filter((e) => e.clippedPanes.length > 0).map((e) => `${e.screen}(${e.clippedPanes.join(',')})`);
+      const badPh = telemetryEntries.filter((e) => e.truncatedPlaceholders.length > 0).map((e) => `${e.screen}(${JSON.stringify(e.truncatedPlaceholders)})`);
+      assert(badOverflow.length === 0, `Overflow screens: ${badOverflow.join(', ')}`);
+      assert(badClip.length === 0, `Clipped panes: ${badClip.join(', ')}`);
+      assert(badPh.length === 0, `Truncated placeholders: ${badPh.join(', ')}`);
     });
   } finally {
     cdp?.close();
@@ -3120,7 +3282,9 @@ async function main() {
 
   const passed = results.filter((r) => r.ok).length;
   const failed = results.filter((r) => !r.ok).length;
-  console.log(`\n[verify:ui] ${passed}/${results.length} passed, ${failed} failed. Screenshots: ${opts.outDir}`);
+  console.log(
+    `\n[verify:ui] ${passed}/${results.length} passed, ${failed} failed (shots=${totalShots} in ${totalShotMs}ms, telemetry=${totalTelemetryMs}ms). Screenshots: ${opts.outDir}`,
+  );
   if (failed > 0) process.exit(1);
 }
 

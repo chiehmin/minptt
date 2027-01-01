@@ -26,8 +26,12 @@ extension PttNativePlugin {
             effectiveLimit = Self.maxHttpBytes
         }
 
+        guard let transportUrl = Self.rewriteHttpUrlForDebugLoopback(url) else {
+            call.reject("Only https://www.ptt.cc URLs are permitted", "INVALID_URL")
+            return
+        }
         var request = URLRequest(
-            url: url,
+            url: transportUrl,
             cachePolicy: .reloadIgnoringLocalCacheData,
             timeoutInterval: timeoutSeconds
         )
@@ -289,7 +293,22 @@ final class BoundedHttpDelegate: NSObject, URLSessionDataDelegate {
         completionHandler: @escaping (URLRequest?) -> Void
     ) {
         let taskId = task.taskIdentifier
-        guard let targetUrl = request.url, PttNativePlugin.isAllowedHttpUrl(targetUrl) else {
+        guard let targetUrl = request.url else {
+            reject(taskId: taskId, message: "Redirect to disallowed host blocked", code: "FORBIDDEN_REDIRECT")
+            task.cancel()
+            completionHandler(nil)
+            return
+        }
+        if let rawLocation = response.value(forHTTPHeaderField: "Location"),
+           PttNativePlugin.hasRawUserInfo(rawLocation) {
+            reject(taskId: taskId, message: "Redirect to disallowed host blocked", code: "FORBIDDEN_REDIRECT")
+            task.cancel()
+            completionHandler(nil)
+            return
+        }
+        let allowedPttRedirect = PttNativePlugin.isAllowedHttpUrl(targetUrl)
+        let allowedLoopbackRedirect = PttNativePlugin.isAllowedDebugLoopbackRedirect(targetUrl)
+        guard allowedPttRedirect || allowedLoopbackRedirect else {
             reject(taskId: taskId, message: "Redirect to disallowed host blocked", code: "FORBIDDEN_REDIRECT")
             task.cancel()
             completionHandler(nil)
@@ -311,6 +330,15 @@ final class BoundedHttpDelegate: NSObject, URLSessionDataDelegate {
             return
         }
         var sanitized = request
+        if allowedPttRedirect {
+            guard let rewritten = PttNativePlugin.rewriteHttpUrlForDebugLoopback(targetUrl) else {
+                reject(taskId: taskId, message: "Redirect to disallowed host blocked", code: "FORBIDDEN_REDIRECT")
+                task.cancel()
+                completionHandler(nil)
+                return
+            }
+            sanitized.url = rewritten
+        }
         sanitized.httpShouldHandleCookies = false
         completionHandler(sanitized)
     }
@@ -335,7 +363,7 @@ final class BoundedHttpDelegate: NSObject, URLSessionDataDelegate {
         }
         state.receivedResponse = true
         state.statusCode = http.statusCode
-        state.finalUrl = http.url?.absoluteString ?? state.fallbackUrl
+        state.finalUrl = http.url.map { PttNativePlugin.restoreLogicalPttUrl($0) } ?? state.fallbackUrl
         state.lastModified = http.value(forHTTPHeaderField: "Last-Modified")
         state.etag = http.value(forHTTPHeaderField: "ETag")
         let tooLarge = !state.truncateAtLimit && http.expectedContentLength > Int64(state.maxBytes)

@@ -701,6 +701,46 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     const iosVc = readFileSync(join(root, 'ios/App/App/AppBridgeViewController.swift'), 'utf8');
     expect(iosVc).toContain('if (!document.documentElement)');
     expect(iosVc).toContain('installDynamicTypeUserScript()');
+
+    // Debug-only loopback transport rewrite (for --docker-bbs) must stay strictly isolated to
+    // `#if DEBUG` on iOS and `src/debug/` on Android, with zero Release leakage and untouched
+    // `isAllowedHttpUrl` / `isAllowedWsUrl` allowlists.
+    const iosGuards = readIosPlugin('PttNativePlugin+UrlGuards.swift');
+    const debugStart = iosGuards.indexOf('#if DEBUG');
+    expect(debugStart).toBeGreaterThan(-1);
+    const iosAfterDebug = iosGuards.slice(debugStart);
+    const iosDebugBlock = sliceBetween(iosAfterDebug, '#if DEBUG', '#else', 'iosDebugLoopback');
+    const iosReleaseBlock = sliceBetween(iosAfterDebug, '#else', '#endif', 'iosReleaseLoopback');
+    const iosOutsideDebug =
+      iosGuards.slice(0, debugStart) + iosAfterDebug.slice(iosAfterDebug.indexOf('#else'));
+    expect(iosDebugBlock).toContain('MINPTT_DEBUG_LOOPBACK_PORT');
+    expect(iosDebugBlock).toContain('port >= 1024 && port <= 65535');
+    expect(iosDebugBlock).toContain('resolvingAgainstBaseURL: true');
+    expect(iosOutsideDebug).not.toContain('MINPTT_DEBUG_LOOPBACK_PORT');
+    expect(iosReleaseBlock).not.toContain('127.0.0.1');
+    expect(iosReleaseBlock).not.toContain('localhost');
+    expect(iosReleaseBlock).not.toContain('http://');
+    expect(iosReleaseBlock).not.toContain('ws://');
+    expect(iosReleaseBlock).not.toContain('MINPTT_DEBUG_LOOPBACK_PORT');
+    expect(iosReleaseBlock).toContain('return false');
+    expect(readIosPlugin('PttNativePlugin+Http.swift')).toContain('hasRawUserInfo(rawLocation)');
+
+    const androidDebugLoopback = readFileSync(
+      join(root, 'android/app/src/debug/java/dev/cmwang/minptt/PttNativeDebugLoopback.java'),
+      'utf8',
+    );
+    const androidReleaseLoopback = readFileSync(
+      join(root, 'android/app/src/release/java/dev/cmwang/minptt/PttNativeDebugLoopback.java'),
+      'utf8',
+    );
+    expect(androidDebugLoopback).toContain('isDebuggable');
+    expect(androidDebugLoopback).toContain('port >= 1024 && port <= 65535');
+    expect(androidReleaseLoopback).not.toContain('127.0.0.1');
+    expect(androidReleaseLoopback).not.toContain('localhost');
+    expect(androidReleaseLoopback).not.toContain('getIntExtra');
+    expect(androidReleaseLoopback).not.toContain('http://');
+    expect(androidReleaseLoopback).not.toContain('ws://');
+    expect(androidReleaseLoopback).toContain('return false;');
   });
 
   it('enforces SSRF-safe fetchLinkPreview contracts on iOS & Android while keeping httpGet locked to www.ptt.cc', () => {

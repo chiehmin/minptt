@@ -31,11 +31,14 @@ vi.mock('../native/pttNative', async () => {
 
 import { PttBbsSession, PushPartialError } from './session';
 import {
+  createFastIt,
   BOARD_LIST_SCREEN,
   FakePttWebSocket,
   MAIN_MENU_SCREEN,
   installMockWs,
 } from './sessionTestHelpers';
+
+const fastIt = createFastIt(it, vi);
 
 const MY_COMMENTS_SCREEN: Record<number, string> = {
   0: ' 我的留言  修改留言',
@@ -100,6 +103,7 @@ describe('PttBbsSession v0.5.18 stability regressions', () => {
   let activeSession: PttBbsSession | null = null;
 
   afterEach(() => {
+    vi.useRealTimers();
     try {
       activeSession?.disconnect();
     } catch {
@@ -191,7 +195,7 @@ describe('PttBbsSession v0.5.18 stability regressions', () => {
     expect(sent).toBe(1);
   });
 
-  it('waits past echoed 任意鍵/留言已修改 in editMyComment and rejects unexpected row-23 failure banners on edit/delete', async () => {
+  fastIt('waits past echoed 任意鍵/留言已修改 in editMyComment and rejects unexpected row-23 failure banners on edit/delete', async () => {
     let mode: 'edit_ok_echo' | 'edit_fail' | 'delete_fail' = 'edit_ok_echo';
     const { session, env } = await startLoggedInSession((text, ws, state) => {
       if (state.stage === 'board' && text === 'E') {
@@ -479,7 +483,7 @@ describe('PttBbsSession v0.5.18 stability regressions', () => {
     expect(storage.get('minptt_bbs_login_cooldown_v2') ?? '').toContain('demo');
   });
 
-  it('aborts pushArticle before transmitting line 2 when AbortController fires inside onProgress at info.sent === 1', async () => {
+  fastIt('aborts pushArticle before transmitting line 2 when AbortController fires inside onProgress at info.sent === 1', async () => {
     let xCount = 0;
     const { session, env } = await startLoggedInSession((text, ws, state) => {
       if (state.stage === 'board' && text === 'X') {

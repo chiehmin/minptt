@@ -52,12 +52,17 @@ final class PttNativeHttpManager {
                         throw new TooManyRedirectsException("Too many redirects");
                     }
                     HttpUrl nextUrl = currentReq.url().resolve(location);
-                    if (nextUrl == null || !isAllowedHttpUrl(nextUrl) || hasRawUserInfo(location)) {
+                    boolean allowedPttRedirect = isAllowedHttpUrl(nextUrl);
+                    boolean allowedLoopbackRedirect = PttNativeDebugLoopback.isAllowedRedirectUrl(nextUrl);
+                    if (nextUrl == null || (!allowedPttRedirect && !allowedLoopbackRedirect) || hasRawUserInfo(location)) {
                         response.close();
                         throw new ForbiddenRedirectException("Redirect to disallowed host blocked");
                     }
+                    HttpUrl redirectTarget = allowedPttRedirect
+                        ? PttNativeDebugLoopback.rewriteHttpUrl(nextUrl)
+                        : nextUrl;
                     response.close();
-                    currentReq = currentReq.newBuilder().url(nextUrl).build();
+                    currentReq = currentReq.newBuilder().url(redirectTarget).build();
                     response = chain.proceed(currentReq);
                 }
                 return response;
@@ -178,7 +183,14 @@ final class PttNativeHttpManager {
         boolean truncate = requestedMaxBytes != null && requestedMaxBytes > 0;
         int effectiveMaxBytes = truncate ? requestedMaxBytes : MAX_HTTP_BYTES;
 
-        Request.Builder reqBuilder = new Request.Builder().url(url).get();
+        HttpUrl parsedUrl = HttpUrl.parse(url);
+        if (parsedUrl == null) {
+            call.reject("Only https://www.ptt.cc URLs are permitted", ERR_INVALID_URL);
+            return;
+        }
+        Request.Builder reqBuilder = new Request.Builder()
+            .url(PttNativeDebugLoopback.rewriteHttpUrl(parsedUrl))
+            .get();
 
         JSObject reqHeaders = call.getObject("headers");
         if (reqHeaders != null) {
@@ -242,7 +254,7 @@ final class PttNativeHttpManager {
                     JSObject out = new JSObject();
                     out.put("status", res.code());
                     out.put("body", decodeTruncatedUtf8(raw));
-                    out.put("url", res.request().url().toString());
+                    out.put("url", PttNativeDebugLoopback.restoreLogicalUrl(res.request().url()));
                     String lastModified = res.header("Last-Modified");
                     if (lastModified != null && !lastModified.isEmpty()) {
                         out.put("lastModified", lastModified);

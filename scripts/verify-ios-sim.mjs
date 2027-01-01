@@ -19,7 +19,7 @@
 //   node scripts/verify-ios-sim.mjs --skip-build --keep-booted
 
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import {
   extractSmokeMarker,
@@ -31,6 +31,8 @@ import {
   summarizeNativeSmokeReport,
 } from './lib/native-smoke-bundle.mjs';
 import { prepareGuardedLiveBbsSession } from './lib/native-live-guard.mjs';
+import { startMockPttbbsTcp } from './lib/mock-pttbbs-tcp.mjs';
+import { assertLoopbackHost, startPttTestSite, waitForTcpReady } from './lib/ptt-test-site.mjs';
 
 const BUNDLE_ID = 'dev.cmwang.minptt';
 const DERIVED_DATA = process.env.MINPTT_IOS_DERIVED_DATA || '/tmp/minptt-ios-verify-build';
@@ -49,6 +51,11 @@ function parseArgs(argv) {
     allDevices: false,
     liveHttp: false,
     liveBbs: false,
+    dockerBbs: false,
+    mockBbs: false,
+    profile: (process.env.PTT_DOCKER_BBS_PROFILE || 'classic').trim().toLowerCase(),
+    tcpHost: (process.env.PTT_DOCKER_BBS_HOST || '127.0.0.1').trim(),
+    tcpPort: Number(process.env.PTT_DOCKER_BBS_PORT || '3023'),
     dryRun: false,
     scope: 'readonly',
     devices: [],
@@ -64,6 +71,12 @@ function parseArgs(argv) {
     else if (a === '--all-devices') opts.allDevices = true;
     else if (a === '--live-http') opts.liveHttp = true;
     else if (a === '--live-bbs') opts.liveBbs = true;
+    else if (a === '--docker-bbs') opts.dockerBbs = true;
+    else if (a === '--mock-bbs') opts.mockBbs = true;
+    else if (a.startsWith('--profile=')) opts.profile = a.slice('--profile='.length).trim().toLowerCase();
+    else if (a === '--profile' && i + 1 < argv.length) opts.profile = argv[++i].trim().toLowerCase();
+    else if (a.startsWith('--tcp-port=')) opts.tcpPort = Number(a.slice('--tcp-port='.length).trim());
+    else if (a === '--tcp-port' && i + 1 < argv.length) opts.tcpPort = Number(argv[++i]);
     else if (a === '--dry-run') opts.dryRun = true;
     else if (a.startsWith('--scope=')) opts.scope = a.slice('--scope='.length);
     else if (a === '--scope' && i + 1 < argv.length) opts.scope = argv[++i];
@@ -179,7 +192,7 @@ function stripAnsi(s) {
   return s.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\r/g, '');
 }
 
-function runSmokeOnDevice(sim, appPath, outDir, xcodeEnv, { keepBooted, skipShots, warnOnIpBlock, grantPhotos, timeoutMs, redact, recordIfBlocked }) {
+function runSmokeOnDevice(sim, appPath, outDir, xcodeEnv, { keepBooted, skipShots, warnOnIpBlock, grantPhotos, debugLoopbackPort, timeoutMs, redact, recordIfBlocked }) {
   const deviceOutDir = join(outDir, slugifyDeviceName(sim.name));
   mkdirSync(deviceOutDir, { recursive: true });
   const wasBooted = sim.state === 'Booted';
@@ -363,10 +376,13 @@ function runSmokeOnDevice(sim, appPath, outDir, xcodeEnv, { keepBooted, skipShot
       for (const part of parts) handleLine(part);
     });
 
+    const launchEnv = debugLoopbackPort
+      ? { ...xcodeEnv, SIMCTL_CHILD_MINPTT_DEBUG_LOOPBACK_PORT: String(debugLoopbackPort) }
+      : xcodeEnv;
     const child = spawn(
       'xcrun',
       ['simctl', 'launch', '--console-pty', '--terminate-running-process', sim.udid, BUNDLE_ID],
-      { env: xcodeEnv, stdio: ['ignore', 'pipe', 'pipe'] },
+      { env: launchEnv, stdio: ['ignore', 'pipe', 'pipe'] },
     );
     child.stdout.on('data', onChunk);
     child.stderr.on('data', onChunk);
@@ -442,13 +458,22 @@ async function main() {
     targets.push(sim);
   }
 
-  const mode = opts.liveBbs ? 'live-bbs' : opts.liveHttp ? 'live-http' : 'offline';
-  // Only --live-http (never offline or --live-bbs) may downgrade verified IP/upstream blocks to warnings.
+  const modeFlags = [opts.liveBbs, opts.liveHttp, opts.dockerBbs].filter(Boolean).length;
+  if (modeFlags > 1) {
+    throw new Error('Only one of --docker-bbs, --live-http, or --live-bbs may be passed at a time.');
+  }
+  if (opts.mockBbs && !opts.dockerBbs) {
+    throw new Error('--mock-bbs requires --docker-bbs.');
+  }
+  const mode = opts.dockerBbs ? 'docker-bbs' : opts.liveBbs ? 'live-bbs' : opts.liveHttp ? 'live-http' : 'offline';
+  // Only --live-http (never offline, --docker-bbs, or --live-bbs) may downgrade verified IP/upstream blocks to warnings.
   const warnOnIpBlock = opts.warnOnIpBlock && mode === 'live-http';
-  if (mode === 'live-bbs' && opts.skipBuild) {
-    throw new Error('--skip-build cannot be combined with --live-bbs (needs fresh single-use handoff URL).');
+  if ((mode === 'live-bbs' || mode === 'docker-bbs') && opts.skipBuild) {
+    throw new Error(`--skip-build cannot be combined with --${mode} (needs fresh ephemeral loopback URL).`);
   }
   let liveBbsGuard = null;
+  let mockTcp = null;
+  let testSite = null;
   if (mode === 'live-bbs') {
     liveBbsGuard = await prepareGuardedLiveBbsSession({
       scope: opts.scope,
@@ -466,7 +491,43 @@ async function main() {
   }
 
   let bundleHandle = null;
+  const swiftpmDir = join(REPO_ROOT, 'ios/App/App.xcodeproj/project.xcworkspace/xcshareddata/swiftpm');
+  const hadSwiftpmBefore = existsSync(swiftpmDir);
   try {
+    if (mode === 'docker-bbs') {
+      if (opts.profile !== 'classic' && opts.profile !== 'nest') {
+        throw new Error(`Invalid --profile "${opts.profile}" (expected "classic" or "nest").`);
+      }
+      let targetTcpHost = opts.tcpHost;
+      let targetTcpPort = opts.tcpPort;
+      if (opts.mockBbs) {
+        mockTcp = await startMockPttbbsTcp();
+        targetTcpHost = '127.0.0.1';
+        targetTcpPort = mockTcp.port;
+        console.log(`[verify:ios] Started local deterministic mock TCP BBS on 127.0.0.1:${targetTcpPort} (NOT real pttbbs).`);
+      } else {
+        assertLoopbackHost(targetTcpHost);
+        if (!Number.isInteger(targetTcpPort) || targetTcpPort < 1 || targetTcpPort > 65535) {
+          throw new Error(`Invalid --tcp-port "${opts.tcpPort}" (expected integer 1..65535).`);
+        }
+        try {
+          await waitForTcpReady(targetTcpHost, targetTcpPort, 5_000);
+        } catch (err) {
+          throw new Error(
+            `${err.message}\nStart Docker pttbbs first (\`npm run bbs:docker:up\`), forward a remote port to 127.0.0.1:${targetTcpPort}, or pass \`--mock-bbs\` to test the native bridge without Docker.`,
+          );
+        }
+        console.log(`[verify:ios] Verified loopback pttbbs TCP at ${targetTcpHost}:${targetTcpPort} (profile=${opts.profile}).`);
+      }
+      testSite = await startPttTestSite({
+        tcpHost: targetTcpHost,
+        tcpPort: targetTcpPort,
+        profile: opts.profile,
+        isMock: opts.mockBbs,
+      });
+      console.log(`[verify:ios] Started local PTT test-site bridge at ${testSite.origin} (0 formal PTT hits).`);
+    }
+
     // Always finish web bundling + xcodebuild BEFORE booting the simulator: on 3-vCPU CI
     // macOS VMs, overlapping simulator cold-boot with vite/xcodebuild thrashes CPU/RAM/I/O
     // (empirically slowing vite build 5s -> 209s and xcodebuild 69s -> 306s).
@@ -480,6 +541,10 @@ async function main() {
         mode,
         scope: opts.scope,
         credsUrl: liveBbsGuard?.credsUrl || '',
+        controlUrl: testSite?.controlBaseUrl || '',
+        controlToken: testSite?.token || '',
+        testSitePort: testSite?.port || 0,
+        skipShots: opts.skipShots,
         skipTypecheck: opts.skipTypecheck,
       });
 
@@ -521,7 +586,7 @@ async function main() {
     }
 
     const timeoutMs =
-      mode === 'live-bbs'
+      mode === 'live-bbs' || mode === 'docker-bbs'
         ? 240_000
         : mode === 'live-http'
           ? 180_000
@@ -530,6 +595,7 @@ async function main() {
             : 120_000;
     let totalFailed = 0;
     for (const sim of targets) {
+      if (testSite) testSite.resetState();
       const { report, deviceOutDir, logsText } = await runSmokeOnDevice(
         sim,
         appPath,
@@ -539,7 +605,8 @@ async function main() {
           keepBooted: opts.keepBooted,
           skipShots: opts.skipShots,
           warnOnIpBlock,
-          grantPhotos: mode !== 'offline',
+          grantPhotos: mode === 'live-http' || mode === 'live-bbs',
+          debugLoopbackPort: testSite?.port || 0,
           timeoutMs,
           redact: liveBbsGuard?.redact,
           recordIfBlocked: liveBbsGuard?.recordIfBlocked,
@@ -572,8 +639,13 @@ async function main() {
       console.log(`\n[verify:ios] ALL PASSED. Artifacts: ${opts.outDir}`);
     }
   } finally {
+    if (testSite) await testSite.close().catch(() => {});
+    if (mockTcp) await mockTcp.close().catch(() => {});
     liveBbsGuard?.cleanup();
     restoreNativeSmokeBundle(bundleHandle);
+    if (!opts.skipBuild && !hadSwiftpmBefore && existsSync(swiftpmDir)) {
+      rmSync(swiftpmDir, { recursive: true, force: true });
+    }
   }
 }
 

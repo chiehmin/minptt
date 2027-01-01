@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ArticleDetail } from '../../shared/types';
+import { pttHttpCircuit } from '../../shared/pttHttpCircuit';
 import { useLiveArticlePolling } from './useLiveArticlePolling';
 import { useLongPress } from '../hooks/useLongPress';
 
@@ -42,6 +43,7 @@ describe('v0.5.3 live polling and long-press stability regressions', () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     vi.useFakeTimers();
     pollMock.mockReset();
+    pttHttpCircuit.reset();
   });
 
   afterEach(() => {
@@ -217,5 +219,97 @@ describe('v0.5.3 live polling and long-press stability regressions', () => {
     expect(onOpen).toHaveBeenCalledWith('touch');
 
     act(() => root.unmount());
+  });
+
+  it('handles timeout x2 refetch, idle x3 refetch, 429 circuit trip, updated without refetch, and visibilitychange pause/resume', async () => {
+    const loadArticle = vi.fn(async () => true);
+    const applyDelta = vi.fn(() => ({ needsRefetch: false }));
+    const detailRef = { current: makeDetail() };
+    const bgAbortRef = { current: new AbortController() };
+
+    pollMock
+      .mockResolvedValueOnce({ status: 'updated', pushes: [] })
+      .mockResolvedValueOnce({ status: 'timeout' })
+      .mockResolvedValueOnce({ status: 'timeout' })
+      .mockResolvedValueOnce({ status: 'idle' })
+      .mockResolvedValueOnce({ status: 'idle' })
+      .mockResolvedValueOnce({ status: 'idle' })
+      .mockResolvedValueOnce({ status: 'error', httpStatus: 429 })
+      .mockResolvedValue({ status: 'updated', pushes: [] });
+
+    function Harness() {
+      useLiveArticlePolling({
+        liveModeActive: true,
+        selectedArticle: { board: 'Gossiping', id: 'M.1798600000.A.001' },
+        isSelectedArticleLoaded: true,
+        showArticleReader: true,
+        settings: { over18Confirmed: true },
+        articleBgPollAbortRef: bgAbortRef,
+        articleDetailRef: detailRef,
+        applyPolledPushDelta: applyDelta,
+        loadArticle,
+      });
+      return null;
+    }
+
+    const origHiddenDesc = Object.getOwnPropertyDescriptor(document, 'hidden');
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    try {
+    const initialBgCtrl = bgAbortRef.current;
+    act(() => root.render(<Harness />));
+    expect(initialBgCtrl.signal.aborted).toBe(true);
+
+    // 1. updated (no refetch) -> waits 1000ms
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(applyDelta).toHaveBeenCalledTimes(1);
+    expect(loadArticle).not.toHaveBeenCalled();
+
+    // 2. timeout #1 (300ms) + timeout #2 -> triggers loadArticle refresh
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_400);
+    });
+    expect(loadArticle).toHaveBeenCalledTimes(1);
+
+    // 3. idle #1 (1200ms) + idle #2 (1200ms) + idle #3 -> triggers loadArticle refresh (then 10s wait)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_900);
+    });
+    expect(loadArticle).toHaveBeenCalledTimes(2);
+
+    // 4. after 10s -> error 429 trips pttHttpCircuit
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_200);
+    });
+    expect(pttHttpCircuit.isOpen()).toBe(true);
+
+    // 5. visibilitychange hidden -> aborts/pauses, visible -> resumes
+    pttHttpCircuit.reset();
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+    act(() => document.dispatchEvent(new Event('visibilitychange')));
+    const callsWhileHidden = pollMock.mock.calls.length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000);
+    });
+    expect(pollMock.mock.calls.length).toBe(callsWhileHidden);
+
+    Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+    act(() => document.dispatchEvent(new Event('visibilitychange')));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(pollMock.mock.calls.length).toBeGreaterThan(callsWhileHidden);
+    } finally {
+      act(() => root.unmount());
+      container.remove();
+      if (origHiddenDesc) {
+        Object.defineProperty(document, 'hidden', origHiddenDesc);
+      } else {
+        delete (document as unknown as { hidden?: boolean }).hidden;
+      }
+    }
   });
 });

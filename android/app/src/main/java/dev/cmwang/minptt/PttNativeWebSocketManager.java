@@ -62,7 +62,7 @@ final class PttNativeWebSocketManager {
         final Request request;
         try {
             request = new Request.Builder()
-                .url(url)
+                .url(PttNativeDebugLoopback.rewriteWsUrl(url))
                 .header("Origin", PTT_WS_ORIGIN)
                 .header("User-Agent", "Mozilla/5.0 (MinPtt Android)")
                 .build();

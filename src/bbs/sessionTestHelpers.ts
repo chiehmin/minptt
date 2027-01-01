@@ -115,3 +115,97 @@ export function installMockWs(handler: (text: string, ws: FakePttWebSocket) => v
     },
   };
 }
+
+/**
+ * Runs an async mock-WebSocket BBS test under Vitest fake timers that immediately pump
+ * scheduled timers via a real `setTimeout(0)` loop while `fn` is pending.
+ * Preserves exact relative timer ordering and keeps `Date.now()` synchronized with
+ * `setTimeout` without altering any production timeout or assertion.
+ */
+export async function runWithFastTimers<T>(
+  viRef: {
+    useFakeTimers: (opts?: Record<string, unknown>) => unknown;
+    useRealTimers: () => unknown;
+    advanceTimersToNextTimerAsync: () => Promise<unknown>;
+    getTimerCount: () => number;
+  },
+  fn: () => Promise<T>,
+  opts: { maxTicks?: number; timeoutMs?: number } = {},
+): Promise<T> {
+  const realSetTimeout = globalThis.setTimeout.bind(globalThis);
+  const realClearTimeout = globalThis.clearTimeout.bind(globalThis);
+  const maxTicks = opts.maxTicks ?? 10_000;
+  const deadlineMs = opts.timeoutMs ?? 4_750;
+  const maxBurstPerTurn = 64;
+  viRef.useFakeTimers();
+  let settled = false;
+  let pumpTimer: ReturnType<typeof setTimeout> | null = null;
+  let deadlineTimer: ReturnType<typeof setTimeout> | null = null;
+  let ticks = 0;
+
+  let rejectGuard: ((err: Error) => void) | null = null;
+  const guardPromise = new Promise<never>((_resolve, reject) => {
+    rejectGuard = reject;
+  });
+
+  const tripGuard = (err: Error) => {
+    if (settled) return;
+    settled = true;
+    rejectGuard?.(err);
+  };
+
+  const schedulePump = () => {
+    if (settled) return;
+    pumpTimer = realSetTimeout(async () => {
+      if (settled) return;
+      await Promise.resolve();
+      try {
+        let burst = 0;
+        while (!settled && ticks < maxTicks && burst < maxBurstPerTurn && viRef.getTimerCount() > 0) {
+          ticks++;
+          burst++;
+          await viRef.advanceTimersToNextTimerAsync();
+          await Promise.resolve();
+        }
+      } catch {
+        // Test promise rejection handles cleanup; never throw unhandled inside pump.
+      }
+      if (settled) return;
+      if (ticks >= maxTicks && viRef.getTimerCount() > 0) {
+        tripGuard(new Error(`runWithFastTimers exceeded maxTicks=${maxTicks}`));
+        return;
+      }
+      schedulePump();
+    }, 0);
+  };
+
+  deadlineTimer = realSetTimeout(() => {
+    tripGuard(new Error(`runWithFastTimers timed out after ${deadlineMs}ms (ticks=${ticks})`));
+  }, deadlineMs);
+
+  let promise: Promise<T> | null = null;
+  try {
+    promise = fn();
+    schedulePump();
+    return await Promise.race([promise, guardPromise]);
+  } finally {
+    const timedOut = settled;
+    settled = true;
+    if (pumpTimer !== null) realClearTimeout(pumpTimer);
+    if (deadlineTimer !== null) realClearTimeout(deadlineTimer);
+    if (timedOut && promise) {
+      promise.catch(() => {});
+    }
+    viRef.useRealTimers();
+  }
+}
+
+export function createFastIt(
+  itFn: (name: string, fn: () => Promise<void>, timeout?: number) => void,
+  viRef: Parameters<typeof runWithFastTimers>[0],
+) {
+  return (name: string, fn: () => Promise<void>, timeout?: number) => {
+    const timeoutMs = Math.max(250, (timeout ?? 5_000) - 250);
+    itFn(name, () => runWithFastTimers(viRef, fn, { timeoutMs }), timeout);
+  };
+}

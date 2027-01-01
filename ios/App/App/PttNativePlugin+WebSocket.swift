@@ -15,6 +15,10 @@ extension PttNativePlugin {
             call.reject("Only https://term.ptt.cc Origin is permitted", "INVALID_URL")
             return
         }
+        guard let transportUrl = Self.rewriteWsUrlForDebugLoopback(url) else {
+            call.reject("Only wss://ws.ptt.cc URLs are permitted", "INVALID_URL")
+            return
+        }
 
         wsQueue.async { [weak self] in
             guard let self = self else {
@@ -24,7 +28,7 @@ extension PttNativePlugin {
             self.teardownSocketLocked()
             let token = self.connectionToken
 
-            var request = URLRequest(url: url)
+            var request = URLRequest(url: transportUrl)
             request.setValue(Self.pttWsOrigin, forHTTPHeaderField: "Origin")
             request.setValue("Mozilla/5.0 (MinPtt iOS)", forHTTPHeaderField: "User-Agent")
 

@@ -35,7 +35,7 @@ What this runs (100% offline, zero external network requests, zero PTT hits):
    - 2026 Nest multiline comment & rating article (`Test/M.1798000501.A.002`): rating score `37`, multiline body, no classic BBS tail-sync hint.
    - 4-tab navigation, Reader More bottom sheet `Escape` dismiss, Light theme toggle, and reader-width visibility (`< md` hidden, `>= md` visible).
    - Desktop 2-pane side-by-side layout with `desktop-nav-rail`.
-5. Writes PNG screenshots into gitignored `artifacts/ui-verify/`. Use `--out-dir artifacts/ui-verify-before` / `artifacts/ui-verify-after` when doing before/after visual reviews, and inspect changed screens with `read_file`.
+5. Writes PNG screenshots and Tier 0 DOM/geometry `telemetry.json` into gitignored `artifacts/ui-verify/`. To inspect screenshots without burning vision tokens on unchanged screens, follow `.agents/skills/ai-ui-e2e/SKILL.md` (`npm run ui:triage -- --dir artifacts/ui-verify --telemetry artifacts/ui-verify/telemetry.json --strict`) and inspect only escalated contact sheets with `read_file` at `MediaResolution: "medium"`.
 
 Separately, `npm run test` runs `src/lib/uiGoldenSnapshot.test.ts` (recomputing `detectHasAnsiArt` on every golden article + all `site/demo-snapshot.json` articles, and asserting exact `DOMParser` === `Cheerio` parity on every raw HTML fixture in `scripts/fixtures/ui-golden/html/`).
 

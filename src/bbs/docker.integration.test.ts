@@ -1526,6 +1526,29 @@ describe.skipIf(!RUN_DOCKER_BBS)('Real Docker pttbbs E2E integration', () => {
       );
       expect(emptyMails).toEqual([]);
       expect(Date.now() - emptyStart).toBeLessThan(5_000);
+
+      // Sending mail to a non-existent recipient must reject cleanly (not on a timeout) and leave the session usable.
+      const badMailErr = await withScreenDump(recipientCheck, 'sendMail nosuchuser99', () =>
+        recipientCheck.sendMail({
+          to: 'nosuchuser99',
+          subject: '不存在收件人測試',
+          body: '應被拒絕且不破壞連線。',
+          saveCopy: false,
+        }),
+      ).then(
+        () => null,
+        (e) => (e instanceof Error ? e : new Error(String(e))),
+      );
+      if (!badMailErr || /逾時|timeout/i.test(badMailErr.message)) {
+        throw new Error(
+          `Expected non-timeout sendMail rejection for nosuchuser99, got: ${badMailErr ? badMailErr.message : 'resolved'}`,
+        );
+      }
+      expect(badMailErr.message).toMatch(/找不到|無此使用者|沒有這個人|無法寄信|拒絕/);
+      const afterBadMail = await withScreenDump(recipientCheck, 'fetchMailList after bad sendMail', () =>
+        recipientCheck.fetchMailList(1),
+      );
+      expect(afterBadMail).toEqual([]);
       closeSession(recipientCheck);
 
       // 2. Self-mail + saveCopy + 3 mails (A spoofed multi-page, B middle, C newest).

@@ -56,16 +56,20 @@ import {
   PttBbsSession,
 } from './session';
 import {
+  createFastIt,
   BOARD_LIST_SCREEN,
   installMockWs,
   MAIL_MENU_SCREEN,
   MAIN_MENU_SCREEN,
 } from './sessionTestHelpers';
 
+const fastIt = createFastIt(it, vi);
+
 describe('PttBbsSession protocol state machine (core)', () => {
   let cleanup: (() => void) | null = null;
 
   afterEach(() => {
+    vi.useRealTimers();
     cleanup?.();
     cleanup = null;
     nativeBridge.isNative = false;
@@ -76,7 +80,7 @@ describe('PttBbsSession protocol state machine (core)', () => {
     vi.restoreAllMocks();
   });
 
-  it('re-indexes cachedMailList and clears cachedMailDetails after deleteMail without resurrecting stale indices', async () => {
+  fastIt('re-indexes cachedMailList and clears cachedMailDetails after deleteMail without resurrecting stale indices', async () => {
     let stage: 'login_user' | 'login_pass' | 'main' | 'mail_menu' | 'inbox' | 'confirm_del' =
       'login_user';
     let mails = [
@@ -197,7 +201,7 @@ describe('PttBbsSession protocol state machine (core)', () => {
     session.disconnect(false);
   });
 
-  it('handles replyArticle with 採用原標題 on row 21, custom title, and 檔案處理 one-shot save', async () => {
+  fastIt('handles replyArticle with 採用原標題 on row 21, custom title, and 檔案處理 one-shot save', async () => {
     let stage = 'login_user';
     const seenCommands: string[] = [];
 
@@ -317,7 +321,7 @@ describe('PttBbsSession protocol state machine (core)', () => {
     session.disconnect(false);
   });
 
-  it('returns newly published { aid, articleId } past pinned ★ notices via $ -> k -> Q', async () => {
+  fastIt('returns newly published { aid, articleId } past pinned ★ notices via $ -> k -> Q', async () => {
     let stage = 'login_user';
     const seenCommands: string[] = [];
 
@@ -436,7 +440,7 @@ describe('PttBbsSession protocol state machine (core)', () => {
     session.disconnect(false);
   });
 
-  it('deletes own article via 2026 full-screen form + pressanykey and handles m-marked rejection cleanly', async () => {
+  fastIt('deletes own article via 2026 full-screen form + pressanykey and handles m-marked rejection cleanly', async () => {
     let stage = 'login_user';
     let mode: 'ok_2026' | 'marked_reject' = 'ok_2026';
     const seenCommands: string[] = [];
@@ -529,7 +533,7 @@ describe('PttBbsSession protocol state machine (core)', () => {
     session.disconnect(false);
   });
 
-  it('fetches multi-page favorites (>4 pages, folders/separators, remembered cursor, split frame) with cache & deduplication', async () => {
+  fastIt('fetches multi-page favorites (>4 pages, folders/separators, remembered cursor, split frame) with cache & deduplication', async () => {
     type FavEntry = { kind: 'board' | 'folder' | 'separator'; name: string };
     // Build 85 items across 5 pages:
     // - Page 1 (1..20): boards including tight 7X hidden board
@@ -744,7 +748,7 @@ describe('PttBbsSession protocol state machine (core)', () => {
     session.disconnect(false);
   });
 
-  it('supports safe two-way addFavoriteBoard / removeFavoriteBoard with CompleteBoard echo guard & rollback', async () => {
+  fastIt('supports safe two-way addFavoriteBoard / removeFavoriteBoard with CompleteBoard echo guard & rollback', async () => {
     const knownBoards = ['Gossiping', 'NBA', 'Notebook', 'Test'];
     type Item = { kind: 'board' | 'folder'; name: string };
     const favs: Item[] = [
@@ -946,7 +950,7 @@ describe('PttBbsSession protocol state machine (core)', () => {
     session.disconnect(false);
   });
 
-  it('moves favorites UP/DOWN across pages with interleaved folders & separators, clamping, and no-op handling', async () => {
+  fastIt('moves favorites UP/DOWN across pages with interleaved folders & separators, clamping, and no-op handling', async () => {
     type Item = { kind: 'board' | 'folder' | 'separator'; name: string };
     // 25 entries across 2 pages (page 1: #1..#20, page 2: #21..#25), interleaving folders & separators:
     // #1 MyFavFolder, #2 Gossiping (board 0), #3 ---, #4 NBA (board 1), #5 C_Chat (board 2),
@@ -1286,7 +1290,7 @@ describe('PttBbsSession protocol state machine (core)', () => {
     session.disconnect(false);
   });
 
-  it('keeps logging_in through stale screen + echo on respondKickDuplicate(true/false) and logs in on first call', async () => {
+  fastIt('keeps logging_in through stale screen + echo on respondKickDuplicate(true/false) and logs in on first call', async () => {
     for (const kick of [true, false]) {
       let stage: 'login_user' | 'login_pass' | 'kick_prompt' | 'anykey' | 'main' = 'login_user';
       const sentLog: string[] = [];
@@ -1361,7 +1365,7 @@ describe('PttBbsSession protocol state machine (core)', () => {
     }
   });
 
-  it('handles stale screen on submit2faCode, distinguishes actual 2FA error, and completes login on valid code', async () => {
+  fastIt('handles stale screen on submit2faCode, distinguishes actual 2FA error, and completes login on valid code', async () => {
     let stage: 'login_user' | 'login_pass' | 'twofa' | 'anykey' | 'main' = 'login_user';
     const sentLog: string[] = [];
 

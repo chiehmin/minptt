@@ -60,6 +60,7 @@ import {
 } from './session';
 import { resolveBbsAccountState } from '../hooks/useBbsSession';
 import {
+  createFastIt,
   BOARD_LIST_SCREEN,
   FakePttWebSocket,
   installMockWs,
@@ -67,10 +68,13 @@ import {
   MAIN_MENU_SCREEN,
 } from './sessionTestHelpers';
 
+const fastIt = createFastIt(it, vi);
+
 describe('PttBbsSession protocol state machine (comments & favorites)', () => {
   let cleanup: (() => void) | null = null;
 
   afterEach(() => {
+    vi.useRealTimers();
     cleanup?.();
     cleanup = null;
     nativeBridge.isNative = false;
@@ -105,7 +109,7 @@ describe('PttBbsSession protocol state machine (comments & favorites)', () => {
       return { committed: false, value: '', nextBuf: buf };
     }
 
-    it('supports legacy PTT1 push regression (34-byte chunking + 只加→註解) alongside Nest vta_line 1-line & vtextarea multiline comments', async () => {
+    fastIt('supports legacy PTT1 push regression (34-byte chunking + 只加→註解) alongside Nest vta_line 1-line & vtextarea multiline comments', async () => {
       let mode: 'legacy' | 'nest_single' | 'nest_multi' | 'nest_legacy_compat' = 'legacy';
       let stage = 'login_user';
       const seenCommands: string[] = [];
@@ -342,7 +346,7 @@ describe('PttBbsSession protocol state machine (comments & favorites)', () => {
       session.disconnect(false);
     });
 
-    it('handles % independent rating (1/2/0, BRD_SCORE OFF Ctrl-C, BRD_NO_DOWNVOTE, UF_LEGACY_RECOMMEND Q->V->%, legacy PTT1)', async () => {
+    fastIt('handles % independent rating (1/2/0, BRD_SCORE OFF Ctrl-C, BRD_NO_DOWNVOTE, UF_LEGACY_RECOMMEND Q->V->%, legacy PTT1)', async () => {
       type RateMode =
         | 'score_on'
         | 'no_downvote'
@@ -580,7 +584,7 @@ describe('PttBbsSession protocol state machine (comments & favorites)', () => {
       session.disconnect(false);
     });
 
-    it('handles E author-with-comments disambiguation ([1] editArticleBody vs [2] list/edit/delete my comments) and fetchArticleRatingDetails', async () => {
+    fastIt('handles E author-with-comments disambiguation ([1] editArticleBody vs [2] list/edit/delete my comments) and fetchArticleRatingDetails', async () => {
       let stage = 'login_user';
       let voteMode: 'has_votes' | 'no_votes' = 'has_votes';
       let commentEditMode: 'multiline' | 'single_line' = 'multiline';
@@ -1007,7 +1011,7 @@ describe('PttBbsSession protocol state machine (comments & favorites)', () => {
       session.disconnect(false);
     });
 
-    it('escapes partially-filled vans() prompts (e.g. `: y` on vtextarea confirm, editChoice, deleteMyComment) in ensureMainMenu using backspaces + Enter', async () => {
+    fastIt('escapes partially-filled vans() prompts (e.g. `: y` on vtextarea confirm, editChoice, deleteMyComment) in ensureMainMenu using backspaces + Enter', async () => {
       let stage:
         | 'login_user'
         | 'login_pass'
@@ -2180,7 +2184,7 @@ describe('PttBbsSession protocol state machine (comments & favorites)', () => {
   });
 
   describe('Hardening regressions: mail LRU bound, page-keyed mail fetch, cross-account mail isolation & resolveBbsAccountState', () => {
-    it('caps cachedMailDetails at 50 LRU entries, touching on read and evicting oldest beyond 50', async () => {
+    fastIt('caps cachedMailDetails at 50 LRU entries, touching on read and evicting oldest beyond 50', async () => {
       let stage: 'login_user' | 'login_pass' | 'main' | 'mail_menu' | 'inbox' | 'reading' =
         'login_user';
       let selectedMail = 1;
@@ -2293,7 +2297,7 @@ describe('PttBbsSession protocol state machine (comments & favorites)', () => {
       session.disconnect(false);
     });
 
-    it('keys in-flight fetchMailList by pages and ignores foreign-owner cachedMailList in fetchOlderMails', async () => {
+    fastIt('keys in-flight fetchMailList by pages and ignores foreign-owner cachedMailList in fetchOlderMails', async () => {
       let stage: 'login_user' | 'login_pass' | 'main' | 'mail_menu' | 'inbox' = 'login_user';
       let inboxPage = 2; // page 2 = newest (21..22), page 1 = older (1..2)
       let enterInboxCount = 0;
@@ -2599,7 +2603,7 @@ describe('PttBbsSession protocol state machine (comments & favorites)', () => {
       };
     }
 
-    it('recursively scans populated, nested, and empty folders, deduplicates boards, unwinds cleanly, and shares cache with fetchFavorites', async () => {
+    fastIt('recursively scans populated, nested, and empty folders, deduplicates boards, unwinds cleanly, and shares cache with fetchFavorites', async () => {
       const mock = createFavTreeMock([
         { kind: 'board', board: 'Gossiping' },
         {
@@ -2804,7 +2808,7 @@ describe('PttBbsSession protocol state machine (comments & favorites)', () => {
       session.disconnect(false);
     });
 
-    it('keeps cachedFavoriteTree & cachedFavorites consistent across add, move, folder-only remove rejection, and dual-present remove', async () => {
+    fastIt('keeps cachedFavoriteTree & cachedFavorites consistent across add, move, folder-only remove rejection, and dual-present remove', async () => {
       const knownBoards = ['Gossiping', 'Stock', 'Option', 'C_Chat', 'NBA', 'Test'];
       const rootItems: SimFavEntry[] = [
         { kind: 'board', board: 'Gossiping' },

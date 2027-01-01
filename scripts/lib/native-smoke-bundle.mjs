@@ -106,9 +106,13 @@ function runOrThrow(cmd, args, opts = {}) {
 }
 
 export function prepareNativeSmokeBundle(platform, options = {}) {
-  const mode = options.mode || 'offline'; // 'offline' | 'live-http' | 'live-bbs'
+  const mode = options.mode || 'offline'; // 'offline' | 'live-http' | 'live-bbs' | 'docker-bbs'
   const scope = options.scope || 'readonly';
   const credsUrl = options.credsUrl || '';
+  const controlUrl = options.controlUrl || '';
+  const controlToken = options.controlToken || '';
+  const testSitePort = options.testSitePort ? String(options.testSitePort) : '';
+  const skipShots = Boolean(options.skipShots);
   const skipTypecheck = Boolean(options.skipTypecheck) || process.env.MINPTT_SKIP_TSC === '1';
   const isOffline = mode === 'offline';
 
@@ -166,6 +170,10 @@ export function prepareNativeSmokeBundle(platform, options = {}) {
         VITE_NATIVE_SMOKE_MODE: mode,
         ...(mode === 'live-bbs' ? { VITE_NATIVE_SMOKE_SCOPE: scope } : {}),
         ...(credsUrl ? { VITE_NATIVE_SMOKE_CREDS_URL: credsUrl } : {}),
+        ...(controlUrl ? { VITE_NATIVE_SMOKE_CONTROL_URL: controlUrl } : {}),
+        ...(controlToken ? { VITE_NATIVE_SMOKE_CONTROL_TOKEN: controlToken } : {}),
+        ...(testSitePort ? { VITE_NATIVE_SMOKE_TEST_PORT: testSitePort } : {}),
+        ...(skipShots ? { VITE_NATIVE_SMOKE_SKIP_SHOTS: '1' } : {}),
         VITE_BASE_PATH: '/',
       },
     });

@@ -273,12 +273,12 @@ export async function evalJs(cdp, expression) {
   return res?.result?.value;
 }
 
-export async function waitUntil(cdp, predicateExpr, timeoutMs = 15_000, label = predicateExpr) {
+export async function waitUntil(cdp, predicateExpr, timeoutMs = 15_000, label = predicateExpr, pollMs = 35) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const ok = await evalJs(cdp, predicateExpr);
     if (ok) return true;
-    await delay(100);
+    await delay(pollMs);
   }
   throw new Error(`Timed out after ${timeoutMs}ms waiting for: ${label}`);
 }
@@ -293,7 +293,7 @@ export async function setViewport(cdp, width, height, dpr, mobile) {
 }
 
 export async function screenshotPng(cdp) {
-  const { data } = await cdp.send('Page.captureScreenshot', { format: 'png' });
+  const { data } = await cdp.send('Page.captureScreenshot', { format: 'png', optimizeForSpeed: true });
   return Buffer.from(data, 'base64');
 }
 

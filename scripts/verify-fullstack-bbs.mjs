@@ -672,6 +672,23 @@ async function main() {
         'textarea[placeholder^="輸入文章內文"]',
         `${state.bodyLine1}\n${state.bodyLine2}`,
       );
+      // Verify composer draft survives closing & reopening on the same board (T1-3).
+      await delay(150);
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 });
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 });
+      await waitUntil(
+        cdp,
+        `!document.querySelector('input[placeholder="輸入文章標題..."]')`,
+        6_000,
+        'PostComposerModal closed to verify draft persistence',
+      );
+      await clickSelector(cdp, 'button[aria-label="發表文章"]');
+      await waitUntil(
+        cdp,
+        `document.querySelector('input[placeholder="輸入文章標題..."]')?.value === ${JSON.stringify(state.publishedTitle)} && (document.querySelector('textarea[placeholder^="輸入文章內文"]')?.value || '').includes(${JSON.stringify(state.bodyLine2)})`,
+        8_000,
+        'PostComposerModal draft restored after reopen',
+      );
       await clickButtonByText(cdp, '[role="dialog"]', '發表');
       await waitUntil(
         cdp,

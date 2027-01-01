@@ -32,6 +32,8 @@ import {
   summarizeNativeSmokeReport,
 } from './lib/native-smoke-bundle.mjs';
 import { prepareGuardedLiveBbsSession } from './lib/native-live-guard.mjs';
+import { startMockPttbbsTcp } from './lib/mock-pttbbs-tcp.mjs';
+import { assertLoopbackHost, startPttTestSite, waitForTcpReady } from './lib/ptt-test-site.mjs';
 
 const APP_ID = 'dev.cmwang.minptt';
 const RESULT_MARKER = 'MINPTT_NATIVE_SMOKE_RESULT:';
@@ -85,10 +87,16 @@ function parseArgs(argv) {
     skipBuild: false,
     buildOnly: false,
     skipTypecheck: process.env.MINPTT_SKIP_TSC === '1',
+    skipShots: false,
     keepBooted: false,
     warnOnIpBlock: false,
     liveHttp: false,
     liveBbs: false,
+    dockerBbs: false,
+    mockBbs: false,
+    profile: (process.env.PTT_DOCKER_BBS_PROFILE || 'classic').trim().toLowerCase(),
+    tcpHost: (process.env.PTT_DOCKER_BBS_HOST || '127.0.0.1').trim(),
+    tcpPort: Number(process.env.PTT_DOCKER_BBS_PORT || '3023'),
     dryRun: false,
     scope: 'readonly',
     serial: null,
@@ -101,11 +109,18 @@ function parseArgs(argv) {
     if (a === '--skip-build') opts.skipBuild = true;
     else if (a === '--build-only') opts.buildOnly = true;
     else if (a === '--skip-typecheck') opts.skipTypecheck = true;
+    else if (a === '--skip-shots') opts.skipShots = true;
     else if (a === '--keep-booted') opts.keepBooted = true;
     else if (a === '--warn-on-ip-block') opts.warnOnIpBlock = true;
     else if (a === '--window') opts.headless = false;
     else if (a === '--live-http') opts.liveHttp = true;
     else if (a === '--live-bbs') opts.liveBbs = true;
+    else if (a === '--docker-bbs') opts.dockerBbs = true;
+    else if (a === '--mock-bbs') opts.mockBbs = true;
+    else if (a.startsWith('--profile=')) opts.profile = a.slice('--profile='.length).trim().toLowerCase();
+    else if (a === '--profile' && i + 1 < argv.length) opts.profile = argv[++i].trim().toLowerCase();
+    else if (a.startsWith('--tcp-port=')) opts.tcpPort = Number(a.slice('--tcp-port='.length).trim());
+    else if (a === '--tcp-port' && i + 1 < argv.length) opts.tcpPort = Number(argv[++i]);
     else if (a === '--dry-run') opts.dryRun = true;
     else if (a.startsWith('--scope=')) opts.scope = a.slice('--scope='.length);
     else if (a === '--scope' && i + 1 < argv.length) opts.scope = argv[++i];
@@ -219,11 +234,18 @@ function captureScreenshot(adb, serial, outPath, env) {
 
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
-  const mode = opts.liveBbs ? 'live-bbs' : opts.liveHttp ? 'live-http' : 'offline';
-  // Only --live-http (never offline or --live-bbs) may downgrade verified IP/upstream blocks to warnings.
+  const modeFlags = [opts.liveBbs, opts.liveHttp, opts.dockerBbs].filter(Boolean).length;
+  if (modeFlags > 1) {
+    throw new Error('Only one of --docker-bbs, --live-http, or --live-bbs may be passed at a time.');
+  }
+  if (opts.mockBbs && !opts.dockerBbs) {
+    throw new Error('--mock-bbs requires --docker-bbs.');
+  }
+  const mode = opts.dockerBbs ? 'docker-bbs' : opts.liveBbs ? 'live-bbs' : opts.liveHttp ? 'live-http' : 'offline';
+  // Only --live-http (never offline, --docker-bbs, or --live-bbs) may downgrade verified IP/upstream blocks to warnings.
   const warnOnIpBlock = opts.warnOnIpBlock && mode === 'live-http';
-  if (mode === 'live-bbs' && (opts.skipBuild || opts.buildOnly)) {
-    throw new Error('--skip-build / --build-only cannot be combined with --live-bbs (needs fresh single-use handoff URL).');
+  if ((mode === 'live-bbs' || mode === 'docker-bbs') && (opts.skipBuild || opts.buildOnly)) {
+    throw new Error(`--skip-build / --build-only cannot be combined with --${mode} (needs fresh ephemeral loopback URL).`);
   }
   if (opts.skipBuild && opts.buildOnly) {
     throw new Error('--skip-build and --build-only cannot be combined.');
@@ -272,13 +294,53 @@ async function main() {
   let startedEmulatorSerial = null;
   let activeSerial = null;
   let reversedPort = null;
+  let mockTcp = null;
+  let testSite = null;
   try {
+    if (mode === 'docker-bbs') {
+      if (opts.profile !== 'classic' && opts.profile !== 'nest') {
+        throw new Error(`Invalid --profile "${opts.profile}" (expected "classic" or "nest").`);
+      }
+      let targetTcpHost = opts.tcpHost;
+      let targetTcpPort = opts.tcpPort;
+      if (opts.mockBbs) {
+        mockTcp = await startMockPttbbsTcp();
+        targetTcpHost = '127.0.0.1';
+        targetTcpPort = mockTcp.port;
+        console.log(`[verify:android] Started local deterministic mock TCP BBS on 127.0.0.1:${targetTcpPort} (NOT real pttbbs).`);
+      } else {
+        assertLoopbackHost(targetTcpHost);
+        if (!Number.isInteger(targetTcpPort) || targetTcpPort < 1 || targetTcpPort > 65535) {
+          throw new Error(`Invalid --tcp-port "${opts.tcpPort}" (expected integer 1..65535).`);
+        }
+        try {
+          await waitForTcpReady(targetTcpHost, targetTcpPort, 5_000);
+        } catch (err) {
+          throw new Error(
+            `${err.message}\nStart Docker pttbbs first (\`npm run bbs:docker:up\`), forward a remote port to 127.0.0.1:${targetTcpPort}, or pass \`--mock-bbs\` to test the native bridge without Docker.`,
+          );
+        }
+        console.log(`[verify:android] Verified loopback pttbbs TCP at ${targetTcpHost}:${targetTcpPort} (profile=${opts.profile}).`);
+      }
+      testSite = await startPttTestSite({
+        tcpHost: targetTcpHost,
+        tcpPort: targetTcpPort,
+        profile: opts.profile,
+        isMock: opts.mockBbs,
+      });
+      console.log(`[verify:android] Started local PTT test-site bridge at ${testSite.origin} (0 formal PTT hits).`);
+    }
+
     if (!opts.skipBuild) {
       console.log(`[verify:android] Building ${mode} native smoke bundle & syncing Android...`);
       bundleHandle = prepareNativeSmokeBundle('android', {
         mode,
         scope: opts.scope,
         credsUrl: liveBbsGuard?.credsUrl || '',
+        controlUrl: testSite?.controlBaseUrl || '',
+        controlToken: testSite?.token || '',
+        testSitePort: testSite?.port || 0,
+        skipShots: opts.skipShots,
         skipTypecheck: opts.skipTypecheck,
       });
       console.log('[verify:android] Compiling Android Debug APK (./gradlew assembleDebug)...');
@@ -335,9 +397,10 @@ async function main() {
     const outDir = join(opts.outDir, slugifyDeviceName(deviceLabel));
     mkdirSync(outDir, { recursive: true });
 
-    if (liveBbsGuard?.port) {
-      runCmd(tc.adb, ['-s', serial, 'reverse', `tcp:${liveBbsGuard.port}`, `tcp:${liveBbsGuard.port}`], { env });
-      reversedPort = liveBbsGuard.port;
+    const portToReverse = liveBbsGuard?.port || testSite?.port || 0;
+    if (portToReverse) {
+      runCmd(tc.adb, ['-s', serial, 'reverse', `tcp:${portToReverse}`, `tcp:${portToReverse}`], { env });
+      reversedPort = portToReverse;
     }
 
     runCmd(tc.adb, ['-s', serial, 'shell', 'am', 'force-stop', APP_ID], { env, allowFail: true });
@@ -371,9 +434,13 @@ async function main() {
       runCmd(tc.adb, ['-s', serial, 'shell', 'pm', 'clear', APP_ID], { env, allowFail: true });
     }
     runCmd(tc.adb, ['-s', serial, 'logcat', '-c'], { env, allowFail: true });
-    runCmd(tc.adb, ['-s', serial, 'shell', 'am', 'start', '-n', `${APP_ID}/.MainActivity`], { env });
+    const startArgs = ['-s', serial, 'shell', 'am', 'start', '-n', `${APP_ID}/.MainActivity`];
+    if (testSite?.port) {
+      startArgs.push('--ei', 'minptt_debug_loopback_port', String(testSite.port));
+    }
+    runCmd(tc.adb, startArgs, { env });
 
-    const timeoutMs = mode === 'live-bbs' ? 240_000 : mode === 'live-http' ? 150_000 : 120_000;
+    const timeoutMs = mode === 'live-bbs' || mode === 'docker-bbs' ? 240_000 : mode === 'live-http' ? 150_000 : 120_000;
     const { report, logsText } = await new Promise((resolvePromise, rejectPromise) => {
       const takenShots = new Set();
       const handledActions = new Set();
@@ -415,8 +482,12 @@ async function main() {
         const shotName = extractSmokeMarker(clean, SHOT_MARKER);
         if (shotName && /^[a-z0-9_-]+$/i.test(shotName) && !takenShots.has(shotName)) {
           takenShots.add(shotName);
-          captureScreenshot(tc.adb, serial, join(outDir, `${shotName}.png`), env);
-          console.log(`[verify:android]   shot: ${shotName}.png`);
+          if (opts.skipShots) {
+            console.log(`[verify:android]   shot skipped (--skip-shots): ${shotName}.png`);
+          } else {
+            captureScreenshot(tc.adb, serial, join(outDir, `${shotName}.png`), env);
+            console.log(`[verify:android]   shot: ${shotName}.png`);
+          }
         }
         const actionName = extractSmokeMarker(clean, ACTION_MARKER);
         if (actionName && /^[a-z0-9_-]+$/i.test(actionName) && !handledActions.has(actionName)) {
@@ -509,7 +580,7 @@ async function main() {
     else report.failed += 1;
 
     // In live modes, confirm MediaStore actually wrote the PNG to Pictures/MinPtt/ and clean it up.
-    if (mode !== 'offline' && report.savedImageFilename && /^[a-z0-9._-]+$/i.test(report.savedImageFilename)) {
+    if ((mode === 'live-http' || mode === 'live-bbs') && report.savedImageFilename && /^[a-z0-9._-]+$/i.test(report.savedImageFilename)) {
       const remotePath = `/sdcard/Pictures/MinPtt/${report.savedImageFilename}`;
       const lsRes = runCmd(tc.adb, ['-s', serial, 'shell', 'ls', '-l', remotePath], {
         env,
@@ -565,6 +636,8 @@ async function main() {
     if (startedEmulatorSerial && !opts.keepBooted) {
       runCmd(tc.adb, ['-s', startedEmulatorSerial, 'emu', 'kill'], { env, allowFail: true });
     }
+    if (testSite) await testSite.close().catch(() => {});
+    if (mockTcp) await mockTcp.close().catch(() => {});
     liveBbsGuard?.cleanup();
     restoreNativeSmokeBundle(bundleHandle);
   }

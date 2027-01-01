@@ -14,6 +14,10 @@ on:
         description: "Also run offline iPad Simulator layout smoke check"
         type: boolean
         default: false
+      docker_bbs:
+        description: "Also run Android Emulator E2E directly against an isolated Docker pttbbs container (0 formal PTT hits)"
+        type: boolean
+        default: false
 
 concurrency:
   group: native-verify-${{ github.ref }}
@@ -154,6 +158,7 @@ jobs:
         uses: reactivecircus/android-emulator-runner@v2
         env:
           RUN_LIVE_HTTP: ${{ inputs.live_http }}
+          RUN_DOCKER_BBS: ${{ inputs.docker_bbs }}
         with:
           api-level: 35
           target: google_apis
@@ -166,7 +171,16 @@ jobs:
             adb shell settings put global hide_error_dialogs 1 || true
             adb shell settings put secure anr_show_background 0 || true
             node scripts/verify-android-emu.mjs --skip-build --keep-booted
+            if [ "${RUN_DOCKER_BBS}" = "true" ]; then
+              npm run bbs:docker:up
+              node scripts/verify-android-emu.mjs --docker-bbs --skip-typecheck --keep-booted --out-dir artifacts/verify-android/docker-classic || { npm run bbs:docker:down; exit 1; }
+              npm run bbs:docker:down
+            fi
             test "${RUN_LIVE_HTTP}" != "true" || node scripts/verify-android-emu.mjs --live-http --skip-typecheck --keep-booted --warn-on-ip-block
+
+      - name: Tear down Docker pttbbs (if started)
+        if: always() && inputs.docker_bbs == true
+        run: npm run bbs:docker:down || true
 
       - name: Upload Android Emulator logs & screenshots on failure
         if: failure()

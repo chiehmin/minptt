@@ -8,7 +8,6 @@ import {
   DAILY_LOGIN_CROSS_ACCOUNT_MIN_GAP_MS,
   DAILY_LOGIN_JITTER_MAX_MS,
   DAILY_LOGIN_JITTER_MIN_MS,
-  DAILY_LOGIN_MAX_FUTURE_SKEW_MS,
   DAILY_LOGIN_MAX_USERS,
   DAILY_LOGIN_SAME_USER_MIN_GAP_MS,
   DAILY_LOGIN_STORAGE_KEY,
@@ -151,27 +150,60 @@ describe('bbsDailyLogin (Issue #97)', () => {
     });
   });
 
-  it('ignores far-future skewed timestamps, forbidden prototype keys, and caps stored users at 20', () => {
+  it('clamps far-future skewed timestamps (self-healing next UTC+8 day), skips forbidden prototype keys, and caps stored users at 20', () => {
     const now = utc8('2027-01-02T12:00:00');
+    const farFuture = now + 30 * 86_400_000;
     window.localStorage.setItem(
       DAILY_LOGIN_STORAGE_KEY,
       JSON.stringify({
         version: 1,
-        lastAnyLoginAt: now + DAILY_LOGIN_MAX_FUTURE_SKEW_MS + 60_000,
+        lastAnyLoginAt: farFuture,
         lastAnyLoginUser: '__proto__',
         users: {
-          alice: { lastConnectedAt: now + DAILY_LOGIN_MAX_FUTURE_SKEW_MS + 60_000 },
+          alice: { lastConnectedAt: farFuture },
           constructor: { lastConnectedAt: now - 10_000 },
           prototype: { lastConnectedAt: now - 10_000 },
         },
       }),
     );
     const parsed = readDailyLoginState(now);
-    expect(parsed.lastAnyLoginAt).toBeUndefined();
-    expect(parsed.users.alice).toBeUndefined();
+    expect(parsed.lastAnyLoginAt).toBe(now);
+    expect(parsed.lastAnyLoginUser).toBeUndefined();
+    expect(parsed.users.alice?.lastConnectedAt).toBe(now);
     expect(Object.hasOwn(parsed.users, 'constructor')).toBe(false);
     expect(Object.hasOwn(parsed.users, 'prototype')).toBe(false);
-    expect(evaluateDailyAutoLogin(parsed, 'alice', now)).toEqual({ eligible: true, reason: null });
+    const persisted = JSON.parse(window.localStorage.getItem(DAILY_LOGIN_STORAGE_KEY) || '{}') as {
+      lastAnyLoginAt?: number;
+      users?: Record<string, { lastConnectedAt?: number }>;
+    };
+    expect(persisted.lastAnyLoginAt).toBe(now);
+    expect(persisted.users?.alice?.lastConnectedAt).toBe(now);
+    expect(evaluateDailyAutoLogin(parsed, 'alice', now)).toEqual({
+      eligible: false,
+      reason: 'already_connected_today',
+    });
+    // Self-heals on the next UTC+8 calendar day (only possible because the 30-day skew was persisted as clamped)
+    const tomorrow = utc8('2027-01-03T01:00:00');
+    expect(evaluateDailyAutoLogin(readDailyLoginState(tomorrow), 'alice', tomorrow)).toEqual({
+      eligible: true,
+      reason: null,
+    });
+
+    // Rejects invalid/non-finite/out-of-range clock values fail-closed
+    expect(evaluateDailyAutoLogin(readDailyLoginState(tomorrow), 'alice', Number.NaN)).toEqual({
+      eligible: false,
+      reason: 'invalid_clock',
+    });
+    expect(evaluateDailyAutoLogin(readDailyLoginState(tomorrow), 'alice', 0)).toEqual({
+      eligible: false,
+      reason: 'invalid_clock',
+    });
+    expect(evaluateDailyAutoLogin(readDailyLoginState(tomorrow), 'alice', Number.MAX_SAFE_INTEGER)).toEqual({
+      eligible: false,
+      reason: 'invalid_clock',
+    });
+    expect(getLastBbsConnectedAt('alice', Number.NaN)).toBeNull();
+    expect(getLastBbsConnectedAt('alice', -1)).toBeNull();
 
     clearAllDailyLoginState();
     for (let i = 0; i < DAILY_LOGIN_MAX_USERS + 5; i++) {
@@ -181,6 +213,72 @@ describe('bbsDailyLogin (Issue #97)', () => {
     expect(Object.keys(capped.users)).toHaveLength(DAILY_LOGIN_MAX_USERS);
     expect(capped.users.user0).toBeUndefined();
     expect(capped.users[`user${DAILY_LOGIN_MAX_USERS + 4}`]).toBeDefined();
+  });
+
+  it('fails closed and preserves in-memory fallback when localStorage.setItem throws, and handles corrupt JSON & mixed-case keys', () => {
+    const now = utc8('2027-01-04T10:00:00');
+    clearAllDailyLoginState();
+    const origSetItem = window.localStorage.setItem.bind(window.localStorage);
+    window.localStorage.setItem = () => {
+      throw new DOMException('QuotaExceededError', 'QuotaExceededError');
+    };
+    try {
+      expect(recordDailyAutoLoginAttempt('alice', now)).toBe(false);
+      // Even though storage write failed, in-memory fallback keeps the live process gated today
+      expect(evaluateDailyAutoLogin(readDailyLoginState(now + 60_000), 'alice', now + 60_000)).toEqual({
+        eligible: false,
+        reason: 'already_attempted_today',
+      });
+    } finally {
+      window.localStorage.setItem = origSetItem;
+      clearAllDailyLoginState();
+    }
+
+    // Corrupt JSON and non-object payloads are ignored safely
+    for (const bad of ['{bad json', 'null', '[]']) {
+      window.localStorage.setItem(DAILY_LOGIN_STORAGE_KEY, bad);
+      expect(readDailyLoginState(now)).toEqual({ version: 1, users: {} });
+    }
+
+    // Mixed-case keys merge via Math.max
+    window.localStorage.setItem(
+      DAILY_LOGIN_STORAGE_KEY,
+      JSON.stringify({
+        version: 1,
+        users: {
+          Alice: { lastConnectedAt: now - 5_000, lastAttemptAt: now - 1_000 },
+          alice: { lastConnectedAt: now - 2_000 },
+        },
+      }),
+    );
+    expect(readDailyLoginState(now).users.alice).toEqual({
+      lastConnectedAt: now - 2_000,
+      lastAttemptAt: now - 1_000,
+    });
+
+    // Equal-timestamp merge without lastAnyLoginUser clears stale user (fail-closed) and cross-tab storage clear resets memory fallback
+    clearAllDailyLoginState();
+    const origSet = window.localStorage.setItem.bind(window.localStorage);
+    window.localStorage.setItem = () => {
+      throw new Error('QuotaExceededError');
+    };
+    try {
+      expect(recordDailyAutoLoginAttempt('alice', now)).toBe(false);
+    } finally {
+      window.localStorage.setItem = origSet;
+    }
+    origSet(DAILY_LOGIN_STORAGE_KEY, JSON.stringify({ version: 1, lastAnyLoginAt: now, users: {} }));
+    const mergedEqual = readDailyLoginState(now);
+    expect(mergedEqual.lastAnyLoginAt).toBe(now);
+    expect(mergedEqual.lastAnyLoginUser).toBeUndefined();
+
+    // Cross-tab removal clears memoryFallbackState so stale in-memory state cannot resurface
+    window.localStorage.removeItem(DAILY_LOGIN_STORAGE_KEY);
+    const ev = new Event('storage');
+    Object.defineProperty(ev, 'key', { value: DAILY_LOGIN_STORAGE_KEY });
+    Object.defineProperty(ev, 'newValue', { value: null });
+    window.dispatchEvent(ev);
+    expect(readDailyLoginState(now)).toEqual({ version: 1, users: {} });
   });
 
   it('clamps jitter duration strictly within 2-5 seconds', () => {

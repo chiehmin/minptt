@@ -1873,9 +1873,24 @@ export async function runNativeSmokeSuite(): Promise<void> {
           const {
             DAILY_LOGIN_STORAGE_KEY,
             clearAllDailyLoginState,
+            evaluateDailyAutoLogin,
+            readDailyLoginState,
           } = await import('./bbsDailyLogin');
+          const { pttBbsSession: bbsProxy } = await import('../backend/bbsSessionProxy');
           const readWsCount = async () =>
             (await getControl<{ counters: { wsConnections: number } }>('/state')).counters.wsConnections;
+          const userKey = testUser.trim().toLowerCase();
+          const clearAutoLoginGuardForUser = () => {
+            const guards = (
+              pttBbsSession as unknown as { autoLoginGuards?: Map<string, unknown> }
+            ).autoLoginGuards;
+            guards?.delete(userKey);
+            try {
+              window.localStorage.removeItem('minptt_bbs_autologin_guard_v1');
+            } catch {
+              // ignore
+            }
+          };
 
           const settingsBtn = await waitUntil(() => findNavButton('設定'), 8_000, '設定 tab');
           settingsBtn.click();
@@ -1906,7 +1921,7 @@ export async function runNativeSmokeSuite(): Promise<void> {
             assert((await readWsCount()) === wsBeforeToggle, 'Toggling dailyAutoLogin opened an unexpected WS');
 
             // 2. While connected -> tryDailyAutoLogin returns false with 0 new WS.
-            assert((await pttBbsSession.tryDailyAutoLogin()) === false, 'Expected skip while already connected');
+            assert((await bbsProxy.tryDailyAutoLogin()) === false, 'Expected skip while already connected');
             assert((await readWsCount()) === wsBeforeToggle, 'Unexpected WS while already connected');
 
             // 3. Simulate remote idle socket close -> offline_ready while retaining Keychain credentials.
@@ -1918,19 +1933,19 @@ export async function runNativeSmokeSuite(): Promise<void> {
             });
             assert(closeRes.ok, `Control POST /close-ws failed (${closeRes.status})`);
             await waitUntil(
-              () => pttBbsSession.getSnapshot().accountState === 'offline_ready',
+              () => bbsProxy.getSnapshot().accountState === 'offline_ready',
               12_000,
-              `offline_ready after remote WS close (got ${pttBbsSession.getSnapshot().accountState})`,
+              `offline_ready after remote WS close (got ${bbsProxy.getSnapshot().accountState})`,
             );
 
             // 4. Same UTC+8 day -> skipped with 0 new WS.
-            assert((await pttBbsSession.tryDailyAutoLogin()) === false, 'Expected same-day skip');
+            assert((await bbsProxy.tryDailyAutoLogin()) === false, 'Expected same-day skip');
             assert((await readWsCount()) === wsBeforeToggle, 'Unexpected WS on same UTC+8 day');
 
             // 5. Yesterday UTC+8, but another account logged in 5m ago -> 30m cross-account cooldown skips without burning slot.
+            clearAllDailyLoginState();
             const now = Date.now();
             const yesterday = now - 26 * 3_600_000;
-            const userKey = testUser.trim().toLowerCase();
             window.localStorage.setItem(
               DAILY_LOGIN_STORAGE_KEY,
               JSON.stringify({
@@ -1940,7 +1955,7 @@ export async function runNativeSmokeSuite(): Promise<void> {
                 users: { [userKey]: { lastConnectedAt: yesterday } },
               }),
             );
-            assert((await pttBbsSession.tryDailyAutoLogin()) === false, 'Expected cross-account cooldown skip');
+            assert((await bbsProxy.tryDailyAutoLogin()) === false, 'Expected cross-account cooldown skip');
             assert((await readWsCount()) === wsBeforeToggle, 'Unexpected WS during cross-account cooldown');
             const afterCrossSkip = JSON.parse(window.localStorage.getItem(DAILY_LOGIN_STORAGE_KEY) || '{}') as {
               users?: Record<string, { lastAttemptAt?: number }>;
@@ -1951,6 +1966,8 @@ export async function runNativeSmokeSuite(): Promise<void> {
             );
 
             // 6. Yesterday UTC+8 & cooldown clear -> reconnects once via real Keychain/Keystore + test-site mbbsd.
+            clearAllDailyLoginState();
+            clearAutoLoginGuardForUser();
             window.localStorage.setItem(
               DAILY_LOGIN_STORAGE_KEY,
               JSON.stringify({
@@ -1961,19 +1978,25 @@ export async function runNativeSmokeSuite(): Promise<void> {
               }),
             );
             const beforeReconnectAt = Date.now();
-            const ok = await pttBbsSession.tryDailyAutoLogin({ isForeground: () => true });
+            const ok = await bbsProxy.tryDailyAutoLogin({ isForeground: () => true });
             assert(
               ok === true,
-              `Expected tryDailyAutoLogin() to succeed (status=${pttBbsSession.getSnapshot().status} err=${pttBbsSession.getSnapshot().lastError || 'none'})`,
+              `Expected tryDailyAutoLogin() to succeed (status=${bbsProxy.getSnapshot().status} err=${bbsProxy.getSnapshot().lastError || 'none'})`,
             );
             const wsAfter = await readWsCount();
             assert(wsAfter === wsBeforeToggle + 1, `Expected wsConnections=${wsBeforeToggle + 1}, got ${wsAfter}`);
-            const afterSnap = pttBbsSession.getSnapshot();
+            const afterSnap = bbsProxy.getSnapshot();
             assert(afterSnap.isAuthenticated && afterSnap.accountState === 'connected', 'Expected connected after daily login');
             assert(
               typeof afterSnap.lastConnectedAt === 'number' && afterSnap.lastConnectedAt >= beforeReconnectAt,
               'Expected lastConnectedAt refreshed after daily login',
             );
+            assert(
+              evaluateDailyAutoLogin(readDailyLoginState(), userKey).reason === 'already_connected_today',
+              'Expected daily login state to record already_connected_today after reconnect',
+            );
+            assert((await bbsProxy.tryDailyAutoLogin()) === false, 'Expected post-reconnect same-day skip');
+            assert((await readWsCount()) === wsAfter, 'Unexpected WS on post-reconnect same-day skip');
             await waitUntil(
               () =>
                 (document.querySelector('[data-testid="settings-ptt-last-connected"]')?.textContent || '').includes('上次連線：'),
@@ -1993,11 +2016,7 @@ export async function runNativeSmokeSuite(): Promise<void> {
               }, 4_000, 'dailyAutoLogin reset to false').catch(() => {});
             }
             clearAllDailyLoginState();
-            try {
-              window.localStorage.removeItem('minptt_bbs_autologin_guard_v1');
-            } catch {
-              // ignore
-            }
+            clearAutoLoginGuardForUser();
           }
         });
 

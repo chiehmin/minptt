@@ -62,6 +62,7 @@ import {
   PttBbsSession,
 } from './session';
 import { base64ToBytes, bytesToBase64 } from '../native/pttNative';
+import { clearAllDailyLoginState } from '../lib/bbsDailyLogin';
 import {
   createFastIt,
   BOARD_LIST_SCREEN,
@@ -3177,6 +3178,201 @@ describe('PttBbsSession protocol state machine (auth & concurrency)', () => {
       expect(parsed.users.usera).toBeUndefined();
       expect(parsed.lastAnyLoginUser).toBeUndefined();
       expect(parsed.lastAnyLoginAt).toBe(nowMs);
+    });
+
+    it('tryDailyAutoLogin fails closed on storage quota error, cross-account vault drift, and mid-flight backgrounding (Issue #97)', async () => {
+      const nowMs = Date.parse('2027-01-04T09:00:00+08:00');
+      vi.spyOn(Date, 'now').mockImplementation(() => nowMs);
+      const env = setupNativeGuardEnv({
+        initialStorage: { minptt_bbs_saved_user: 'userA' },
+      });
+      cleanup = () => {
+        clearAllDailyLoginState();
+        env.restore();
+      };
+
+      // 1. localStorage.setItem throws -> fail closed before touching vault or WebSocket
+      const origSetItem = window.localStorage.setItem.bind(window.localStorage);
+      window.localStorage.setItem = () => {
+        throw new Error('QuotaExceededError');
+      };
+      const session1 = new PttBbsSession();
+      expect(await session1.tryDailyAutoLogin()).toBe(false);
+      expect(nativeBridge.loadCredentials).not.toHaveBeenCalled();
+      expect(env.getConnectCount()).toBe(0);
+
+      // Restore writable storage & clear in-memory fallback before next sub-case
+      window.localStorage.setItem = origSetItem;
+      clearAllDailyLoginState();
+
+      // 2. loadCredentials() returns a different user than savedUsername -> abort silently & sync metadata
+      nativeBridge.loadCredentials.mockResolvedValueOnce({ username: 'userB', password: 'pwB' });
+      const session2 = new PttBbsSession();
+      expect(await session2.tryDailyAutoLogin()).toBe(false);
+      expect(env.getConnectCount()).toBe(0);
+      expect(env.storageMap.get('minptt_bbs_saved_user')).toBe('userB');
+      expect(session2.getSnapshot()).toMatchObject({
+        accountState: 'offline_ready',
+        status: 'disconnected',
+        isAuthenticated: false,
+      });
+
+      // 3. App backgrounds while loadCredentials() is pending -> abort cleanly to standby
+      clearAllDailyLoginState();
+      env.storageMap.set('minptt_bbs_saved_user', 'userA');
+      let resolveCreds!: (v: { username: string | null; password: string | null }) => void;
+      nativeBridge.loadCredentials.mockImplementationOnce(
+        () => new Promise((r) => { resolveCreds = r; }),
+      );
+      let foreground = true;
+      const session3 = new PttBbsSession();
+      const pending = session3.tryDailyAutoLogin({ isForeground: () => foreground });
+      foreground = false;
+      resolveCreds({ username: 'userA', password: 'pwA' });
+      expect(await pending).toBe(false);
+      expect(env.getConnectCount()).toBe(0);
+      expect(session3.getSnapshot()).toMatchObject({
+        accountState: 'offline_ready',
+        status: 'disconnected',
+        statusMessage: '待命中 · 操作時自動連線',
+        isAuthenticated: false,
+        lastError: null,
+      });
+
+      // 4. Backgrounding mid-loadCredentials from a prior `error` status still resets cleanly to `disconnected`
+      clearAllDailyLoginState();
+      env.storageMap.set('minptt_bbs_saved_user', 'userA');
+      let resolveCreds4!: (v: { username: string | null; password: string | null }) => void;
+      nativeBridge.loadCredentials.mockImplementationOnce(
+        () => new Promise((r) => { resolveCreds4 = r; }),
+      );
+      let fg4 = true;
+      const session4 = new PttBbsSession();
+      (session4 as unknown as { status: string; statusMessage: string }).status = 'error';
+      (session4 as unknown as { statusMessage: string }).statusMessage = '上次逾時';
+      const pending4 = session4.tryDailyAutoLogin({ isForeground: () => fg4 });
+      fg4 = false;
+      resolveCreds4({ username: 'userA', password: 'pwA' });
+      expect(await pending4).toBe(false);
+      expect(session4.getSnapshot()).toMatchObject({
+        accountState: 'offline_ready',
+        status: 'disconnected',
+        statusMessage: '待命中 · 操作時自動連線',
+        lastError: null,
+      });
+
+      // 5. connectNative background pause right before wsConnect: enters connectNative, 0 WS, no error flash, no failure backoff, listeners removed
+      clearAllDailyLoginState();
+      env.storageMap.set('minptt_bbs_saved_user', 'userA');
+      env.storageMap.delete(AUTO_LOGIN_GUARD_STORAGE_KEY);
+      let fg5 = true;
+      const session5 = new PttBbsSession();
+      const observedStatuses5: string[] = [];
+      const unsub5 = session5.subscribe((s) => observedStatuses5.push(s.status));
+      let enteredConnectNative5 = false;
+      nativeBridge.wsClose.mockClear();
+      nativeBridge.wsClose.mockImplementationOnce(async () => {
+        enteredConnectNative5 = true;
+        fg5 = false;
+      });
+      expect(await session5.tryDailyAutoLogin({ isForeground: () => fg5 })).toBe(false);
+      unsub5();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(enteredConnectNative5).toBe(true);
+      expect(nativeBridge.wsClose.mock.calls.length).toBeGreaterThanOrEqual(1);
+      expect(observedStatuses5).toContain('connecting');
+      expect(observedStatuses5).not.toContain('error');
+      expect(env.getConnectCount()).toBe(0);
+      const totalListeners5 = Array.from(nativeBridge.listeners.values()).reduce(
+        (sum, set) => sum + set.size,
+        0,
+      );
+      expect(totalListeners5).toBe(0);
+      expect(session5.getSnapshot()).toMatchObject({
+        accountState: 'offline_ready',
+        status: 'disconnected',
+        statusMessage: '待命中 · 操作時自動連線',
+        lastError: null,
+      });
+      const guards5 = (
+        session5 as unknown as { autoLoginGuards: Map<string, { consecutiveFailures?: number }> }
+      ).autoLoginGuards;
+      expect(guards5.get('usera')?.consecutiveFailures ?? 0).toBe(0);
+
+      // 6. Non-silent tryAutoLogin(false) upgrade overrides autoLoginIsForeground and succeeds
+      clearAllDailyLoginState();
+      env.storageMap.set('minptt_bbs_saved_user', 'userA');
+      let resolveCreds6!: (v: { username: string | null; password: string | null }) => void;
+      nativeBridge.loadCredentials.mockImplementationOnce(
+        () => new Promise((r) => { resolveCreds6 = r; }),
+      );
+      let fg6 = true;
+      const session6 = new PttBbsSession();
+      const silentP = session6.tryDailyAutoLogin({ isForeground: () => fg6 });
+      const upgradedP = session6.tryAutoLogin(false);
+      fg6 = false;
+      resolveCreds6({ username: 'userA', password: 'pwA' });
+      expect(await upgradedP).toBe(true);
+      expect(await silentP).toBe(true);
+      expect(env.getConnectCount()).toBe(1);
+      session6.disconnect(false);
+
+      // 6b. Microtask-gap upgrade: tryAutoLogin(false) invoked after connectNative pauses silently retries once and succeeds
+      clearAllDailyLoginState();
+      env.storageMap.set('minptt_bbs_saved_user', 'userA');
+      env.storageMap.delete(AUTO_LOGIN_GUARD_STORAGE_KEY);
+      let fg6b = true;
+      let sawConnecting6b = false;
+      let upgraded6b: Promise<boolean> | null = null;
+      const session6b = new PttBbsSession();
+      const unsub6b = session6b.subscribe((s) => {
+        if (s.status === 'connecting') sawConnecting6b = true;
+        else if (sawConnecting6b && s.status === 'disconnected' && !upgraded6b) {
+          upgraded6b = session6b.tryAutoLogin(false);
+        }
+      });
+      nativeBridge.wsClose.mockImplementationOnce(async () => {
+        fg6b = false;
+      });
+      const silent6b = session6b.tryDailyAutoLogin({ isForeground: () => fg6b });
+      expect(await silent6b).toBe(true);
+      expect(upgraded6b).not.toBeNull();
+      expect(await upgraded6b!).toBe(true);
+      unsub6b();
+      expect(env.getConnectCount()).toBe(2);
+      session6b.disconnect(false);
+
+      // 7. removeSavedAccount cancels in-flight unauthenticated tryDailyAutoLogin and blocks while clearCredentials is pending (via pendingRemoveCount)
+      clearAllDailyLoginState();
+      env.storageMap.set('minptt_bbs_saved_user', 'userA');
+      env.storageMap.delete(AUTO_LOGIN_GUARD_STORAGE_KEY);
+      let resolveCreds7!: (v: { username: string | null; password: string | null }) => void;
+      nativeBridge.loadCredentials.mockClear();
+      nativeBridge.loadCredentials.mockImplementationOnce(
+        () => new Promise((r) => { resolveCreds7 = r; }),
+      );
+      let resolveClear7!: () => void;
+      nativeBridge.clearCredentials.mockImplementationOnce(
+        () => new Promise<void>((r) => { resolveClear7 = r; }),
+      );
+      const session7 = new PttBbsSession();
+      const daily7 = session7.tryDailyAutoLogin({ isForeground: () => true });
+      const remove7 = session7.removeSavedAccount('userA');
+      // Clear daily slot & anti-storm guard so only pendingRemoveCount > 0 can block this nested call
+      clearAllDailyLoginState();
+      (session7 as unknown as { autoLoginGuards: Map<string, unknown> }).autoLoginGuards.clear();
+      expect(await session7.tryDailyAutoLogin({ isForeground: () => true })).toBe(false);
+      expect(nativeBridge.loadCredentials).toHaveBeenCalledTimes(1);
+      resolveCreds7({ username: 'userA', password: 'pwA' });
+      resolveClear7();
+      await remove7;
+      expect(await daily7).toBe(false);
+      expect(env.getConnectCount()).toBe(2);
+      expect(session7.getSnapshot()).toMatchObject({
+        accountState: 'logged_out',
+        hasSavedCredentials: false,
+      });
     });
   });
 });

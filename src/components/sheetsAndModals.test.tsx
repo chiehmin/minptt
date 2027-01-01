@@ -3013,7 +3013,7 @@ describe('Bottom sheets, modals & UI audit regression tests', () => {
     const onOpenLogin = vi.fn();
     const onAddAccount = vi.fn();
 
-    // 1. Connected view with multiple saved accounts: logout calls disconnect(false), shows other accounts to switch + 新增其他帳號
+    // 1. Connected view with multiple saved accounts: logout calls disconnect(false), shows other accounts to switch + 新增帳號
     mocks.bbsSnapshot = {
       ...mocks.bbsSnapshot,
       status: 'logged_in',
@@ -3121,12 +3121,74 @@ describe('Bottom sheets, modals & UI audit regression tests', () => {
     });
     expect(mocks.removeSavedAccount).toHaveBeenCalledWith('charlie');
 
-    // ＋ 新增其他帳號 calls onAddAccount
+    // ＋ 新增帳號 and 清除憑證 share a single compact row; ＋ 新增帳號 calls onAddAccount
     const addAccBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('新增其他帳號'),
+      b.textContent?.includes('新增帳號'),
     ) as HTMLButtonElement;
     expect(addAccBtn).toBeTruthy();
-    act(() => addAccBtn.click());
+    const removeActiveBtn = container.querySelector<HTMLButtonElement>(
+      'button[data-testid="settings-remove-active-account"]',
+    );
+    expect(removeActiveBtn?.textContent?.trim()).toBe('清除憑證');
+    expect(removeActiveBtn?.getAttribute('aria-label')).toBe('清除憑證（移除本機已存帳號憑證）');
+    expect(addAccBtn.parentElement).toBe(removeActiveBtn?.parentElement);
+
+    // Clicking 清除憑證 expands inline 2-step confirmation bar; 取消 restores row, 確定清除 calls removeSavedAccount
+    act(() => removeActiveBtn!.click());
+    expect(container.querySelector('button[data-testid="settings-confirm-remove-active-account"]')).toBeTruthy();
+    const cancelBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === '取消',
+    ) as HTMLButtonElement;
+    expect(cancelBtn).toBeTruthy();
+    act(() => cancelBtn.click());
+    expect(container.querySelector('button[data-testid="settings-remove-active-account"]')).toBeTruthy();
+    expect(mocks.removeSavedAccount).not.toHaveBeenCalledWith('alice');
+
+    act(() => {
+      (container.querySelector('button[data-testid="settings-remove-active-account"]') as HTMLButtonElement).click();
+    });
+    const confirmActiveBtn = container.querySelector<HTMLButtonElement>(
+      'button[data-testid="settings-confirm-remove-active-account"]',
+    )!;
+    expect(confirmActiveBtn.getAttribute('aria-label')).toBe('確定清除 alice 本機憑證');
+    await act(async () => {
+      confirmActiveBtn.click();
+      await Promise.resolve();
+    });
+    expect(mocks.removeSavedAccount).toHaveBeenCalledWith('alice');
+
+    const addAccBtnAfter = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('新增帳號'),
+    ) as HTMLButtonElement;
+    act(() => addAccBtnAfter.click());
+    expect(onAddAccount).toHaveBeenCalledTimes(1);
+
+    // 1b. Signed-in with no matching saved account (!activeSavedAccount): single full-width 新增帳號 without 清除憑證
+    onAddAccount.mockClear();
+    mocks.bbsSnapshot = {
+      ...mocks.bbsSnapshot,
+      status: 'logged_in',
+      username: 'alice',
+      savedUsername: null,
+      effectiveUsername: 'alice',
+      isAuthenticated: true,
+      accountState: 'connected',
+      hasSavedCredentials: false,
+      savedAccounts: [],
+    };
+    rerender(<SettingsPanel onOpenLogin={onOpenLogin} onAddAccount={onAddAccount} />);
+    const switchCardNoActive = container.querySelector(
+      '[data-testid="settings-switch-accounts"]',
+    ) as HTMLElement;
+    expect(switchCardNoActive).not.toBeNull();
+    expect(
+      switchCardNoActive.querySelector('button[data-testid="settings-remove-active-account"]'),
+    ).toBeNull();
+    const singleAddBtn = Array.from(switchCardNoActive.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('新增帳號'),
+    ) as HTMLButtonElement;
+    expect(singleAddBtn).toBeTruthy();
+    act(() => singleAddBtn.click());
     expect(onAddAccount).toHaveBeenCalledTimes(1);
 
     // 2. Logged-out view with savedAccounts renders 已儲存的帳號 with 1-tap loginSavedAccount & remove

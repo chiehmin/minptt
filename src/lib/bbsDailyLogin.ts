@@ -6,13 +6,35 @@ export const DAILY_LOGIN_STORAGE_KEY = 'minptt_bbs_daily_login_v1';
 export const DAILY_LOGIN_SAME_USER_MIN_GAP_MS = 15 * 60_000;
 /** Minimum gap across different accounts on the same device (30 min). */
 export const DAILY_LOGIN_CROSS_ACCOUNT_MIN_GAP_MS = 30 * 60_000;
-/** Ignore persisted timestamps skewed more than 5 minutes into the future. */
+/** Clamp persisted timestamps skewed more than 5 minutes into the future back to `now` (fail-closed on backward NTP steps; self-heals next UTC+8 day). */
 export const DAILY_LOGIN_MAX_FUTURE_SKEW_MS = 5 * 60_000;
 export const DAILY_LOGIN_MAX_USERS = 20;
 export const DAILY_LOGIN_JITTER_MIN_MS = 2_000;
 export const DAILY_LOGIN_JITTER_MAX_MS = 5_000;
 
+const MAX_VALID_CLOCK_MS = 8_640_000_000_000_000 - 8 * 3_600_000;
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+/** Populated strictly when `safeStorageSet` fails so the live process remains fail-closed even without `localStorage`. */
+let memoryFallbackState: DailyLoginState | null = null;
+let storageListenerTarget: EventTarget | null = null;
+
+function isValidClockMs(now: number): boolean {
+  return Number.isFinite(now) && now > 0 && now <= MAX_VALID_CLOCK_MS;
+}
+
+function handleCrossTabStorageEvent(ev: Event): void {
+  const e = ev as StorageEvent;
+  if (e.key === null || (e.key === DAILY_LOGIN_STORAGE_KEY && e.newValue === null)) {
+    memoryFallbackState = null;
+  }
+}
+
+function ensureCrossTabStorageListener(): void {
+  if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+  if (storageListenerTarget === window) return;
+  window.addEventListener('storage', handleCrossTabStorageEvent);
+  storageListenerTarget = window;
+}
 
 export interface DailyLoginUserRecord {
   lastConnectedAt?: number;
@@ -27,6 +49,7 @@ export interface DailyLoginState {
 }
 
 export type DailyLoginSkipReason =
+  | 'invalid_clock'
   | 'missing_user'
   | 'already_connected_today'
   | 'already_attempted_today'
@@ -44,14 +67,72 @@ export function normalizeDailyLoginUserKey(username: string | null | undefined):
   return norm;
 }
 
-function sanitizeTimestamp(raw: unknown, now: number): number | undefined {
+function sanitizeTimestamp(
+  raw: unknown,
+  now: number,
+  onClamped?: () => void,
+): number | undefined {
   if (typeof raw !== 'number' || !Number.isFinite(raw) || raw <= 0) return undefined;
-  if (raw > now + DAILY_LOGIN_MAX_FUTURE_SKEW_MS) return undefined;
+  if (raw > now + DAILY_LOGIN_MAX_FUTURE_SKEW_MS) {
+    onClamped?.();
+    return now;
+  }
   return raw;
 }
 
 function createEmptyState(): DailyLoginState {
   return { version: 1, users: {} };
+}
+
+function mergeParsedIntoState(
+  target: DailyLoginState,
+  parsed: unknown,
+  now: number,
+  onClamped?: () => void,
+): void {
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
+  const obj = parsed as {
+    lastAnyLoginAt?: unknown;
+    lastAnyLoginUser?: unknown;
+    users?: unknown;
+  };
+  const lastAnyLoginAt = sanitizeTimestamp(obj.lastAnyLoginAt, now, onClamped);
+  const prevLastAny = target.lastAnyLoginAt;
+  if (
+    lastAnyLoginAt !== undefined &&
+    (prevLastAny === undefined || lastAnyLoginAt >= prevLastAny)
+  ) {
+    target.lastAnyLoginAt = lastAnyLoginAt;
+    if (typeof obj.lastAnyLoginUser === 'string') {
+      const lastAnyUser = normalizeDailyLoginUserKey(obj.lastAnyLoginUser);
+      if (lastAnyUser) {
+        target.lastAnyLoginUser = lastAnyUser;
+      } else {
+        delete target.lastAnyLoginUser;
+      }
+    } else if (prevLastAny !== undefined) {
+      delete target.lastAnyLoginUser;
+    }
+  }
+  if (obj.users && typeof obj.users === 'object' && !Array.isArray(obj.users)) {
+    for (const [rawKey, rawEntry] of Object.entries(obj.users as Record<string, unknown>)) {
+      const userKey = normalizeDailyLoginUserKey(rawKey);
+      if (!userKey || !rawEntry || typeof rawEntry !== 'object' || Array.isArray(rawEntry)) {
+        continue;
+      }
+      const entry = rawEntry as { lastConnectedAt?: unknown; lastAttemptAt?: unknown };
+      const lastConnectedAt = sanitizeTimestamp(entry.lastConnectedAt, now, onClamped);
+      const lastAttemptAt = sanitizeTimestamp(entry.lastAttemptAt, now, onClamped);
+      if (lastConnectedAt === undefined && lastAttemptAt === undefined) continue;
+      const existing = Object.hasOwn(target.users, userKey) ? target.users[userKey] : undefined;
+      const merged: DailyLoginUserRecord = {};
+      const maxConnected = Math.max(existing?.lastConnectedAt ?? 0, lastConnectedAt ?? 0);
+      const maxAttempt = Math.max(existing?.lastAttemptAt ?? 0, lastAttemptAt ?? 0);
+      if (maxConnected > 0) merged.lastConnectedAt = maxConnected;
+      if (maxAttempt > 0) merged.lastAttemptAt = maxAttempt;
+      target.users[userKey] = merged;
+    }
+  }
 }
 
 export function computeDailyLoginJitterMs(random: () => number = Math.random): number {
@@ -63,55 +144,30 @@ export function computeDailyLoginJitterMs(random: () => number = Math.random): n
 }
 
 export function readDailyLoginState(now = Date.now()): DailyLoginState {
-  const raw = safeStorageGet(DAILY_LOGIN_STORAGE_KEY);
-  if (!raw) return createEmptyState();
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      return createEmptyState();
-    }
-    const obj = parsed as {
-      lastAnyLoginAt?: unknown;
-      lastAnyLoginUser?: unknown;
-      users?: unknown;
-    };
-    const state = createEmptyState();
-    const lastAnyLoginAt = sanitizeTimestamp(obj.lastAnyLoginAt, now);
-    if (lastAnyLoginAt !== undefined) {
-      state.lastAnyLoginAt = lastAnyLoginAt;
-      if (typeof obj.lastAnyLoginUser === 'string') {
-        const lastAnyUser = normalizeDailyLoginUserKey(obj.lastAnyLoginUser);
-        if (lastAnyUser) {
-          state.lastAnyLoginUser = lastAnyUser;
-        }
-      }
-    }
-    if (obj.users && typeof obj.users === 'object' && !Array.isArray(obj.users)) {
-      for (const [rawKey, rawEntry] of Object.entries(obj.users as Record<string, unknown>)) {
-        const userKey = normalizeDailyLoginUserKey(rawKey);
-        if (!userKey || !rawEntry || typeof rawEntry !== 'object' || Array.isArray(rawEntry)) {
-          continue;
-        }
-        const entry = rawEntry as { lastConnectedAt?: unknown; lastAttemptAt?: unknown };
-        const lastConnectedAt = sanitizeTimestamp(entry.lastConnectedAt, now);
-        const lastAttemptAt = sanitizeTimestamp(entry.lastAttemptAt, now);
-        if (lastConnectedAt === undefined && lastAttemptAt === undefined) continue;
-        const existing = Object.hasOwn(state.users, userKey) ? state.users[userKey] : undefined;
-        const merged: DailyLoginUserRecord = {};
-        const maxConnected = Math.max(existing?.lastConnectedAt ?? 0, lastConnectedAt ?? 0);
-        const maxAttempt = Math.max(existing?.lastAttemptAt ?? 0, lastAttemptAt ?? 0);
-        if (maxConnected > 0) merged.lastConnectedAt = maxConnected;
-        if (maxAttempt > 0) merged.lastAttemptAt = maxAttempt;
-        state.users[userKey] = merged;
-      }
-    }
-    return state;
-  } catch {
-    return createEmptyState();
+  if (!isValidClockMs(now)) return createEmptyState();
+  const state = createEmptyState();
+  let clamped = false;
+  const markClamped = () => {
+    clamped = true;
+  };
+  if (memoryFallbackState !== null) {
+    mergeParsedIntoState(state, memoryFallbackState, now, markClamped);
   }
+  const raw = safeStorageGet(DAILY_LOGIN_STORAGE_KEY);
+  if (raw) {
+    try {
+      mergeParsedIntoState(state, JSON.parse(raw) as unknown, now, markClamped);
+    } catch {
+      // Ignore corrupt storage payload; keep any in-memory fallback gate intact.
+    }
+  }
+  if (clamped) {
+    writeDailyLoginState(state);
+  }
+  return state;
 }
 
-function writeDailyLoginState(state: DailyLoginState): void {
+function writeDailyLoginState(state: DailyLoginState): boolean {
   const entries = Object.entries(state.users)
     .filter(([key, rec]) => {
       if (!key || FORBIDDEN_KEYS.has(key)) return false;
@@ -125,13 +181,14 @@ function writeDailyLoginState(state: DailyLoginState): void {
     .slice(0, DAILY_LOGIN_MAX_USERS);
 
   if (entries.length === 0 && state.lastAnyLoginAt === undefined) {
+    memoryFallbackState = null;
     safeStorageRemove(DAILY_LOGIN_STORAGE_KEY);
-    return;
+    return true;
   }
 
   const users: Record<string, DailyLoginUserRecord> = {};
   for (const [key, rec] of entries) {
-    users[key] = rec;
+    users[key] = { ...rec };
   }
   const payload: DailyLoginState = { version: 1, users };
   if (state.lastAnyLoginAt !== undefined) {
@@ -140,7 +197,14 @@ function writeDailyLoginState(state: DailyLoginState): void {
       payload.lastAnyLoginUser = state.lastAnyLoginUser;
     }
   }
-  safeStorageSet(DAILY_LOGIN_STORAGE_KEY, JSON.stringify(payload));
+  const saved = safeStorageSet(DAILY_LOGIN_STORAGE_KEY, JSON.stringify(payload));
+  if (saved) {
+    memoryFallbackState = null;
+    return true;
+  }
+  memoryFallbackState = payload;
+  ensureCrossTabStorageListener();
+  return false;
 }
 
 function touchLastAnyLogin(state: DailyLoginState, userKey: string, now: number): void {
@@ -155,6 +219,7 @@ export function evaluateDailyAutoLogin(
   username: string | null | undefined,
   now = Date.now(),
 ): DailyLoginEvaluation {
+  if (!isValidClockMs(now)) return { eligible: false, reason: 'invalid_clock' };
   const userKey = normalizeDailyLoginUserKey(username);
   if (!userKey) return { eligible: false, reason: 'missing_user' };
 
@@ -200,6 +265,7 @@ export function getLastBbsConnectedAt(
   username: string | null | undefined,
   now = Date.now(),
 ): number | null {
+  if (!isValidClockMs(now)) return null;
   const userKey = normalizeDailyLoginUserKey(username);
   if (!userKey) return null;
   const state = readDailyLoginState(now);
@@ -213,7 +279,7 @@ export function recordBbsLoginActivity(
   now = Date.now(),
 ): void {
   const userKey = normalizeDailyLoginUserKey(username);
-  if (!userKey || !Number.isFinite(now) || now <= 0) return;
+  if (!userKey || !isValidClockMs(now)) return;
   const state = readDailyLoginState(now);
   touchLastAnyLogin(state, userKey, now);
   writeDailyLoginState(state);
@@ -225,7 +291,7 @@ export function recordBbsLoginConnected(
   now = Date.now(),
 ): void {
   const userKey = normalizeDailyLoginUserKey(username);
-  if (!userKey || !Number.isFinite(now) || now <= 0) return;
+  if (!userKey || !isValidClockMs(now)) return;
   const state = readDailyLoginState(now);
   const existing = Object.hasOwn(state.users, userKey) ? { ...state.users[userKey] } : {};
   existing.lastConnectedAt = Math.max(existing.lastConnectedAt ?? 0, now);
@@ -234,19 +300,23 @@ export function recordBbsLoginConnected(
   writeDailyLoginState(state);
 }
 
-/** Records a daily automatic login attempt right before issuing Keychain/network work (zero retries on failure). */
+/**
+ * Records a daily automatic login attempt right before issuing Keychain/network work (zero retries on failure).
+ * Returns `false` when the attempt could not be persisted to storage (callers must fail closed to avoid
+ * repeating logins across restarts on quota-full or read-only storage).
+ */
 export function recordDailyAutoLoginAttempt(
   username: string | null | undefined,
   now = Date.now(),
-): void {
+): boolean {
   const userKey = normalizeDailyLoginUserKey(username);
-  if (!userKey || !Number.isFinite(now) || now <= 0) return;
+  if (!userKey || !isValidClockMs(now)) return false;
   const state = readDailyLoginState(now);
   const existing = Object.hasOwn(state.users, userKey) ? { ...state.users[userKey] } : {};
   existing.lastAttemptAt = Math.max(existing.lastAttemptAt ?? 0, now);
   state.users[userKey] = existing;
   touchLastAnyLogin(state, userKey, now);
-  writeDailyLoginState(state);
+  return writeDailyLoginState(state);
 }
 
 /** Removes a single account's record while preserving device-level `lastAnyLoginAt` cooldown timing. */
@@ -255,7 +325,7 @@ export function clearDailyLoginUser(
   now = Date.now(),
 ): void {
   const userKey = normalizeDailyLoginUserKey(username);
-  if (!userKey) return;
+  if (!userKey || !isValidClockMs(now)) return;
   const state = readDailyLoginState(now);
   let changed = false;
   if (Object.hasOwn(state.users, userKey)) {
@@ -266,11 +336,24 @@ export function clearDailyLoginUser(
     delete state.lastAnyLoginUser;
     changed = true;
   }
+  if (memoryFallbackState !== null) {
+    delete memoryFallbackState.users[userKey];
+    if (memoryFallbackState.lastAnyLoginUser === userKey) {
+      delete memoryFallbackState.lastAnyLoginUser;
+    }
+    if (
+      Object.keys(memoryFallbackState.users).length === 0 &&
+      memoryFallbackState.lastAnyLoginAt === undefined
+    ) {
+      memoryFallbackState = null;
+    }
+  }
   if (changed) {
     writeDailyLoginState(state);
   }
 }
 
 export function clearAllDailyLoginState(): void {
+  memoryFallbackState = null;
   safeStorageRemove(DAILY_LOGIN_STORAGE_KEY);
 }

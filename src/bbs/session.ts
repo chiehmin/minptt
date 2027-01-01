@@ -613,6 +613,7 @@ export const AUTO_LOGIN_WINDOW_MS = 15 * 60 * 1000;
 export const AUTO_LOGIN_MAX_PER_WINDOW = 3;
 export const AUTO_LOGIN_FAILURE_BACKOFF_MS = [30_000, 120_000, 300_000, 900_000] as const;
 const STANDBY_STATUS_MESSAGE = '待命中 · 操作時自動連線';
+const SILENT_BACKGROUND_PAUSE_ERROR = '背景執行已暫停自動連線';
 const MAX_SAVED_ACCOUNTS = 20;
 const MAX_CACHED_MAIL_DETAILS = 50;
 const KEEPALIVE_INTERVAL_MS = 120_000;
@@ -719,6 +720,8 @@ export class PttBbsSession {
   private hasSavedCredentials = false;
   private autoLoginSuppressed = false;
   private autoLoginSilent = true;
+  private autoLoginIsForeground: (() => boolean) | null = null;
+  private pendingRemoveCount = 0;
   private autoLoginGuards = new Map<string, AutoLoginGuardEntry>();
   private loginBlocks = new Map<string, LoginBlockState>();
   private authEpoch = 0;
@@ -1938,15 +1941,20 @@ export class PttBbsSession {
   async removeSavedAccount(username: string): Promise<void> {
     const cleanId = username.trim().replace(/,$/, '');
     if (!cleanId) return;
+    this.pendingRemoveCount += 1;
+    try {
     // Cancel an in-flight non-active login for this exact removed account before awaiting
     // native Keychain/Keystore IPC so it cannot race ahead and connect underneath removal.
     const matchesActiveBefore =
       (this.authenticated && this.isSameUser(this.username, cleanId)) ||
       this.isSameUser(this.savedUsername, cleanId);
     if (
-      !matchesActiveBefore &&
-      (this.isSameUser(this.activeLoginUser, cleanId) ||
-        (!this.authenticated && this.isSameUser(this.username, cleanId)))
+      (!matchesActiveBefore &&
+        (this.isSameUser(this.activeLoginUser, cleanId) ||
+          (!this.authenticated && this.isSameUser(this.username, cleanId)))) ||
+      (matchesActiveBefore &&
+        !this.authenticated &&
+        (this.autoLoginPromise !== null || this.isSameUser(this.activeLoginUser, cleanId)))
     ) {
       this.cancelPendingAuth();
     }
@@ -1975,6 +1983,7 @@ export class PttBbsSession {
       this.bumpAuthEpoch('帳號已移除');
       this.autoLoginSuppressed = true;
       this.autoLoginPromise = null;
+      this.autoLoginIsForeground = null;
       this.activeLoginPromise = null;
       this.activeLoginUser = null;
       this.pendingRememberCreds = null;
@@ -1997,6 +2006,9 @@ export class PttBbsSession {
     } else if (removed) {
       this.emit();
     }
+    } finally {
+      this.pendingRemoveCount = Math.max(0, this.pendingRemoveCount - 1);
+    }
   }
 
   /**
@@ -2008,13 +2020,17 @@ export class PttBbsSession {
    *   still strictly obeys PTT DDoS lockout cooldown (`minptt_bbs_login_cooldown_v2`),
    *   while connecting on demand without being blocked by the 3m background interval.
    */
-  async tryAutoLogin(silent = true): Promise<boolean> {
+  async tryAutoLogin(
+    silent = true,
+    opts?: { expectedUsername?: string; isForeground?: () => boolean },
+  ): Promise<boolean> {
     if (!isNativeApp() || this.autoLoginSuppressed) return false;
     if (this.authenticated && this.isTransportOpen()) return true;
     if (this.getInteractiveAuthPromptError() !== null) return false;
     if (this.autoLoginPromise) {
       if (!silent) {
         this.autoLoginSilent = false;
+        this.autoLoginIsForeground = null;
       }
       return this.autoLoginPromise;
     }
@@ -2064,7 +2080,10 @@ export class PttBbsSession {
       this.username = null;
     }
     this.autoLoginSilent = silent;
+    this.autoLoginIsForeground = silent ? (opts?.isForeground ?? null) : null;
     let attemptedUser: string | null = expectedUser;
+    let attemptedPass = '';
+    let retriedBgUpgrade = false;
     let loginInvoked = false;
     let currentPromise!: Promise<boolean>;
     currentPromise = (async () => {
@@ -2074,6 +2093,13 @@ export class PttBbsSession {
           this.syncSavedAccountsFromNative(epoch),
         ]);
         if (epoch !== this.authEpoch || this.autoLoginSuppressed || this.activeLoginPromise !== null) {
+          return false;
+        }
+        if (this.autoLoginSilent && this.autoLoginIsForeground && !this.autoLoginIsForeground()) {
+          this.setStatus(
+            'disconnected',
+            this.hasSavedCredentials ? STANDBY_STATUS_MESSAGE : '尚未連線至 PTT',
+          );
           return false;
         }
         const savedUser = creds?.username?.trim() || '';
@@ -2089,8 +2115,21 @@ export class PttBbsSession {
           }
           return false;
         }
+        if (
+          this.autoLoginSilent &&
+          opts?.expectedUsername &&
+          !this.isSameUser(savedUser, opts.expectedUsername)
+        ) {
+          // Vault activeUsername drifted from the account whose daily slot was checked/reserved;
+          // sync metadata and abort silently instead of logging into an unchecked account.
+          this.hasSavedCredentials = true;
+          this.persistSavedUsername(savedUser);
+          this.setStatus('disconnected', STANDBY_STATUS_MESSAGE);
+          return false;
+        }
 
         attemptedUser = savedUser;
+        attemptedPass = savedPass;
         const nowAfterLoad = Date.now();
         const savedBlock = this.getActiveLoginBlock(savedUser, nowAfterLoad);
         const savedGuard = evaluateAutoLoginGuard(
@@ -2143,6 +2182,32 @@ export class PttBbsSession {
         });
         return this.authenticated;
       } catch (err) {
+        let caughtErr: unknown = err;
+        const isSilentBgPause = (e: unknown) =>
+          e instanceof Error && e.message === SILENT_BACKGROUND_PAUSE_ERROR;
+        if (
+          !retriedBgUpgrade &&
+          !this.autoLoginSilent &&
+          isSilentBgPause(caughtErr) &&
+          attemptedUser &&
+          attemptedPass &&
+          epoch === this.authEpoch &&
+          !this.autoLoginSuppressed &&
+          this.activeLoginPromise === null
+        ) {
+          retriedBgUpgrade = true;
+          try {
+            await this.login(attemptedUser, attemptedPass, {
+              remember: true,
+              autoKeepDuplicate: true,
+              isAutoLogin: true,
+              isSilentAutoLogin: false,
+            });
+            return this.authenticated;
+          } catch (retryErr) {
+            caughtErr = retryErr;
+          }
+        }
         if (epoch !== this.authEpoch || this.autoLoginSuppressed || this.activeLoginPromise !== null) {
           return false;
         }
@@ -2150,7 +2215,7 @@ export class PttBbsSession {
         if (!this.authenticated) {
           this.username = null;
         }
-        if (!loginInvoked && errorUser) {
+        if (!loginInvoked && errorUser && !isSilentBgPause(caughtErr)) {
           this.recordLoginFailure(errorUser);
         }
         if (this.autoLoginSilent) {
@@ -2158,7 +2223,9 @@ export class PttBbsSession {
           const preserveDdosError = activeBlock?.kind === 'ddos_bot';
           if (
             !preserveDdosError &&
-            (this.status === 'error' || this.statusMessage === '正在自動重連 PTT…')
+            (this.status === 'error' ||
+              this.status === 'connecting' ||
+              this.statusMessage === '正在自動重連 PTT…')
           ) {
             this.setStatus(
               'disconnected',
@@ -2167,13 +2234,17 @@ export class PttBbsSession {
           }
         } else if (this.status !== 'error' || !this.lastError) {
           const msg =
-            err instanceof Error && err.message ? err.message : '自動重連失敗，請稍後再試';
+            caughtErr instanceof Error && caughtErr.message
+              ? caughtErr.message
+              : '自動重連失敗，請稍後再試';
           this.setStatus('error', '重連失敗', msg, errorUser);
         }
         return false;
       } finally {
+        attemptedPass = '';
         if (this.autoLoginPromise === currentPromise) {
           this.autoLoginPromise = null;
+          this.autoLoginIsForeground = null;
           this.emit();
         }
       }
@@ -2205,6 +2276,7 @@ export class PttBbsSession {
       this.autoLoginPromise !== null || this.activeLoginPromise !== null || this.username !== null;
     this.bumpAuthEpoch('登入已取消');
     this.autoLoginPromise = null;
+    this.autoLoginIsForeground = null;
     this.activeLoginPromise = null;
     this.activeLoginUser = null;
     this.pendingRememberCreds = null;
@@ -2250,7 +2322,7 @@ export class PttBbsSession {
    * the same UTC+8 day and strictly obeys all DDoS cooldown and anti-storm guards.
    */
   async tryDailyAutoLogin(opts?: { isForeground?: () => boolean }): Promise<boolean> {
-    if (!isNativeApp() || this.autoLoginSuppressed) return false;
+    if (!isNativeApp() || this.autoLoginSuppressed || this.pendingRemoveCount > 0) return false;
     if (opts?.isForeground && !opts.isForeground()) return false;
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
     if (this.authenticated || this.autoLoginPromise || this.activeLoginPromise) return false;
@@ -2272,8 +2344,14 @@ export class PttBbsSession {
 
     // Lock out the rest of the UTC+8 day before touching Keychain/Keystore or opening a
     // socket so any failure performs zero retries until the next UTC+8 calendar day.
-    recordDailyAutoLoginAttempt(expectedUser, now);
-    return this.tryAutoLogin(true);
+    // Fail closed if `localStorage` cannot persist the lock (e.g. quota full / read-only).
+    if (!recordDailyAutoLoginAttempt(expectedUser, now)) {
+      return false;
+    }
+    return this.tryAutoLogin(true, {
+      expectedUsername: expectedUser,
+      isForeground: opts?.isForeground,
+    });
   }
 
   private getInteractiveAuthPromptError(): string | null {
@@ -2610,7 +2688,12 @@ export class PttBbsSession {
         }),
       ])
         .then((handles) => {
-          if (!isCurrentConn() || settled) {
+          const backgroundedSilent =
+            this.autoLoginPromise !== null &&
+            this.autoLoginSilent &&
+            this.autoLoginIsForeground !== null &&
+            !this.autoLoginIsForeground();
+          if (!isCurrentConn() || settled || backgroundedSilent) {
             pendingEvents = [];
             for (const h of handles) {
               void Promise.resolve()
@@ -2624,7 +2707,7 @@ export class PttBbsSession {
               if (this.pendingConnectReject === cancelConnect) {
                 this.pendingConnectReject = null;
               }
-              reject(new Error('登入已取消'));
+              reject(new Error(backgroundedSilent ? SILENT_BACKGROUND_PAUSE_ERROR : '登入已取消'));
             }
             return undefined;
           }
@@ -3384,10 +3467,17 @@ export class PttBbsSession {
           finalErr = blockErr;
         }
         const isWrongPassword = finalErr instanceof Error && finalErr.message === '密碼不對';
-        if (!accountRemovedByCredsRejection && !isWrongPassword) {
+        const isSilentBgPause =
+          finalErr instanceof Error && finalErr.message === SILENT_BACKGROUND_PAUSE_ERROR;
+        if (!accountRemovedByCredsRejection && !isWrongPassword && !isSilentBgPause) {
           this.recordLoginFailure(cleanId);
         }
-        if (!blockErr && !this.isolateForeignLoginFailure(cleanId)) {
+        if (isSilentBgPause) {
+          this.setStatus(
+            'disconnected',
+            this.hasSavedCredentials ? STANDBY_STATUS_MESSAGE : '尚未連線至 PTT',
+          );
+        } else if (!blockErr && !this.isolateForeignLoginFailure(cleanId)) {
           this.failIfStillLoggingIn(finalErr, '登入失敗，請稍後重試', cleanId);
         }
       }

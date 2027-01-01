@@ -36,7 +36,9 @@ let standbySnapshot: BbsSnapshot | null = null;
 let standbyVersion = 0;
 let standbyAuthEpoch = 0;
 let standbyPendingAuthSeq = 0;
+let standbyDailyAuthSeq = 0;
 let standbyExplicitAuthCount = 0;
+let standbyPendingRemoveCount = 0;
 let standbyCooldownRaw: string | null = null;
 let standbyCooldownClampNow: number | null = null;
 let inFlightDailyAutoLogin: Promise<boolean> | null = null;
@@ -539,6 +541,7 @@ export const pttBbsSession: BbsSessionFacade = {
 
   async tryDailyAutoLogin(opts) {
     if (!isNativeApp()) return false;
+    if (standbyPendingRemoveCount > 0) return false;
     if (opts?.isForeground && !opts.isForeground()) return false;
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
     if (inFlightDailyAutoLogin) return inFlightDailyAutoLogin;
@@ -589,6 +592,7 @@ export const pttBbsSession: BbsSessionFacade = {
 
     const epoch = standbyAuthEpoch;
     const authSeq = standbyPendingAuthSeq;
+    const dailySeq = standbyDailyAuthSeq;
     const pending = (async () => {
       // Do NOT set `pendingAuthSuppressesDisconnect = true`: a concurrent manual logout
       // during chunk load must still replay cleanly and abort this silent check-in.
@@ -596,7 +600,9 @@ export const pttBbsSession: BbsSessionFacade = {
       if (
         epoch !== standbyAuthEpoch ||
         authSeq !== standbyPendingAuthSeq ||
+        dailySeq !== standbyDailyAuthSeq ||
         standbyExplicitAuthCount > 0 ||
+        standbyPendingRemoveCount > 0 ||
         standbyAutoLoginSuppressed ||
         (opts?.isForeground && !opts.isForeground()) ||
         (typeof navigator !== 'undefined' && navigator.onLine === false)
@@ -751,11 +757,22 @@ export const pttBbsSession: BbsSessionFacade = {
   },
 
   async removeSavedAccount(...args) {
+    // Bump the daily-auto-login sequence BEFORE checking `loadedSession` so a pending
+    // cold-load `tryDailyAutoLogin` in the microtask gap right after `loadedSession`
+    // is assigned cannot race ahead of removal, without cancelling unrelated explicit
+    // `reconnectNow()` / `login()` calls.
+    standbyDailyAuthSeq += 1;
     if (loadedSession) return loadedSession.removeSavedAccount(...args);
-    const epoch = standbyAuthEpoch;
-    const session = await loadBbsSession();
-    if (epoch !== standbyAuthEpoch) throw new Error('操作已取消');
-    return session.removeSavedAccount(...args);
+    standbyPendingRemoveCount += 1;
+    try {
+      const epoch = standbyAuthEpoch;
+      const session = await loadBbsSession();
+      if (epoch !== standbyAuthEpoch) throw new Error('操作已取消');
+      const removal = session.removeSavedAccount(...args);
+      return await removal;
+    } finally {
+      standbyPendingRemoveCount = Math.max(0, standbyPendingRemoveCount - 1);
+    }
   },
 
   async fetchFavoriteTree(...args) {
@@ -856,7 +873,9 @@ export function __resetBbsSessionProxyForTests(): void {
   standbyVersion = 0;
   standbyAuthEpoch = 0;
   standbyPendingAuthSeq = 0;
+  standbyDailyAuthSeq = 0;
   standbyExplicitAuthCount = 0;
+  standbyPendingRemoveCount = 0;
   standbyCooldownRaw = null;
   standbyCooldownClampNow = null;
   inFlightDailyAutoLogin = null;

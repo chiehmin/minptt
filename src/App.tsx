@@ -3373,7 +3373,11 @@ function MinPttAppShell() {
       dailyAutoLoginTimer = setTimeout(() => {
         dailyAutoLoginTimer = null;
         if (!isForeground() || demoMode || !dailyAutoLoginRef.current) return;
-        void pttBbsSession.tryDailyAutoLogin({ isForeground }).catch(() => {});
+        void pttBbsSession
+          .tryDailyAutoLogin({
+            isForeground: () => isForeground() && !demoMode && dailyAutoLoginRef.current,
+          })
+          .catch(() => {});
       }, delayMs);
     };
     cancelDailyAutoLoginRef.current = cancelDailyAutoLogin;
@@ -3453,8 +3457,19 @@ function MinPttAppShell() {
         }
       })
       .catch(() => {});
+    const handleVisibilityChange = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        cancelDailyAutoLogin();
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+    }
     return () => {
       active = false;
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+      }
       cancelDailyAutoLogin();
       if (cancelDailyAutoLoginRef.current === cancelDailyAutoLogin) {
         cancelDailyAutoLoginRef.current = null;

@@ -682,11 +682,39 @@ describe('src/backend/bbsSessionProxy & bbsErrors (F1)', () => {
       expect(freshSession.disconnect).toHaveBeenCalledWith(false);
       expect(freshSession.tryDailyAutoLogin).not.toHaveBeenCalled();
 
-      // 5. disconnect(true) in standby clears persisted daily login state
+      // 5. removeSavedAccount during cold chunk load (both after and before tryDailyAutoLogin)
+      //    cancels/blocks daily auto-login without throwing on removal
       mod.__resetBbsSessionProxyForTests();
+      freshSession.tryDailyAutoLogin.mockClear();
+      freshSession.removeSavedAccount.mockClear();
+      let resolveImport2!: (m: { pttBbsSession: typeof freshSession }) => void;
+      vi.doMock('../bbs/session', () => {
+        importCalls += 1;
+        return new Promise((r) => {
+          resolveImport2 = r;
+        });
+      });
+      // Re-import fresh proxy bound to the new deferred mock
+      vi.resetModules();
+      const mod2 = await import('./bbsSessionProxy');
       window.localStorage.setItem('minptt_bbs_saved_user', 'alice');
+      window.localStorage.removeItem(DAILY_LOGIN_STORAGE_KEY);
+      const dailyFirst = mod2.pttBbsSession.tryDailyAutoLogin();
+      const removeDuringLoad = mod2.pttBbsSession.removeSavedAccount('alice');
+      const dailyAfterRemove = mod2.pttBbsSession.tryDailyAutoLogin();
+      await expect(dailyAfterRemove).resolves.toBe(false);
+      resolveImport2({ pttBbsSession: freshSession });
+      await expect(removeDuringLoad).resolves.toBeUndefined();
+      await expect(dailyFirst).resolves.toBe(false);
+      expect(freshSession.removeSavedAccount).toHaveBeenCalledWith('alice');
+      expect(freshSession.tryDailyAutoLogin).not.toHaveBeenCalled();
+
+      // 6. disconnect(true) in standby clears persisted daily login state
+      mod2.__resetBbsSessionProxyForTests();
+      window.localStorage.setItem('minptt_bbs_saved_user', 'alice');
+      window.localStorage.setItem(DAILY_LOGIN_STORAGE_KEY, JSON.stringify({ version: 1, users: {} }));
       expect(window.localStorage.getItem(DAILY_LOGIN_STORAGE_KEY)).not.toBeNull();
-      mod.pttBbsSession.disconnect(true);
+      mod2.pttBbsSession.disconnect(true);
       expect(window.localStorage.getItem(DAILY_LOGIN_STORAGE_KEY)).toBeNull();
     } finally {
       dateSpy.mockRestore();

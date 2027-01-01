@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { Download, Loader2, LogIn, LogOut, Plus, RefreshCw, User } from 'lucide-react';
 import { formatRelativeAge } from '../../../shared/hotRank';
 import type { BbsSnapshot } from '../../bbs/session';
@@ -58,6 +59,46 @@ export function SettingsAccountSection({
     }
   }
   const nowMs = useCooldownNow(earliestExpiry);
+  const demoMode = isDemoMode();
+  const accountState = resolveBbsAccountState(bbs);
+  const isSignedIn =
+    !demoMode &&
+    (accountState === 'connected' || accountState === 'reconnecting' || accountState === 'offline_ready');
+  const lastConnectedAt =
+    typeof bbs.lastConnectedAt === 'number' &&
+    Number.isFinite(bbs.lastConnectedAt) &&
+    bbs.lastConnectedAt > 0
+      ? bbs.lastConnectedAt
+      : null;
+  const [lastConnectedNowSec, setLastConnectedNowSec] = useState(() =>
+    Math.floor(Date.now() / 1000),
+  );
+  useEffect(() => {
+    if (!isSignedIn || lastConnectedAt === null) return;
+    const tick = () => setLastConnectedNowSec(Math.floor(Date.now() / 1000));
+    tick();
+    const timer = window.setInterval(tick, 60_000);
+    const onVisible = () => {
+      if (document.visibilityState !== 'hidden') tick();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', tick);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', tick);
+    };
+  }, [isSignedIn, lastConnectedAt]);
+  useEffect(() => {
+    if (!confirmingRemoveAccount) return;
+    const targetLower = confirmingRemoveAccount.trim().toLowerCase();
+    const stillPresent = (bbs.savedAccounts ?? []).some(
+      (acc) => acc.trim().toLowerCase() === targetLower,
+    );
+    if (!stillPresent) {
+      setConfirmingRemoveAccount(null);
+    }
+  }, [confirmingRemoveAccount, bbs.savedAccounts, setConfirmingRemoveAccount]);
   const isSavedAccountBlocked = (acc: string) => {
     const until = pttBbsSession.getDdosBlockedUntil(acc);
     return until !== null && until > nowMs;
@@ -70,13 +111,10 @@ export function SettingsAccountSection({
             PTT 帳號
           </h3>
           {(() => {
-            const demoMode = isDemoMode();
-            const accountState = resolveBbsAccountState(bbs);
             const displayUser = bbs.effectiveUsername || bbs.username || 'PTT 帳號';
             const isConnected = !demoMode && accountState === 'connected';
             const isReconnecting = !demoMode && accountState === 'reconnecting';
             const isOfflineReady = !demoMode && accountState === 'offline_ready';
-            const isSignedIn = isConnected || isReconnecting || isOfflineReady;
             const savedAccounts = bbs.savedAccounts ?? [];
             const activeLower = (bbs.effectiveUsername || bbs.username || '').trim().toLowerCase();
             const activeSavedAccount = savedAccounts.find(
@@ -88,10 +126,6 @@ export function SettingsAccountSection({
             const accountOpBusy = accountActionUser !== null || removingAccountUser !== null;
             const isDdosBlocked =
               !demoMode && ddosBlockedUntil !== null && ddosBlockedUntil > nowMs;
-            const lastConnectedAt =
-              typeof bbs.lastConnectedAt === 'number' && Number.isFinite(bbs.lastConnectedAt)
-                ? bbs.lastConnectedAt
-                : null;
             const showDailyAutoLogin =
               isNativeApp() &&
               !demoMode &&
@@ -188,7 +222,7 @@ export function SettingsAccountSection({
                           data-testid="settings-ptt-last-connected"
                           className="mt-0.5 text-[0.65625rem] leading-snug text-[var(--text-muted)]"
                         >
-                          上次連線：{formatRelativeAge(Math.floor(lastConnectedAt / 1000))}
+                          上次連線：{formatRelativeAge(Math.floor(lastConnectedAt / 1000), lastConnectedNowSec)}
                         </div>
                       )}
                     </div>
@@ -365,55 +399,78 @@ export function SettingsAccountSection({
                           : 'p-1'
                       }
                     >
-                      <button
-                        type="button"
-                        disabled={accountOpBusy}
-                        onClick={handleOpenAddAccount}
-                        className="flex min-h-[2rem] w-full items-center justify-center gap-1.5 rounded-lg px-3 py-1 text-xs font-semibold text-[var(--text-secondary)] transition active:scale-[0.98] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-50"
-                      >
-                        ＋ 新增其他帳號
-                      </button>
-                    </div>
-                    {activeSavedAccount && (
-                      <div className="border-t border-[var(--border-subtle)] p-1">
-                        {confirmingRemoveAccount === activeSavedAccount ? (
-                          <div className="flex items-center justify-between gap-2 px-2 py-1 text-xs">
-                            <span className="min-w-0 flex-1 truncate text-rose-300">
-                              清除 {activeSavedAccount} 本機憑證？
-                            </span>
-                            <div className="flex shrink-0 items-center gap-1.5">
-                              <button
-                                type="button"
-                                disabled={accountOpBusy}
-                                onClick={() => setConfirmingRemoveAccount(null)}
-                                className="min-h-[1.875rem] rounded-lg bg-[var(--bg-app)] px-2.5 py-1 text-xs font-medium text-[var(--text-secondary)] ring-1 ring-[var(--border-subtle)]"
-                              >
-                                取消
-                              </button>
-                              <button
-                                type="button"
-                                disabled={accountOpBusy}
-                                data-testid="settings-confirm-remove-active-account"
-                                onClick={() => void handleRemoveSavedAccount(activeSavedAccount)}
-                                className="min-h-[1.875rem] rounded-lg bg-rose-600 px-2.5 py-1 text-xs font-bold text-white"
-                              >
-                                確定清除
-                              </button>
-                            </div>
+                      {activeSavedAccount && confirmingRemoveAccount === activeSavedAccount ? (
+                        <div className="minptt-confirm-in flex min-h-[2.375rem] items-center justify-between gap-2 px-2 text-xs">
+                          <span
+                            title={`清除 ${activeSavedAccount} 本機憑證？`}
+                            className="min-w-0 flex-1 truncate text-rose-300"
+                          >
+                            清除 {activeSavedAccount} 本機憑證？
+                          </span>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={accountOpBusy}
+                              onClick={() => setConfirmingRemoveAccount(null)}
+                              className="min-h-[2.25rem] whitespace-nowrap rounded-lg bg-[var(--bg-app)] px-2.5 text-xs font-medium text-[var(--text-secondary)] ring-1 ring-[var(--border-subtle)] transition-[background-color,opacity] hover:bg-[var(--bg-hover)] disabled:opacity-50 motion-reduce:transition-none"
+                            >
+                              取消
+                            </button>
+                            <button
+                              type="button"
+                              disabled={accountOpBusy}
+                              data-testid="settings-confirm-remove-active-account"
+                              aria-label={`確定清除 ${activeSavedAccount} 本機憑證`}
+                              onClick={() => void handleRemoveSavedAccount(activeSavedAccount)}
+                              className="min-h-[2.25rem] whitespace-nowrap rounded-lg bg-rose-600 px-2.5 text-xs font-bold text-white transition-[background-color,opacity] hover:bg-rose-500 disabled:opacity-50 motion-reduce:transition-none"
+                            >
+                              確定清除
+                            </button>
                           </div>
-                        ) : (
+                        </div>
+                      ) : activeSavedAccount ? (
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={accountOpBusy}
+                            onClick={() => {
+                              setConfirmingRemoveAccount(null);
+                              handleOpenAddAccount();
+                            }}
+                            className="flex min-h-[2.375rem] min-w-0 flex-1 items-center justify-center rounded-lg px-2 py-1 text-xs font-semibold text-[var(--text-secondary)] transition-[background-color,color,transform] active:scale-[0.98] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-50 motion-reduce:transition-none motion-reduce:active:scale-100"
+                          >
+                            <span className="truncate">＋ 新增帳號</span>
+                          </button>
+                          <span
+                            aria-hidden="true"
+                            className="my-2 w-px shrink-0 self-stretch bg-[var(--border-subtle)]"
+                          />
                           <button
                             type="button"
                             disabled={accountOpBusy}
                             data-testid="settings-remove-active-account"
+                            aria-label="清除憑證（移除本機已存帳號憑證）"
+                            title="清除憑證（移除本機已存帳號憑證）"
                             onClick={() => setConfirmingRemoveAccount(activeSavedAccount)}
-                            className="flex min-h-[2rem] w-full items-center justify-center gap-1.5 rounded-lg px-3 py-1 text-xs font-medium text-rose-400 transition active:scale-[0.98] hover:bg-rose-500/10 disabled:opacity-50"
+                            className="flex min-h-[2.375rem] min-w-0 flex-1 items-center justify-center rounded-lg px-2 py-1 text-xs font-medium text-rose-400 transition-[background-color,transform] active:scale-[0.98] hover:bg-rose-500/10 disabled:opacity-50 motion-reduce:transition-none motion-reduce:active:scale-100"
                           >
-                            移除本機已存帳號憑證
+                            <span className="truncate">清除憑證</span>
                           </button>
-                        )}
-                      </div>
-                    )}
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={accountOpBusy}
+                          onClick={() => {
+                            setConfirmingRemoveAccount(null);
+                            handleOpenAddAccount();
+                          }}
+                          className="flex min-h-[2.375rem] w-full items-center justify-center gap-1.5 rounded-lg px-3 py-1 text-xs font-semibold text-[var(--text-secondary)] transition-[background-color,color,transform] active:scale-[0.98] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-50 motion-reduce:transition-none motion-reduce:active:scale-100"
+                        >
+                          ＋ 新增帳號
+                        </button>
+                      )}
+                    </div>
                   </div>
                 )}
 
@@ -442,7 +499,7 @@ export function SettingsAccountSection({
 
                 {!demoMode && (
                   <p className="px-0.5 text-[0.6875rem] leading-relaxed text-[var(--text-muted)]">
-                    MinPtt 為第三方開源客戶端，不建立或代管 PTT 帳號；「移除」僅清除儲存於本機系統金鑰庫的登入憑證，不會刪除您的 PTT 站方帳號。
+                    MinPtt 為第三方開源客戶端，不建立或代管 PTT 帳號；「移除」或「清除憑證」僅清除儲存於本機系統金鑰庫的登入憑證，不會刪除您的 PTT 站方帳號。
                   </p>
                 )}
               </div>

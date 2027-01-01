@@ -90,6 +90,18 @@ export interface UseHorizontalSwipeOptions {
   enabled?: boolean;
   /** Left-edge back-gesture exclusion zone in px (default 28) */
   edgeExclusionPx?: number;
+  /** Right-edge OS back-gesture exclusion zone in px measured from `window.innerWidth` (default 0) */
+  rightEdgeExclusionPx?: number;
+  /** When true, yield immediately on directions without a bound callback instead of rubber-banding or calling `preventDefault()` (allows coexisting with `useSwipeBack`). */
+  ignoreUnboundDirections?: boolean;
+  /** When true, ignore touches while the user has an active non-collapsed text selection. */
+  ignoreWhenTextSelected?: boolean;
+  /** When false, skip per-frame React state updates and report motion solely via `onDragMove` / `onDragEnd`. */
+  trackReactState?: boolean;
+  /** Optional imperative drag callback for zero-rerender 60/120fps visual indicators. */
+  onDragMove?: (dx: number, armed: boolean, direction: SwipeDirection) => void;
+  /** Optional imperative settle callback fired when a locked horizontal drag ends or cancels. */
+  onDragEnd?: (triggered: boolean, direction: SwipeDirection | null) => void;
 }
 
 export interface UseHorizontalSwipeResult {
@@ -124,6 +136,12 @@ export function useHorizontalSwipe(
     canSwipeRight = true,
     enabled = true,
     edgeExclusionPx = HORIZONTAL_SWIPE_EDGE_EXCLUSION_PX,
+    rightEdgeExclusionPx = 0,
+    ignoreUnboundDirections = false,
+    ignoreWhenTextSelected = false,
+    trackReactState = true,
+    onDragMove,
+    onDragEnd,
   } = options;
 
   const [dragOffset, setDragOffset] = useState(0);
@@ -140,6 +158,18 @@ export function useHorizontalSwipe(
   canSwipeRightRef.current = canSwipeRight;
   const edgeExclusionPxRef = useRef(edgeExclusionPx);
   edgeExclusionPxRef.current = edgeExclusionPx;
+  const rightEdgeExclusionPxRef = useRef(rightEdgeExclusionPx);
+  rightEdgeExclusionPxRef.current = rightEdgeExclusionPx;
+  const ignoreUnboundRef = useRef(ignoreUnboundDirections);
+  ignoreUnboundRef.current = ignoreUnboundDirections;
+  const ignoreTextSelectionRef = useRef(ignoreWhenTextSelected);
+  ignoreTextSelectionRef.current = ignoreWhenTextSelected;
+  const trackReactStateRef = useRef(trackReactState);
+  trackReactStateRef.current = trackReactState;
+  const onDragMoveRef = useRef(onDragMove);
+  onDragMoveRef.current = onDragMove;
+  const onDragEndRef = useRef(onDragEnd);
+  onDragEndRef.current = onDragEnd;
 
   useEffect(() => {
     const el = target;
@@ -147,10 +177,12 @@ export function useHorizontalSwipe(
 
     let active = false;
     let directionLock: 'undecided' | 'horizontal' | 'vertical' = 'undecided';
+    let lockedDirection: SwipeDirection | null = null;
     let startX = 0;
     let startY = 0;
     let startTime = 0;
     let startedInLeftEdge = false;
+    let startedInRightEdge = false;
     let lastDx = 0;
     let lastOffset = 0;
     let startTarget: EventTarget | null = null;
@@ -213,10 +245,36 @@ export function useHorizontalSwipe(
     const resetGestureState = () => {
       active = false;
       directionLock = 'undecided';
+      lockedDirection = null;
       startedInLeftEdge = false;
+      startedInRightEdge = false;
       lastDx = 0;
       lastOffset = 0;
       startTarget = null;
+    };
+
+    const hasActiveTextSelection = (): boolean => {
+      if (!ignoreTextSelectionRef.current || typeof window === 'undefined') return false;
+      try {
+        const sel = window.getSelection?.();
+        return Boolean(sel && !sel.isCollapsed && sel.toString().length > 0);
+      } catch {
+        return false;
+      }
+    };
+
+    const finishUnlockedState = (hadOffset: boolean, triggered: boolean, dir: SwipeDirection | null) => {
+      if (trackReactStateRef.current) {
+        setIsSwiping(false);
+        setDragOffset(0);
+        if (triggered) {
+          clearSnapBackTimer();
+          setIsSnappingBack(false);
+        } else if (hadOffset) {
+          startSnapBack();
+        }
+      }
+      onDragEndRef.current?.(triggered, dir);
     };
 
     const onTouchStart = (e: TouchEvent) => {
@@ -224,30 +282,38 @@ export function useHorizontalSwipe(
       if (e.touches.length !== 1) {
         if (active && directionLock === 'horizontal') {
           const hadOffset = lastOffset !== 0;
+          const prevDir = lockedDirection;
           resetGestureState();
-          setIsSwiping(false);
-          setDragOffset(0);
-          if (hadOffset) startSnapBack();
+          finishUnlockedState(hadOffset, false, prevDir);
         } else {
           resetGestureState();
         }
         return;
       }
-      if (isInteractiveFormControl(e.target)) {
+      if (isInteractiveFormControl(e.target) || hasActiveTextSelection()) {
         resetGestureState();
         return;
       }
       clearSnapBackTimer();
-      setIsSnappingBack(false);
+      if (trackReactStateRef.current) {
+        setIsSnappingBack(false);
+      }
 
       const touch = e.touches[0];
       active = true;
       directionLock = 'undecided';
+      lockedDirection = null;
       startX = touch.clientX;
       startY = touch.clientY;
       startTime = Date.now();
       const edgeExclusion = edgeExclusionPxRef.current;
       startedInLeftEdge = edgeExclusion > 0 && startX <= edgeExclusion;
+      const rightEdge = rightEdgeExclusionPxRef.current;
+      const viewportRight =
+        (typeof window !== 'undefined' && window.innerWidth > 0
+          ? window.innerWidth
+          : el.getBoundingClientRect().right) || 0;
+      startedInRightEdge = rightEdge > 0 && viewportRight > 0 && viewportRight - startX <= rightEdge;
       lastDx = 0;
       lastOffset = 0;
       startTarget = e.target;
@@ -258,11 +324,10 @@ export function useHorizontalSwipe(
       if (e.touches.length !== 1) {
         const wasLocked = directionLock === 'horizontal';
         const hadOffset = lastOffset !== 0;
+        const prevDir = lockedDirection;
         resetGestureState();
         if (wasLocked) {
-          setIsSwiping(false);
-          setDragOffset(0);
-          if (hadOffset) startSnapBack();
+          finishUnlockedState(hadOffset, false, prevDir);
         }
         return;
       }
@@ -288,18 +353,29 @@ export function useHorizontalSwipe(
           absDx >= HORIZONTAL_SWIPE_LOCK_DX &&
           absDx > absDy * HORIZONTAL_SWIPE_DIRECTION_RATIO
         ) {
-          if (startedInLeftEdge && dx > 0) {
+          if ((startedInLeftEdge && dx > 0) || (startedInRightEdge && dx < 0)) {
             directionLock = 'vertical';
             active = false;
             return;
           }
-          if (isInsideHorizontallyScrollableChild(startTarget, el)) {
+          if (
+            ignoreUnboundRef.current &&
+            ((dx < 0 && !onSwipeLeftRef.current) || (dx > 0 && !onSwipeRightRef.current))
+          ) {
+            directionLock = 'vertical';
+            active = false;
+            return;
+          }
+          if (isInsideHorizontallyScrollableChild(startTarget, el) || hasActiveTextSelection()) {
             directionLock = 'vertical';
             active = false;
             return;
           }
           directionLock = 'horizontal';
-          setIsSwiping(true);
+          lockedDirection = dx < 0 ? 'left' : 'right';
+          if (trackReactStateRef.current) {
+            setIsSwiping(true);
+          }
         } else {
           return;
         }
@@ -309,15 +385,31 @@ export function useHorizontalSwipe(
         e.preventDefault();
       }
 
-      const effectiveDx = startedInLeftEdge && dx > 0 ? 0 : dx;
+      let effectiveDx = dx;
+      if ((startedInLeftEdge && effectiveDx > 0) || (startedInRightEdge && effectiveDx < 0)) {
+        effectiveDx = 0;
+      }
+      if (ignoreUnboundRef.current) {
+        if (effectiveDx > 0 && !onSwipeRightRef.current) effectiveDx = 0;
+        if (effectiveDx < 0 && !onSwipeLeftRef.current) effectiveDx = 0;
+      }
       lastDx = effectiveDx;
 
       const canLeft = Boolean(onSwipeLeftRef.current) && canSwipeLeftRef.current;
       const canRight = Boolean(onSwipeRightRef.current) && canSwipeRightRef.current;
       const nextOffset = computeHorizontalDragOffset(effectiveDx, canLeft, canRight);
-      if (nextOffset !== lastOffset) {
+      if (trackReactStateRef.current && nextOffset !== lastOffset) {
         lastOffset = nextOffset;
         setDragOffset(nextOffset);
+      } else {
+        lastOffset = nextOffset;
+      }
+      if (onDragMoveRef.current) {
+        const dir: SwipeDirection =
+          effectiveDx < 0 ? 'left' : effectiveDx > 0 ? 'right' : lockedDirection ?? 'left';
+        const canDir = dir === 'left' ? canLeft : canRight;
+        const armed = canDir && Math.abs(effectiveDx) >= HORIZONTAL_SWIPE_TRIGGER_DISTANCE;
+        onDragMoveRef.current(effectiveDx, armed, dir);
       }
     };
 
@@ -326,11 +418,10 @@ export function useHorizontalSwipe(
       if (e.touches.length > 0) {
         const wasLocked = directionLock === 'horizontal';
         const hadOffset = lastOffset !== 0;
+        const prevDir = lockedDirection;
         resetGestureState();
         if (wasLocked) {
-          setIsSwiping(false);
-          setDragOffset(0);
-          if (hadOffset) startSnapBack();
+          finishUnlockedState(hadOffset, false, prevDir);
         }
         return;
       }
@@ -338,6 +429,8 @@ export function useHorizontalSwipe(
       const finalDx = lastDx;
       const finalOffset = lastOffset;
       const wasLeftEdge = startedInLeftEdge;
+      const wasRightEdge = startedInRightEdge;
+      const prevDir = lockedDirection;
       const durationMs = Math.max(1, Date.now() - startTime);
       resetGestureState();
 
@@ -348,23 +441,23 @@ export function useHorizontalSwipe(
       const direction = shouldTriggerHorizontalSwipe(finalDx, durationMs);
       const canLeft = Boolean(onSwipeLeftRef.current) && canSwipeLeftRef.current;
       const canRight = Boolean(onSwipeRightRef.current) && canSwipeRightRef.current;
-      const willTriggerLeft = direction === 'left' && canLeft;
+      const willTriggerLeft = direction === 'left' && canLeft && !wasRightEdge;
       const willTriggerRight = direction === 'right' && canRight && !wasLeftEdge;
       const triggered = willTriggerLeft || willTriggerRight;
+      const triggeredDir: SwipeDirection | null = willTriggerLeft
+        ? 'left'
+        : willTriggerRight
+          ? 'right'
+          : prevDir;
 
-      setIsSwiping(false);
-      setDragOffset(0);
+      finishUnlockedState(finalOffset !== 0, triggered, triggeredDir);
 
       if (triggered) {
-        clearSnapBackTimer();
-        setIsSnappingBack(false);
         if (willTriggerLeft) {
           onSwipeLeftRef.current?.();
         } else {
           onSwipeRightRef.current?.();
         }
-      } else if (finalOffset !== 0) {
-        startSnapBack();
       }
     };
 
@@ -372,13 +465,10 @@ export function useHorizontalSwipe(
       if (!active) return;
       const wasLocked = directionLock === 'horizontal';
       const hadOffset = lastOffset !== 0;
+      const prevDir = lockedDirection;
       resetGestureState();
       if (!wasLocked) return;
-      setIsSwiping(false);
-      setDragOffset(0);
-      if (hadOffset) {
-        startSnapBack();
-      }
+      finishUnlockedState(hadOffset, false, prevDir);
     };
 
     el.addEventListener('touchstart', onTouchStart, { passive: true });
@@ -387,6 +477,7 @@ export function useHorizontalSwipe(
     el.addEventListener('touchcancel', onTouchCancel, { passive: true });
 
     return () => {
+      const wasLocked = directionLock === 'horizontal';
       el.removeEventListener('touchstart', onTouchStart);
       el.removeEventListener('touchmove', onTouchMove);
       el.removeEventListener('touchend', onTouchEnd);
@@ -394,9 +485,14 @@ export function useHorizontalSwipe(
       clearSnapBackTimer();
       disarmClickGuard();
       resetGestureState();
-      setIsSwiping(false);
-      setIsSnappingBack(false);
-      setDragOffset(0);
+      if (trackReactStateRef.current) {
+        setIsSwiping(false);
+        setIsSnappingBack(false);
+        setDragOffset(0);
+      }
+      if (wasLocked) {
+        onDragEndRef.current?.(false, null);
+      }
     };
   }, [target, enabled]);
 

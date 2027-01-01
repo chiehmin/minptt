@@ -16,11 +16,15 @@ import {
   Bookmark,
   Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Copy,
   CornerDownLeft,
   EyeOff,
   Globe,
   Highlighter,
+  Layers,
+  Loader2,
   MessageSquare,
   Monitor,
   MoreHorizontal,
@@ -38,6 +42,7 @@ import {
 import type {
   ArticleDetail,
   ArticleRatingInfo,
+  ArticleSummary,
   PushItem,
   PushTag,
   VoteDetailItem,
@@ -115,6 +120,8 @@ import {
   ManualCopySheet,
   PushUserActionSheet,
 } from './ReaderSheets';
+import { ThreadNavSheet } from './ThreadNavSheet';
+import { useArticleThreadNav } from './useArticleThreadNav';
 import {
   alignElementInScroller,
   BBS_SYNC_ERROR_DURATION_MS,
@@ -175,6 +182,8 @@ const EMPTY_PUSH_LINK_PREVIEWS: ReadonlyMap<number, PushLinkPreviewEntry> = new 
 
 const EMPTY_EXPANDED_IMAGE_IDS: ReadonlySet<string> = new Set();
 
+const EMPTY_SAME_THREAD_ARTICLES: readonly ArticleSummary[] = [];
+
 interface ArticleReaderProps {
   article: ArticleDetail | null;
   /** Optional known summary metadata shown immediately while fetching full article HTML. */
@@ -214,6 +223,14 @@ interface ArticleReaderProps {
   onSearchInBoard: (query: string, board?: string) => void;
   onSelectBoard?: (board: string) => void;
   onJumpToArticle?: (board: string, articleId: string) => void;
+  /** Origin-preserving in-reader article switch (used by same-title thread navigation). */
+  onSwitchArticleInReader?: (
+    board: string,
+    articleId: string,
+    meta?: { title?: string; author?: string; date?: string },
+  ) => void;
+  /** Zero-network in-memory articles matching the current article's same-title thread. */
+  sameThreadArticles?: readonly ArticleSummary[];
   onComposeReply?: (article: ArticleDetail) => void;
   onEditArticle?: (article: ArticleDetail) => void;
   onSendMailToUser?: (userId: string, subjectHint?: string) => void;
@@ -250,6 +267,8 @@ export const ArticleReader = React.memo(function ArticleReader({
   onSearchInBoard,
   onSelectBoard,
   onJumpToArticle,
+  onSwitchArticleInReader,
+  sameThreadArticles = EMPTY_SAME_THREAD_ARTICLES,
   onComposeReply,
   onEditArticle,
   onSendMailToUser,
@@ -1146,7 +1165,7 @@ export const ArticleReader = React.memo(function ArticleReader({
   }, [scheduleScrollToBottom]);
 
   const settings = useAppSettings();
-  const { isBookmarked } = useAppReadingState();
+  const { isBookmarked, isRead } = useAppReadingState();
   const {
     blockedAuthors,
     isBlockedAuthor,
@@ -1586,6 +1605,63 @@ export const ArticleReader = React.memo(function ArticleReader({
   );
   const isCurrentArticleHidden = isCurrentArticleExplicitlyHidden || isCurrentAuthorBlocked;
 
+  const notifyReaderBridgeRef = useRef<(kind: 'ok' | 'err', text: string) => void>(() => {});
+  const closeOtherReaderSheetsForThread = useCallback(() => {
+    setShowMoreMenu(false);
+    setConfirmDeleteArticle(false);
+    setDeleteArticleError(null);
+    setShowAuthorMenu(false);
+    setPushUserSheet(null);
+    setShowRatingDetails(false);
+    setFloorPreview(null);
+  }, []);
+  const handleSwitchThreadArticle = useCallback(
+    (board: string, articleId: string, meta?: { title?: string; author?: string; date?: string }) => {
+      if (onSwitchArticleInReader) {
+        onSwitchArticleInReader(board, articleId, meta);
+      } else {
+        onJumpToArticle?.(board, articleId);
+      }
+    },
+    [onSwitchArticleInReader, onJumpToArticle],
+  );
+  const handleThreadNotify = useCallback((kind: 'ok' | 'err', text: string) => {
+    notifyReaderBridgeRef.current(kind, text);
+  }, []);
+
+  const threadNav = useArticleThreadNav({
+    article,
+    preview,
+    loading,
+    isVisible,
+    boardMode,
+    requiresOver18,
+    isCurrentArticleHidden,
+    isPushing,
+    readerSearchOpen,
+    hasOtherOverlay: Boolean(
+      lightboxIdx !== null ||
+        pushUserSheet ||
+        showMoreMenu ||
+        showAuthorMenu ||
+        showRatingDetails ||
+        reportTarget !== null ||
+        copyFallbackText !== null,
+    ),
+    hasExternalModal: lightboxIdx !== null || reportTarget !== null,
+    scrollEl,
+    articleContentEl,
+    sameThreadArticles,
+    onCloseOtherSheets: closeOtherReaderSheetsForThread,
+    onSwitchArticle: handleSwitchThreadArticle,
+    onNotify: handleThreadNotify,
+  });
+
+  const threadSheetSwipe = useSheetSwipeDismiss({
+    enabled: Boolean(threadNav.activeTarget && threadNav.showThreadSheet),
+    onClose: threadNav.closeThreadSheet,
+  });
+
   const ptr = usePullToRefresh({
     target: scrollEl,
     onRefresh: handlePtrRefresh,
@@ -1599,6 +1675,7 @@ export const ArticleReader = React.memo(function ArticleReader({
       !showMoreMenu &&
       !showAuthorMenu &&
       !showRatingDetails &&
+      !threadNav.showThreadSheet &&
       !reportTarget &&
       copyFallbackText === null,
   });
@@ -1616,6 +1693,7 @@ export const ArticleReader = React.memo(function ArticleReader({
       !showMoreMenu &&
       !showAuthorMenu &&
       !showRatingDetails &&
+      !threadNav.showThreadSheet &&
       !reportTarget &&
       copyFallbackText === null,
   });
@@ -1632,6 +1710,7 @@ export const ArticleReader = React.memo(function ArticleReader({
       !showMoreMenu &&
       !showAuthorMenu &&
       !showRatingDetails &&
+      !threadNav.showThreadSheet &&
       !reportTarget &&
       copyFallbackText === null,
     edgeOnly: false,
@@ -1713,6 +1792,7 @@ export const ArticleReader = React.memo(function ArticleReader({
     },
   );
   useBackHandler(isVisible && readerSearchOpen, closeReaderSearch);
+  useBackHandler(isVisible && threadNav.showThreadSheet, threadNav.closeThreadSheet);
   useBackHandler(isVisible && showAuthorMenu, () => {
     setShowAuthorMenu(false);
   });
@@ -1803,6 +1883,7 @@ export const ArticleReader = React.memo(function ArticleReader({
         !showMoreMenu &&
         !showAuthorMenu &&
         !showRatingDetails &&
+        !threadNav.showThreadSheet &&
         copyFallbackText === null &&
         floorPreview === null &&
         !readerSearchOpen)
@@ -1814,7 +1895,8 @@ export const ArticleReader = React.memo(function ArticleReader({
       showRatingDetails ||
       Boolean(pushUserSheet) ||
       showMoreMenu ||
-      showAuthorMenu;
+      showAuthorMenu ||
+      threadNav.showThreadSheet;
     const onKeyDown = (e: KeyboardEvent) => {
       if (
         e.key !== 'Escape' ||
@@ -1847,6 +1929,8 @@ export const ArticleReader = React.memo(function ArticleReader({
         }
       } else if (showAuthorMenu) {
         setShowAuthorMenu(false);
+      } else if (threadNav.showThreadSheet) {
+        threadNav.closeThreadSheet();
       } else if (floorPreview !== null) {
         setFloorPreview(null);
       } else if (readerSearchOpen) {
@@ -1864,6 +1948,8 @@ export const ArticleReader = React.memo(function ArticleReader({
     confirmDeleteArticle,
     showAuthorMenu,
     showRatingDetails,
+    threadNav.showThreadSheet,
+    threadNav.closeThreadSheet,
     deletingArticle,
     copyFallbackText,
     floorPreview,
@@ -3418,6 +3504,7 @@ export const ArticleReader = React.memo(function ArticleReader({
     },
     [showScopedReaderToast],
   );
+  notifyReaderBridgeRef.current = notifyReader;
 
   const floorPreviewTargetPush = useMemo(() => {
     if (!floorPreview) return null;
@@ -4811,16 +4898,25 @@ export const ArticleReader = React.memo(function ArticleReader({
           )}
 
           {!requiresOver18 && loading && !article && (
-            <div className={`mx-auto ${readerWidthClass} px-3 pt-3.5 pb-8 @[30rem]/reader:px-6 @[30rem]/reader:pt-5 @[30rem]/reader:pb-10`}>
+            <div
+              ref={threadNav.loadingPreviewWrapRef}
+              className={`mx-auto ${readerWidthClass} px-3 pt-3.5 pb-8 @[30rem]/reader:px-6 @[30rem]/reader:pt-5 @[30rem]/reader:pb-10`}
+            >
               {preview?.title ? (
                 <header
                   data-testid="reader-loading-preview"
                   className="border-b border-[var(--border-subtle)] pb-2.5"
                 >
-                  <div className="mb-2 flex min-h-[2.125rem] items-center">
+                  <div className="mb-2 flex min-h-[2.125rem] flex-wrap items-center gap-1.5">
                     {preview.category && (
                       <span className="inline-block rounded-md bg-[var(--accent-soft)] px-2 py-0.5 text-xs font-semibold text-[var(--accent-strong)]">
                         {preview.category}
+                      </span>
+                    )}
+                    {threadNav.previewChipLabel && (
+                      <span className="font-mono-num inline-flex min-h-[1.5rem] items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/15 px-2 py-0.5 text-xs font-semibold text-amber-300">
+                        <Layers className="h-3 w-3 shrink-0" aria-hidden="true" />
+                        <span>{threadNav.previewChipLabel}</span>
                       </span>
                     )}
                   </div>
@@ -5009,7 +5105,9 @@ export const ArticleReader = React.memo(function ArticleReader({
                     ? 'none'
                     : 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1)',
               }}
-              className={`mx-auto ${readerWidthClass} px-3 pt-3.5 pb-8 @[30rem]/reader:px-6 @[30rem]/reader:pt-5 @[30rem]/reader:pb-10`}
+              className={`mx-auto ${readerWidthClass} px-3 pt-3.5 @[30rem]/reader:px-6 @[30rem]/reader:pt-5 ${
+                threadNav.showCapsule ? 'pb-16' : 'pb-8 @[30rem]/reader:pb-10'
+              }`}
             >
               {/* Inline error banner when a refresh or article switch fails while showing content */}
               {error && (
@@ -5068,10 +5166,28 @@ export const ArticleReader = React.memo(function ArticleReader({
               {/* Article Header Card */}
               <header className="border-b border-[var(--border-subtle)] pb-2.5">
                 <div className="mb-2 flex items-center justify-between gap-2">
-                  {article.category ? (
-                    <span className="inline-block rounded-md bg-[var(--accent-soft)] px-2 py-0.5 text-xs font-semibold text-[var(--accent-strong)]">
-                      {article.category}
-                    </span>
+                  {article.category || threadNav.chipVisible ? (
+                    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                      {article.category && (
+                        <span className="inline-block rounded-md bg-[var(--accent-soft)] px-2 py-0.5 text-xs font-semibold text-[var(--accent-strong)]">
+                          {article.category}
+                        </span>
+                      )}
+                      {threadNav.chipVisible && (
+                        <button
+                          type="button"
+                          data-testid="reader-thread-chip"
+                          onClick={threadNav.openThreadSheet}
+                          title="查看同標題討論串"
+                          aria-haspopup="dialog"
+                          aria-expanded={threadNav.showThreadSheet}
+                          className="font-mono-num inline-flex min-h-[1.5rem] items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/15 px-2 py-0.5 text-xs font-semibold text-amber-300 transition-[background-color,opacity,transform] hover:bg-amber-500/20 active:scale-95"
+                        >
+                          <Layers className="h-3 w-3 shrink-0" aria-hidden="true" />
+                          <span>{threadNav.chipLabel}</span>
+                        </button>
+                      )}
+                    </div>
                   ) : (
                     <span aria-hidden="true" />
                   )}
@@ -5922,54 +6038,128 @@ export const ArticleReader = React.memo(function ArticleReader({
         </ImageExpandObserverContext.Provider>
         </ScrollAnchorContext.Provider>
 
-        {/* Floating Pills above QuickPushBar (Floor Return + Live-Mode New Pushes) */}
+        {/* Floating Pills above QuickPushBar (Floor Return + Live-Mode New Pushes + Active Thread Capsule) */}
         {!requiresOver18 &&
-          article &&
           !isCurrentArticleHidden &&
-          (floorJumpStack.length > 0 || (liveMode && livePausedNewCount > 0)) && (
+          (threadNav.showCapsule ||
+            (article && (floorJumpStack.length > 0 || (liveMode && livePausedNewCount > 0)))) && (
             <div className="pointer-events-none relative z-20 flex justify-center">
-              <div className="pointer-events-none absolute bottom-2.5 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center justify-center gap-2">
-                {floorJumpStack.length > 0 && (
+              <div
+                className={`pointer-events-none absolute flex max-w-[calc(100%-1.5rem)] flex-col items-center gap-1.5 ${
+                  article
+                    ? 'bottom-2.5'
+                    : 'bottom-[calc(4rem+var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))]'
+                }`}
+              >
+                {article && (floorJumpStack.length > 0 || (liveMode && livePausedNewCount > 0)) && (
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    {floorJumpStack.length > 0 && (
+                      <div
+                        data-testid="floor-return-pill"
+                        className="minptt-pill-in pointer-events-auto inline-flex min-h-[2.25rem] items-center overflow-hidden rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)]/95 text-xs font-semibold text-[var(--text-primary)] shadow-lg backdrop-blur-md"
+                      >
+                        <button
+                          type="button"
+                          data-testid="floor-return-btn"
+                          onClick={handleReturnFromFloorJump}
+                          className="inline-flex min-h-[2.25rem] items-center gap-1.5 whitespace-nowrap pl-3 pr-2 py-1.5 transition active:scale-95 hover:bg-[var(--bg-hover)]"
+                        >
+                          <CornerDownLeft className="h-3.5 w-3.5 shrink-0 text-[var(--accent-strong)]" />
+                          <span>返回 {floorJumpStack[floorJumpStack.length - 1]}F</span>
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="floor-return-dismiss"
+                          aria-label="關閉返回樓層提示"
+                          onClick={() => {
+                            floorJumpStackRef.current = [];
+                            setFloorJumpStack([]);
+                          }}
+                          className="flex h-9 w-8 shrink-0 items-center justify-center border-l border-[var(--border-subtle)] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </div>
+                    )}
+                    {liveMode && livePausedNewCount > 0 && (
+                      <button
+                        type="button"
+                        data-testid="live-paused-new-pushes-pill"
+                        onClick={handleResumeLiveFollow}
+                        className="minptt-pill-in pointer-events-auto inline-flex min-h-[2.25rem] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-emerald-500/40 bg-[var(--bg-surface)]/95 px-3.5 py-1.5 text-xs font-semibold text-emerald-400 shadow-lg backdrop-blur-md transition active:scale-95 hover:bg-emerald-500/15"
+                      >
+                        <span className="relative flex h-2 w-2 shrink-0" aria-hidden="true">
+                          <span className="absolute inline-flex h-full w-full animate-ping motion-reduce:animate-none rounded-full bg-emerald-400 opacity-75" />
+                          <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
+                        </span>
+                        <span>↓ {livePausedNewCount} 則新推文</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+                {threadNav.showCapsule && (
                   <div
-                    data-testid="floor-return-pill"
+                    ref={threadNav.capsuleRef}
+                    data-testid="thread-nav-capsule"
+                    data-no-swipe="true"
                     className="minptt-pill-in pointer-events-auto inline-flex min-h-[2.25rem] items-center overflow-hidden rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)]/95 text-xs font-semibold text-[var(--text-primary)] shadow-lg backdrop-blur-md"
                   >
                     <button
                       type="button"
-                      data-testid="floor-return-btn"
-                      onClick={handleReturnFromFloorJump}
-                      className="inline-flex min-h-[2.25rem] items-center gap-1.5 whitespace-nowrap pl-3 pr-2 py-1.5 transition active:scale-95 hover:bg-[var(--bg-hover)]"
+                      data-testid="thread-capsule-prev"
+                      disabled={!threadNav.canStepPrev || threadNav.threadLoading}
+                      onClick={() => threadNav.stepThread('prev')}
+                      aria-label="同標題上一篇（較舊）"
+                      title="上一篇（較舊） ["
+                      className="flex h-9 w-9 shrink-0 items-center justify-center transition-[background-color,opacity,transform] hover:bg-[var(--bg-hover)] active:scale-95 disabled:opacity-35"
                     >
-                      <CornerDownLeft className="h-3.5 w-3.5 shrink-0 text-[var(--accent-strong)]" />
-                      <span>返回 {floorJumpStack[floorJumpStack.length - 1]}F</span>
+                      <ChevronLeft className="h-4 w-4" />
                     </button>
                     <button
                       type="button"
-                      data-testid="floor-return-dismiss"
-                      aria-label="關閉返回樓層提示"
-                      onClick={() => {
-                        floorJumpStackRef.current = [];
-                        setFloorJumpStack([]);
-                      }}
-                      className="flex h-9 w-8 shrink-0 items-center justify-center border-l border-[var(--border-subtle)] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                      data-testid="thread-capsule-open"
+                      onClick={threadNav.openThreadSheet}
+                      aria-haspopup="dialog"
+                      aria-expanded={threadNav.showThreadSheet}
+                      className="inline-flex h-9 items-center gap-1.5 border-x border-[var(--border-subtle)] px-2.5 whitespace-nowrap transition-[background-color] hover:bg-[var(--bg-hover)]"
+                    >
+                      {threadNav.threadLoading || threadNav.threadLoadingPage !== null ? (
+                        <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--accent-strong)]" />
+                      ) : (
+                        <Layers className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                      )}
+                      {threadNav.positionLabel && (
+                        <span
+                          ref={threadNav.capsuleCountRef}
+                          data-testid="thread-capsule-count"
+                          className="font-mono-num font-bold text-amber-300"
+                        >
+                          {threadNav.positionLabel}
+                        </span>
+                      )}
+                      <span>討論串</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="thread-capsule-next"
+                      disabled={!threadNav.canStepNext || threadNav.threadLoading}
+                      onClick={() => threadNav.stepThread('next')}
+                      aria-label="同標題下一篇（較新）"
+                      title="下一篇（較新） ]"
+                      className="flex h-9 w-9 shrink-0 items-center justify-center transition-[background-color,opacity,transform] hover:bg-[var(--bg-hover)] active:scale-95 disabled:opacity-35"
+                    >
+                      <ChevronRight className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="thread-capsule-dismiss"
+                      aria-label="收起討論串導覽列"
+                      onClick={threadNav.dismissCapsule}
+                      className="flex h-9 w-8 shrink-0 items-center justify-center border-l border-[var(--border-subtle)] text-[var(--text-muted)] transition-[background-color,color] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
                     >
                       <X className="h-3 w-3" />
                     </button>
                   </div>
-                )}
-                {liveMode && livePausedNewCount > 0 && (
-                  <button
-                    type="button"
-                    data-testid="live-paused-new-pushes-pill"
-                    onClick={handleResumeLiveFollow}
-                    className="minptt-pill-in pointer-events-auto inline-flex min-h-[2.25rem] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-emerald-500/40 bg-[var(--bg-surface)]/95 px-3.5 py-1.5 text-xs font-semibold text-emerald-400 shadow-lg backdrop-blur-md transition active:scale-95 hover:bg-emerald-500/15"
-                  >
-                    <span className="relative flex h-2 w-2 shrink-0" aria-hidden="true">
-                      <span className="absolute inline-flex h-full w-full animate-ping motion-reduce:animate-none rounded-full bg-emerald-400 opacity-75" />
-                      <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
-                    </span>
-                    <span>↓ {livePausedNewCount} 則新推文</span>
-                  </button>
                 )}
               </div>
             </div>
@@ -5997,6 +6187,7 @@ export const ArticleReader = React.memo(function ArticleReader({
               !showMoreMenu &&
               !showAuthorMenu &&
               !showRatingDetails &&
+              !threadNav.showThreadSheet &&
               !reportTarget &&
               copyFallbackText === null
             }
@@ -6043,6 +6234,8 @@ export const ArticleReader = React.memo(function ArticleReader({
           onToggleBookmark={() => handleToggleBookmark(true)}
           onShareArticle={() => void handleShareArticle()}
           onSearchInArticle={canSearchArticle ? openReaderSearch : undefined}
+          canSearchThread={Boolean(threadNav.threadTarget)}
+          onOpenThreadSheet={threadNav.threadTarget ? threadNav.openThreadSheet : undefined}
           onSearchInBoard={onSearchInBoard}
           onOpenLightbox={() => setLightboxIdx(0)}
           onCollapseExpandedImages={
@@ -6069,6 +6262,39 @@ export const ArticleReader = React.memo(function ArticleReader({
           }}
           onConfirmDeleteArticle={() => void handleConfirmDeleteArticle()}
           onNotify={notifyReader}
+        />
+      )}
+
+      {/* Zero-rerender right-edge peeking capsule for left-swipe thread menu */}
+      <div
+        ref={threadNav.peekPillRef}
+        aria-hidden="true"
+        data-testid="thread-swipe-peek-pill"
+        data-armed="false"
+        className="minptt-thread-peek-pill pointer-events-none absolute top-1/2 right-3 z-30 inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-bold shadow-lg backdrop-blur-md"
+      >
+        <Layers className="h-3.5 w-3.5 shrink-0" />
+        <span>同標題討論串</span>
+      </div>
+
+      {/* In-Reader Same-Title Thread Navigation Sheet */}
+      {threadNav.activeTarget && threadNav.showThreadSheet && (
+        <ThreadNavSheet
+          target={threadNav.activeTarget}
+          snapshot={threadNav.activeSnapshot}
+          currentArticleId={threadNav.activeArticleId}
+          currentAuthorId={threadNav.activeAuthorId}
+          loading={threadNav.threadLoading}
+          loadingPage={threadNav.threadLoadingPage}
+          error={threadNav.threadError}
+          swipe={threadSheetSwipe}
+          isRead={isRead}
+          onClose={threadNav.closeThreadSheet}
+          onRefresh={threadNav.refreshThread}
+          onLoadPage={threadNav.loadMoreThreadPage}
+          onSelectArticle={threadNav.selectThreadArticle}
+          onStep={threadNav.stepThread}
+          onSearchInBoard={onSearchInBoard}
         />
       )}
 

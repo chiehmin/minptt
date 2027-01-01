@@ -62,6 +62,7 @@ import {
 } from './hooks/useMobileGestures';
 import { BoardsPanel, type BoardTab } from './components/Boards/BoardsPanel';
 import { ArticleList, type HotFeedMeta } from './components/Articles/ArticleList';
+import { getArticleThreadKey } from './components/Articles/articleListUtils';
 import { extractEditableBody } from './lib/articleEditUtils';
 import type { MailComposePrefill, MailSubTab } from './components/Mail/MailPanel';
 import type { OpenTrackedArticleHandler } from './components/Mail/TrackedThreadsView';
@@ -100,6 +101,8 @@ import {
 } from './lib/iosLayoutTraits';
 import { CAN_USE_SELF_UPDATE, DISABLED_APP_UPDATE_RESULT } from './lib/update/enabled';
 import type { UseAppUpdateResult } from './lib/update/types';
+
+const EMPTY_SAME_THREAD_SEED: readonly ArticleSummary[] = [];
 
 const AppUpdateHost = CAN_USE_SELF_UPDATE
   ? React.lazy(() => import('./components/Update/AppUpdateHost'))
@@ -1956,6 +1959,53 @@ function MinPttAppShell() {
     return nextPreview;
   }, [selectedArticle, articles, pinnedArticles, findSavedArticleMeta]);
 
+  const prevSameThreadSeedRef = useRef<{ key: string; list: readonly ArticleSummary[] }>({
+    key: '',
+    list: EMPTY_SAME_THREAD_SEED,
+  });
+  const sameThreadSeedArticles = useMemo<readonly ArticleSummary[]>(() => {
+    const refBoard =
+      articleDetail?.board ?? selectedArticlePreview?.board ?? selectedArticle?.board;
+    const refTitle = articleDetail?.title ?? selectedArticlePreview?.title;
+    const refClean = articleDetail?.cleanTitle ?? '';
+    if (!refBoard || (!refTitle && !refClean)) return EMPTY_SAME_THREAD_SEED;
+    const targetKey = getArticleThreadKey({
+      board: refBoard,
+      title: refTitle || refClean,
+      cleanTitle: refClean,
+      isDeleted: false,
+    });
+    if (!targetKey) return EMPTY_SAME_THREAD_SEED;
+    const matches: ArticleSummary[] = [];
+    const seen = new Set<string>();
+    for (const source of [articles, pinnedArticles]) {
+      for (let i = 0; i < source.length; i++) {
+        const item = source[i];
+        if (item.isDeleted || seen.has(item.id)) continue;
+        if (getArticleThreadKey(item) === targetKey) {
+          seen.add(item.id);
+          matches.push(item);
+        }
+      }
+    }
+    if (matches.length === 0) return EMPTY_SAME_THREAD_SEED;
+    const sig = `${targetKey}|${matches.map((m) => m.id).join(',')}`;
+    if (prevSameThreadSeedRef.current.key === sig) {
+      return prevSameThreadSeedRef.current.list;
+    }
+    prevSameThreadSeedRef.current = { key: sig, list: matches };
+    return matches;
+  }, [
+    articleDetail?.board,
+    articleDetail?.title,
+    articleDetail?.cleanTitle,
+    selectedArticlePreview?.board,
+    selectedArticlePreview?.title,
+    selectedArticle?.board,
+    articles,
+    pinnedArticles,
+  ]);
+
   const isSelectedArticleNest = Boolean(
     selectedArticle &&
       articleDetail &&
@@ -3003,6 +3053,28 @@ function MinPttAppShell() {
       });
     },
     [handleSelectBookmark],
+  );
+
+  // Origin-preserving switch for in-reader same-title thread navigation so jumping between
+  // replies never clobbers `熱門`, mobile `追蹤`, `收藏`/`紀錄`, or an active board search.
+  const handleSwitchArticleInReader = useCallback(
+    (
+      board: string,
+      articleId: string,
+      meta?: { title?: string; author?: string; date?: string },
+    ) => {
+      if (meta) {
+        rememberArticleMeta(board, articleId, meta);
+      }
+      const isSame =
+        selectedArticleRef.current?.board.toLowerCase() === board.toLowerCase() &&
+        selectedArticleRef.current?.id === articleId;
+      if (!isSame) {
+        setLoadingArticle(true);
+      }
+      activateArticleReaderState(board, articleId);
+    },
+    [rememberArticleMeta, activateArticleReaderState],
   );
 
   const handleOpenTrackedArticle = useCallback<OpenTrackedArticleHandler>(
@@ -4465,6 +4537,8 @@ function MinPttAppShell() {
                   onSearchInBoard={handleSearchInBoard}
                   onSelectBoard={handleSelectBoard}
                   onJumpToArticle={handleJumpToArticleFromReader}
+                  onSwitchArticleInReader={handleSwitchArticleInReader}
+                  sameThreadArticles={sameThreadSeedArticles}
                   onComposeReply={handleComposeReply}
                   onEditArticle={handleEditArticleFromReader}
                   onSendMailToUser={handleSendMailToUser}

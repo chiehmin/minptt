@@ -1122,3 +1122,170 @@ describe('ArticleList Hot Articles horizontal swipe & slide animation integratio
     desktop.unmount();
   });
 });
+
+describe('useHorizontalSwipe right-edge exclusion, unbound direction yield & zero-rerender drag', () => {
+  const originalInnerWidth = window.innerWidth;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2027-01-01T12:00:00Z'));
+    Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true, writable: true });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    Object.defineProperty(window, 'innerWidth', {
+      value: originalInnerWidth,
+      configurable: true,
+      writable: true,
+    });
+    document.body.innerHTML = '';
+  });
+
+  function mountImperative(
+    initialOpts: Omit<UseHorizontalSwipeOptions, 'target'>,
+  ) {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root: Root = createRoot(container);
+    let renderCount = 0;
+
+    function Harness({ opts }: { opts: Omit<UseHorizontalSwipeOptions, 'target'> }) {
+      renderCount += 1;
+      const [el, setEl] = useState<HTMLDivElement | null>(null);
+      useHorizontalSwipe({ target: el, ...opts });
+      return createElement('div', { ref: setEl, 'data-testid': 'imp-target' });
+    }
+
+    act(() => {
+      root.render(createElement(Harness, { opts: initialOpts }));
+    });
+    const el = container.querySelector('[data-testid="imp-target"]') as HTMLDivElement;
+    return {
+      el,
+      getRenderCount: () => renderCount,
+      resetRenderCount: () => {
+        renderCount = 0;
+      },
+      rerender: (opts: Omit<UseHorizontalSwipeOptions, 'target'>) => {
+        act(() => {
+          root.render(createElement(Harness, { opts }));
+        });
+      },
+      unmount: () => {
+        act(() => root.unmount());
+        container.remove();
+      },
+    };
+  }
+
+  it('ignores left-swipe starting inside rightEdgeExclusionPx and triggers from inner screen with 0 React re-renders', () => {
+    const onSwipeLeft = vi.fn();
+    const onDragMove = vi.fn();
+    const onDragEnd = vi.fn();
+    const h = mountImperative({
+      onSwipeLeft,
+      canSwipeLeft: true,
+      canSwipeRight: false,
+      rightEdgeExclusionPx: 36,
+      ignoreUnboundDirections: true,
+      trackReactState: false,
+      onDragMove,
+      onDragEnd,
+    });
+    h.resetRenderCount();
+
+    // 1. Inside far-right 36px OS edge (x = 370 -> 260): ignored
+    act(() => {
+      dispatchSingleTouch(h.el, 'touchstart', 370, 200);
+      vi.advanceTimersByTime(30);
+      dispatchSingleTouch(h.el, 'touchmove', 260, 200);
+      dispatchSingleTouch(h.el, 'touchend', 260, 200);
+    });
+    expect(onSwipeLeft).not.toHaveBeenCalled();
+    expect(onDragMove).not.toHaveBeenCalled();
+    expect(h.getRenderCount()).toBe(0);
+
+    // 2. Inner screen (x = 320 -> 240): streams imperative updates & arms without a single React re-render
+    act(() => {
+      dispatchSingleTouch(h.el, 'touchstart', 320, 200);
+      vi.advanceTimersByTime(40);
+      dispatchSingleTouch(h.el, 'touchmove', 290, 200); // dx = -30 (unarmed)
+      vi.advanceTimersByTime(60);
+      dispatchSingleTouch(h.el, 'touchmove', 250, 200); // dx = -70 (armed)
+      dispatchSingleTouch(h.el, 'touchend', 250, 200);
+    });
+    expect(h.getRenderCount()).toBe(0);
+    expect(onDragMove).toHaveBeenNthCalledWith(1, -30, false, 'left');
+    expect(onDragMove).toHaveBeenNthCalledWith(2, -70, true, 'left');
+    expect(onDragEnd).toHaveBeenCalledWith(true, 'left');
+    expect(onSwipeLeft).toHaveBeenCalledTimes(1);
+
+    h.unmount();
+  });
+
+  it('yields unbound right-swipe without calling preventDefault so parent useSwipeBack can handle it', () => {
+    const onSwipeLeft = vi.fn();
+    const onDragMove = vi.fn();
+    const h = mountImperative({
+      onSwipeLeft,
+      ignoreUnboundDirections: true,
+      trackReactState: false,
+      onDragMove,
+    });
+
+    let movePrevented = false;
+    act(() => {
+      dispatchSingleTouch(h.el, 'touchstart', 120, 200);
+      vi.advanceTimersByTime(30);
+      const ev = new Event('touchmove', { bubbles: true, cancelable: true }) as TouchEvent;
+      Object.defineProperty(ev, 'touches', { value: [{ clientX: 200, clientY: 200 }] });
+      h.el.dispatchEvent(ev);
+      movePrevented = ev.defaultPrevented;
+      dispatchSingleTouch(h.el, 'touchend', 200, 200);
+    });
+
+    expect(movePrevented).toBe(false);
+    expect(onDragMove).not.toHaveBeenCalled();
+    expect(onSwipeLeft).not.toHaveBeenCalled();
+    h.unmount();
+  });
+
+  it('calls onDragEnd(false, null) when disabled mid-drag and ignores active text selections', () => {
+    const onSwipeLeft = vi.fn();
+    const onDragEnd = vi.fn();
+    const baseOpts: Omit<UseHorizontalSwipeOptions, 'target'> = {
+      onSwipeLeft,
+      ignoreUnboundDirections: true,
+      ignoreWhenTextSelected: true,
+      trackReactState: false,
+      onDragEnd,
+      enabled: true,
+    };
+    const h = mountImperative(baseOpts);
+
+    act(() => {
+      dispatchSingleTouch(h.el, 'touchstart', 300, 200);
+      dispatchSingleTouch(h.el, 'touchmove', 260, 200);
+    });
+    h.rerender({ ...baseOpts, enabled: false });
+    expect(onDragEnd).toHaveBeenCalledWith(false, null);
+
+    onDragEnd.mockClear();
+    h.rerender({ ...baseOpts, enabled: true });
+    const selSpy = vi.spyOn(window, 'getSelection').mockReturnValue({
+      isCollapsed: false,
+      toString: () => 'selected text',
+    } as Selection);
+    act(() => {
+      dispatchSingleTouch(h.el, 'touchstart', 300, 200);
+      dispatchSingleTouch(h.el, 'touchmove', 200, 200);
+      dispatchSingleTouch(h.el, 'touchend', 200, 200);
+    });
+    selSpy.mockRestore();
+    expect(onSwipeLeft).not.toHaveBeenCalled();
+    expect(onDragEnd).not.toHaveBeenCalled();
+
+    h.unmount();
+  });
+});

@@ -1194,6 +1194,97 @@
   animation: minptt-pop 220ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
+@keyframes minptt-thread-enter-next {
+  from {
+    opacity: 0.34;
+    transform: translate3d(20px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes minptt-thread-enter-prev {
+  from {
+    opacity: 0.34;
+    transform: translate3d(-20px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes minptt-thread-body-settle {
+  from {
+    opacity: 0.62;
+    transform: translate3d(0, 4px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes minptt-thread-nudge-prev {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  38% {
+    transform: translate3d(6px, 0, 0);
+  }
+}
+
+@keyframes minptt-thread-nudge-next {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  38% {
+    transform: translate3d(-6px, 0, 0);
+  }
+}
+
+.minptt-thread-enter-next {
+  animation: minptt-thread-enter-next 210ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.minptt-thread-enter-prev {
+  animation: minptt-thread-enter-prev 210ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.minptt-thread-body-settle {
+  animation: minptt-thread-body-settle 160ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.minptt-thread-nudge-prev {
+  animation: minptt-thread-nudge-prev 210ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.minptt-thread-nudge-next {
+  animation: minptt-thread-nudge-next 210ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+/* Right-edge peeking pill for Reader left-swipe thread menu (transform/opacity driven imperatively) */
+.minptt-thread-peek-pill {
+  visibility: hidden;
+  opacity: 0;
+  transform: translate3d(28px, -50%, 0) scale(0.86);
+  background-color: color-mix(in srgb, var(--bg-surface) 95%, transparent);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+.minptt-thread-peek-pill[data-armed="true"] {
+  background-color: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-fg);
+}
+
 .minptt-segment-indicator {
   transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -1331,12 +1422,18 @@ html[data-native-keyboard="ios"] .board-search-sheet-skirt {
   .minptt-pill-in,
   .minptt-confirm-in,
   .minptt-popover-desktop,
-  .minptt-pop {
+  .minptt-pop,
+  .minptt-thread-enter-next,
+  .minptt-thread-enter-prev,
+  .minptt-thread-body-settle,
+  .minptt-thread-nudge-prev,
+  .minptt-thread-nudge-next {
     animation: none;
   }
 
   .minptt-segment-indicator,
   .minptt-collapse-grid,
+  .minptt-thread-peek-pill,
   .board-filter-dock::before,
   .board-filter-dock[data-dock-hidden="true"]::before,
   .board-filter-capsule,

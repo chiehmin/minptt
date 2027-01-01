@@ -885,6 +885,7 @@ export function createPttHtmlParser<TNode, TEl extends TNode>(
 
     let prevPage: number | null = null;
     let nextPage: number | null = null;
+    let oldestPage: number | null = null;
 
     for (const a of doc.queryAll(null, '.btn-group-paging a')) {
       const text = doc.text(a).trim();
@@ -893,6 +894,8 @@ export function createPttHtmlParser<TNode, TEl extends TNode>(
         prevPage = extractPageNumberFromHref(href, isSearch);
       } else if (text.includes('下頁')) {
         nextPage = extractPageNumberFromHref(href, isSearch);
+      } else if (text.includes('最舊')) {
+        oldestPage = extractPageNumberFromHref(href, isSearch);
       }
     }
 
@@ -977,6 +980,7 @@ export function createPttHtmlParser<TNode, TEl extends TNode>(
       page: resolvedPage,
       prevPage,
       nextPage,
+      ...(oldestPage !== null ? { oldestPage } : {}),
       query,
       articles,
       pinnedArticles,

@@ -81,6 +81,8 @@ export interface ArticleMoreSheetProps {
   onToggleBookmark: () => void;
   onShareArticle: () => void;
   onSearchInArticle?: () => void;
+  canSearchThread?: boolean;
+  onOpenThreadSheet?: () => void;
   onSearchInBoard: (query: string, board?: string) => void;
   onOpenLightbox: () => void;
   onCollapseExpandedImages?: () => void;
@@ -121,6 +123,8 @@ export function ArticleMoreSheet({
   onToggleBookmark,
   onShareArticle,
   onSearchInArticle,
+  canSearchThread = true,
+  onOpenThreadSheet,
   onSearchInBoard,
   onOpenLightbox,
   onCollapseExpandedImages,
@@ -326,18 +330,23 @@ export function ArticleMoreSheet({
               搜尋文章內容
             </button>
           )}
-          {article.cleanTitle && (
+          {article.cleanTitle && canSearchThread && (
             <button
               type="button"
+              data-testid="reader-more-thread"
               disabled={deletingArticle}
               onClick={() => {
                 onClose();
-                onSearchInBoard(`thread:${article.cleanTitle}`, article.board);
+                if (onOpenThreadSheet) {
+                  onOpenThreadSheet();
+                } else {
+                  onSearchInBoard(`thread:${article.cleanTitle}`, article.board);
+                }
               }}
               className={`flex w-full items-center rounded-xl px-3 text-left font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] disabled:opacity-45 ${moreItemDensity}`}
             >
               <Layers className="h-4 w-4 shrink-0 text-[var(--accent-strong)]" />
-              搜尋同標題串
+              {onOpenThreadSheet ? '同標題討論串' : '搜尋同標題串'}
             </button>
           )}
           {article.media.length > 0 && (

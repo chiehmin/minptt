@@ -50,6 +50,8 @@ export interface BoardPageResponse {
   page: number | null;
   prevPage: number | null;
   nextPage: number | null;
+  /** Optional `最舊` page number from `.btn-group-paging` (highest page in `search?q=...` mode). */
+  oldestPage?: number | null;
   query: string | null;
   articles: ArticleSummary[];
   pinnedArticles: ArticleSummary[];

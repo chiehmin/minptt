@@ -444,7 +444,7 @@ describe('SettingsPanel conditional 檢查更新 row', () => {
         mountedDisabled.container.querySelector('[data-testid="settings-current-version"]')?.textContent,
       ).toBe('v0.3.5');
       expect(mountedDisabled.container.querySelector('[data-testid="settings-github-star-link"]')).toBeNull();
-      expect(mountedDisabled.container.textContent).toContain('MinPtt · v');
+      expect(mountedDisabled.container.textContent).not.toContain('MinPtt · v');
     } finally {
       mountedDisabled.unmount();
     }

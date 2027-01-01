@@ -1510,7 +1510,7 @@ export const SettingsPanel = React.memo(function SettingsPanel({
           return (
             <footer className="border-t border-[var(--border-subtle)] pt-3 pb-4 text-center text-[0.6875rem] leading-snug text-[var(--text-muted)]">
               <div>
-                © 2026–{Math.max(2027, new Date().getFullYear())}{' '}
+                © 2026–{Math.max(2027, new Date().getFullYear())} MinPtt ·{' '}
                 {isStoreManaged ? (
                   <>
                     <span className="font-medium text-[var(--text-secondary)]">cmwang.dev</span>
@@ -1547,25 +1547,21 @@ export const SettingsPanel = React.memo(function SettingsPanel({
                   </>
                 )}
               </div>
-              <div className="font-mono-num mt-1 text-[0.65625rem] opacity-80">
-                MinPtt · v{APP_VERSION}
-                {CAN_USE_DEMO_SNAPSHOT && isDemoMode() && (() => {
-                  const snapshotTime = formatSnapshotTimestamp(getLoadedDemoSnapshotMeta()?.generatedAt);
-                  const label =
-                    getDemoChannel() === 'nightly' ? 'Nightly 試用快照' : '試用快照';
-                  return (
-                    <>
-                      {' · '}
-                      <a
-                        href={DEMO_SITE_URL}
-                        className="font-sans font-medium text-[var(--accent-strong)] underline-offset-2 hover:underline"
-                      >
-                        {snapshotTime ? `${label} (${snapshotTime}) · 返回官網` : `${label} · 返回官網`}
-                      </a>
-                    </>
-                  );
-                })()}
-              </div>
+              {CAN_USE_DEMO_SNAPSHOT && isDemoMode() && (() => {
+                const snapshotTime = formatSnapshotTimestamp(getLoadedDemoSnapshotMeta()?.generatedAt);
+                const label =
+                  getDemoChannel() === 'nightly' ? 'Nightly 試用快照' : '試用快照';
+                return (
+                  <div className="mt-1 text-[0.65625rem] opacity-80">
+                    <a
+                      href={DEMO_SITE_URL}
+                      className="font-medium text-[var(--accent-strong)] underline-offset-2 hover:underline"
+                    >
+                      {snapshotTime ? `${label} (${snapshotTime}) · 返回官網` : `${label} · 返回官網`}
+                    </a>
+                  </div>
+                );
+              })()}
             </footer>
           );
         })()}

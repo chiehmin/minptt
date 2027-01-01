@@ -34,6 +34,7 @@ const sessionLoadMocks = vi.hoisted(() => {
     }),
     setAllowOver18: vi.fn(),
     handleAppResume: vi.fn(async () => {}),
+    tryDailyAutoLogin: vi.fn(async () => true),
     disconnect: vi.fn(),
     login: vi.fn(async () => {}),
     loginSavedAccount: vi.fn(async () => {}),
@@ -116,6 +117,7 @@ describe('src/backend/bbsSessionProxy & bbsErrors (F1)', () => {
     sessionLoadMocks.listeners.clear();
     sessionLoadMocks.session.setAllowOver18.mockClear();
     sessionLoadMocks.session.handleAppResume.mockClear();
+    sessionLoadMocks.session.tryDailyAutoLogin.mockClear();
     sessionLoadMocks.session.disconnect.mockClear();
     sessionLoadMocks.session.login.mockClear();
     sessionLoadMocks.session.loginSavedAccount.mockClear();
@@ -579,6 +581,115 @@ describe('src/backend/bbsSessionProxy & bbsErrors (F1)', () => {
       expect(freshSession.login).not.toHaveBeenCalled();
       unsub();
     } finally {
+      vi.doUnmock('../bbs/session');
+      vi.resetModules();
+    }
+  });
+
+  it('skips loading bbs-core on tryDailyAutoLogin when ineligible and honors concurrent disconnect during chunk load (Issue #97)', async () => {
+    vi.resetModules();
+    const {
+      DAILY_LOGIN_STORAGE_KEY,
+      recordBbsLoginConnected,
+    } = await import('../lib/bbsDailyLogin');
+    const now = Date.parse('2027-01-02T10:00:00+08:00');
+    const dateSpy = vi.spyOn(Date, 'now').mockReturnValue(now);
+
+    let importCalls = 0;
+    let resolveImport!: (mod: { pttBbsSession: typeof sessionLoadMocks.session }) => void;
+    const importPromise = new Promise<{ pttBbsSession: typeof sessionLoadMocks.session }>(
+      (resolve) => {
+        resolveImport = resolve;
+      },
+    );
+    const freshSession: typeof sessionLoadMocks.session = {
+      ...sessionLoadMocks.session,
+      getSnapshot: vi.fn(() => ({
+        status: 'disconnected',
+        isAuthenticated: false,
+        isBusy: false,
+        username: null,
+        savedUsername: 'alice',
+        effectiveUsername: 'alice',
+        savedAccounts: ['alice'],
+        isReconnecting: false,
+        accountState: 'offline_ready',
+        statusMessage: '待命中 · 操作時自動連線',
+        lastError: null,
+        hasSavedCredentials: true,
+        autoLoginBlockedUntil: null,
+        ddosBlockedUntil: null,
+        lastConnectedAt: null,
+        version: 1,
+      })),
+      tryDailyAutoLogin: vi.fn(async () => true),
+      disconnect: vi.fn(),
+      subscribe: vi.fn(() => () => true),
+    };
+    vi.doMock('../bbs/session', () => {
+      importCalls += 1;
+      return importPromise;
+    });
+    try {
+      nativeMocks.isNative = true;
+      window.localStorage.setItem('minptt_bbs_saved_user', 'alice');
+      window.localStorage.setItem('minptt_bbs_saved_accounts', JSON.stringify(['alice']));
+      const mod = await import('./bbsSessionProxy');
+
+      // 1. Already connected today (UTC+8) -> zero chunk import, standby snapshot exposes lastConnectedAt
+      recordBbsLoginConnected('alice', now - 60_000);
+      mod.__resetBbsSessionProxyForTests();
+      expect(mod.pttBbsSession.getSnapshot().lastConnectedAt).toBe(now - 60_000);
+      await expect(mod.pttBbsSession.tryDailyAutoLogin()).resolves.toBe(false);
+      expect(importCalls).toBe(0);
+      expect(mod.getLoadedBbsSession()).toBeNull();
+
+      // 2. Last connected yesterday, but active DDoS cooldown -> zero chunk import
+      window.localStorage.removeItem(DAILY_LOGIN_STORAGE_KEY);
+      recordBbsLoginConnected('alice', Date.parse('2027-01-01T10:00:00+08:00'));
+      window.localStorage.setItem(
+        'minptt_bbs_login_cooldown_v2',
+        JSON.stringify({
+          alice: { until: now + 3_600_000, kind: 'ddos_bot', reason: 'PTT 防護系統暫停連線' },
+        }),
+      );
+      await expect(mod.pttBbsSession.tryDailyAutoLogin()).resolves.toBe(false);
+      expect(importCalls).toBe(0);
+
+      // 3. Offline -> zero chunk import
+      window.localStorage.removeItem('minptt_bbs_login_cooldown_v2');
+      const onlineDesc = Object.getOwnPropertyDescriptor(window.navigator, 'onLine');
+      Object.defineProperty(window.navigator, 'onLine', { configurable: true, value: false });
+      try {
+        await expect(mod.pttBbsSession.tryDailyAutoLogin()).resolves.toBe(false);
+        expect(importCalls).toBe(0);
+      } finally {
+        if (onlineDesc) {
+          Object.defineProperty(window.navigator, 'onLine', onlineDesc);
+        } else {
+          Object.defineProperty(window.navigator, 'onLine', { configurable: true, value: true });
+        }
+      }
+
+      // 4. Eligible -> loads bbs-core once; concurrent disconnect(false) MUST replay & abort check-in
+      const p1 = mod.pttBbsSession.tryDailyAutoLogin();
+      const p2 = mod.pttBbsSession.tryDailyAutoLogin();
+      mod.pttBbsSession.disconnect(false);
+      resolveImport({ pttBbsSession: freshSession });
+      await expect(p1).resolves.toBe(false);
+      await expect(p2).resolves.toBe(false);
+      expect(importCalls).toBe(1);
+      expect(freshSession.disconnect).toHaveBeenCalledWith(false);
+      expect(freshSession.tryDailyAutoLogin).not.toHaveBeenCalled();
+
+      // 5. disconnect(true) in standby clears persisted daily login state
+      mod.__resetBbsSessionProxyForTests();
+      window.localStorage.setItem('minptt_bbs_saved_user', 'alice');
+      expect(window.localStorage.getItem(DAILY_LOGIN_STORAGE_KEY)).not.toBeNull();
+      mod.pttBbsSession.disconnect(true);
+      expect(window.localStorage.getItem(DAILY_LOGIN_STORAGE_KEY)).toBeNull();
+    } finally {
+      dateSpy.mockRestore();
       vi.doUnmock('../bbs/session');
       vi.resetModules();
     }

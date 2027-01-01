@@ -14,6 +14,9 @@ const appMocks = vi.hoisted(() => ({
   tryAutoLogin: vi.fn(async () => false),
   refreshSavedAccounts: vi.fn(async () => ['myuser']),
   handleAppResume: vi.fn(async () => {}),
+  tryDailyAutoLogin: vi.fn<(opts?: { isForeground?: () => boolean }) => Promise<boolean>>(
+    async () => false,
+  ),
   bbsSnapshot: {
     status: 'logged_in' as const,
     statusMessage: '已登入',
@@ -180,6 +183,8 @@ vi.mock('./backend/bbsSessionProxy', () => ({
     tryAutoLogin: (...args: unknown[]) => appMocks.tryAutoLogin(...(args as [])),
     refreshSavedAccounts: () => appMocks.refreshSavedAccounts(),
     handleAppResume: () => appMocks.handleAppResume(),
+    tryDailyAutoLogin: (opts?: { isForeground?: () => boolean }) =>
+      appMocks.tryDailyAutoLogin(opts),
   },
 }));
 
@@ -365,6 +370,8 @@ describe('Unified responsive 4-tab App navigation shell', () => {
     appMocks.refreshSavedAccounts.mockResolvedValue(['myuser']);
     appMocks.handleAppResume.mockReset();
     appMocks.handleAppResume.mockResolvedValue(undefined);
+    appMocks.tryDailyAutoLogin.mockReset();
+    appMocks.tryDailyAutoLogin.mockResolvedValue(false);
     window.history.replaceState(null, '', '#/_hot');
     Object.defineProperty(window, 'localStorage', {
       configurable: true,
@@ -2042,6 +2049,114 @@ describe('Unified responsive 4-tab App navigation shell', () => {
       expect(view.container.textContent).not.toContain('有新熱門文章');
     } finally {
       view.unmount();
+    }
+  });
+
+  it('schedules opt-in dailyAutoLogin with 2-5s jitter after hydration, deduplicates resume, and cancels on backgrounding (Issue #97)', async () => {
+    vi.useFakeTimers();
+    const randomSpy = vi.spyOn(Math, 'random').mockReturnValue(0.5); // 3,500ms jitter
+    let view: Awaited<ReturnType<typeof renderApp>> | null = null;
+    try {
+      mockViewport(390);
+      appMocks.isNative = true;
+      appMocks.bbsSnapshot = {
+        ...appMocks.bbsSnapshot,
+        status: 'disconnected' as unknown as 'logged_in',
+        isAuthenticated: false,
+        accountState: 'offline_ready',
+        hasSavedCredentials: true,
+        savedUsername: 'myuser',
+        effectiveUsername: 'myuser',
+      };
+
+      // 1. Default OFF: never calls tryDailyAutoLogin even after jitter
+      view = await renderApp();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000);
+      });
+      expect(appMocks.tryDailyAutoLogin).not.toHaveBeenCalled();
+      view.unmount();
+      view = null;
+
+      // 2. Enabled in settings: waits for refreshSavedAccounts(), deduplicates cold boot + appStateChange(true), fires after 3,500ms
+      window.localStorage.setItem(
+        'minptt_state_v1',
+        JSON.stringify({ settings: { dailyAutoLogin: true } }),
+      );
+      let resolveRefresh!: (accounts: string[]) => void;
+      appMocks.refreshSavedAccounts.mockImplementationOnce(
+        () =>
+          new Promise<string[]>((resolve) => {
+            resolveRefresh = resolve;
+          }),
+      );
+      view = await renderApp();
+      // Early appStateChange(true) before hydration resolves must NOT schedule yet
+      act(() => {
+        for (const fn of Array.from(appMocks.appStateListeners)) fn({ isActive: true });
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000);
+      });
+      expect(appMocks.tryDailyAutoLogin).not.toHaveBeenCalled();
+
+      // Finish hydration and immediately emit duplicate appStateChange(true)
+      await act(async () => {
+        resolveRefresh(['myuser']);
+        await Promise.resolve();
+        await Promise.resolve();
+        for (const fn of Array.from(appMocks.appStateListeners)) fn({ isActive: true });
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3_400);
+      });
+      expect(appMocks.tryDailyAutoLogin).not.toHaveBeenCalled();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(200);
+      });
+      expect(appMocks.tryDailyAutoLogin).toHaveBeenCalledTimes(1);
+      expect(appMocks.tryDailyAutoLogin.mock.calls[0]?.[0]?.isForeground?.()).toBe(true);
+
+      // 3. Backgrounding during jitter cancels the pending call
+      appMocks.tryDailyAutoLogin.mockClear();
+      act(() => {
+        for (const fn of Array.from(appMocks.appStateListeners)) fn({ isActive: false });
+        for (const fn of Array.from(appMocks.appStateListeners)) fn({ isActive: true });
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1_500);
+      });
+      act(() => {
+        for (const fn of Array.from(appMocks.appStateListeners)) fn({ isActive: false });
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000);
+      });
+      expect(appMocks.tryDailyAutoLogin).not.toHaveBeenCalled();
+
+      // 4. Resume when WKWebView visibilityState briefly lags behind appStateChange(true) still schedules
+      const visDesc = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+      try {
+        act(() => {
+          for (const fn of Array.from(appMocks.appStateListeners)) fn({ isActive: true });
+        });
+        Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(3_600);
+        });
+        expect(appMocks.tryDailyAutoLogin).toHaveBeenCalledTimes(1);
+      } finally {
+        if (visDesc) {
+          Object.defineProperty(document, 'visibilityState', visDesc);
+        } else {
+          Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+        }
+      }
+    } finally {
+      view?.unmount();
+      randomSpy.mockRestore();
+      vi.useRealTimers();
     }
   });
 });

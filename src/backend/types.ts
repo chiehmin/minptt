@@ -42,6 +42,7 @@ export type AuthPort = Pick<
   | 'setAllowOver18'
   | 'refreshSavedAccounts'
   | 'handleAppResume'
+  | 'tryDailyAutoLogin'
   | 'login'
   | 'disconnect'
   | 'cancelPendingAuth'

@@ -139,6 +139,7 @@ export const DEFAULT_STATE: PersistedState = {
     autoTrackPosts: true,
     autoTrackPushes: true,
     notifyTrackedUpdates: true,
+    dailyAutoLogin: false,
     reverseArticleList: false,
     over18Confirmed: false,
     pwaBannerDismissed: false,
@@ -643,6 +644,10 @@ export function loadState(): PersistedState {
           typeof rawSettings.notifyTrackedUpdates === 'boolean'
             ? rawSettings.notifyTrackedUpdates
             : DEFAULT_STATE.settings.notifyTrackedUpdates,
+        dailyAutoLogin:
+          typeof rawSettings.dailyAutoLogin === 'boolean'
+            ? rawSettings.dailyAutoLogin
+            : DEFAULT_STATE.settings.dailyAutoLogin,
         reverseArticleList:
           typeof rawSettings.reverseArticleList === 'boolean'
             ? rawSettings.reverseArticleList

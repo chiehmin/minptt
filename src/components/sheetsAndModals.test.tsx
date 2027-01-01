@@ -27,6 +27,7 @@ const mocks = vi.hoisted(() => ({
     lastError: null,
     autoLoginBlockedUntil: null,
     ddosBlockedUntil: null,
+    lastConnectedAt: null,
   } as {
     status:
       | 'disconnected'
@@ -50,6 +51,7 @@ const mocks = vi.hoisted(() => ({
     lastError: string | null;
     autoLoginBlockedUntil?: number | null;
     ddosBlockedUntil?: number | null;
+    lastConnectedAt?: number | null;
   },
   cachedMails: [] as MailSummary[],
   fetchMailList: vi.fn<() => Promise<MailSummary[]>>(async () => []),
@@ -172,6 +174,7 @@ vi.mock('../backend/bbsSessionProxy', async () => {
       pushArticle: (...args: unknown[]) => mocks.pushArticle(...args),
       tryAutoLogin: vi.fn(async () => false),
       handleAppResume: vi.fn(async () => {}),
+      tryDailyAutoLogin: vi.fn(async () => false),
     },
   };
 });
@@ -1453,6 +1456,55 @@ describe('Bottom sheets, modals & UI audit regression tests', () => {
     expect(getCard().textContent).toContain('cmturtle');
     expect(getCard().textContent).toContain('已連線 · 按需連線保護中');
     expect(getCard().textContent).toContain('登出');
+
+    // 5. Daily auto-login toggle visibility + lastConnectedAt metadata (Issue #97)
+    // Web (non-native) hides the toggle even when signed in
+    expect(container.querySelector('[data-testid="settings-daily-auto-login-row"]')).toBeNull();
+    // Native + active saved account -> visible, default OFF, persists to settings when toggled
+    mocks.isNativeApp = true;
+    const now = Date.now();
+    mocks.bbsSnapshot = {
+      ...mocks.bbsSnapshot,
+      lastConnectedAt: now - 3 * 3_600_000,
+    };
+    rerender(<SettingsPanel onOpenLogin={onOpenLogin} />);
+    expect(
+      container.querySelector('[data-testid="settings-ptt-last-connected"]')?.textContent,
+    ).toContain('上次連線：3 小時前');
+    const toggleBtn = container.querySelector<HTMLButtonElement>(
+      '[data-testid="settings-daily-auto-login-toggle"]',
+    )!;
+    expect(toggleBtn).not.toBeNull();
+    expect(toggleBtn.getAttribute('aria-checked')).toBe('false');
+    act(() => toggleBtn.click());
+    expect(toggleBtn.getAttribute('aria-checked')).toBe('true');
+
+    // Native + logged_out or session without saved credentials -> toggle hidden
+    mocks.bbsSnapshot = {
+      ...mocks.bbsSnapshot,
+      hasSavedCredentials: false,
+    };
+    rerender(<SettingsPanel onOpenLogin={onOpenLogin} />);
+    expect(container.querySelector('[data-testid="settings-daily-auto-login-row"]')).toBeNull();
+
+    mocks.bbsSnapshot = {
+      status: 'disconnected',
+      statusMessage: '尚未連線至 PTT',
+      username: null,
+      savedUsername: null,
+      effectiveUsername: null,
+      isAuthenticated: false,
+      isReconnecting: false,
+      accountState: 'logged_out',
+      hasSavedCredentials: false,
+      savedAccounts: ['cmturtle'],
+      isBusy: false,
+      lastError: null,
+      lastConnectedAt: null,
+    };
+    rerender(<SettingsPanel onOpenLogin={onOpenLogin} />);
+    expect(container.querySelector('[data-testid="settings-daily-auto-login-row"]')).toBeNull();
+    expect(container.querySelector('[data-testid="settings-ptt-last-connected"]')).toBeNull();
 
     unmount();
   });

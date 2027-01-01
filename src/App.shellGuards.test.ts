@@ -157,6 +157,7 @@ vi.mock('./backend/bbsSessionProxy', () => ({
     tryAutoLogin: vi.fn(async () => false),
     refreshSavedAccounts: vi.fn(async () => ['alice', 'bob']),
     handleAppResume: vi.fn(async () => {}),
+    tryDailyAutoLogin: vi.fn(async () => false),
     fetchArticleTailPushes: (...args: unknown[]) => mocks.fetchArticleTailPushes(...args),
   },
 }));

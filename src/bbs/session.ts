@@ -22,6 +22,16 @@ import {
 import { parseBbsTailLines } from '../../shared/bbsTailPushes';
 import { NEST_COMMENT_MAX_ROWS, wrapCommentForNest } from '../../shared/nestComments';
 import { LruTtlCache } from '../../shared/ttlCache';
+import {
+  clearAllDailyLoginState,
+  clearDailyLoginUser,
+  evaluateDailyAutoLogin,
+  getLastBbsConnectedAt,
+  readDailyLoginState,
+  recordBbsLoginActivity,
+  recordBbsLoginConnected,
+  recordDailyAutoLoginAttempt,
+} from '../lib/bbsDailyLogin';
 import { normalizeCustomWsUrl } from '../lib/safeUrl';
 import {
   base64ToBytes,
@@ -158,6 +168,8 @@ export interface BbsSnapshot {
   autoLoginBlockedUntil?: number | null;
   /** Epoch ms until which reconnects are blocked by a server-side PTT DDoS/BOT cooldown (excludes benign 3m auto-login guard) */
   ddosBlockedUntil?: number | null;
+  /** Epoch ms of the most recent successful BBS login for `effectiveUsername` (persisted locally) */
+  lastConnectedAt?: number | null;
   version: number;
 }
 
@@ -1046,6 +1058,7 @@ export class PttBbsSession {
     pruned.push(now);
     entry.attemptTimestamps = pruned.slice(-Math.max(AUTO_LOGIN_MAX_PER_WINDOW + 4, 10));
     this.persistAutoLoginGuards();
+    recordBbsLoginActivity(targetUsername, now);
   }
 
   private recordLoginSuccess(
@@ -1062,6 +1075,7 @@ export class PttBbsSession {
       entry.lastAutoAttemptAt = now;
     }
     this.persistAutoLoginGuards();
+    recordBbsLoginConnected(targetUsername, now);
   }
 
   private recordLoginFailure(targetUsername: string | null | undefined, now = Date.now()): void {
@@ -1391,6 +1405,7 @@ export class PttBbsSession {
         : this.statusMessage;
     const autoLoginBlockedUntil = this.getAutoLoginBlockedUntil(effectiveUsername, now);
     const ddosBlockedUntil = this.getDdosBlockedUntil(effectiveUsername, now);
+    const lastConnectedAt = getLastBbsConnectedAt(effectiveUsername, now);
     const snap: BbsSnapshot = {
       status: this.status,
       isAuthenticated: this.authenticated,
@@ -1406,6 +1421,7 @@ export class PttBbsSession {
       hasSavedCredentials: this.hasSavedCredentials,
       autoLoginBlockedUntil,
       ddosBlockedUntil,
+      lastConnectedAt,
       version: this.version,
     };
     this.cachedSnapshot = snap;
@@ -1948,6 +1964,7 @@ export class PttBbsSession {
     const removed = this.removeSavedAccountLocal(cleanId);
     this.clearLoginCooldown(cleanId);
     this.clearAutoLoginGuard(cleanId);
+    clearDailyLoginUser(cleanId);
 
     if (matchesActive) {
       const versionBefore = this.version;
@@ -2222,6 +2239,38 @@ export class PttBbsSession {
     if (this.authenticated && this.isTransportOpen()) {
       this.sendBytes(TELNET_NOP);
     }
+  }
+
+  /**
+   * Opt-in daily keep-alive (Issue #97): attempts at most one silent auto-login per UTC+8
+   * calendar day for the currently active saved account. Never retries on failure within
+   * the same UTC+8 day and strictly obeys all DDoS cooldown and anti-storm guards.
+   */
+  async tryDailyAutoLogin(opts?: { isForeground?: () => boolean }): Promise<boolean> {
+    if (!isNativeApp() || this.autoLoginSuppressed) return false;
+    if (opts?.isForeground && !opts.isForeground()) return false;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
+    if (this.authenticated || this.autoLoginPromise || this.activeLoginPromise) return false;
+    if (this.getInteractiveAuthPromptError() !== null) return false;
+    const expectedUser = this.hasSavedCredentials ? this.savedUsername : null;
+    if (!expectedUser) return false;
+    if (this.getSnapshot().accountState !== 'offline_ready') return false;
+
+    const now = Date.now();
+    const expectedBlock = this.getActiveLoginBlock(expectedUser, now);
+    const expectedGuard = evaluateAutoLoginGuard(
+      this.autoLoginGuards.get(this.normalizeUserKey(expectedUser) ?? ''),
+      now,
+    );
+    if (expectedBlock !== null || !expectedGuard.allowed) return false;
+    if (!evaluateDailyAutoLogin(readDailyLoginState(now), expectedUser, now).eligible) {
+      return false;
+    }
+
+    // Lock out the rest of the UTC+8 day before touching Keychain/Keystore or opening a
+    // socket so any failure performs zero retries until the next UTC+8 calendar day.
+    recordDailyAutoLoginAttempt(expectedUser, now);
+    return this.tryAutoLogin(true);
   }
 
   private getInteractiveAuthPromptError(): string | null {
@@ -2698,6 +2747,7 @@ export class PttBbsSession {
       this.persistSavedAccounts([]);
       this.clearLoginCooldown();
       this.clearAutoLoginGuard();
+      clearAllDailyLoginState();
       if (isNativeApp()) {
         PttNative.clearCredentials().catch(() => {});
       }
@@ -4157,6 +4207,17 @@ export class PttBbsSession {
           return;
         }
         if (!submitted2fa && is2faChallengeText(text)) {
+          const isSilentAuto = Boolean(opts.isSilentAutoLogin && this.autoLoginSilent);
+          if (isSilentAuto) {
+            this.username = null;
+            this.pendingRememberCreds = null;
+            this.teardownTransportOnly();
+            this.setStatus(
+              'disconnected',
+              this.hasSavedCredentials ? STANDBY_STATUS_MESSAGE : '尚未連線至 PTT',
+            );
+            return;
+          }
           this.setStatus('needs_2fa', '請輸入 PTT 兩步驟驗證碼 (2FA)', pending2faError, loginUser);
           return;
         }

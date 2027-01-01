@@ -5,14 +5,30 @@ export const ARTICLE_PREVIEW_MAX_BYTES = 49_152;
 
 const TAIPEI_OFFSET_MS = 8 * 60 * 60_000;
 
-function toUtc8Parts(now: Date): { month: number; day: number; hour: number; minute: number } {
+function toUtc8Parts(now: Date): {
+  year: number;
+  month: number;
+  day: number;
+  hour: number;
+  minute: number;
+} {
   const shifted = new Date(now.getTime() + TAIPEI_OFFSET_MS);
   return {
+    year: shifted.getUTCFullYear(),
     month: shifted.getUTCMonth() + 1,
     day: shifted.getUTCDate(),
     hour: shifted.getUTCHours(),
     minute: shifted.getUTCMinutes(),
   };
+}
+
+/**
+ * Formats a calendar date in PTT's canonical UTC+8 (Asia/Taipei, no DST) timezone as `YYYY-MM-DD`
+ * (matching PTT's midnight login-count rollover).
+ */
+export function formatUtc8DateKey(now = new Date()): string {
+  const { year, month, day } = toUtc8Parts(now);
+  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
 
 /**

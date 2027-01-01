@@ -2672,6 +2672,7 @@ describe('PttBbsSession protocol state machine (auth & concurrency)', () => {
       initialStorage?: Record<string, string>;
       failConnect?: () => boolean;
       ddosActive?: () => boolean;
+      require2fa?: () => boolean;
     } = {}) {
       let stage: 'login_user' | 'login_pass' | 'main' = 'login_user';
       let connectCount = 0;
@@ -2773,6 +2774,10 @@ describe('PttBbsSession protocol state machine (auth & concurrency)', () => {
               emitScreen({
                 1: '[PTT DDoS/BOT 偵測系統] 帳號 userA 有疑似不當連續登入行為所以暫停連線，約 15 分鐘後恢復。',
               });
+              return;
+            }
+            if (opts.require2fa?.()) {
+              emitScreen({ 20: '請輸入兩步驟驗證碼：' });
               return;
             }
             stage = 'main';
@@ -3122,6 +3127,56 @@ describe('PttBbsSession protocol state machine (auth & concurrency)', () => {
         blockedUntil: t0 + 115_000,
         reason: 'failure_backoff',
       });
+    });
+
+    it('tryDailyAutoLogin aborts silently on 2FA without leaving needs_2fa or retrying the same UTC+8 day, records lastConnectedAt, and clears user record on removal (Issue #97)', async () => {
+      let nowMs = Date.parse('2027-01-02T09:00:00+08:00');
+      vi.spyOn(Date, 'now').mockImplementation(() => nowMs);
+      let trigger2fa = true;
+      const env = setupNativeGuardEnv({
+        initialStorage: { minptt_bbs_saved_user: 'userA' },
+        require2fa: () => trigger2fa,
+      });
+      cleanup = env.restore;
+
+      const session = new PttBbsSession();
+      expect(await session.tryDailyAutoLogin()).toBe(false);
+      expect(env.getConnectCount()).toBe(1);
+      expect(nativeBridge.wsClose).toHaveBeenCalled();
+      expect(session.getSnapshot()).toMatchObject({
+        accountState: 'offline_ready',
+        status: 'disconnected',
+        isAuthenticated: false,
+        lastError: null,
+        lastConnectedAt: null,
+      });
+
+      // Even hours later on the same UTC+8 day, after anti-storm 3m guard expired, zero retries
+      nowMs = Date.parse('2027-01-02T22:00:00+08:00');
+      expect(await session.tryDailyAutoLogin()).toBe(false);
+      expect(env.getConnectCount()).toBe(1);
+
+      // Next UTC+8 day -> succeeds and updates lastConnectedAt
+      trigger2fa = false;
+      nowMs = Date.parse('2027-01-03T08:00:00+08:00');
+      expect(await session.tryDailyAutoLogin()).toBe(true);
+      expect(env.getConnectCount()).toBe(2);
+      expect(session.getSnapshot().isAuthenticated).toBe(true);
+      expect(session.getSnapshot().lastConnectedAt).toBe(nowMs);
+
+      // Removing the saved account drops userA's lastConnectedAt while keeping device cooldown
+      await session.removeSavedAccount('userA');
+      expect(session.getSnapshot().lastConnectedAt).toBeNull();
+      const rawDaily = env.storageMap.get('minptt_bbs_daily_login_v1');
+      expect(rawDaily).toBeTruthy();
+      const parsed = JSON.parse(rawDaily!) as {
+        lastAnyLoginAt?: number;
+        lastAnyLoginUser?: string;
+        users: Record<string, unknown>;
+      };
+      expect(parsed.users.usera).toBeUndefined();
+      expect(parsed.lastAnyLoginUser).toBeUndefined();
+      expect(parsed.lastAnyLoginAt).toBe(nowMs);
     });
   });
 });

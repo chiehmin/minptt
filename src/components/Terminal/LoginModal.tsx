@@ -743,7 +743,7 @@ export function LoginModal({ open, onClose, initialMode = 'default' }: LoginModa
                 </div>
                 {bbs.hasSavedCredentials && (
                   <div className="mt-1 text-[0.6875rem] text-[var(--text-muted)]">
-                    已連線 · 支援背景自動重連
+                    已連線 · 操作時自動連線
                   </div>
                 )}
               </div>
@@ -1030,15 +1030,15 @@ export function LoginModal({ open, onClose, initialMode = 'default' }: LoginModa
                   >
                     <div>
                       <div className="text-xs font-semibold text-[var(--text-primary)]">
-                        記住帳密並自動登入
+                        記住帳號密碼
                       </div>
                       <div className="text-[0.65625rem] text-[var(--text-muted)]">
-                        切回背景自動重連，免重複輸入密碼
+                        加密存於裝置，推文或看信時自動連線
                       </div>
                     </div>
                     <ToggleSwitch
                       checked={remember}
-                      ariaLabel="記住帳密並自動登入"
+                      ariaLabel="記住帳號密碼"
                       disabled={isBusy}
                       onChange={setRemember}
                     />

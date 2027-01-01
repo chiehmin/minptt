@@ -1,4 +1,5 @@
 import { Download, Loader2, LogIn, LogOut, Plus, RefreshCw, User } from 'lucide-react';
+import { formatRelativeAge } from '../../../shared/hotRank';
 import type { BbsSnapshot } from '../../bbs/session';
 import { pttBbsSession } from '../../backend';
 import { resolveBbsAccountState } from '../../lib/bbsAccountState';
@@ -9,10 +10,14 @@ import {
   getDemoChannel,
   isDemoMode,
 } from '../../lib/demoMode';
+import { isNativeApp } from '../../native/pttNative';
 import { SavedAccountsRows } from '../UI/SavedAccountsRows';
+import { ToggleSwitch } from '../UI/ToggleSwitch';
 
 export interface SettingsAccountSectionProps {
   bbs: BbsSnapshot;
+  dailyAutoLogin?: boolean;
+  onToggleDailyAutoLogin?: (next: boolean) => void;
   accountActionUser: string | null;
   removingAccountUser: string | null;
   confirmingRemoveAccount: string | null;
@@ -28,6 +33,8 @@ export interface SettingsAccountSectionProps {
 
 export function SettingsAccountSection({
   bbs,
+  dailyAutoLogin = false,
+  onToggleDailyAutoLogin,
   accountActionUser,
   removingAccountUser,
   confirmingRemoveAccount,
@@ -81,6 +88,16 @@ export function SettingsAccountSection({
             const accountOpBusy = accountActionUser !== null || removingAccountUser !== null;
             const isDdosBlocked =
               !demoMode && ddosBlockedUntil !== null && ddosBlockedUntil > nowMs;
+            const lastConnectedAt =
+              typeof bbs.lastConnectedAt === 'number' && Number.isFinite(bbs.lastConnectedAt)
+                ? bbs.lastConnectedAt
+                : null;
+            const showDailyAutoLogin =
+              isNativeApp() &&
+              !demoMode &&
+              isSignedIn &&
+              bbs.hasSavedCredentials &&
+              Boolean(onToggleDailyAutoLogin);
 
             return (
               <div className="space-y-2">
@@ -166,6 +183,14 @@ export function SettingsAccountSection({
                           <span className="truncate">登入後可使用推文、信箱與同步最愛</span>
                         )}
                       </div>
+                      {!demoMode && isSignedIn && lastConnectedAt !== null && (
+                        <div
+                          data-testid="settings-ptt-last-connected"
+                          className="mt-0.5 text-[0.65625rem] leading-snug text-[var(--text-muted)]"
+                        >
+                          上次連線：{formatRelativeAge(Math.floor(lastConnectedAt / 1000))}
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -258,6 +283,29 @@ export function SettingsAccountSection({
                     </button>
                   ) : null}
                 </div>
+
+                {showDailyAutoLogin && onToggleDailyAutoLogin && (
+                  <div
+                    data-testid="settings-daily-auto-login-row"
+                    onClick={() => onToggleDailyAutoLogin(!dailyAutoLogin)}
+                    className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2.5 transition-[background-color] active:bg-[var(--bg-hover)]"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[0.8125rem] font-semibold leading-snug text-[var(--text-primary)]">
+                        每日首次開啟自動登入
+                      </div>
+                      <div className="mt-0.5 text-[0.6875rem] leading-snug text-[var(--text-muted)]">
+                        每天第一次打開 App 時為目前帳號自動連線一次；當天已推文、看信或手動連線過則不重複。僅於前景執行，開啟兩步驟驗證（2FA）的帳號無法自動完成。
+                      </div>
+                    </div>
+                    <ToggleSwitch
+                      checked={dailyAutoLogin}
+                      ariaLabel="每日首次開啟自動登入"
+                      testId="settings-daily-auto-login-toggle"
+                      onChange={onToggleDailyAutoLogin}
+                    />
+                  </div>
+                )}
 
                 {!demoMode && accountActionError && (
                   <div

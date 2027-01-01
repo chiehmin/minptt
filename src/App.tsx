@@ -54,6 +54,7 @@ import {
 } from './store/useAppStore';
 import { useBbsSessionSelector } from './hooks/useBbsSession';
 import { resolveBbsAccountState } from './lib/bbsAccountState';
+import { computeDailyLoginJitterMs } from './lib/bbsDailyLogin';
 import {
   SWIPE_BACK_SCRIM_MAX_OPACITY,
   type SwipeBackHost,
@@ -420,6 +421,9 @@ function MinPttAppShell() {
   autoTrackPushesRef.current = settings.autoTrackPushes;
   const notifyTrackedUpdatesRef = useRef(settings.notifyTrackedUpdates);
   notifyTrackedUpdatesRef.current = settings.notifyTrackedUpdates;
+  const dailyAutoLoginRef = useRef(settings.dailyAutoLogin);
+  dailyAutoLoginRef.current = settings.dailyAutoLogin;
+  const cancelDailyAutoLoginRef = useRef<(() => void) | null>(null);
   const [listScrollTopTick, setListScrollTopTick] = useState(0);
   const [isMdViewport, setIsMdViewport] = useState<boolean>(() =>
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
@@ -3248,8 +3252,17 @@ function MinPttAppShell() {
     pttBbsSession.setAllowOver18(settings.over18Confirmed);
   }, [settings.over18Confirmed]);
 
+  // Cancel any pending jitter timer immediately when the user turns off daily auto-login.
+  // Turning it on does NOT connect immediately; it takes effect on the next open/resume.
+  useEffect(() => {
+    if (!settings.dailyAutoLogin) {
+      cancelDailyAutoLoginRef.current?.();
+    }
+  }, [settings.dailyAutoLogin]);
+
   // Hydrate saved OS Keychain / Keystore account metadata on cold boot WITHOUT eagerly
-  // opening a BBS WebSocket (true lazy on-demand auth). Foreground resume is keepalive-only.
+  // opening a BBS WebSocket (true lazy on-demand auth). Foreground resume is keepalive-only,
+  // plus the optional opt-in daily-first-open check-in (guarded by a 2–5s foreground jitter).
   // Also send coarse anonymous heartbeat telemetry on mount & foreground resume.
   useEffect(() => {
     void trackHeartbeat();
@@ -3265,10 +3278,39 @@ function MinPttAppShell() {
     }
 
     let active = true;
+    let initialHydrationDone = false;
+    let isAppActive = typeof document === 'undefined' || document.visibilityState !== 'hidden';
+    let dailyAutoLoginTimer: ReturnType<typeof setTimeout> | null = null;
+    const isForeground = () =>
+      active && isAppActive && (typeof document === 'undefined' || document.visibilityState !== 'hidden');
+    const cancelDailyAutoLogin = () => {
+      if (dailyAutoLoginTimer !== null) {
+        clearTimeout(dailyAutoLoginTimer);
+        dailyAutoLoginTimer = null;
+      }
+    };
+    const scheduleDailyAutoLogin = () => {
+      // Check `active && isAppActive` (not `document.visibilityState`) here because iOS
+      // `didBecomeActive` can fire a frame before WKWebView flips `visibilityState` to visible;
+      // the full `isForeground()` check still runs when the 2–5s jitter timer fires.
+      if (!initialHydrationDone || !active || !isAppActive || demoMode || !dailyAutoLoginRef.current) {
+        return;
+      }
+      if (dailyAutoLoginTimer !== null) return;
+      const delayMs = computeDailyLoginJitterMs();
+      dailyAutoLoginTimer = setTimeout(() => {
+        dailyAutoLoginTimer = null;
+        if (!isForeground() || demoMode || !dailyAutoLoginRef.current) return;
+        void pttBbsSession.tryDailyAutoLogin({ isForeground }).catch(() => {});
+      }, delayMs);
+    };
+    cancelDailyAutoLoginRef.current = cancelDailyAutoLogin;
+
     void pttBbsSession
       .refreshSavedAccounts()
       .then(() => {
         if (!active) return;
+        initialHydrationDone = true;
         const snap = pttBbsSession.getSnapshot();
         if (snap.accountState === 'logged_out') {
           const hadOwner = Boolean(pttFavoritesOwnerRef.current);
@@ -3276,9 +3318,13 @@ function MinPttAppShell() {
           if (hadOwner) {
             resetAccountFeedState({ reloadHot: true });
           }
+          return;
         }
+        scheduleDailyAutoLogin();
       })
-      .catch(() => {});
+      .catch(() => {
+        initialHydrationDone = true;
+      });
 
     let stateHandle: { remove: () => Promise<void> } | null = null;
     let resumeTrackedTimer: ReturnType<typeof setTimeout> | null = null;
@@ -3294,10 +3340,12 @@ function MinPttAppShell() {
       }
     };
     CapApp.addListener('appStateChange', ({ isActive }) => {
+      isAppActive = isActive;
       clearExitBackArm();
       if (isActive) {
         void pttBbsSession.handleAppResume();
         void trackHeartbeat();
+        scheduleDailyAutoLogin();
         cancelResumeTrackedCheck();
         if (!demoMode && notifyTrackedUpdatesRef.current) {
           resumeTrackedTimer = setTimeout(() => {
@@ -3321,6 +3369,7 @@ function MinPttAppShell() {
           }, TRACKED_RESUME_DELAY_MS);
         }
       } else {
+        cancelDailyAutoLogin();
         cancelResumeTrackedCheck();
       }
     })
@@ -3334,6 +3383,10 @@ function MinPttAppShell() {
       .catch(() => {});
     return () => {
       active = false;
+      cancelDailyAutoLogin();
+      if (cancelDailyAutoLoginRef.current === cancelDailyAutoLogin) {
+        cancelDailyAutoLoginRef.current = null;
+      }
       cancelResumeTrackedCheck();
       stateHandle?.remove().catch(() => {});
     };

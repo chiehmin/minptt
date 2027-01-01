@@ -2176,6 +2176,9 @@ export function AppStoreProvider({
       if (patch.notifyTrackedUpdates !== undefined) {
         next.notifyTrackedUpdates = Boolean(patch.notifyTrackedUpdates);
       }
+      if (patch.dailyAutoLogin !== undefined) {
+        next.dailyAutoLogin = Boolean(patch.dailyAutoLogin);
+      }
       if (patch.boardPushThresholds !== undefined) {
         next.boardPushThresholds = sanitizeBoardPushThresholds(patch.boardPushThresholds);
       }

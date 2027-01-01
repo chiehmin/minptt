@@ -1,4 +1,10 @@
 import type { BbsSnapshot, PttBbsSession } from '../bbs/session';
+import {
+  clearAllDailyLoginState,
+  evaluateDailyAutoLogin,
+  getLastBbsConnectedAt,
+  readDailyLoginState,
+} from '../lib/bbsDailyLogin';
 import { isNativeApp, PttNative } from '../native/pttNative';
 import type { BbsSessionFacade } from './types';
 
@@ -33,6 +39,7 @@ let standbyPendingAuthSeq = 0;
 let standbyExplicitAuthCount = 0;
 let standbyCooldownRaw: string | null = null;
 let standbyCooldownClampNow: number | null = null;
+let inFlightDailyAutoLogin: Promise<boolean> | null = null;
 const listeners = new Set<SnapshotListener>();
 
 function normalizeSavedAccounts(raw: unknown): string[] {
@@ -241,6 +248,7 @@ function buildInitialStandbySnapshot(): BbsSnapshot {
     hasSavedCredentials,
     autoLoginBlockedUntil: readPersistedBlockedUntil(savedUsername),
     ddosBlockedUntil: readPersistedDdosBlockedUntil(savedUsername),
+    lastConnectedAt: getLastBbsConnectedAt(savedUsername),
     version: standbyVersion,
   };
 }
@@ -494,9 +502,11 @@ export const pttBbsSession: BbsSessionFacade = {
 
     const nextBlockedUntil = readPersistedBlockedUntil(nextSavedUsername);
     const nextDdosBlockedUntil = readPersistedDdosBlockedUntil(nextSavedUsername);
+    const nextLastConnectedAt = getLastBbsConnectedAt(nextSavedUsername);
     if (
       nextBlockedUntil !== snap.autoLoginBlockedUntil ||
-      nextDdosBlockedUntil !== (snap.ddosBlockedUntil ?? null)
+      nextDdosBlockedUntil !== (snap.ddosBlockedUntil ?? null) ||
+      nextLastConnectedAt !== (snap.lastConnectedAt ?? null)
     ) {
       changed = true;
     }
@@ -513,6 +523,7 @@ export const pttBbsSession: BbsSessionFacade = {
         statusMessage: nextStatusMessage,
         autoLoginBlockedUntil: nextBlockedUntil,
         ddosBlockedUntil: nextDdosBlockedUntil,
+        lastConnectedAt: nextLastConnectedAt,
         version: standbyVersion,
       };
       notifyListeners(standbySnapshot);
@@ -524,6 +535,93 @@ export const pttBbsSession: BbsSessionFacade = {
     // Keepalive-only: if the BBS engine was never loaded, there is no open socket.
     if (!loadedSession) return;
     return loadedSession.handleAppResume();
+  },
+
+  async tryDailyAutoLogin(opts) {
+    if (!isNativeApp()) return false;
+    if (opts?.isForeground && !opts.isForeground()) return false;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
+    if (inFlightDailyAutoLogin) return inFlightDailyAutoLogin;
+
+    if (loadedSession) {
+      const snap = loadedSession.getSnapshot();
+      const targetUser = snap.hasSavedCredentials ? snap.savedUsername : null;
+      if (snap.accountState !== 'offline_ready' || !targetUser) return false;
+      const now = Date.now();
+      if (!evaluateDailyAutoLogin(readDailyLoginState(now), targetUser, now).eligible) {
+        return false;
+      }
+      const pending = loadedSession
+        .tryDailyAutoLogin(opts)
+        .catch(() => false)
+        .finally(() => {
+          if (inFlightDailyAutoLogin === pending) {
+            inFlightDailyAutoLogin = null;
+          }
+        });
+      inFlightDailyAutoLogin = pending;
+      return pending;
+    }
+
+    // Pure sync pre-check before touching the lazy `bbs-core` chunk or Keychain/Keystore.
+    if (
+      standbyAutoLoginSuppressed ||
+      standbyExplicitAuthCount > 0 ||
+      pendingDisconnectBeforeLoad !== null
+    ) {
+      return false;
+    }
+    const snap = ensureStandbySnapshot();
+    const targetUser = snap.hasSavedCredentials ? snap.savedUsername : null;
+    if (
+      snap.accountState !== 'offline_ready' ||
+      !targetUser ||
+      snap.status === 'needs_2fa' ||
+      snap.status === 'needs_kick_confirm'
+    ) {
+      return false;
+    }
+    const now = Date.now();
+    if (readPersistedBlockedUntil(targetUser, now) !== null) return false;
+    if (!evaluateDailyAutoLogin(readDailyLoginState(now), targetUser, now).eligible) {
+      return false;
+    }
+
+    const epoch = standbyAuthEpoch;
+    const authSeq = standbyPendingAuthSeq;
+    const pending = (async () => {
+      // Do NOT set `pendingAuthSuppressesDisconnect = true`: a concurrent manual logout
+      // during chunk load must still replay cleanly and abort this silent check-in.
+      const session = await loadBbsSession();
+      if (
+        epoch !== standbyAuthEpoch ||
+        authSeq !== standbyPendingAuthSeq ||
+        standbyExplicitAuthCount > 0 ||
+        standbyAutoLoginSuppressed ||
+        (opts?.isForeground && !opts.isForeground()) ||
+        (typeof navigator !== 'undefined' && navigator.onLine === false)
+      ) {
+        return false;
+      }
+      const afterSnap = session.getSnapshot();
+      if (
+        afterSnap.accountState !== 'offline_ready' ||
+        !afterSnap.hasSavedCredentials ||
+        !afterSnap.savedUsername ||
+        afterSnap.savedUsername.trim().toLowerCase() !== targetUser.trim().toLowerCase()
+      ) {
+        return false;
+      }
+      return session.tryDailyAutoLogin(opts);
+    })()
+      .catch(() => false)
+      .finally(() => {
+        if (inFlightDailyAutoLogin === pending) {
+          inFlightDailyAutoLogin = null;
+        }
+      });
+    inFlightDailyAutoLogin = pending;
+    return pending;
   },
 
   disconnect(clearSavedCredentials = false) {
@@ -559,6 +657,7 @@ export const pttBbsSession: BbsSessionFacade = {
       writeStorageItem(LEGACY_LOGIN_COOLDOWN_STORAGE_KEY, null);
       writeStorageItem(LOGIN_COOLDOWN_STORAGE_KEY, null);
       writeStorageItem(AUTO_LOGIN_GUARD_STORAGE_KEY, null);
+      clearAllDailyLoginState();
       if (isNativeApp()) {
         PttNative.clearCredentials().catch(() => {});
       }
@@ -580,6 +679,7 @@ export const pttBbsSession: BbsSessionFacade = {
         lastError: null,
         autoLoginBlockedUntil: null,
         ddosBlockedUntil: null,
+        lastConnectedAt: null,
         version: standbyVersion,
       };
       notifyListeners(standbySnapshot);
@@ -759,5 +859,6 @@ export function __resetBbsSessionProxyForTests(): void {
   standbyExplicitAuthCount = 0;
   standbyCooldownRaw = null;
   standbyCooldownClampNow = null;
+  inFlightDailyAutoLogin = null;
   listeners.clear();
 }

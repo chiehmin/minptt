@@ -127,6 +127,7 @@ export interface AppSettings {
   autoTrackPosts: boolean;
   autoTrackPushes: boolean;
   notifyTrackedUpdates: boolean;
+  dailyAutoLogin: boolean;
   reverseArticleList: boolean;
   over18Confirmed: boolean;
   pwaBannerDismissed: boolean;

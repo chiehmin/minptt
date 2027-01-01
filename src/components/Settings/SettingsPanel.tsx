@@ -455,6 +455,8 @@ export const SettingsPanel = React.memo(function SettingsPanel({
         {/* PTT Account Card (integrated cleanly inside Settings) */}
         <SettingsAccountSection
           bbs={bbs}
+          dailyAutoLogin={settings.dailyAutoLogin}
+          onToggleDailyAutoLogin={(next) => updateSettings({ dailyAutoLogin: next })}
           accountActionUser={accountActionUser}
           removingAccountUser={removingAccountUser}
           confirmingRemoveAccount={confirmingRemoveAccount}

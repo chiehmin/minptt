@@ -428,7 +428,7 @@ export function SettingsAccountSection({
                         每日首次開啟自動登入
                       </div>
                       <div className="mt-0.5 text-[0.6875rem] leading-snug text-[var(--text-muted)]">
-                        每天第一次打開 App 時為目前帳號自動連線一次；當天已推文、看信或手動連線過則不重複。僅於前景執行，開啟兩步驟驗證（2FA）的帳號無法自動完成。
+                        當天未連線時自動登入一次；2FA 需手動驗證
                       </div>
                     </div>
                     <ToggleSwitch

@@ -23,6 +23,7 @@ export interface UseGlobalKeyboardShortcutsOptions {
     articleId: string,
     opts?: { refresh?: boolean },
   ) => Promise<boolean | void>;
+  onRefreshArticle?: (board: string, articleId: string) => Promise<boolean | void> | void;
   loadBoard: (
     board: string,
     opts?: { query?: string; refresh?: boolean },
@@ -45,6 +46,7 @@ export function useGlobalKeyboardShortcuts({
   articleListPaneRef,
   handleSelectArticle,
   loadArticle,
+  onRefreshArticle,
   loadBoard,
 }: UseGlobalKeyboardShortcutsOptions): void {
   // Global desktop keyboard shortcuts (strictly guarded to browsing sections)
@@ -126,7 +128,11 @@ export function useGlobalKeyboardShortcuts({
         }
       } else if (e.key === 'r') {
         if (selectedArticle && showArticleReader) {
-          void loadArticle(selectedArticle.board, selectedArticle.id, { refresh: true });
+          if (onRefreshArticle) {
+            void onRefreshArticle(selectedArticle.board, selectedArticle.id);
+          } else {
+            void loadArticle(selectedArticle.board, selectedArticle.id, { refresh: true });
+          }
         } else if (showArticleList) {
           void loadBoard(selectedBoard, { query: activeQuery, refresh: true });
         }
@@ -153,6 +159,7 @@ export function useGlobalKeyboardShortcuts({
     composerTarget,
     handleSelectArticle,
     loadArticle,
+    onRefreshArticle,
     loadBoard,
   ]);
 }

@@ -357,4 +357,56 @@ describe('SettingsPanel Android app-link settings guide', () => {
     expect(window.localStorage.getItem(SEARCH_HISTORY_STORAGE_KEY)).toBeNull();
     view.unmount();
   });
+
+  it('validates, adds, deduplicates, and removes blockedBoards inside Settings (#79)', async () => {
+    const view = await renderSettings();
+    const input = view.container.querySelector<HTMLInputElement>(
+      '[data-testid="settings-blocked-board-input"]',
+    )!;
+    const form = input.closest('form')!;
+    const setVal = (v: string) => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, v);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+
+    // Invalid board name shows error and is rejected.
+    await act(async () => {
+      setVal('bad board!');
+      await flushMicrotasks();
+    });
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await flushMicrotasks();
+    });
+    expect(view.container.textContent).toContain('請輸入有效的英文看板名稱');
+    expect(view.container.querySelectorAll('[data-testid="settings-blocked-board-chip"]')).toHaveLength(0);
+
+    // Valid board name added; duplicate casing ignored; × removes.
+    await act(async () => {
+      setVal('Gossiping');
+      await flushMicrotasks();
+    });
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await flushMicrotasks();
+    });
+    await act(async () => {
+      setVal('gossiping');
+      await flushMicrotasks();
+    });
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await flushMicrotasks();
+    });
+    const chips = view.container.querySelectorAll('[data-testid="settings-blocked-board-chip"]');
+    expect(chips).toHaveLength(1);
+    expect(chips[0].textContent).toContain('Gossiping');
+
+    await act(async () => {
+      chips[0].querySelector<HTMLButtonElement>('button')!.click();
+      await flushMicrotasks();
+    });
+    expect(view.container.querySelectorAll('[data-testid="settings-blocked-board-chip"]')).toHaveLength(0);
+    view.unmount();
+  });
 });

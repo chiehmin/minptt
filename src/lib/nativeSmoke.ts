@@ -1116,6 +1116,66 @@ export async function runNativeSmokeSuite(): Promise<void> {
           strayCancel?.click();
           localStorage.removeItem('minptt_search_history_v1');
         }
+
+        // #79: Board header More sheet -> hide board -> non-blocking banner -> unblock
+        try {
+          const moreBtn = await waitUntil(
+            () =>
+              document.querySelector(
+                '[data-testid="board-header-more"]',
+              ) as HTMLButtonElement | null,
+            4_000,
+            'board-header-more button',
+          );
+          moreBtn.click();
+          const toggleBlock = await waitUntil(
+            () =>
+              document.querySelector(
+                '[data-testid="board-more-toggle-block"]',
+              ) as HTMLButtonElement | null,
+            3_000,
+            'board-more-toggle-block',
+          );
+          toggleBlock.click();
+          const unblockBtn = await waitUntil(
+            () =>
+              document.querySelector(
+                '[data-testid="blocked-board-banner-unblock"]',
+              ) as HTMLButtonElement | null,
+            3_000,
+            'blocked-board-banner-unblock',
+          );
+          checkNoOverflow('blocked-board-banner');
+          unblockBtn.click();
+          await waitUntil(
+            () => !document.querySelector('[data-testid="blocked-board-banner"]'),
+            3_000,
+            'blocked-board-banner removed',
+          );
+        } finally {
+          (
+            document.querySelector('button[aria-label="關閉看板更多功能"]') as HTMLButtonElement | null
+          )?.click();
+          (
+            document.querySelector(
+              '[data-testid="blocked-board-banner-unblock"]',
+            ) as HTMLButtonElement | null
+          )?.click();
+          try {
+            const raw = localStorage.getItem('minptt_state_v1');
+            if (raw) {
+              const parsed = JSON.parse(raw) as { blockedBoards?: unknown };
+              if (Array.isArray(parsed.blockedBoards)) {
+                parsed.blockedBoards = parsed.blockedBoards.filter(
+                  (b) => typeof b === 'string' && b.toLowerCase() !== 'c_chat',
+                );
+                localStorage.setItem('minptt_state_v1', JSON.stringify(parsed));
+              }
+            }
+          } catch {
+            // ignore storage parse failures during cleanup
+          }
+        }
       }
       return `scrollY=${scrollYOpen} ${overflowOpen}`;
     });

@@ -445,4 +445,173 @@ describe('BoardsPanel live probe, Enter guard, and actionSheetBoard cleanup (#26
     view.unmount();
     clearAllSearchHistory();
   });
+
+  it('hides blockedBoards from hot/search/cls, keeps favorites visible, and allows right-click hide on hot boards (#79)', () => {
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const onSelectBoard = vi.fn();
+    window.localStorage.setItem(
+      'minptt_state_v1',
+      JSON.stringify({ favorites: ['Gossiping', 'NBA'], blockedBoards: ['Gossiping'] }),
+    );
+    const hotBoards = [
+      { name: 'Gossiping', className: '綜合', title: '八卦板', nuser: 5000, nuserRaw: '爆' },
+      { name: 'NBA', className: '籃球', title: 'NBA 板', nuser: 3000, nuserRaw: '爆' },
+    ];
+    const view = mount(
+      <AppStoreProvider>
+        <BoardsPanel
+          hotBoards={hotBoards}
+          loadingHot={false}
+          hotError={null}
+          selectedBoard="NBA"
+          onSelectBoard={onSelectBoard}
+          onSelectBookmark={vi.fn()}
+          onRefreshHot={vi.fn()}
+        />
+      </AppStoreProvider>,
+    );
+
+    try {
+      // Favorites still shows Gossiping so users never think their PTT favorite was deleted.
+      expect(view.container.querySelector('[data-favorite-board="Gossiping"]')).not.toBeNull();
+
+      // Switch to 熱門 tab -> Gossiping is hidden, NBA is visible, and no consumeSuppressedClick DOM prop leak.
+      const hotTab = Array.from(view.container.querySelectorAll<HTMLButtonElement>('button')).find(
+        (b) => b.textContent?.trim() === '熱門',
+      )!;
+      act(() => hotTab.click());
+      expect(view.container.querySelector('[data-hot-board="Gossiping"]')).toBeNull();
+      const nbaRow = view.container.querySelector<HTMLElement>('[data-hot-board="NBA"]')!;
+      expect(nbaRow).not.toBeNull();
+      expect(
+        consoleErrorSpy.mock.calls.some((args) =>
+          args.some((a) => typeof a === 'string' && a.includes('consumeSuppressedClick')),
+        ),
+      ).toBe(false);
+
+      // Right-click NBA opens non-favorite BoardActionSheet and hides NBA -> all-blocked empty state shown.
+      act(() => {
+        nbaRow.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+      });
+      const sheet = document.querySelector('[data-testid="board-action-sheet"]')!;
+      expect(sheet).not.toBeNull();
+      expect(sheet.textContent).not.toContain('移至最愛頂端');
+      act(() => {
+        sheet.querySelector<HTMLButtonElement>('[data-testid="board-action-toggle-block"]')!.click();
+      });
+      expect(view.container.querySelector('[data-hot-board="NBA"]')).toBeNull();
+      expect(view.container.querySelector('[data-testid="hot-boards-all-blocked"]')).not.toBeNull();
+      expect(onSelectBoard).not.toHaveBeenCalled();
+    } finally {
+      view.unmount();
+      consoleErrorSpy.mockRestore();
+    }
+  });
+
+  it('shows blocked-board direct-jump row without live probe or false not-found, and suppresses touch long-press ghost click (#79)', () => {
+    vi.useFakeTimers();
+    const onSelectBoard = vi.fn();
+    mocks.fetchBoardPage.mockClear();
+    window.localStorage.setItem(
+      'minptt_state_v1',
+      JSON.stringify({ favorites: ['NBA'], blockedBoards: ['Gossiping', 'CustomHidden'] }),
+    );
+    const hotBoards = [
+      { name: 'Gossiping', className: '綜合', title: '八卦板', nuser: 5000, nuserRaw: '爆' },
+      { name: 'C_Chat', className: '閒談', title: '希洽板', nuser: 4000, nuserRaw: '爆' },
+    ];
+    const view = mount(
+      <AppStoreProvider>
+        <BoardsPanel
+          hotBoards={hotBoards}
+          loadingHot={false}
+          hotError={null}
+          selectedBoard="NBA"
+          onSelectBoard={onSelectBoard}
+          onSelectBookmark={vi.fn()}
+          onRefreshHot={vi.fn()}
+        />
+      </AppStoreProvider>,
+    );
+    try {
+      const searchInput = view.container.querySelector<HTMLInputElement>('input[type="text"], input[type="search"]')!;
+      const setSearch = (val: string) => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+        setter.call(searchInput, val);
+        searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+      };
+
+      // Exact listed blocked board (lowercase) -> muted quick-go with canonical name, no not-found, no live probe.
+      act(() => setSearch('gossiping'));
+      act(() => vi.advanceTimersByTime(500));
+      const blockedGo = view.container.querySelector<HTMLButtonElement>('[data-search-blocked-go="true"]')!;
+      expect(blockedGo).not.toBeNull();
+      expect(blockedGo.textContent).toContain('Gossiping');
+      expect(view.container.textContent).not.toContain('找不到符合');
+      expect(mocks.fetchBoardPage).not.toHaveBeenCalled();
+
+      // Submitting Enter opens canonical Gossiping.
+      act(() => {
+        searchInput.closest('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      });
+      expect(onSelectBoard).toHaveBeenLastCalledWith('Gossiping');
+
+      // Exact unlisted blocked board also suppresses live probe.
+      act(() => setSearch('customhidden'));
+      act(() => vi.advanceTimersByTime(500));
+      expect(view.container.querySelector('[data-search-blocked-go="true"]')?.textContent).toContain('CustomHidden');
+      expect(mocks.fetchBoardPage).not.toHaveBeenCalled();
+
+      // Right-clicking a matched favorite in search results uses directory sheet (no invisible 批次拖曳排序).
+      act(() => setSearch('NBA'));
+      const matchedFavRow = view.container.querySelector<HTMLElement>('[data-search-board="NBA"]')!;
+      expect(matchedFavRow).not.toBeNull();
+      act(() => {
+        matchedFavRow.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+      });
+      const favSearchSheet = document.querySelector('[data-testid="board-action-sheet"]')!;
+      expect(favSearchSheet).not.toBeNull();
+      expect(favSearchSheet.textContent).not.toContain('批次拖曳排序');
+
+      // Escape yields when a higher dialog is mounted above board-action-sheet (P2 #4).
+      const higherDialog = document.createElement('div');
+      higherDialog.setAttribute('role', 'dialog');
+      document.body.appendChild(higherDialog);
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      });
+      expect(document.querySelector('[data-testid="board-action-sheet"]')).not.toBeNull();
+      higherDialog.remove();
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      });
+      expect(document.querySelector('[data-testid="board-action-sheet"]')).toBeNull();
+
+      // Clear search, switch to Hot, touch long-press C_Chat -> opens sheet, trailing ghost click does not navigate.
+      onSelectBoard.mockClear();
+      act(() => setSearch(''));
+      const hotTab = Array.from(view.container.querySelectorAll<HTMLButtonElement>('button')).find(
+        (b) => b.textContent?.trim() === '熱門',
+      )!;
+      act(() => hotTab.click());
+      const cchatRow = view.container.querySelector<HTMLElement>('[data-hot-board="C_Chat"]')!;
+      const ts = new Event('touchstart', { bubbles: true, cancelable: true });
+      Object.defineProperty(ts, 'touches', { value: [{ clientX: 40, clientY: 40 }] });
+      act(() => {
+        cchatRow.dispatchEvent(ts);
+        vi.advanceTimersByTime(500);
+      });
+      expect(document.querySelector('[data-testid="board-action-sheet"]')).not.toBeNull();
+      const te = new Event('touchend', { bubbles: true, cancelable: true });
+      Object.defineProperty(te, 'touches', { value: [] });
+      act(() => {
+        cchatRow.dispatchEvent(te);
+        cchatRow.click();
+      });
+      expect(onSelectBoard).not.toHaveBeenCalled();
+    } finally {
+      view.unmount();
+      vi.useRealTimers();
+    }
+  });
 });

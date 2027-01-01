@@ -25,6 +25,9 @@ export interface BoardDirectoryRowProps {
   getHotnessColorFn?: (nuser: number, raw: string) => string;
   onSelectBoard: (board: string) => void;
   onToggleFavorite: (board: string) => void;
+  onOpenActions?: (board: string, source: SavedArticleActionSource) => void;
+  onLongPressTouchEnd?: () => void;
+  isGhostClickSuppressed?: () => boolean;
 }
 
 /**
@@ -47,6 +50,9 @@ export const BoardDirectoryRow = React.memo(function BoardDirectoryRow({
   getHotnessColorFn = getHotnessColor,
   onSelectBoard,
   onToggleFavorite,
+  onOpenActions,
+  onLongPressTouchEnd,
+  isGhostClickSuppressed,
 }: BoardDirectoryRowProps) {
   const dataProps =
     dataAttr === 'hot'
@@ -55,11 +61,38 @@ export const BoardDirectoryRow = React.memo(function BoardDirectoryRow({
         ? { 'data-cls-board': boardName }
         : { 'data-search-board': boardName };
   const displayNuser = nuserRaw || '-';
+  const handleOpenActions = useCallback(
+    (source: SavedArticleActionSource) => {
+      onOpenActions?.(boardName, source);
+    },
+    [onOpenActions, boardName],
+  );
+  const { consumeSuppressedClick, ...longPressDomProps } = useLongPress({
+    disabled: !onOpenActions,
+    resetSuppressOnTouchStart: true,
+    handleTouchContextMenu: false,
+    isExternalGhostClickSuppressed: isGhostClickSuppressed,
+    touchSkipSelector: '[data-no-long-press]',
+    contextMenuSkipSelector: '[data-no-long-press]',
+    onOpen: handleOpenActions,
+    onLongPressTouchEnd,
+  });
+  const handleActivate = useCallback(
+    (e?: React.MouseEvent) => {
+      if (consumeSuppressedClick() || isGhostClickSuppressed?.()) {
+        e?.preventDefault();
+        return;
+      }
+      onSelectBoard(boardName);
+    },
+    [consumeSuppressedClick, isGhostClickSuppressed, onSelectBoard, boardName],
+  );
 
   return (
     <div
       {...dataProps}
-      onClick={() => onSelectBoard(boardName)}
+      {...longPressDomProps}
+      onClick={handleActivate}
       className={`group no-touch-callout flex cursor-pointer select-none flex-col justify-center rounded-xl px-2 transition ${boardRowPadding} ${
         active
           ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
@@ -71,7 +104,7 @@ export const BoardDirectoryRow = React.memo(function BoardDirectoryRow({
           type="button"
           onClick={(e) => {
             e.stopPropagation();
-            onSelectBoard(boardName);
+            handleActivate(e);
           }}
           className="no-touch-callout flex min-w-0 flex-1 select-none items-center gap-1.5 text-left"
         >
@@ -103,8 +136,13 @@ export const BoardDirectoryRow = React.memo(function BoardDirectoryRow({
 
         <button
           type="button"
+          data-no-long-press="true"
           onClick={(e) => {
             e.stopPropagation();
+            if (consumeSuppressedClick() || isGhostClickSuppressed?.()) {
+              e.preventDefault();
+              return;
+            }
             if (!fav) triggerIconPop(e.currentTarget);
             onToggleFavorite(boardName);
           }}
@@ -136,6 +174,9 @@ export interface HotBoardRowProps {
   fontScale: BoardFontScaleConfig;
   onSelectBoard: (board: string) => void;
   onToggleFavorite: (board: string) => void;
+  onOpenActions?: (board: string, source: SavedArticleActionSource) => void;
+  onLongPressTouchEnd?: () => void;
+  isGhostClickSuppressed?: () => boolean;
 }
 
 export const HotBoardRow = React.memo(function HotBoardRow({
@@ -146,6 +187,9 @@ export const HotBoardRow = React.memo(function HotBoardRow({
   fontScale,
   onSelectBoard,
   onToggleFavorite,
+  onOpenActions,
+  onLongPressTouchEnd,
+  isGhostClickSuppressed,
 }: HotBoardRowProps) {
   return (
     <BoardDirectoryRow
@@ -162,6 +206,9 @@ export const HotBoardRow = React.memo(function HotBoardRow({
       fontScale={fontScale}
       onSelectBoard={onSelectBoard}
       onToggleFavorite={onToggleFavorite}
+      onOpenActions={onOpenActions}
+      onLongPressTouchEnd={onLongPressTouchEnd}
+      isGhostClickSuppressed={isGhostClickSuppressed}
     />
   );
 });

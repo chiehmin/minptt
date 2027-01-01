@@ -86,7 +86,7 @@
   --bg-active: rgba(16, 185, 129, 0.18);
   --border-subtle: rgba(255, 255, 255, 0.1);
   --border-strong: rgba(255, 255, 255, 0.2);
-  --text-primary: #f5f7fa;
+  --text-primary: #d8dee8;
   --text-secondary: #9ca3af;
   --text-muted: #8b95a5;
   --text-read: #727b8a;
@@ -299,6 +299,9 @@
     [data-theme="light"] .hover\:bg-rose-500\/30:hover:where(:not([data-surface="dark"], [data-surface="dark"] *)) {
       background-color: #fda4af;
       color: #881337;
+    }
+    [data-theme="light"] .hover\:bg-sky-500\/20:hover:where(:not([data-surface="dark"], [data-surface="dark"] *)) {
+      background-color: #bae6fd;
     }
   }
   [data-theme="light"] :where(.bg-emerald-500\/8, .bg-emerald-500\/10, .bg-emerald-500\/12, .bg-emerald-500\/15, .bg-emerald-500\/20):where(:not([data-surface="dark"], [data-surface="dark"] *)) {

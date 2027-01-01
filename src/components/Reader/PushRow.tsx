@@ -353,7 +353,7 @@ export const PushRow = React.memo(function PushRow({
         data-highlighted={isUserHighlighted ? 'true' : undefined}
         data-highlight-active={isUserHighlightActive ? 'true' : undefined}
         {...longPressHandlers}
-        className={`no-touch-callout pointer-fine:select-text! px-3 py-2.5 transition-[background-color,box-shadow,opacity] @[30rem]/reader:px-3.5 ${
+        className={`no-touch-callout pointer-fine:select-text! px-3 py-1.5 transition-[background-color,box-shadow,opacity] @[30rem]/reader:px-3.5 ${
           isHighlighted
             ? isUserHighlighted
               ? 'border-l-2 border-l-[var(--accent)] pl-[0.625rem] @[30rem]/reader:pl-[0.75rem] ring-1 ring-inset ring-[var(--accent)] bg-[var(--accent)]/10'
@@ -373,7 +373,7 @@ export const PushRow = React.memo(function PushRow({
           mergedWithPrev
             ? 'border-t-0 pt-0.5'
             : sameAsPrev && !isFirstNew
-              ? 'border-t-0 pt-1.5'
+              ? 'border-t-0 pt-1'
               : ''
         } ${
           mergedWithNext ? 'border-b-0! pb-0.5' : ''
@@ -407,7 +407,7 @@ export const PushRow = React.memo(function PushRow({
                 <div
                   data-testid={`push-link-previews-${p.floor}`}
                   data-no-long-press="true"
-                  className="flex flex-col items-start"
+                  className="flex flex-col items-stretch @[30rem]/reader:items-start"
                   onClick={(e) => e.stopPropagation()}
                   onContextMenu={(e) => e.stopPropagation()}
                 >
@@ -643,7 +643,7 @@ export const PushRow = React.memo(function PushRow({
               </div>
             ) : (
               <div
-                className={`mt-1 break-words ${pushContentColorClass} ${PUSH_TEXT_FONT_CLASS}`}
+                className={`mt-0.5 break-words ${pushContentColorClass} ${PUSH_TEXT_FONT_CLASS}`}
               >
                 {p.commentLines && p.commentLines.length > 0 ? (
                   <div
@@ -686,7 +686,7 @@ export const PushRow = React.memo(function PushRow({
               <div
                 data-testid={`push-link-previews-${p.floor}`}
                 data-no-long-press="true"
-                className="flex flex-col items-start"
+                className="flex flex-col items-stretch @[30rem]/reader:items-start"
                 onClick={(e) => e.stopPropagation()}
                 onContextMenu={(e) => e.stopPropagation()}
               >
@@ -833,7 +833,7 @@ export const PushRow = React.memo(function PushRow({
             <div
               data-testid={`inline-reply-link-previews-${p.floor}`}
               data-no-long-press="true"
-              className="flex flex-col items-start"
+              className="flex flex-col items-stretch @[30rem]/reader:items-start"
               onClick={(e) => e.stopPropagation()}
               onContextMenu={(e) => e.stopPropagation()}
             >

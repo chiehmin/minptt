@@ -16,6 +16,7 @@ import {
   ChevronRight,
   Clock,
   CornerDownRight,
+  EyeOff,
   Flame,
   Folder,
   FolderOpen,
@@ -62,6 +63,7 @@ import { SearchHistoryStrip, type SearchHistoryChipItem } from '../UI/SearchHist
 import { makeArticleKey } from '../../store/appStorePersistence';
 import {
   useAppFavorites,
+  useAppModeration,
   useAppReadingState,
   useAppSettings,
   useAppStoreActions,
@@ -226,6 +228,7 @@ export const BoardsPanel = React.memo(function BoardsPanel({
   const [batchReorderMode, setBatchReorderMode] = useState(false);
   const [expandedFolders, setExpandedFolders] = useState<Record<string, boolean>>({});
   const [actionSheetBoard, setActionSheetBoard] = useState<string | null>(null);
+  const [directoryActionBoard, setDirectoryActionBoard] = useState<string | null>(null);
   const [actionSheetSeparator, setActionSheetSeparator] = useState<number | null>(null);
   const [savedArticleAction, setSavedArticleAction] = useState<{
     kind: SavedArticleTabKind;
@@ -269,6 +272,11 @@ export const BoardsPanel = React.memo(function BoardsPanel({
     isPttFavorites,
     isFavorite,
   } = useAppFavorites();
+  const { blockedBoards, isBlockedBoard } = useAppModeration();
+  const blockedBoardSet = useMemo(
+    () => new Set(blockedBoards.map((b) => b.toLowerCase())),
+    [blockedBoards],
+  );
   const { bookmarks, history, hasBoardUnread } = useAppReadingState();
   const {
     toggleFavorite,
@@ -280,7 +288,17 @@ export const BoardsPanel = React.memo(function BoardsPanel({
     removeHistoryItems,
     clearHistory,
     markBoardReadUpTo,
+    addBlockedBoard,
+    removeBlockedBoard,
   } = useAppStoreActions();
+  const handleToggleBlockBoard = useCallback(
+    (boardName: string) => {
+      if (isBlockedBoard(boardName)) removeBlockedBoard(boardName);
+      else addBlockedBoard(boardName);
+    },
+    [isBlockedBoard, addBlockedBoard, removeBlockedBoard],
+  );
+  const closeDirectoryActionSheet = useCallback(() => setDirectoryActionBoard(null), []);
   const boardLatestMeta = useSyncExternalStore(
     subscribeBoardLatestMeta,
     getBoardLatestMetaSnapshot,
@@ -858,6 +876,7 @@ export const BoardsPanel = React.memo(function BoardsPanel({
     if (!isVisible) {
       cancelAllDrag();
       setActionSheetBoard(null);
+      setDirectoryActionBoard(null);
       setActionSheetSeparator(null);
       setSavedArticleAction(null);
       setConfirmBatchDelete(false);
@@ -868,10 +887,15 @@ export const BoardsPanel = React.memo(function BoardsPanel({
 
   // Defense-in-depth: clear accidental WKWebView/browser text selection during drag or action sheet open
   useEffect(() => {
-    if (actionSheetBoard !== null || savedArticleAction !== null || isDragging) {
+    if (
+      actionSheetBoard !== null ||
+      directoryActionBoard !== null ||
+      savedArticleAction !== null ||
+      isDragging
+    ) {
       clearWindowSelection();
     }
-  }, [actionSheetBoard, savedArticleAction, isDragging]);
+  }, [actionSheetBoard, directoryActionBoard, savedArticleAction, isDragging]);
 
   const clearSeparatorHold = useCallback(() => {
     if (separatorHoldTimerRef.current) {
@@ -937,6 +961,17 @@ export const BoardsPanel = React.memo(function BoardsPanel({
     armSavedArticleGhostGuard(DEFAULT_LONG_PRESS_GHOST_CLICK_MS);
   }, [armSavedArticleGhostGuard]);
 
+  const handleOpenDirectoryActions = useCallback(
+    (board: string, source: SavedArticleActionSource) => {
+      clearWindowSelection();
+      if (source === 'touch') {
+        armSavedArticleGhostGuard(SAVED_ARTICLE_SHEET_GHOST_CLICK_MS);
+      }
+      setDirectoryActionBoard(board);
+    },
+    [armSavedArticleGhostGuard],
+  );
+
   const handleEnterSavedArticleMultiSelect = useCallback(
     (initialKey?: string) => {
       setConfirmClearHistory(false);
@@ -955,6 +990,10 @@ export const BoardsPanel = React.memo(function BoardsPanel({
   const boardActionSwipe = useSheetSwipeDismiss({
     enabled: isVisible && actionSheetBoard !== null,
     onClose: closeActionSheet,
+  });
+  const directoryActionSwipe = useSheetSwipeDismiss({
+    enabled: isVisible && directoryActionBoard !== null,
+    onClose: closeDirectoryActionSheet,
   });
 
   const separatorActionSwipe = useSheetSwipeDismiss({
@@ -983,6 +1022,7 @@ export const BoardsPanel = React.memo(function BoardsPanel({
   useBackHandler(isVisible && actionSheetBoard !== null, () => {
     setActionSheetBoard(null);
   });
+  useBackHandler(isVisible && directoryActionBoard !== null, closeDirectoryActionSheet);
   useBackHandler(isVisible && actionSheetSeparator !== null, () => {
     setActionSheetSeparator(null);
   });
@@ -996,6 +1036,7 @@ export const BoardsPanel = React.memo(function BoardsPanel({
       !isVisible ||
       (!isDragging &&
         actionSheetBoard === null &&
+        directoryActionBoard === null &&
         actionSheetSeparator === null &&
         savedArticleAction === null &&
         !savedArticleSelectActive &&
@@ -1004,7 +1045,16 @@ export const BoardsPanel = React.memo(function BoardsPanel({
       return;
     }
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
+      const isTopDialog = (testId: string) => {
+        const dialogs = document.querySelectorAll('[role="dialog"]');
+        const topDialog = dialogs[dialogs.length - 1];
+        return (
+          !topDialog ||
+          topDialog.matches(`[data-testid="${testId}"]`) ||
+          Boolean(topDialog.querySelector(`[data-testid="${testId}"]`))
+        );
+      };
       if (activeDragRef.current) {
         e.preventDefault();
         cancelAllDrag();
@@ -1012,8 +1062,15 @@ export const BoardsPanel = React.memo(function BoardsPanel({
         e.preventDefault();
         setActionSheetSeparator(null);
       } else if (actionSheetBoard !== null) {
+        if (!isTopDialog('board-action-sheet')) return;
         e.preventDefault();
+        e.stopImmediatePropagation();
         setActionSheetBoard(null);
+      } else if (directoryActionBoard !== null) {
+        if (!isTopDialog('board-action-sheet')) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        setDirectoryActionBoard(null);
       } else if (savedArticleAction !== null) {
         e.preventDefault();
         setSavedArticleAction(null);
@@ -1035,6 +1092,7 @@ export const BoardsPanel = React.memo(function BoardsPanel({
     isVisible,
     isDragging,
     actionSheetBoard,
+    directoryActionBoard,
     actionSheetSeparator,
     savedArticleAction,
     savedArticleSelectActive,
@@ -1238,6 +1296,7 @@ export const BoardsPanel = React.memo(function BoardsPanel({
       !batchReorderMode &&
       !isDragging &&
       actionSheetBoard === null &&
+      directoryActionBoard === null &&
       actionSheetSeparator === null,
   });
 
@@ -1394,6 +1453,7 @@ export const BoardsPanel = React.memo(function BoardsPanel({
       !savedArticleSelectActive &&
       !isDragging &&
       actionSheetBoard === null &&
+      directoryActionBoard === null &&
       actionSheetSeparator === null &&
       savedArticleAction === null,
   });
@@ -1466,10 +1526,53 @@ export const BoardsPanel = React.memo(function BoardsPanel({
     return scheduleScrollRestore(listScrollEl, target, pendingRestoreTopRef);
   }, [isVisible, isPeeking, listScrollEl, tab, scrollTopByTabRef]);
 
-  const siteSearch = useMemo(
-    () => (isBoardSearchMode ? searchAllBoards(trimmed, hotBoards, favorites) : null),
-    [isBoardSearchMode, trimmed, hotBoards, favorites],
+  const siteSearch = useMemo(() => {
+    if (!isBoardSearchMode) return null;
+    const raw = searchAllBoards(trimmed, hotBoards, favorites);
+    if (blockedBoardSet.size === 0) {
+      return { ...raw, blockedExactBoard: null as string | null };
+    }
+    const matchedSiteBoards = raw.matchedSiteBoards.filter(
+      (b) => !blockedBoardSet.has(b.name.toLowerCase()),
+    );
+    const hasExactMatch =
+      raw.matchedFavorites.some((b) => b.name.toLowerCase() === lower) ||
+      matchedSiteBoards.some((b) => b.name.toLowerCase() === lower);
+    let blockedExactBoard: string | null = null;
+    if (!hasExactMatch && blockedBoardSet.has(lower)) {
+      blockedExactBoard =
+        raw.matchedSiteBoards.find((b) => b.name.toLowerCase() === lower)?.name ??
+        hotMap.get(lower)?.name ??
+        getDirectoryBoard(lower)?.name ??
+        blockedBoards.find((b) => b.toLowerCase() === lower) ??
+        trimmed;
+    }
+    return {
+      ...raw,
+      matchedSiteBoards,
+      hasExactMatch,
+      blockedExactBoard,
+    };
+  }, [isBoardSearchMode, trimmed, lower, hotBoards, hotMap, favorites, blockedBoardSet, blockedBoards]);
+  const visibleHotBoards = useMemo(
+    () =>
+      blockedBoardSet.size === 0
+        ? hotBoards
+        : hotBoards.filter((b) => !blockedBoardSet.has(b.name.toLowerCase())),
+    [hotBoards, blockedBoardSet],
   );
+  const visibleClsEntries = useMemo(
+    () =>
+      blockedBoardSet.size === 0
+        ? currentClsEntries
+        : currentClsEntries.filter(
+            (entry) => entry.kind !== 'board' || !blockedBoardSet.has(entry.name.toLowerCase()),
+          ),
+    [currentClsEntries, blockedBoardSet],
+  );
+  useEffect(() => {
+    setDirectoryActionBoard(null);
+  }, [tab, isBoardSearchMode]);
 
   const filteredBookmarks = useMemo(() => {
     if (!lower) return bookmarks;
@@ -1584,7 +1687,8 @@ export const BoardsPanel = React.memo(function BoardsPanel({
     isBoardSearchMode &&
     trimmed.length >= 2 &&
     isValidBoardName(trimmed) &&
-    !siteSearch?.hasExactMatch;
+    !siteSearch?.hasExactMatch &&
+    !siteSearch?.blockedExactBoard;
 
   // Lightweight 350ms-debounced live PTT verification for valid unlisted board names
   useEffect(() => {
@@ -1681,6 +1785,11 @@ export const BoardsPanel = React.memo(function BoardsPanel({
       if (exactMatch) {
         recordDirectorySearch(trimmed);
         onSelectBoard(exactMatch.name);
+        return;
+      }
+      if (siteSearch.blockedExactBoard) {
+        recordDirectorySearch(trimmed);
+        onSelectBoard(siteSearch.blockedExactBoard);
         return;
       }
       if (activeLiveProbe?.status === 'found') {
@@ -2202,6 +2311,30 @@ export const BoardsPanel = React.memo(function BoardsPanel({
               </div>
             )}
 
+            {/* Direct Jump notice when searching an exact hidden board (#79; suppresses live probe) */}
+            {siteSearch.blockedExactBoard && (
+              <div className="px-1.5">
+                <button
+                  type="button"
+                  data-search-blocked-go="true"
+                  onClick={() => handleSelectBoardFromSearch(siteSearch.blockedExactBoard!)}
+                  className={`no-touch-callout flex w-full select-none items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 text-left font-medium text-amber-300 transition active:scale-[0.99] hover:bg-amber-500/20 ${fontScale.rowPadding}`}
+                >
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <EyeOff className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span className={`min-w-0 truncate ${fontScale.boardName}`}>
+                      已隱藏看板「{siteSearch.blockedExactBoard}」
+                    </span>
+                  </span>
+                  <span
+                    className={`font-mono-num shrink-0 whitespace-nowrap opacity-85 ${fontScale.badge}`}
+                  >
+                    仍可前往 ↵
+                  </span>
+                </button>
+              </div>
+            )}
+
             {/* Matched Favorites Group */}
             {siteSearch.matchedFavorites.length > 0 && (
               <div>
@@ -2228,6 +2361,9 @@ export const BoardsPanel = React.memo(function BoardsPanel({
                       fontScale={fontScale}
                       onSelectBoard={handleSelectBoardFromSearch}
                       onToggleFavorite={toggleFavorite}
+                      onOpenActions={handleOpenDirectoryActions}
+                      onLongPressTouchEnd={handleSavedArticleLongPressTouchEnd}
+                      isGhostClickSuppressed={isSavedArticleClickSuppressed}
                     />
                   ))}
                 </div>
@@ -2260,6 +2396,9 @@ export const BoardsPanel = React.memo(function BoardsPanel({
                       fontScale={fontScale}
                       onSelectBoard={handleSelectBoardFromSearch}
                       onToggleFavorite={toggleFavorite}
+                      onOpenActions={handleOpenDirectoryActions}
+                      onLongPressTouchEnd={handleSavedArticleLongPressTouchEnd}
+                      isGhostClickSuppressed={isSavedArticleClickSuppressed}
                     />
                   ))}
                 </div>
@@ -2269,7 +2408,8 @@ export const BoardsPanel = React.memo(function BoardsPanel({
             {/* Empty State when no local matches and query isn't a valid direct-jump board name */}
             {siteSearch.matchedFavorites.length === 0 &&
               siteSearch.matchedSiteBoards.length === 0 &&
-              !canDirectJump && (
+              !canDirectJump &&
+              !siteSearch.blockedExactBoard && (
                 <div className="px-4 py-10 text-center">
                   <p className="text-xs font-medium text-[var(--text-secondary)]">
                     找不到符合「{trimmed}」的看板
@@ -3069,8 +3209,20 @@ export const BoardsPanel = React.memo(function BoardsPanel({
                   />
                 ))}
               </div>
+            ) : !hotError && visibleHotBoards.length === 0 && hotBoards.length > 0 ? (
+              <div
+                data-testid="hot-boards-all-blocked"
+                className="px-4 py-10 text-center"
+              >
+                <p className="text-xs font-medium text-[var(--text-secondary)]">
+                  所有熱門看板皆已隱藏
+                </p>
+                <p className="mt-1 text-[0.6875rem] text-[var(--text-muted)]">
+                  可至「設定 → 黑名單與關鍵字過濾」管理
+                </p>
+              </div>
             ) : (
-              hotBoards.map((board) => (
+              visibleHotBoards.map((board) => (
                 <HotBoardRow
                   key={board.name}
                   board={board}
@@ -3080,6 +3232,9 @@ export const BoardsPanel = React.memo(function BoardsPanel({
                   fontScale={fontScale}
                   onSelectBoard={onSelectBoard}
                   onToggleFavorite={toggleFavorite}
+                  onOpenActions={handleOpenDirectoryActions}
+                  onLongPressTouchEnd={handleSavedArticleLongPressTouchEnd}
+                  isGhostClickSuppressed={isSavedArticleClickSuppressed}
                 />
               ))
             )}
@@ -3089,7 +3244,7 @@ export const BoardsPanel = React.memo(function BoardsPanel({
         {tab === 'cls' && !isBoardSearchMode && (
           <BoardClassBrowser
             path={clsPath}
-            entries={currentClsEntries}
+            entries={visibleClsEntries}
             loading={clsLoading}
             error={clsError}
             boardRowPadding={boardRowPadding}
@@ -3102,6 +3257,9 @@ export const BoardsPanel = React.memo(function BoardsPanel({
             onRetry={handleRetryBoardClass}
             onSelectBoard={onSelectBoard}
             onToggleFavorite={toggleFavorite}
+            onOpenActions={handleOpenDirectoryActions}
+            onLongPressTouchEnd={handleSavedArticleLongPressTouchEnd}
+            isGhostClickSuppressed={isSavedArticleClickSuppressed}
           />
         )}
 
@@ -3308,6 +3466,35 @@ export const BoardsPanel = React.memo(function BoardsPanel({
           addFavoriteSeparator={addFavoriteSeparator}
           toggleFavorite={toggleFavorite}
           closeActionSheet={closeActionSheet}
+          isBlocked={isBlockedBoard(actionSheetBoard)}
+          onToggleBlockBoard={handleToggleBlockBoard}
+        />
+      )}
+
+      {/* Long-Press / Right-Click Directory Board Action Bottom Sheet (#79) */}
+      {directoryActionBoard && (
+        <BoardActionSheet
+          actionSheetBoard={directoryActionBoard}
+          favorites={favorites}
+          reorderableFavorites={reorderableFavorites}
+          favoriteTree={favoriteTree}
+          hotMap={hotMap}
+          boardLatestMeta={boardLatestMeta}
+          showBoardUnread={false}
+          hasFavoriteSeparators={false}
+          canManageSeparators={false}
+          separatorBusy={false}
+          boardActionSwipe={directoryActionSwipe}
+          hasBoardUnread={hasBoardUnread}
+          markBoardReadUpTo={markBoardReadUpTo}
+          moveFavoriteToTop={moveFavoriteToTop}
+          setBatchReorderMode={setBatchReorderMode}
+          addFavoriteSeparator={addFavoriteSeparator}
+          toggleFavorite={toggleFavorite}
+          closeActionSheet={closeDirectoryActionSheet}
+          isFavoriteBoard={false}
+          isBlocked={isBlockedBoard(directoryActionBoard)}
+          onToggleBlockBoard={handleToggleBlockBoard}
         />
       )}
 

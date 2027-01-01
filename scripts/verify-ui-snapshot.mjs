@@ -2082,8 +2082,11 @@ async function main() {
       assert(toggleState.previewChecked === 'true', `Expected showLinkPreviews default true, got ${toggleState.previewChecked}`);
       assert(toggleState.imgChecked === 'true', `Expected autoLoadImages default true, got ${toggleState.imgChecked}`);
 
+      let autoLoadDisabled = false;
       await clickSelector(cdp, '[data-testid="settings-auto-load-images"]');
+      autoLoadDisabled = true;
       await delay(120);
+      try {
       // Switch to Dark for collapsed-image and dark same-thread shots
       await evalJs(
         cdp,
@@ -2104,10 +2107,50 @@ async function main() {
         `document.querySelector('[data-testid="auto-image-source-url"]')?.textContent?.trim() || ''`,
       );
       assert(firstSource.includes('.') && !firstSource.startsWith('https://'), `Unexpected collapsed image source: ${firstSource}`);
-      await evalJs(cdp, `document.querySelector('[data-testid="auto-image-expand-btn"]')?.scrollIntoView({ block: 'center' })`);
-      await delay(150);
+      const firstBtnHeight = await evalJs(
+        cdp,
+        `Math.round(document.querySelector('[data-testid="auto-image-expand-btn"]')?.getBoundingClientRect().height || 0)`,
+      );
+      assert(firstBtnHeight >= 44, `Expected collapsed image button height >= 44px (#80), got ${firstBtnHeight}px`);
       await assertNoHorizontalOverflow(cdp, 'mobile-collapsed-image-dark');
       await saveShot(cdp, opts.outDir, 'mobile-collapsed-image-dark.png');
+
+      // #80: No extra header banner; long-press / right-click any collapsed image button expands all temporarily
+      const expandAllState = await evalJs(
+        cdp,
+        `(() => ({
+          hasLegacyBanner: Boolean(document.querySelector('[data-testid="reader-expand-all-images"]')),
+          hintCount: document.querySelectorAll('[data-testid="auto-image-expand-all-hint"]').length,
+          firstHint: document.querySelector('[data-testid="auto-image-expand-all-hint"]')?.textContent?.trim() || '',
+        }))()`,
+      );
+      assert(
+        !expandAllState.hasLegacyBanner && expandAllState.hintCount >= 2 && expandAllState.firstHint === '長按全開',
+        `Expected inline 長按全開 hint without top banner (#80), got ${JSON.stringify(expandAllState)}`,
+      );
+      await evalJs(
+        cdp,
+        `document.querySelector('[data-testid="auto-image-expand-btn"]')?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))`,
+      );
+      await waitUntil(
+        cdp,
+        `document.querySelectorAll('[data-testid="auto-image-expand-btn"]').length === 0 && Boolean(document.querySelector('[data-testid="reader-collapse-images-toast-btn"]'))`,
+        5_000,
+        'long-press / right-click expand all images',
+      );
+      await waitUntil(
+        cdp,
+        `(() => { try { return JSON.parse(localStorage.getItem('minptt_state_v1') || '{}')?.settings?.autoLoadImages === false; } catch { return false; } })()`,
+        3_000,
+        'settings.autoLoadImages persisted as false after temporary expand-all',
+      );
+      await clickSelector(cdp, '[data-testid="reader-collapse-images-toast-btn"]');
+      await waitUntil(
+        cdp,
+        `document.querySelectorAll('[data-testid="auto-image-expand-btn"]').length >= 2`,
+        5_000,
+        'toast collapse all images',
+      );
 
       // 3. Same-title thread highlighting on Test board (Dark, after returning from Re: reply)
       await navigateHash(cdp, '#/Test');
@@ -2213,6 +2256,40 @@ async function main() {
         'settings returned',
       );
       await clickSelector(cdp, '[data-testid="settings-auto-load-images"]');
+      autoLoadDisabled = false;
+      } finally {
+        if (autoLoadDisabled) {
+          try {
+            await navigateHash(cdp, '#/_hot');
+            await waitUntil(
+              cdp,
+              `Boolean(document.querySelector('[data-testid="mobile-bottom-nav"]'))`,
+              3_000,
+              'restore mobile bottom nav',
+            );
+            await clickButtonByText(cdp, '[data-testid="mobile-bottom-nav"]', '設定');
+            await waitUntil(
+              cdp,
+              `Boolean(document.querySelector('[data-testid="settings-auto-load-images"]'))`,
+              3_000,
+              'restore autoLoadImages settings',
+            );
+            const checked = await evalJs(
+              cdp,
+              `document.querySelector('[data-testid="settings-auto-load-images"]')?.getAttribute('aria-checked')`,
+            );
+            if (checked === 'false') {
+              await clickSelector(cdp, '[data-testid="settings-auto-load-images"]');
+            }
+          } catch {
+            // best-effort UI restore
+          }
+          await evalJs(
+            cdp,
+            `(() => { try { const s = JSON.parse(localStorage.getItem('minptt_state_v1') || '{}'); if (s.settings) { s.settings.autoLoadImages = true; localStorage.setItem('minptt_state_v1', JSON.stringify(s)); } } catch {} })()`,
+          ).catch(() => {});
+        }
+      }
       await clickButtonByText(cdp, null, '清爽淺色');
       await waitUntil(
         cdp,
@@ -2317,11 +2394,16 @@ async function main() {
         `(() => ({
           theme: document.documentElement.getAttribute('data-theme'),
           bg: getComputedStyle(document.body).backgroundColor,
+          textPrimary: getComputedStyle(document.documentElement).getPropertyValue('--text-primary').trim().toLowerCase(),
+          color: getComputedStyle(document.body).color,
         }))()`,
       );
       assert(
-        oledState.theme === 'oled' && oledState.bg === 'rgb(0, 0, 0)',
-        `Expected OLED theme with rgb(0, 0, 0) body background, got ${JSON.stringify(oledState)}`,
+        oledState.theme === 'oled' &&
+          oledState.bg === 'rgb(0, 0, 0)' &&
+          oledState.textPrimary === '#d8dee8' &&
+          oledState.color === 'rgb(216, 222, 232)',
+        `Expected OLED theme with rgb(0, 0, 0) bg and softened #d8dee8 text (#81), got ${JSON.stringify(oledState)}`,
       );
       await clickSelector(cdp, '[data-testid="settings-push-color-style-classic"]');
       await delay(100);
@@ -2664,6 +2746,32 @@ async function main() {
         'board search sheet closed',
       );
       await delay(150);
+
+      // #79: Board header More sheet -> hide board -> non-blocking banner -> unblock
+      try {
+        await clickSelector(cdp, '[data-testid="board-header-more"]');
+        await waitUntil(cdp, `Boolean(document.querySelector('[data-testid="board-more-toggle-block"]'))`, 3_000, 'board-more-sheet');
+        await clickSelector(cdp, '[data-testid="board-more-toggle-block"]');
+        await waitUntil(cdp, `Boolean(document.querySelector('[data-testid="blocked-board-banner"]'))`, 3_000, 'blocked-board-banner');
+        await assertNoHorizontalOverflow(cdp, 'mobile-blocked-board-banner-dark');
+        await clickSelector(cdp, '[data-testid="blocked-board-banner-unblock"]');
+        await waitUntil(cdp, `!document.querySelector('[data-testid="blocked-board-banner"]')`, 3_000, 'blocked-board-banner cleared');
+      } finally {
+        await evalJs(
+          cdp,
+          `(() => {
+            document.querySelector('button[aria-label="關閉看板更多功能"]')?.click();
+            document.querySelector('[data-testid="blocked-board-banner-unblock"]')?.click();
+            try {
+              const s = JSON.parse(localStorage.getItem('minptt_state_v1') || '{}');
+              if (Array.isArray(s.blockedBoards)) {
+                s.blockedBoards = s.blockedBoards.filter((b) => typeof b === 'string' && b.toLowerCase() !== 'c_chat');
+                localStorage.setItem('minptt_state_v1', JSON.stringify(s));
+              }
+            } catch {}
+          })()`,
+        ).catch(() => {});
+      }
 
       // #88: Verify read/unread status is visually sr-only yet exposed in Chromium's real AXTree
       const readStatusDom = await evalJs(

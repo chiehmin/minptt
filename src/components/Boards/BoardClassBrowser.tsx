@@ -9,7 +9,7 @@ import {
 } from 'lucide-react';
 import type { BoardClassEntry } from '../../../shared/types';
 import { formatBoardClassTitle } from '../../../shared/pttParserCore';
-import { BoardDirectoryRow } from './BoardsListRows';
+import { BoardDirectoryRow, type SavedArticleActionSource } from './BoardsListRows';
 
 export interface BoardClassBreadcrumb {
   classId: number;
@@ -38,6 +38,9 @@ export interface BoardClassBrowserProps {
   onRetry: () => void;
   onSelectBoard: (board: string) => void;
   onToggleFavorite: (board: string) => void;
+  onOpenActions?: (board: string, source: SavedArticleActionSource) => void;
+  onLongPressTouchEnd?: () => void;
+  isGhostClickSuppressed?: () => boolean;
 }
 
 export const BoardClassBrowser = React.memo(function BoardClassBrowser({
@@ -55,6 +58,9 @@ export const BoardClassBrowser = React.memo(function BoardClassBrowser({
   onRetry,
   onSelectBoard,
   onToggleFavorite,
+  onOpenActions,
+  onLongPressTouchEnd,
+  isGhostClickSuppressed,
 }: BoardClassBrowserProps) {
   const counts = useMemo(() => {
     let classes = 0;
@@ -261,6 +267,9 @@ export const BoardClassBrowser = React.memo(function BoardClassBrowser({
                 getHotnessColorFn={getHotnessColor}
                 onSelectBoard={onSelectBoard}
                 onToggleFavorite={onToggleFavorite}
+                onOpenActions={onOpenActions}
+                onLongPressTouchEnd={onLongPressTouchEnd}
+                isGhostClickSuppressed={isGhostClickSuppressed}
               />
             );
           })}

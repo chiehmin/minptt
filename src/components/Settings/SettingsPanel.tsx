@@ -58,6 +58,7 @@ import {
   isDemoMode,
 } from '../../lib/demoMode';
 import { getLoadedDemoSnapshotMeta } from '../../lib/demoSnapshot';
+import { isValidBoardName } from '../../../shared/aid';
 import { clearAllSearchHistory } from '../../lib/searchHistory';
 import {
   isAnalyticsDisabledByBuild,
@@ -122,6 +123,7 @@ export const SettingsPanel = React.memo(function SettingsPanel({
   const {
     blockedAuthors,
     blockedKeywords,
+    blockedBoards,
     hiddenArticleKeys,
     hiddenPushKeys,
   } = useAppModeration();
@@ -131,12 +133,16 @@ export const SettingsPanel = React.memo(function SettingsPanel({
     removeBlockedAuthor,
     addBlockedKeyword,
     removeBlockedKeyword,
+    addBlockedBoard,
+    removeBlockedBoard,
     clearHiddenContent,
     clearReadHistory,
   } = useAppStoreActions();
 
   const [authorInput, setAuthorInput] = useState('');
   const [kwInput, setKwInput] = useState('');
+  const [boardInput, setBoardInput] = useState('');
+  const [boardInputError, setBoardInputError] = useState(false);
   const [wsUrl, setWsUrl] = useState(() => safeStorageGet('minptt_ws_url') || '');
   const [savedWs, setSavedWs] = useState(false);
   const [wsUrlError, setWsUrlError] = useState<string | null>(null);
@@ -1101,6 +1107,78 @@ export const SettingsPanel = React.memo(function SettingsPanel({
               ))}
             </div>
           )}
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const clean = boardInput.trim();
+              if (!clean) return;
+              if (!isValidBoardName(clean)) {
+                setBoardInputError(true);
+                return;
+              }
+              addBlockedBoard(clean);
+              setBoardInput('');
+              setBoardInputError(false);
+            }}
+            className="flex gap-2"
+          >
+            <input
+              type="text"
+              data-testid="settings-blocked-board-input"
+              autoComplete="off"
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              aria-invalid={boardInputError || undefined}
+              value={boardInput}
+              onChange={(e) => {
+                setBoardInput(e.target.value);
+                if (boardInputError) setBoardInputError(false);
+              }}
+              placeholder="新增隱藏看板英文名..."
+              className="min-w-0 flex-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-app)] px-3 py-1.5 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none sm:text-xs"
+            />
+            <button
+              type="submit"
+              data-testid="settings-blocked-board-submit"
+              disabled={!boardInput.trim()}
+              className="inline-flex min-h-[2.25rem] min-w-[6rem] shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-xl bg-[var(--bg-elevated)] px-3 py-1.5 text-xs font-semibold ring-1 ring-[var(--border-subtle)] transition active:scale-95 hover:bg-[var(--bg-hover)] disabled:opacity-45"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              隱藏看板
+            </button>
+          </form>
+
+          {boardInputError && (
+            <p className="text-[0.6875rem] text-rose-400">請輸入有效的英文看板名稱（例如 Gossiping）</p>
+          )}
+
+          {blockedBoards.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {blockedBoards.map((b) => (
+                <span
+                  key={b}
+                  data-testid="settings-blocked-board-chip"
+                  className="inline-flex items-center gap-0.5 rounded-full bg-sky-500/15 py-0.5 pr-0.5 pl-3 text-xs text-sky-300"
+                >
+                  <span>{b}</span>
+                  <button
+                    type="button"
+                    aria-label={`解除隱藏看板 ${b}`}
+                    onClick={() => removeBlockedBoard(b)}
+                    className="flex h-[1.875rem] w-[1.875rem] items-center justify-center rounded-full transition active:scale-95 hover:bg-sky-500/20 md:h-7 md:w-7"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
+
+          <p className="text-[0.6875rem] text-[var(--text-muted)]">
+            從熱門與看板清單排除；我的最愛與直接跳轉仍可開啟。
+          </p>
         </section>
 
         {/* Data Management */}

@@ -6,11 +6,15 @@ import {
   Bookmark,
   CheckCheck,
   CornerDownRight,
+  ExternalLink,
+  Eye,
+  EyeOff,
   Flag,
   Flame,
   Layers,
   Loader2,
   Pencil,
+  RefreshCw,
   Search,
   Share2,
   Trash2,
@@ -33,6 +37,8 @@ import {
   BottomSheet,
   SHEET_ACTION_DIVIDER_CLASS,
   SHEET_ACTION_LIST_CLASS,
+  SHEET_SUBTITLE_CLASS,
+  SHEET_TITLE_CLASS,
   SHEET_ACTION_ROW_CLASS,
   SHEET_ACTION_ROW_DANGER_CLASS,
   SHEET_CLOSE_BTN_CLASS,
@@ -904,6 +910,104 @@ export function BoardSearchSheet({
           </button>
         )}
       </form>
+    </BottomSheet>
+  );
+}
+
+export interface BoardMoreSheetProps {
+  board: string;
+  boardTitle?: string;
+  isBlocked: boolean;
+  loading: boolean;
+  swipe: ReturnType<typeof import('../../hooks/useSheetSwipeDismiss').useSheetSwipeDismiss>;
+  onToggleBlock: () => void;
+  onRefresh: () => void;
+  onOpenExternal: () => void;
+  onClose: () => void;
+}
+
+export function BoardMoreSheet({
+  board,
+  boardTitle,
+  isBlocked,
+  loading,
+  swipe,
+  onToggleBlock,
+  onRefresh,
+  onOpenExternal,
+  onClose,
+}: BoardMoreSheetProps) {
+  return (
+    <BottomSheet
+      ariaLabel="看板更多功能"
+      testId="board-more-sheet"
+      onClose={onClose}
+      swipe={swipe}
+    >
+      <div {...swipe.handleProps} className={`no-touch-callout ${SHEET_HEADER_START_CLASS}`}>
+        <div className="min-w-0 flex-1 select-none">
+          <h2 className={`truncate ${SHEET_TITLE_CLASS}`}>{board}</h2>
+          {boardTitle && <p className={`mt-0.5 truncate ${SHEET_SUBTITLE_CLASS}`}>{boardTitle}</p>}
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="關閉看板更多功能"
+          className={`no-touch-callout select-none ${SHEET_CLOSE_BTN_CLASS}`}
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+      <div ref={swipe.scrollRef} className={`no-touch-callout select-none ${SHEET_ACTION_LIST_CLASS}`}>
+        <button
+          type="button"
+          disabled={loading}
+          onClick={() => {
+            onClose();
+            onRefresh();
+          }}
+          className={`no-touch-callout select-none ${SHEET_ACTION_ROW_CLASS} font-medium text-[var(--text-primary)] disabled:opacity-45`}
+        >
+          <RefreshCw className={`h-4 w-4 shrink-0 text-[var(--text-secondary)] ${loading ? 'animate-spin' : ''}`} />
+          重新整理列表
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            onClose();
+            onOpenExternal();
+          }}
+          className={`no-touch-callout select-none ${SHEET_ACTION_ROW_CLASS} font-medium text-[var(--text-primary)]`}
+        >
+          <ExternalLink className="h-4 w-4 shrink-0 text-[var(--text-secondary)]" />
+          在瀏覽器開啟看板
+        </button>
+        <div className={SHEET_ACTION_DIVIDER_CLASS}>
+          <button
+            type="button"
+            data-testid="board-more-toggle-block"
+            onClick={() => {
+              onToggleBlock();
+              onClose();
+            }}
+            className={`no-touch-callout select-none ${SHEET_ACTION_ROW_CLASS} font-medium ${
+              isBlocked ? 'text-[var(--accent-strong)]' : 'text-amber-300'
+            }`}
+          >
+            {isBlocked ? (
+              <>
+                <Eye className="h-4 w-4 shrink-0" />
+                取消隱藏此看板
+              </>
+            ) : (
+              <>
+                <EyeOff className="h-4 w-4 shrink-0" />
+                隱藏此看板
+              </>
+            )}
+          </button>
+        </div>
+      </div>
     </BottomSheet>
   );
 }

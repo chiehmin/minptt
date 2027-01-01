@@ -2821,4 +2821,73 @@ describe('ArticleList filters, search presets, #AID/URL jump, Escape, Over-18 & 
       clearAllSearchHistory();
     }
   });
+
+  it('filters blockedBoards from hot feed and exposes board-header-more + non-blocking banner (#79)', () => {
+    window.localStorage.setItem(
+      'minptt_state_v1',
+      JSON.stringify({ blockedBoards: ['Gossiping'] }),
+    );
+    const hotArticles: HotArticleItem[] = [
+      { ...makeArticle({ id: 'M.1735000010.A.001', board: 'Gossiping' }), hotScore: 99 } as HotArticleItem,
+      { ...makeArticle({ id: 'M.1735000010.A.002', board: 'NBA', title: '[情報] NBA 測試' }), hotScore: 80 } as HotArticleItem,
+    ];
+    const hotView = renderWithStore(
+      <ArticleList
+        {...makeDefaultProps({
+          board: HOT_ARTICLES_BOARD,
+          isHotFeed: true,
+          hotMode: 'all',
+          articles: hotArticles,
+          pinnedArticles: [],
+          hotMeta: {
+            scannedCount: 2,
+            scannedBoards: ['Gossiping', 'NBA'],
+            skippedOver18Boards: ['Gossiping', 'sex'],
+            updatedAt: Date.now(),
+          },
+        })}
+      />,
+    );
+    expect(hotView.container.textContent).not.toContain('Gossiping');
+    expect(hotView.container.textContent).toContain('NBA 測試');
+    expect(hotView.container.textContent).toContain('已依黑名單隱藏 1 篇文章');
+    // Blocked 18+ board Gossiping is filtered out of skippedOver18Boards banner, while sex stays.
+    expect(hotView.container.textContent).toContain('sex');
+    hotView.unmount();
+
+    // Two-pane narrow single-board header hides redundant refresh icon below @[22rem].
+    const twoPaneView = renderWithStore(
+      <ArticleList {...makeDefaultProps({ board: 'Gossiping', isTwoPane: true })} />,
+    );
+    const twoPaneRefresh = twoPaneView.container.querySelector<HTMLButtonElement>(
+      'button[aria-label="重新整理文章列表"]',
+    )!;
+    expect(twoPaneRefresh.className).toContain('hidden @[22rem]:flex');
+    twoPaneView.unmount();
+
+    // Direct single-board view stays readable with non-blocking banner + unblock + More sheet toggle.
+    const boardView = renderWithStore(<ArticleList {...makeDefaultProps({ board: 'Gossiping' })} />);
+    expect(boardView.container.querySelector('[data-testid="blocked-board-banner"]')).not.toBeNull();
+    expect(boardView.container.textContent).toContain('百推爆文討論');
+
+    act(() => {
+      boardView.container
+        .querySelector<HTMLButtonElement>('[data-testid="blocked-board-banner-unblock"]')!
+        .click();
+    });
+    expect(boardView.container.querySelector('[data-testid="blocked-board-banner"]')).toBeNull();
+
+    // Re-hide via header ⋯ More sheet.
+    act(() => {
+      boardView.container
+        .querySelector<HTMLButtonElement>('[data-testid="board-header-more"]')!
+        .click();
+    });
+    expect(document.querySelector('[data-testid="board-more-sheet"]')).not.toBeNull();
+    act(() => {
+      document.querySelector<HTMLButtonElement>('[data-testid="board-more-toggle-block"]')!.click();
+    });
+    expect(boardView.container.querySelector('[data-testid="blocked-board-banner"]')).not.toBeNull();
+    boardView.unmount();
+  });
 });

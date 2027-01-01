@@ -9,6 +9,7 @@ import {
   Globe,
   Highlighter,
   Image as ImageIcon,
+  ImageOff,
   Layers,
   Loader2,
   Mail,
@@ -82,6 +83,7 @@ export interface ArticleMoreSheetProps {
   onSearchInArticle?: () => void;
   onSearchInBoard: (query: string, board?: string) => void;
   onOpenLightbox: () => void;
+  onCollapseExpandedImages?: () => void;
   onToggleBoardMode: () => void;
   onRefresh: () => void;
   onCopyAid: () => void;
@@ -121,6 +123,7 @@ export function ArticleMoreSheet({
   onSearchInArticle,
   onSearchInBoard,
   onOpenLightbox,
+  onCollapseExpandedImages,
   onToggleBoardMode,
   onRefresh,
   onCopyAid,
@@ -356,6 +359,21 @@ export function ArticleMoreSheet({
               <span className="font-mono-num rounded-md bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[0.6875rem] text-[var(--text-secondary)]">
                 {article.media.length}
               </span>
+            </button>
+          )}
+          {onCollapseExpandedImages && (
+            <button
+              type="button"
+              data-testid="article-more-collapse-images"
+              disabled={deletingArticle}
+              onClick={() => {
+                onClose();
+                onCollapseExpandedImages();
+              }}
+              className={`flex w-full items-center rounded-xl px-3 text-left font-medium text-[var(--text-primary)] transition active:bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] disabled:opacity-45 ${moreItemDensity}`}
+            >
+              <ImageOff className="h-4 w-4 shrink-0 text-[var(--text-secondary)]" />
+              收合本次展開的圖片
             </button>
           )}
           <button

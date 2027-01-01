@@ -156,6 +156,7 @@ export interface PersistedState {
   lastReadFloors: Record<string, number>;
   blockedAuthors: string[];
   blockedKeywords: string[];
+  blockedBoards: string[];
   hiddenArticleKeys: string[];
   hiddenPushKeys: string[];
   settings: AppSettings;

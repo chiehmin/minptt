@@ -9,6 +9,7 @@ import {
   EyeOff,
   Flame,
   Loader2,
+  MoreHorizontal,
   PenSquare,
   Pin,
   RefreshCw,
@@ -122,7 +123,9 @@ import {
   HotGroupedSection,
   PinnedArticleRow,
 } from './HotGroupedSection';
-import { ArticleActionSheet, BoardSearchSheet, PushThresholdSheet } from './ArticleListSheets';
+import { useSheetSwipeDismiss } from '../../hooks/useSheetSwipeDismiss';
+import { openExternalUrl } from '../../native/pttNative';
+import { ArticleActionSheet, BoardMoreSheet, BoardSearchSheet, PushThresholdSheet } from './ArticleListSheets';
 
 export {
   areHotGroupedSectionPropsEqual,
@@ -226,7 +229,7 @@ export const ArticleList = React.memo(function ArticleList({
 }: ArticleListProps) {
   const { favorites, isFavorite } = useAppFavorites();
   const { isBookmarked, isRead } = useAppReadingState();
-  const { blockedAuthors, blockedKeywords, hiddenArticleKeys, isBlockedAuthor } =
+  const { blockedAuthors, blockedKeywords, blockedBoards, hiddenArticleKeys, isBlockedAuthor, isBlockedBoard } =
     useAppModeration();
   const settings = useAppSettings();
   const {
@@ -236,6 +239,8 @@ export const ArticleList = React.memo(function ArticleList({
     restoreBoardReadSnapshot,
     addBlockedAuthor,
     removeBlockedAuthor,
+    addBlockedBoard,
+    removeBlockedBoard,
     hideArticle,
     updateSettings,
   } = useAppStoreActions();
@@ -335,7 +340,49 @@ export const ArticleList = React.memo(function ArticleList({
   const [brokenThumbs, setBrokenThumbs] = useState<Record<string, true>>({});
   const [actionSheetArticle, setActionSheetArticle] = useState<ArticleSummary | null>(null);
   const [pushThresholdSheetOpen, setPushThresholdSheetOpen] = useState(false);
+  const [boardMoreOpen, setBoardMoreOpen] = useState(false);
+  const closeBoardMore = useCallback(() => setBoardMoreOpen(false), []);
+  const boardMoreSwipe = useSheetSwipeDismiss({
+    enabled: isVisible && !isHotFeed && boardMoreOpen,
+    onClose: closeBoardMore,
+  });
+  useBackHandler(isVisible && !isHotFeed && boardMoreOpen, closeBoardMore);
+  useEffect(() => {
+    if (!isVisible || isHotFeed) setBoardMoreOpen(false);
+  }, [isVisible, isHotFeed]);
+  useEffect(() => {
+    setBoardMoreOpen(false);
+  }, [boardLower]);
   const [reportTarget, setReportTarget] = useState<ReportContentTarget | null>(null);
+  useEffect(() => {
+    if (
+      !isVisible ||
+      isHotFeed ||
+      !boardMoreOpen ||
+      actionSheetArticle !== null ||
+      reportTarget !== null ||
+      pushThresholdSheetOpen
+    ) {
+      return;
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
+      const dialogs = document.querySelectorAll('[role="dialog"]');
+      const topDialog = dialogs[dialogs.length - 1];
+      if (
+        topDialog &&
+        !topDialog.matches('[data-testid="board-more-sheet"]') &&
+        !topDialog.querySelector('[data-testid="board-more-sheet"]')
+      ) {
+        return;
+      }
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      setBoardMoreOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isVisible, isHotFeed, boardMoreOpen, actionSheetArticle, reportTarget, pushThresholdSheetOpen]);
   const [filterDockScrollHidden, setFilterDockScrollHidden] = useState(false);
   const filterDockScrollRef = useRef<FilterDockScrollState>(createFilterDockScrollState(false));
   const lastRestingReversedScrollRef = useRef<{
@@ -651,6 +698,7 @@ export const ArticleList = React.memo(function ArticleList({
       actionSheetArticle === null &&
       reportTarget === null &&
       !pushThresholdSheetOpen &&
+      !boardMoreOpen &&
       !(isMobileBoardSearch && searchOpen) &&
       !isReversedBoardList,
   });
@@ -714,6 +762,7 @@ export const ArticleList = React.memo(function ArticleList({
       actionSheetArticle === null &&
       reportTarget === null &&
       !pushThresholdSheetOpen &&
+      !boardMoreOpen &&
       !(isMobileBoardSearch && searchOpen),
   });
 
@@ -772,6 +821,7 @@ export const ArticleList = React.memo(function ArticleList({
       actionSheetArticle === null &&
       reportTarget === null &&
       !pushThresholdSheetOpen &&
+      !boardMoreOpen &&
       !(isMobileBoardSearch && searchOpen),
   });
 
@@ -784,6 +834,7 @@ export const ArticleList = React.memo(function ArticleList({
     actionSheetArticle === null &&
     reportTarget === null &&
     !pushThresholdSheetOpen &&
+    !boardMoreOpen &&
     !(isMobileBoardSearch && searchOpen);
 
   const handleBoardBackSwipeRight = useCallback(() => {
@@ -1150,13 +1201,24 @@ export const ArticleList = React.memo(function ArticleList({
     [favorites],
   );
 
+  const blockedBoardSet = useMemo(
+    () =>
+      isHotFeed && blockedBoards.length > 0
+        ? new Set(blockedBoards.map((b) => b.toLowerCase()))
+        : null,
+    [isHotFeed, blockedBoards],
+  );
+
   const visibleSkippedOver18Boards = useMemo(() => {
     if (!isHotFeed || !hotMeta || hotMeta.skippedOver18Boards.length === 0) return [];
+    const unblocked = blockedBoardSet
+      ? hotMeta.skippedOver18Boards.filter((b) => !blockedBoardSet.has(b.toLowerCase()))
+      : hotMeta.skippedOver18Boards;
     if (effectiveHotMode === 'favorites') {
-      return hotMeta.skippedOver18Boards.filter((b) => favoriteBoardSet.has(b.toLowerCase()));
+      return unblocked.filter((b) => favoriteBoardSet.has(b.toLowerCase()));
     }
-    return hotMeta.skippedOver18Boards;
-  }, [isHotFeed, hotMeta, effectiveHotMode, favoriteBoardSet]);
+    return unblocked;
+  }, [isHotFeed, hotMeta, blockedBoardSet, effectiveHotMode, favoriteBoardSet]);
 
   const boardTitleLookup = useMemo(() => {
     const map = new Map<string, string>();
@@ -1383,6 +1445,10 @@ export const ArticleList = React.memo(function ArticleList({
       if (isHotFeed && effectiveHotMode === 'favorites' && !favoriteBoardSet.has(a.board.toLowerCase())) {
         return false;
       }
+      if (blockedBoardSet && blockedBoardSet.has(a.board.toLowerCase())) {
+        hidden++;
+        return false;
+      }
       if (hiddenArticleKeySet.has(`${a.board.toLowerCase()}:${a.id}`)) {
         hidden++;
         return false;
@@ -1423,6 +1489,7 @@ export const ArticleList = React.memo(function ArticleList({
     timeFilteredArticles,
     blockedAuthors,
     blockedKeywords,
+    blockedBoardSet,
     hiddenArticleKeys,
     selectedCategory,
     pushThreshold,
@@ -2266,7 +2333,8 @@ export const ArticleList = React.memo(function ArticleList({
       isMobileBoardSearch ||
       actionSheetArticle !== null ||
       reportTarget !== null ||
-      pushThresholdSheetOpen
+      pushThresholdSheetOpen ||
+      boardMoreOpen
     ) {
       return;
     }
@@ -2291,6 +2359,7 @@ export const ArticleList = React.memo(function ArticleList({
     actionSheetArticle,
     reportTarget,
     pushThresholdSheetOpen,
+    boardMoreOpen,
     handleClearSearch,
   ]);
 
@@ -2781,10 +2850,10 @@ export const ArticleList = React.memo(function ArticleList({
       >
         <div
           className={`flex items-center justify-between gap-x-2 gap-y-1.5 px-3 py-2 ${
-            isHotFeed ? '@max-[21.5rem]:flex-wrap' : ''
+            isHotFeed ? '@max-[21.5rem]:flex-wrap' : '@max-[20rem]:gap-x-1 @max-[20rem]:px-2'
           }`}
         >
-          <div className="order-1 flex min-w-0 flex-1 items-center gap-2">
+          <div className={`order-1 flex min-w-0 flex-1 items-center gap-2 ${isHotFeed ? '' : '@max-[20rem]:gap-1'}`}>
             {showBackButton && !isHotFeed && (
               <button
                 type="button"
@@ -2879,7 +2948,7 @@ export const ArticleList = React.memo(function ArticleList({
             </div>
           )}
 
-          <div className="order-3 flex shrink-0 items-center gap-0.5 @max-[21.5rem]:order-2">
+          <div className={`order-3 flex shrink-0 items-center gap-0.5 @max-[21.5rem]:order-2 ${isHotFeed ? '' : '@max-[20rem]:gap-0'}`}>
             {!isHotFeed && onComposePost && (
               <button
                 type="button"
@@ -2928,11 +2997,29 @@ export const ArticleList = React.memo(function ArticleList({
               title="重新整理文章列表 (r)"
               aria-label="重新整理文章列表"
               className={`${
-                isReversedBoardList ? 'flex' : 'hidden sm:flex'
+                !isHotFeed && isTwoPane
+                  ? 'hidden @[22rem]:flex'
+                  : isReversedBoardList
+                    ? 'flex'
+                    : 'hidden sm:flex'
               } h-9 w-9 items-center justify-center rounded-xl text-[var(--text-secondary)] transition active:scale-95 hover:bg-[var(--bg-hover)]`}
             >
               <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
             </button>
+            {!isHotFeed && (
+              <button
+                type="button"
+                data-testid="board-header-more"
+                onClick={() => setBoardMoreOpen(true)}
+                title="看板更多功能"
+                aria-label="看板更多功能"
+                aria-haspopup="dialog"
+                aria-expanded={boardMoreOpen}
+                className="flex h-9 w-9 items-center justify-center rounded-xl text-[var(--text-secondary)] transition active:scale-95 hover:bg-[var(--bg-hover)]"
+              >
+                <MoreHorizontal className="h-4 w-4" />
+              </button>
+            )}
           </div>
         </div>
 
@@ -3037,6 +3124,7 @@ export const ArticleList = React.memo(function ArticleList({
                       actionSheetArticle === null &&
                       reportTarget === null &&
                       !pushThresholdSheetOpen &&
+                      !boardMoreOpen &&
                       !document.querySelector('[role="dialog"], [data-testid="floor-ref-preview"]')
                     ) {
                       e.preventDefault();
@@ -3711,6 +3799,27 @@ export const ArticleList = React.memo(function ArticleList({
           </div>
         )}
 
+        {/* Non-blocking notice when directly viewing a hidden board (#79) */}
+        {!isHotFeed && isBlockedBoard(board) && (
+          <div
+            data-testid="blocked-board-banner"
+            className="flex items-center justify-between gap-2 border-b border-amber-500/25 bg-amber-500/10 px-3.5 py-2 text-[0.75rem] text-amber-300"
+          >
+            <span className="inline-flex min-w-0 items-center gap-1.5">
+              <EyeOff className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="truncate">此看板已設為隱藏，仍可繼續瀏覽</span>
+            </span>
+            <button
+              type="button"
+              data-testid="blocked-board-banner-unblock"
+              onClick={() => removeBlockedBoard(board)}
+              className="shrink-0 rounded-lg bg-amber-500/20 px-2.5 py-1 text-[0.6875rem] font-semibold text-amber-200 transition hover:bg-amber-500/30 active:scale-95"
+            >
+              解除隱藏
+            </button>
+          </div>
+        )}
+
         {/* Hidden Blacklist Notice */}
         {hiddenCount > 0 && (
           <div className="flex items-center gap-1.5 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-1.5 text-[0.6875rem] text-[var(--text-muted)]">
@@ -4090,6 +4199,26 @@ export const ArticleList = React.memo(function ArticleList({
           onApply={(next) => handleSavePushThreshold(next, true)}
           onReset={() => handleSavePushThreshold(DEFAULT_BOARD_PUSH_THRESHOLD, false)}
           onClose={() => setPushThresholdSheetOpen(false)}
+        />
+      )}
+
+      {/* Board Header More Sheet (#79) */}
+      {isVisible && !isHotFeed && boardMoreOpen && (
+        <BoardMoreSheet
+          board={board}
+          boardTitle={boardTitle}
+          isBlocked={isBlockedBoard(board)}
+          loading={loading}
+          swipe={boardMoreSwipe}
+          onToggleBlock={() => {
+            if (isBlockedBoard(board)) removeBlockedBoard(board);
+            else addBlockedBoard(board);
+          }}
+          onRefresh={handleBoardRefresh}
+          onOpenExternal={() =>
+            void openExternalUrl(`https://www.ptt.cc/bbs/${encodeURIComponent(board)}/index.html`)
+          }
+          onClose={closeBoardMore}
         />
       )}
 

@@ -2411,4 +2411,352 @@ describe('Inline Header Reading Mode <-> Board Mode Toggle', () => {
     view.unmount();
     clearAllSearchHistory();
   });
+
+  it('uses slightly tighter single PushRow spacing (#81), enlarges collapsed image cards with long-press expand-all (#80), and shows blocked-board banner (#79)', () => {
+    window.localStorage.setItem(
+      'minptt_state_v1',
+      JSON.stringify({
+        blockedBoards: ['C_Chat'],
+        settings: { autoLoadImages: false },
+      }),
+    );
+    const onRefresh = vi.fn();
+    const article = makeArticle(
+      [
+        makePush(1, {
+          userId: 'alice',
+          segments: [
+            { type: 'text', text: '支援 ' },
+            {
+              type: 'image',
+              url: 'https://i.imgur.com/push1.jpg',
+              originalUrl: 'https://i.imgur.com/push1.jpg',
+            },
+          ],
+        }),
+      ],
+      {
+        id: 'M.1798372886.A.B80',
+        board: 'C_Chat',
+        lines: [
+          {
+            segments: [
+              {
+                type: 'image',
+                url: 'https://i.imgur.com/body1.jpg',
+                originalUrl: 'https://i.imgur.com/body1.jpg',
+              },
+            ],
+          },
+          {
+            segments: [
+              {
+                type: 'image',
+                url: 'https://i.imgur.com/body2.jpg',
+                originalUrl: 'https://i.imgur.com/body2.jpg',
+              },
+            ],
+          },
+        ],
+      },
+    );
+
+    const view = renderReader({ article, onRefresh, refreshResetSeq: 0 });
+
+    // #81: single slightly-tighter spacing (py-1.5, not py-2.5).
+    const floor1 = view.container.querySelector<HTMLElement>('#minptt-floor-1')!;
+    expect(floor1.className).toContain('py-1.5');
+    expect(floor1.className).not.toContain('py-2.5');
+
+    // #79: non-blocking blocked-board banner with unblock button.
+    expect(view.container.querySelector('[data-testid="reader-blocked-board-banner"]')).not.toBeNull();
+    act(() => {
+      view.container.querySelector<HTMLButtonElement>('[data-testid="reader-blocked-board-unblock"]')!.click();
+    });
+    expect(view.container.querySelector('[data-testid="reader-blocked-board-banner"]')).toBeNull();
+
+    // #80: NO extra header banner; collapsed image buttons are >= 44px with inline 長按全開 hint.
+    expect(view.container.querySelector('[data-testid="reader-expand-all-images"]')).toBeNull();
+    const imgBtns = view.container.querySelectorAll<HTMLButtonElement>('[data-testid="auto-image-expand-btn"]');
+    expect(imgBtns).toHaveLength(3);
+    expect(imgBtns[0].className).toContain('min-h-[2.75rem]');
+    expect(imgBtns[0].className).toContain('w-full');
+    expect(imgBtns[0].className).toContain('@[30rem]/reader:w-auto');
+    expect(view.container.querySelectorAll('[data-testid="auto-image-expand-all-hint"]')).toHaveLength(3);
+
+    // Manually expanding 1 image keeps 長按全開 on remaining 2; expanding 2nd hides hint on final 1.
+    act(() => imgBtns[0].click());
+    expect(view.container.querySelectorAll('[data-testid="auto-image-expand-btn"]')).toHaveLength(2);
+    expect(view.container.querySelectorAll('[data-testid="auto-image-expand-all-hint"]')).toHaveLength(2);
+    act(() => {
+      view.container.querySelectorAll<HTMLButtonElement>('[data-testid="auto-image-expand-btn"]')[0].click();
+    });
+    expect(view.container.querySelectorAll('[data-testid="auto-image-expand-btn"]')).toHaveLength(1);
+    expect(view.container.querySelectorAll('[data-testid="auto-image-expand-all-hint"]')).toHaveLength(0);
+
+    // Refresh resets all manually expanded images back to 3 collapsed with hints.
+    act(() => {
+      view.container.querySelector<HTMLButtonElement>('[data-testid="reader-header-more"]')!.click();
+    });
+    const refreshItem = Array.from(document.querySelectorAll<HTMLButtonElement>('button')).find(
+      (b) => b.textContent?.includes('重新整理推文'),
+    )!;
+    act(() => refreshItem.click());
+    expect(view.container.querySelectorAll('[data-testid="auto-image-expand-btn"]')).toHaveLength(3);
+
+    // Right-click (contextmenu) any collapsed button expands all temporarily + shows toast with 收合 without mutating autoLoadImages.
+    act(() => {
+      view.container
+        .querySelector<HTMLButtonElement>('[data-testid="auto-image-expand-btn"]')!
+        .click();
+    });
+    expect(view.container.querySelectorAll('[data-testid="auto-image-expand-btn"]')).toHaveLength(2);
+    act(() => {
+      view.container
+        .querySelector<HTMLButtonElement>('[data-testid="auto-image-expand-btn"]')!
+        .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    });
+    expect(view.container.querySelectorAll('[data-testid="auto-image-expand-btn"]')).toHaveLength(0);
+    const collapseToastBtn = document.querySelector<HTMLButtonElement>(
+      '[data-testid="reader-collapse-images-toast-btn"]',
+    )!;
+    expect(collapseToastBtn).not.toBeNull();
+    expect(JSON.parse(window.localStorage.getItem('minptt_state_v1') || '{}').settings.autoLoadImages).toBe(false);
+
+    // ArticleMoreSheet also exposes 收合本次展開的圖片 while expanded.
+    act(() => {
+      view.container.querySelector<HTMLButtonElement>('[data-testid="reader-header-more"]')!.click();
+    });
+    const moreCollapse = document.querySelector<HTMLButtonElement>(
+      '[data-testid="article-more-collapse-images"]',
+    )!;
+    expect(moreCollapse).not.toBeNull();
+    // Clicking it collapses ALL images (including previously manually expanded body1.jpg).
+    act(() => moreCollapse.click());
+    expect(view.container.querySelectorAll('[data-testid="auto-image-expand-btn"]')).toHaveLength(3);
+
+    // Re-expand all -> toast 收合 also collapses all.
+    act(() => {
+      view.container
+        .querySelector<HTMLButtonElement>('[data-testid="auto-image-expand-btn"]')!
+        .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    });
+    expect(view.container.querySelectorAll('[data-testid="auto-image-expand-btn"]')).toHaveLength(0);
+    act(() => {
+      document
+        .querySelector<HTMLButtonElement>('[data-testid="reader-collapse-images-toast-btn"]')!
+        .click();
+    });
+    expect(view.container.querySelectorAll('[data-testid="auto-image-expand-btn"]')).toHaveLength(3);
+
+    // External refreshResetSeq (e.g. desktop `r` shortcut) resets expansion.
+    act(() => {
+      view.container
+        .querySelector<HTMLButtonElement>('[data-testid="auto-image-expand-btn"]')!
+        .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    });
+    expect(view.container.querySelectorAll('[data-testid="auto-image-expand-btn"]')).toHaveLength(0);
+    view.rerender({ article, onRefresh, refreshResetSeq: 1 });
+    expect(view.container.querySelectorAll('[data-testid="auto-image-expand-btn"]')).toHaveLength(3);
+
+    // Inline error retry resets expansion.
+    act(() => {
+      view.container
+        .querySelector<HTMLButtonElement>('[data-testid="auto-image-expand-btn"]')!
+        .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    });
+    view.rerender({ article, onRefresh, refreshResetSeq: 1, error: '暫時連線失敗' });
+    const retryBtn = Array.from(view.container.querySelectorAll<HTMLButtonElement>('button')).find(
+      (b) => b.textContent?.trim() === '重試',
+    )!;
+    act(() => retryBtn.click());
+    expect(view.container.querySelectorAll('[data-testid="auto-image-expand-btn"]')).toHaveLength(3);
+
+    // Switch article with identical URLs -> resets expansion cleanly.
+    act(() => {
+      view.container
+        .querySelector<HTMLButtonElement>('[data-testid="auto-image-expand-btn"]')!
+        .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    });
+    view.rerender({ article: { ...article, id: 'M.1798372886.A.B81' }, onRefresh, refreshResetSeq: 1, error: null });
+    expect(view.container.querySelectorAll('[data-testid="auto-image-expand-btn"]')).toHaveLength(3);
+
+    // Unsafe/invalid image URLs do not count toward 長按全開 (1 valid + 1 unsafe -> no hint).
+    view.rerender({
+      article: {
+        ...article,
+        id: 'M.1798372886.A.B82',
+        lines: [
+          {
+            segments: [
+              { type: 'image', url: 'javascript:alert(1)', originalUrl: 'javascript:alert(1)' },
+            ],
+          },
+        ],
+      },
+      onRefresh,
+      refreshResetSeq: 1,
+      error: null,
+    });
+    expect(view.container.querySelectorAll('[data-testid="auto-image-expand-btn"]')).toHaveLength(1);
+    expect(view.container.querySelectorAll('[data-testid="auto-image-expand-all-hint"]')).toHaveLength(0);
+
+    // Inline-reply image under a deleted tombstone push IS counted (1 body + 1 tombstone inline reply = 2 -> hint shown).
+    view.rerender({
+      article: makeArticle(
+        [
+          makePush(1, {
+            isDeleted: true,
+            segments: [{ type: 'image', url: 'https://i.imgur.com/deleted.jpg', originalUrl: 'https://i.imgur.com/deleted.jpg' }],
+            inlineReplies: [
+              {
+                userId: 'op',
+                segments: [{ type: 'image', url: 'https://i.imgur.com/reply.jpg', originalUrl: 'https://i.imgur.com/reply.jpg' }],
+              } as never,
+            ],
+          }),
+        ],
+        {
+          id: 'M.1798372886.A.B83',
+          board: 'C_Chat',
+          lines: [
+            {
+              segments: [
+                { type: 'image', url: 'https://i.imgur.com/body-valid.jpg', originalUrl: 'https://i.imgur.com/body-valid.jpg' },
+              ],
+            },
+          ],
+        },
+      ),
+      onRefresh,
+      refreshResetSeq: 1,
+      error: null,
+    });
+    expect(view.container.querySelectorAll('[data-testid="auto-image-expand-all-hint"]')).toHaveLength(2);
+
+    view.unmount();
+  });
+
+  it('touch long-press on a collapsed image button expands all and suppresses trailing ghost click onto img (#80)', () => {
+    vi.useFakeTimers();
+    try {
+      window.localStorage.setItem(
+        'minptt_state_v1',
+        JSON.stringify({ settings: { autoLoadImages: false } }),
+      );
+      const article = makeArticle([], {
+        id: 'M.1798372886.A.B84',
+        board: 'C_Chat',
+        media: [
+          { url: 'https://i.imgur.com/t1.jpg', originalUrl: 'https://i.imgur.com/t1.jpg', type: 'image' } as never,
+          { url: 'https://i.imgur.com/t2.jpg', originalUrl: 'https://i.imgur.com/t2.jpg', type: 'image' } as never,
+        ],
+        lines: [
+          { segments: [{ type: 'image', url: 'https://i.imgur.com/t1.jpg', originalUrl: 'https://i.imgur.com/t1.jpg' }] },
+          { segments: [{ type: 'image', url: 'https://i.imgur.com/t2.jpg', originalUrl: 'https://i.imgur.com/t2.jpg' }] },
+        ],
+      });
+      const view = renderReader({ article });
+      const btn = view.container.querySelector<HTMLButtonElement>('[data-testid="auto-image-expand-btn"]')!;
+      const touchStart = new Event('touchstart', { bubbles: true, cancelable: true });
+      Object.defineProperty(touchStart, 'touches', { value: [{ clientX: 50, clientY: 50 }] });
+      act(() => {
+        btn.dispatchEvent(touchStart);
+        vi.advanceTimersByTime(500);
+      });
+      expect(view.container.querySelectorAll('[data-testid="auto-image-expand-btn"]')).toHaveLength(0);
+      expect(document.querySelector('[data-testid="reader-expand-all-images-toast"]')).not.toBeNull();
+
+      // Confirm `touchstart` bubbled into `scrollEl`, then simulate a 2nd-finger touchstart (must NOT
+      // drop the pending lift listener) and final finger lift on the detached `btn` after >2s.
+      expect(btn.isConnected).toBe(false);
+      const scrollEl = Array.from(view.container.querySelectorAll<HTMLElement>('div')).find(
+        (d) => d.style.overflowAnchor === 'none',
+      )!;
+      expect(scrollEl).not.toBeNull();
+      act(() => {
+        vi.advanceTimersByTime(1_000);
+        const secondFinger = new Event('touchstart', { bubbles: true, cancelable: true });
+        Object.defineProperty(secondFinger, 'touches', {
+          value: [{ clientX: 50, clientY: 50 }, { clientX: 120, clientY: 120 }],
+        });
+        window.dispatchEvent(secondFinger);
+        vi.advanceTimersByTime(1_500);
+        const touchEnd = new Event('touchend', { bubbles: true, cancelable: true });
+        Object.defineProperty(touchEnd, 'touches', { value: [] });
+        btn.dispatchEvent(touchEnd);
+      });
+      // Trailing synthetic click on expanded lightbox trigger must still be suppressed.
+      const lightboxBtn = view.container.querySelector<HTMLButtonElement>('button[aria-label="檢視圖片"]')!;
+      expect(lightboxBtn).not.toBeNull();
+      act(() => lightboxBtn.click());
+      expect(document.querySelector('[aria-label="關閉圖片預覽"]')).toBeNull();
+
+      // Verify `touchActiveRef`/`userInteractingRef` was released on detached lift:
+      // an above-viewport image finishing load must compensate `scrollEl.scrollTop` (400 -> 600).
+      Object.defineProperty(scrollEl, 'scrollHeight', { value: 3000, configurable: true });
+      Object.defineProperty(scrollEl, 'clientHeight', { value: 800, configurable: true });
+      scrollEl.scrollTop = 400;
+      const firstImg = view.container.querySelector<HTMLImageElement>('img')!;
+      expect(firstImg).not.toBeNull();
+      const wrapper = firstImg.closest<HTMLElement>('div.my-2')!;
+      expect(wrapper).not.toBeNull();
+      vi.spyOn(scrollEl, 'getBoundingClientRect').mockReturnValue({
+        top: 0, bottom: 800, left: 0, right: 390, width: 390, height: 800, x: 0, y: 0, toJSON: () => {},
+      });
+      vi.spyOn(wrapper, 'getBoundingClientRect').mockReturnValue({
+        top: -400, bottom: -200, left: 0, right: 390, width: 390, height: 200, x: 0, y: -400, toJSON: () => {},
+      });
+      Object.defineProperty(firstImg, 'naturalWidth', { value: 400, configurable: true });
+      Object.defineProperty(firstImg, 'naturalHeight', { value: 200, configurable: true });
+      act(() => {
+        firstImg.dispatchEvent(new Event('load'));
+      });
+      expect(scrollEl.scrollTop).toBe(600);
+
+      // Advance past ghost-click window, collapse via More sheet, then verify `img1` (which
+      // initiated the long-press) is NOT stuck with stale `longPressFiredRef` on subsequent taps/clicks.
+      act(() => vi.advanceTimersByTime(600));
+      act(() => {
+        view.container.querySelector<HTMLButtonElement>('[data-testid="reader-header-more"]')!.click();
+      });
+      act(() => {
+        document.querySelector<HTMLButtonElement>('[data-testid="article-more-collapse-images"]')!.click();
+      });
+      const remounted = view.container.querySelectorAll<HTMLButtonElement>('[data-testid="auto-image-expand-btn"]');
+      expect(remounted).toHaveLength(2);
+      // Expand img2 first so img1 drops to disabled (`canExpandAll = false`), then pure-touch tap img1.
+      act(() => remounted[1].click());
+      expect(view.container.querySelectorAll('[data-testid="auto-image-expand-btn"]')).toHaveLength(1);
+      const img1Again = view.container.querySelector<HTMLButtonElement>('[data-testid="auto-image-expand-btn"]')!;
+      const tapStart = new Event('touchstart', { bubbles: true, cancelable: true });
+      Object.defineProperty(tapStart, 'touches', { value: [{ clientX: 50, clientY: 50 }] });
+      const tapEnd = new Event('touchend', { bubbles: true, cancelable: true });
+      Object.defineProperty(tapEnd, 'touches', { value: [] });
+      act(() => {
+        img1Again.dispatchEvent(tapStart);
+        img1Again.dispatchEvent(tapEnd);
+        img1Again.click();
+      });
+      expect(view.container.querySelectorAll('[data-testid="auto-image-expand-btn"]')).toHaveLength(0);
+
+      // Refresh to collapse again, then right-click img1 directly (no touchstart) -> expands all immediately.
+      act(() => {
+        view.container.querySelector<HTMLButtonElement>('[data-testid="reader-header-more"]')!.click();
+      });
+      act(() => {
+        Array.from(document.querySelectorAll<HTMLButtonElement>('button'))
+          .find((b) => b.textContent?.includes('重新整理推文'))!
+          .click();
+      });
+      const img1Fresh = view.container.querySelector<HTMLButtonElement>('[data-testid="auto-image-expand-btn"]')!;
+      act(() => {
+        img1Fresh.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+      });
+      expect(view.container.querySelectorAll('[data-testid="auto-image-expand-btn"]')).toHaveLength(0);
+      view.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

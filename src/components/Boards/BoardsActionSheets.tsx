@@ -3,8 +3,11 @@ import {
   ArrowUpToLine,
   CheckCheck,
   CheckSquare,
+  Eye,
+  EyeOff,
   GripVertical,
   SeparatorHorizontal,
+  Star,
   Trash2,
   X,
 } from 'lucide-react';
@@ -45,6 +48,9 @@ export interface BoardActionSheetProps {
   addFavoriteSeparator: (anchorBoard: string | null, position: 'before' | 'after') => void | Promise<unknown>;
   toggleFavorite: (board: string) => void;
   closeActionSheet: () => void;
+  isFavoriteBoard?: boolean;
+  isBlocked?: boolean;
+  onToggleBlockBoard?: (board: string) => void;
 }
 
 export function BoardActionSheet({
@@ -66,26 +72,36 @@ export function BoardActionSheet({
   addFavoriteSeparator,
   toggleFavorite,
   closeActionSheet,
+  isFavoriteBoard = true,
+  isBlocked = false,
+  onToggleBlockBoard,
 }: BoardActionSheetProps) {
         const targetLower = actionSheetBoard.toLowerCase();
         const reorderableIdx = reorderableFavorites.findIndex(
           (b) => b.toLowerCase() === targetLower,
         );
         const boardIdx = favorites.findIndex((b) => b.toLowerCase() === targetLower);
-        if (favoriteTree ? reorderableIdx < 0 : boardIdx < 0) return null;
-        const boardName =
-          favoriteTree && reorderableIdx >= 0
+        if (isFavoriteBoard && (favoriteTree ? reorderableIdx < 0 : boardIdx < 0)) return null;
+        const boardName = isFavoriteBoard
+          ? favoriteTree && reorderableIdx >= 0
             ? reorderableFavorites[reorderableIdx]
-            : favorites[boardIdx];
+            : favorites[boardIdx]
+          : actionSheetBoard;
+        const isCurrentlyFavorite = boardIdx >= 0;
         const info = hotMap.get(boardName.toLowerCase()) ?? getDirectoryBoard(boardName);
         const displayName = info?.name || boardName;
-        const subtitle = info?.title || '自訂最愛看板';
-        const showMoveToTop = favoriteTree ? reorderableIdx > 0 : boardIdx > 0;
-        const showBatchReorder = reorderableFavorites.length > 1 || hasFavoriteSeparators;
+        const subtitle = info?.title || (isFavoriteBoard ? '自訂最愛看板' : 'PTT 看板');
+        const showMoveToTop = isFavoriteBoard && (favoriteTree ? reorderableIdx > 0 : boardIdx > 0);
+        const showBatchReorder =
+          isFavoriteBoard && (reorderableFavorites.length > 1 || hasFavoriteSeparators);
+        const showSeparators = isFavoriteBoard && canManageSeparators;
         const actionBoardMeta = boardLatestMeta[boardName.toLowerCase()];
         const actionBoardLatest = actionBoardMeta?.latest ?? null;
         const showMarkAllRead = Boolean(
-          showBoardUnread && actionBoardLatest && hasBoardUnread(boardName, actionBoardLatest),
+          isFavoriteBoard &&
+            showBoardUnread &&
+            actionBoardLatest &&
+            hasBoardUnread(boardName, actionBoardLatest),
         );
 
         return (
@@ -108,6 +124,11 @@ export function BoardActionSheet({
                     {info?.className && (
                       <span className="shrink-0 whitespace-nowrap rounded bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[0.6875rem] text-[var(--text-muted)]">
                         {info.className}
+                      </span>
+                    )}
+                    {isBlocked && (
+                      <span className="shrink-0 whitespace-nowrap rounded bg-amber-500/15 px-1.5 py-0.5 text-[0.6875rem] font-semibold text-amber-300">
+                        已隱藏
                       </span>
                     )}
                   </div>
@@ -173,7 +194,7 @@ export function BoardActionSheet({
                   </button>
                 )}
 
-                {canManageSeparators && (
+                {showSeparators && (
                   <div className="no-touch-callout flex min-h-[2.375rem] select-none items-center justify-between gap-2 rounded-xl px-3 py-1.5 text-sm font-medium text-[var(--text-primary)]">
                     <span className="flex min-w-0 items-center gap-2.5">
                       <SeparatorHorizontal className="h-4 w-4 shrink-0 text-[var(--text-secondary)]" />
@@ -209,9 +230,39 @@ export function BoardActionSheet({
                   </div>
                 )}
 
+                {onToggleBlockBoard && (
+                  <button
+                    type="button"
+                    data-testid="board-action-toggle-block"
+                    onClick={() => {
+                      onToggleBlockBoard(displayName);
+                      closeActionSheet();
+                    }}
+                    className={`no-touch-callout select-none ${SHEET_ACTION_ROW_CLASS} font-medium ${
+                      isBlocked ? 'text-[var(--accent-strong)]' : 'text-amber-300'
+                    }`}
+                  >
+                    {isBlocked ? (
+                      <>
+                        <Eye className="h-4 w-4 shrink-0" />
+                        取消隱藏此看板
+                      </>
+                    ) : (
+                      <>
+                        <EyeOff className="h-4 w-4 shrink-0" />
+                        隱藏此看板
+                      </>
+                    )}
+                  </button>
+                )}
+
                 <div
                   className={
-                    showMarkAllRead || showMoveToTop || showBatchReorder || canManageSeparators
+                    showMarkAllRead ||
+                    showMoveToTop ||
+                    showBatchReorder ||
+                    showSeparators ||
+                    Boolean(onToggleBlockBoard)
                       ? SHEET_ACTION_DIVIDER_CLASS
                       : ''
                   }
@@ -222,10 +273,23 @@ export function BoardActionSheet({
                       toggleFavorite(boardName);
                       closeActionSheet();
                     }}
-                    className={`no-touch-callout select-none ${SHEET_ACTION_ROW_DANGER_CLASS}`}
+                    className={`no-touch-callout select-none ${
+                      isCurrentlyFavorite
+                        ? SHEET_ACTION_ROW_DANGER_CLASS
+                        : `${SHEET_ACTION_ROW_CLASS} font-medium text-[var(--text-primary)]`
+                    }`}
                   >
-                    <Trash2 className="h-4 w-4 shrink-0" />
-                    移出我的最愛
+                    {isCurrentlyFavorite ? (
+                      <>
+                        <Trash2 className="h-4 w-4 shrink-0" />
+                        移出我的最愛
+                      </>
+                    ) : (
+                      <>
+                        <Star className="h-4 w-4 shrink-0 text-amber-400" />
+                        加入我的最愛
+                      </>
+                    )}
                   </button>
                 </div>
               </div>

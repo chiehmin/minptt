@@ -34,6 +34,7 @@ export const LAST_VISITED_BOARD_STORAGE_KEY = 'minptt_last_board_v1';
 export const LAST_READ_FLOORS_STORAGE_KEY = 'minptt_read_floors_v1';
 export const MAX_BLOCKED_AUTHORS = 500;
 export const MAX_BLOCKED_KEYWORDS = 200;
+export const MAX_BLOCKED_BOARDS = 200;
 
 export const FORBIDDEN_MAP_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
@@ -116,6 +117,7 @@ export const DEFAULT_STATE: PersistedState = {
   lastReadFloors: {},
   blockedAuthors: [],
   blockedKeywords: [],
+  blockedBoards: [],
   hiddenArticleKeys: [],
   hiddenPushKeys: [],
   settings: {
@@ -587,6 +589,9 @@ export function loadState(): PersistedState {
       lastReadFloors: cappedFloors,
       blockedAuthors: dedupeCaseInsensitive(parsed.blockedAuthors).slice(0, MAX_BLOCKED_AUTHORS),
       blockedKeywords: dedupeCaseInsensitive(parsed.blockedKeywords).slice(0, MAX_BLOCKED_KEYWORDS),
+      blockedBoards: dedupeCaseInsensitive(parsed.blockedBoards)
+        .filter((b) => isValidBoardName(b))
+        .slice(0, MAX_BLOCKED_BOARDS),
       hiddenArticleKeys: sanitizeHiddenKeys(parsed.hiddenArticleKeys),
       hiddenPushKeys: sanitizeHiddenKeys(parsed.hiddenPushKeys),
       settings: {

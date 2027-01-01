@@ -99,6 +99,9 @@ export function useLongPress({
     (e: React.TouchEvent) => {
       if (resetSuppressOnTouchStart) {
         suppressClickUntilRef.current = 0;
+        if (e.touches.length === 1) {
+          longPressFiredRef.current = false;
+        }
       }
       if (disabled || e.touches.length !== 1) {
         touchActiveRef.current = false;

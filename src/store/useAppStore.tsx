@@ -8,6 +8,7 @@ import React, {
   useState,
 } from 'react';
 import { Capacitor, SystemBars, SystemBarsStyle } from '@capacitor/core';
+import { isValidBoardName } from '../../shared/aid';
 import {
   flattenFavoriteBoards,
   type FavoriteBoardItem,
@@ -89,6 +90,7 @@ import {
   makePushKey,
   normalizeArticleKey,
   MAX_BLOCKED_AUTHORS,
+  MAX_BLOCKED_BOARDS,
   MAX_BLOCKED_KEYWORDS,
   MAX_BOARD_READ_WATERMARKS,
   MAX_HIDDEN_CONTENT_KEYS,
@@ -119,6 +121,7 @@ export {
   isBoardLatestArticleUnread,
   legacyFontSizeToScale,
   MAX_BLOCKED_AUTHORS,
+  MAX_BLOCKED_BOARDS,
   MAX_BLOCKED_KEYWORDS,
   MAX_BOARD_PUSH_THRESHOLD,
   MIN_BOARD_PUSH_THRESHOLD,
@@ -186,6 +189,9 @@ interface AppStoreValue extends PersistedState {
   isBlockedAuthor: (author: string) => boolean;
   addBlockedKeyword: (kw: string) => void;
   removeBlockedKeyword: (kw: string) => void;
+  addBlockedBoard: (board: string) => void;
+  removeBlockedBoard: (board: string) => void;
+  isBlockedBoard: (board: string) => boolean;
   hideArticle: (board: string, id: string) => void;
   unhideArticle: (board: string, id: string) => void;
   isHiddenArticle: (board: string, id: string) => boolean;
@@ -226,9 +232,11 @@ export interface AppReadingStateSlice {
 export interface AppModerationSlice {
   blockedAuthors: string[];
   blockedKeywords: string[];
+  blockedBoards: string[];
   hiddenArticleKeys: string[];
   hiddenPushKeys: string[];
   isBlockedAuthor: (author: string) => boolean;
+  isBlockedBoard: (board: string) => boolean;
   isHiddenArticle: (board: string, id: string) => boolean;
 }
 
@@ -256,6 +264,8 @@ export type AppStoreActionsSlice = Pick<
   | 'removeBlockedAuthor'
   | 'addBlockedKeyword'
   | 'removeBlockedKeyword'
+  | 'addBlockedBoard'
+  | 'removeBlockedBoard'
   | 'hideArticle'
   | 'unhideArticle'
   | 'hidePush'
@@ -1985,6 +1995,40 @@ export function AppStoreProvider({
     [blockedAuthorLowerSet],
   );
 
+  const addBlockedBoard = useCallback((board: string) => {
+    const clean = board.trim();
+    if (!clean || !isValidBoardName(clean)) return;
+    const lower = clean.toLowerCase();
+    setState((prev) => {
+      if (prev.blockedBoards.some((b) => b.toLowerCase() === lower)) return prev;
+      return {
+        ...prev,
+        blockedBoards: [clean, ...prev.blockedBoards].slice(0, MAX_BLOCKED_BOARDS),
+      };
+    });
+  }, []);
+
+  const removeBlockedBoard = useCallback((board: string) => {
+    const lower = board.trim().toLowerCase();
+    setState((prev) => {
+      const next = prev.blockedBoards.filter((b) => b.toLowerCase() !== lower);
+      return next.length === prev.blockedBoards.length ? prev : { ...prev, blockedBoards: next };
+    });
+  }, []);
+
+  const blockedBoardLowerSet = useMemo(
+    () => new Set(state.blockedBoards.map((b) => b.toLowerCase())),
+    [state.blockedBoards],
+  );
+
+  const isBlockedBoard = useCallback(
+    (board: string) => {
+      const lower = board.trim().toLowerCase();
+      return lower.length > 0 && blockedBoardLowerSet.has(lower);
+    },
+    [blockedBoardLowerSet],
+  );
+
   const addBlockedKeyword = useCallback((kw: string) => {
     const clean = kw.trim();
     if (!clean) return;
@@ -2232,17 +2276,21 @@ export function AppStoreProvider({
     () => ({
       blockedAuthors: state.blockedAuthors,
       blockedKeywords: state.blockedKeywords,
+      blockedBoards: state.blockedBoards,
       hiddenArticleKeys: state.hiddenArticleKeys,
       hiddenPushKeys: state.hiddenPushKeys,
       isBlockedAuthor,
+      isBlockedBoard,
       isHiddenArticle,
     }),
     [
       state.blockedAuthors,
       state.blockedKeywords,
+      state.blockedBoards,
       state.hiddenArticleKeys,
       state.hiddenPushKeys,
       isBlockedAuthor,
+      isBlockedBoard,
       isHiddenArticle,
     ],
   );
@@ -2271,6 +2319,8 @@ export function AppStoreProvider({
       removeBlockedAuthor,
       addBlockedKeyword,
       removeBlockedKeyword,
+      addBlockedBoard,
+      removeBlockedBoard,
       hideArticle,
       unhideArticle,
       hidePush,
@@ -2302,6 +2352,8 @@ export function AppStoreProvider({
       removeBlockedAuthor,
       addBlockedKeyword,
       removeBlockedKeyword,
+      addBlockedBoard,
+      removeBlockedBoard,
       hideArticle,
       unhideArticle,
       hidePush,

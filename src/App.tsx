@@ -3806,6 +3806,15 @@ function MinPttAppShell() {
     };
   }, []);
 
+  const [readerRefreshResetSeq, setReaderRefreshResetSeq] = useState(0);
+  const handleShortcutRefreshArticle = useCallback(
+    (board: string, articleId: string) => {
+      setReaderRefreshResetSeq((n) => n + 1);
+      return loadArticle(board, articleId, { refresh: true });
+    },
+    [loadArticle],
+  );
+
   useGlobalKeyboardShortcuts({
     articles,
     selectedArticle,
@@ -3822,6 +3831,7 @@ function MinPttAppShell() {
     articleListPaneRef,
     handleSelectArticle,
     loadArticle,
+    onRefreshArticle: handleShortcutRefreshArticle,
     loadBoard,
   });
 
@@ -4393,6 +4403,7 @@ function MinPttAppShell() {
                   initialJump={pendingArticleJump}
                   onConsumeInitialJump={handleConsumeInitialJump}
                   onRefresh={handleRefreshSelectedArticle}
+                  refreshResetSeq={readerRefreshResetSeq}
                   onBbsTailSync={handleCurrentArticleBbsTailSync}
                   onLiveModeChange={setLiveModeActive}
                   onPushCommitted={handleArticlePushCommitted}

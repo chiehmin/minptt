@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -32,6 +33,7 @@ import {
 import { fetchLinkPreview, getCachedLinkPreview } from '../../api/linkPreview';
 import { isNativeApp, openExternalUrl, saveImageNative } from '../../native/pttNative';
 import { prefersReducedMotion } from '../../lib/motion';
+import { useLongPress } from '../../hooks/useLongPress';
 import {
   SHEET_DISMISS_OUT_MS,
   SHEET_SNAP_BACK_MS,
@@ -226,12 +228,142 @@ export function formatCollapsedImageSource(originalUrl: string): string {
   }
 }
 
+export interface ImageExpandObserverValue {
+  /** Monotonic token (`articleKey:resetSeq`) used to clear manual expansions on article switch/refresh/collapse. */
+  resetKey: string;
+  onManualExpandChange: ((instanceId: string, expanded: boolean) => void) | null;
+  /** Non-null when >= 2 unexpanded images remain so long-press / right-click expands all temporarily. */
+  onExpandAll: ((source: 'touch' | 'contextmenu', touchHost?: HTMLElement | null) => void) | null;
+  onExpandAllTouchEnd?: () => void;
+  isGhostClickSuppressed?: () => boolean;
+}
+
+/**
+ * Optional observer letting `ArticleReader` track and reset manually expanded inline `AutoImage`
+ * instances when `autoLoadImages === false`, without threading callbacks through memoized rows.
+ */
+export const ImageExpandObserverContext = createContext<ImageExpandObserverValue | null>(null);
+
+/**
+ * Dedicated child owning `useLongPress` strictly while collapsed so unmounting when images
+ * expand discards all gesture refs (no stale `longPressFiredRef` after collapse) and skips
+ * gesture hooks completely on expanded/auto-loaded images.
+ */
+function CollapsedAutoImageButton({
+  sourceLabel,
+  canExpandAll,
+  onExpand,
+  onExpandAll,
+  onExpandAllTouchEnd,
+  isGhostClickSuppressed,
+  onMountRef,
+}: {
+  sourceLabel: string;
+  canExpandAll: boolean;
+  onExpand: () => void;
+  onExpandAll: ((source: 'touch' | 'contextmenu', touchHost?: HTMLElement | null) => void) | null;
+  onExpandAllTouchEnd: (() => void) | null;
+  isGhostClickSuppressed: (() => boolean) | null;
+  onMountRef: (node: HTMLElement | null) => void;
+}) {
+  const btnRef = useRef<HTMLButtonElement | null>(null);
+  const onExpandAllRef = useRef(onExpandAll);
+  onExpandAllRef.current = onExpandAll;
+  const onExpandAllTouchEndRef = useRef(onExpandAllTouchEnd);
+  onExpandAllTouchEndRef.current = onExpandAllTouchEnd;
+  const isGhostSuppressedRef = useRef(isGhostClickSuppressed);
+  isGhostSuppressedRef.current = isGhostClickSuppressed;
+  const handleLongPressExpandAll = useCallback((source: 'touch' | 'contextmenu') => {
+    onExpandAllRef.current?.(source, btnRef.current);
+  }, []);
+  const handleLongPressTouchEnd = useCallback(() => {
+    onExpandAllTouchEndRef.current?.();
+  }, []);
+  const checkExternalGhost = useCallback(
+    () => Boolean(isGhostSuppressedRef.current?.()),
+    [],
+  );
+  const { consumeSuppressedClick, ...longPressDomProps } = useLongPress({
+    disabled: !canExpandAll,
+    resetSuppressOnTouchStart: true,
+    handleTouchContextMenu: false,
+    isExternalGhostClickSuppressed: checkExternalGhost,
+    onOpen: handleLongPressExpandAll,
+    onLongPressTouchEnd: handleLongPressTouchEnd,
+  });
+  const setButtonRef = useCallback(
+    (node: HTMLButtonElement | null) => {
+      btnRef.current = node;
+      onMountRef(node);
+    },
+    [onMountRef],
+  );
+
+  return (
+    <button
+      ref={setButtonRef}
+      type="button"
+      data-testid="auto-image-expand-btn"
+      data-no-long-press="true"
+      {...longPressDomProps}
+      onClick={(e) => {
+        if (consumeSuppressedClick() || isGhostSuppressedRef.current?.()) {
+          e.preventDefault();
+          return;
+        }
+        onExpand();
+      }}
+      aria-label={canExpandAll ? '點擊展開圖片，長按或右鍵展開本篇全部圖片' : '點擊展開圖片'}
+      title={
+        canExpandAll
+          ? sourceLabel
+            ? `${sourceLabel}（長按或右鍵展開本篇全部圖片）`
+            : '長按或右鍵展開本篇全部圖片'
+          : sourceLabel || undefined
+      }
+      className="no-touch-callout my-1.5 flex min-h-[2.75rem] w-full max-w-full select-none items-center gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-left text-xs font-medium text-[var(--text-primary)] transition-[border-color,color,background-color] hover:border-[var(--accent)] active:scale-[0.99] @[30rem]/reader:w-auto @[30rem]/reader:min-w-[16rem]"
+    >
+      <span
+        aria-hidden="true"
+        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent-strong)]"
+      >
+        <ImageIcon className="h-3.5 w-3.5" />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="flex flex-wrap items-baseline justify-between gap-x-2">
+          <span className="font-semibold leading-tight text-[var(--text-primary)]">
+            點擊展開圖片
+          </span>
+          {canExpandAll && (
+            <span
+              data-testid="auto-image-expand-all-hint"
+              className="shrink-0 whitespace-nowrap text-[0.6875rem] font-medium leading-tight text-[var(--text-muted)]"
+            >
+              長按全開
+            </span>
+          )}
+        </span>
+        {sourceLabel && (
+          <span
+            data-testid="auto-image-source-url"
+            className="mt-0.5 block truncate text-[0.6875rem] font-normal leading-tight text-[var(--text-muted)]"
+          >
+            {sourceLabel}
+          </span>
+        )}
+      </span>
+    </button>
+  );
+}
+
 interface AutoImageProps {
   url: string;
   originalUrl: string;
   autoLoad: boolean;
   onOpenLightbox: (url: string) => void;
   compact?: boolean;
+  /** Set `false` for short-URL `LinkPreviewCard` direct-image fallbacks so they don't skew `seg.type === 'image'` counts. */
+  countForBulkExpand?: boolean;
 }
 
 export function AutoImage({
@@ -240,9 +372,12 @@ export function AutoImage({
   autoLoad,
   onOpenLightbox,
   compact = false,
+  countForBulkExpand = true,
 }: AutoImageProps) {
+  const expandCtx = useContext(ImageExpandObserverContext);
+  const resetKey = expandCtx?.resetKey ?? '';
   const cacheKey = makeImageCacheKey(url, originalUrl);
-  const stateKey = `${cacheKey}\0${autoLoad ? '1' : '0'}`;
+  const stateKey = `${cacheKey}\0${autoLoad ? '1' : '0'}\0${resetKey}`;
   const [imgState, setImgState] = useState(() => ({
     key: stateKey,
     expanded: autoLoad,
@@ -250,11 +385,42 @@ export function AutoImage({
     failed: false,
     loaded: false,
   }));
+  if (imgState.key !== stateKey) {
+    setImgState({
+      key: stateKey,
+      expanded: autoLoad,
+      candidateIdx: 0,
+      failed: false,
+      loaded: false,
+    });
+  }
   const activeState =
     imgState.key === stateKey
       ? imgState
       : { key: stateKey, expanded: autoLoad, candidateIdx: 0, failed: false, loaded: false };
   const { expanded, candidateIdx, failed, loaded } = activeState;
+  const instanceId = useId();
+  const expandObserverRef = useRef(expandCtx?.onManualExpandChange ?? null);
+  expandObserverRef.current = expandCtx?.onManualExpandChange ?? null;
+  const reportedExpandedRef = useRef(false);
+  const shouldReportManual = Boolean(expanded && !autoLoad && countForBulkExpand);
+  useEffect(() => {
+    if (shouldReportManual && !reportedExpandedRef.current) {
+      reportedExpandedRef.current = true;
+      expandObserverRef.current?.(instanceId, true);
+    } else if (!shouldReportManual && reportedExpandedRef.current) {
+      reportedExpandedRef.current = false;
+      expandObserverRef.current?.(instanceId, false);
+    }
+  }, [shouldReportManual, instanceId]);
+  useEffect(() => {
+    return () => {
+      if (reportedExpandedRef.current) {
+        reportedExpandedRef.current = false;
+        expandObserverRef.current?.(instanceId, false);
+      }
+    };
+  }, [instanceId]);
   const imgRef = useRef<HTMLImageElement | null>(null);
   const setExpanded = useCallback(
     (next: boolean) =>
@@ -391,31 +557,17 @@ export function AutoImage({
     const sourceLabel = formatCollapsedImageSource(
       safeOriginalUrl ? originalUrl : activeImgUrl || originalUrl,
     );
+    const canExpandAll = Boolean(!autoLoad && countForBulkExpand && expandCtx?.onExpandAll);
     return (
-      <button
-        ref={setWrapperEl}
-        type="button"
-        data-testid="auto-image-expand-btn"
-        onClick={() => setExpanded(true)}
-        title={sourceLabel || undefined}
-        className="my-1 inline-flex min-h-[2.25rem] max-w-full items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-left text-xs font-medium text-[var(--text-secondary)] transition-[border-color,color,background-color] hover:border-[var(--accent)] hover:text-[var(--text-primary)]"
-      >
-        <ImageIcon className="h-3.5 w-3.5 shrink-0 text-[var(--accent-strong)]" />
-        <span className="shrink-0">點擊展開圖片</span>
-        {sourceLabel && (
-          <>
-            <span aria-hidden="true" className="shrink-0 text-[var(--text-muted)] opacity-60">
-              ·
-            </span>
-            <span
-              data-testid="auto-image-source-url"
-              className="min-w-0 truncate font-normal text-[var(--text-muted)]"
-            >
-              {sourceLabel}
-            </span>
-          </>
-        )}
-      </button>
+      <CollapsedAutoImageButton
+        sourceLabel={sourceLabel}
+        canExpandAll={canExpandAll}
+        onExpand={() => setExpanded(true)}
+        onExpandAll={canExpandAll ? (expandCtx?.onExpandAll ?? null) : null}
+        onExpandAllTouchEnd={expandCtx?.onExpandAllTouchEnd ?? null}
+        isGhostClickSuppressed={expandCtx?.isGhostClickSuppressed ?? null}
+        onMountRef={setWrapperEl}
+      />
     );
   }
 
@@ -822,6 +974,7 @@ export function LinkPreviewCard({
         autoLoad={false}
         onOpenLightbox={openPreviewTarget}
         compact={compact}
+        countForBulkExpand={false}
       />
     );
   }

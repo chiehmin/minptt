@@ -75,7 +75,7 @@ import {
   getReaderWidthClass,
 } from '../../lib/pushColorClasses';
 import { buildSameIpGroups, EMPTY_SAME_IP_GROUPS, splitPushIpAndTime } from '../../lib/pushSameIp';
-import { ImageLightbox, ScrollAnchorContext } from './MediaWidgets';
+import { ImageExpandObserverContext, ImageLightbox, ScrollAnchorContext } from './MediaWidgets';
 import { ReportContentModal } from '../Moderation/ReportContentModal';
 import type { ReportContentTarget } from '../../lib/legalLinks';
 import { PUSH_LONG_PRESS_GHOST_CLICK_MS } from './usePushRowLongPress';
@@ -173,6 +173,8 @@ export type { ArticlePreviewMeta, OptimisticPushEntry, PushLinkPreviewEntry };
 
 const EMPTY_PUSH_LINK_PREVIEWS: ReadonlyMap<number, PushLinkPreviewEntry> = new Map();
 
+const EMPTY_EXPANDED_IMAGE_IDS: ReadonlySet<string> = new Set();
+
 interface ArticleReaderProps {
   article: ArticleDetail | null;
   /** Optional known summary metadata shown immediately while fetching full article HTML. */
@@ -192,6 +194,8 @@ interface ArticleReaderProps {
   swipeBackHost?: SwipeBackHost;
   onBack?: () => void;
   onRefresh: () => void;
+  /** Monotonic counter incremented on external explicit refresh (e.g. desktop `r` shortcut) to reset temporary image expansion. */
+  refreshResetSeq?: number;
   /** Optional BBS tail push sync fallback / 2nd-tap / long-press in live-bottom-footer. */
   onBbsTailSync?: () => Promise<{ addedCount: number; updatedInlineReplies: number }>;
   /** Optional parent-owned real-time PTT long-polling controller (`bbs.js` protocol). */
@@ -237,6 +241,7 @@ export const ArticleReader = React.memo(function ArticleReader({
   swipeBackHost,
   onBack,
   onRefresh,
+  refreshResetSeq = 0,
   onBbsTailSync,
   onLiveModeChange,
   onPushCommitted,
@@ -324,6 +329,30 @@ export const ArticleReader = React.memo(function ArticleReader({
   const [highlightCursor, setHighlightCursor] = useState(0);
   const highlightCursorRef = useRef(highlightCursor);
   highlightCursorRef.current = highlightCursor;
+  const [expandImagesOverride, setExpandImagesOverride] = useState(false);
+  const expandImagesOverrideRef = useRef(expandImagesOverride);
+  expandImagesOverrideRef.current = expandImagesOverride;
+  const expandTouchEndCleanupRef = useRef<(() => void) | null>(null);
+  const [imageResetSeq, setImageResetSeq] = useState(0);
+  const [manuallyExpandedImgIds, setManuallyExpandedImgIds] =
+    useState<ReadonlySet<string>>(EMPTY_EXPANDED_IMAGE_IDS);
+  const resetArticleImageExpansion = useCallback(() => {
+    expandTouchEndCleanupRef.current?.();
+    if (expandImagesOverrideRef.current) {
+      dismissScopedReaderToast();
+    }
+    setExpandImagesOverride(false);
+    setManuallyExpandedImgIds(EMPTY_EXPANDED_IMAGE_IDS);
+    setImageResetSeq((n) => n + 1);
+  }, [dismissScopedReaderToast]);
+  useEffect(() => () => expandTouchEndCleanupRef.current?.(), []);
+  const prevRefreshResetSeqRef = useRef(refreshResetSeq);
+  useEffect(() => {
+    if (prevRefreshResetSeqRef.current !== refreshResetSeq) {
+      prevRefreshResetSeqRef.current = refreshResetSeq;
+      resetArticleImageExpansion();
+    }
+  }, [refreshResetSeq, resetArticleImageExpansion]);
   const [readerSearchOpen, setReaderSearchOpen] = useState(false);
   const [readerSearchMode, setReaderSearchMode] = useState<ReaderSearchMode>('content');
   const [readerSearchDraft, setReaderSearchDraft] = useState('');
@@ -393,7 +422,7 @@ export const ArticleReader = React.memo(function ArticleReader({
   const [pushUserSheet, setPushUserSheet] = useState<PushUserSheetTarget | null>(null);
   const pushUserSheetRef = useRef(pushUserSheet);
   pushUserSheetRef.current = pushUserSheet;
-  const { arm: armGhostClickGuard } = useGhostClickGuard();
+  const { arm: armGhostClickGuard, isSuppressed: isGhostClickSuppressed } = useGhostClickGuard();
   const [showAuthorMenu, setShowAuthorMenu] = useState(false);
   const [showMoreMenu, setShowMoreMenu] = useState(false);
   const [moreMenuAnchor, setMoreMenuAnchor] = useState<'bottom' | 'header'>('header');
@@ -1121,6 +1150,7 @@ export const ArticleReader = React.memo(function ArticleReader({
   const {
     blockedAuthors,
     isBlockedAuthor,
+    isBlockedBoard,
     hiddenPushKeys,
     isHiddenArticle,
   } = useAppModeration();
@@ -1128,6 +1158,7 @@ export const ArticleReader = React.memo(function ArticleReader({
     toggleBookmark,
     addBlockedAuthor,
     removeBlockedAuthor,
+    removeBlockedBoard,
     hideArticle,
     unhideArticle,
     hidePush,
@@ -1151,9 +1182,10 @@ export const ArticleReader = React.memo(function ArticleReader({
 
   const handlePtrRefresh = useCallback(() => {
     clearPostPushTimers();
+    resetArticleImageExpansion();
     setPtrRefreshing(true);
     onRefresh();
-  }, [clearPostPushTimers, onRefresh]);
+  }, [clearPostPushTimers, resetArticleImageExpansion, onRefresh]);
 
   useEffect(() => {
     if (!ptrRefreshing) return;
@@ -1318,6 +1350,8 @@ export const ArticleReader = React.memo(function ArticleReader({
     };
     setBottomRefreshing(true);
     setBottomFeedback(null);
+    // Intentionally preserves `expandImagesOverride` — bottom pull-up only checks for new tail
+    // pushes, and collapsing already-expanded images above the viewport would disrupt reading.
     onRefresh();
 
     if (bottomRefreshFallbackTimerRef.current) {
@@ -1870,6 +1904,9 @@ export const ArticleReader = React.memo(function ArticleReader({
       setFilterIp(null);
       setHighlightUserId(null);
       setHighlightCursor(0);
+      setExpandImagesOverride(false);
+      setManuallyExpandedImgIds(EMPTY_EXPANDED_IMAGE_IDS);
+      expandTouchEndCleanupRef.current?.();
       resetReaderSearchState();
       setPushUserSheet(null);
       setShowAuthorMenu(false);
@@ -1945,6 +1982,9 @@ export const ArticleReader = React.memo(function ArticleReader({
       setFilterIp(null);
       setHighlightUserId(null);
       setHighlightCursor(0);
+      setExpandImagesOverride(false);
+      setManuallyExpandedImgIds(EMPTY_EXPANDED_IMAGE_IDS);
+      expandTouchEndCleanupRef.current?.();
       resetReaderSearchState();
       setPushUserSheet(null);
       setShowAuthorMenu(false);
@@ -2243,6 +2283,162 @@ export const ArticleReader = React.memo(function ArticleReader({
     () => new Set(highlightedPushIndices),
     [highlightedPushIndices],
   );
+
+  useEffect(() => {
+    if (settings.autoLoadImages) {
+      expandTouchEndCleanupRef.current?.();
+      if (expandImagesOverrideRef.current) {
+        dismissScopedReaderToast();
+      }
+      setExpandImagesOverride(false);
+      setManuallyExpandedImgIds(EMPTY_EXPANDED_IMAGE_IDS);
+    }
+  }, [settings.autoLoadImages, dismissScopedReaderToast]);
+
+  const effectiveAutoLoadImages = settings.autoLoadImages || expandImagesOverride;
+
+  const handleManualImageExpandChange = useCallback((instanceId: string, expanded: boolean) => {
+    setManuallyExpandedImgIds((prev) => {
+      if (expanded) {
+        if (prev.has(instanceId)) return prev;
+        const next = new Set(prev);
+        next.add(instanceId);
+        return next;
+      }
+      if (!prev.has(instanceId)) return prev;
+      if (prev.size === 1) return EMPTY_EXPANDED_IMAGE_IDS;
+      const next = new Set(prev);
+      next.delete(instanceId);
+      return next;
+    });
+  }, []);
+
+  const totalVisibleImageCount = useMemo(() => {
+    if (settings.autoLoadImages || !article || isCurrentArticleHidden) return 0;
+    let count = 0;
+    const countSegs = (segs: readonly { type: string; url?: string; originalUrl?: string }[]) => {
+      for (let i = 0; i < segs.length; i++) {
+        const seg = segs[i];
+        if (
+          seg.type === 'image' &&
+          getImageFallbackCandidates(seg.url ?? '', seg.originalUrl ?? '').length > 0
+        ) {
+          count++;
+        }
+      }
+    };
+    if (!boardMode) {
+      for (let i = 0; i < article.lines.length; i++) {
+        countSegs(article.lines[i].segments);
+      }
+    }
+    for (let i = 0; i < filteredPushes.length; i++) {
+      const p = filteredPushes[i];
+      if (!p.isDeleted && !p.isRemoved) {
+        if (p.commentLines && p.commentLines.length > 0) {
+          for (let j = 0; j < p.commentLines.length; j++) countSegs(p.commentLines[j].segments);
+        } else {
+          countSegs(p.segments);
+        }
+      }
+      if (p.inlineReplies && p.inlineReplies.length > 0) {
+        for (let j = 0; j < p.inlineReplies.length; j++) countSegs(p.inlineReplies[j].segments);
+      }
+    }
+    return count;
+  }, [settings.autoLoadImages, article, isCurrentArticleHidden, boardMode, filteredPushes]);
+
+  const unexpandedImageCount = Math.max(0, totalVisibleImageCount - manuallyExpandedImgIds.size);
+  const canExpandAllImages =
+    !settings.autoLoadImages && !expandImagesOverride && unexpandedImageCount >= 2;
+
+  const handleExpandAllImages = useCallback(
+    (source: 'touch' | 'contextmenu', touchHost?: HTMLElement | null) => {
+      if (source === 'touch') {
+        clearWindowSelection();
+        armGhostClickGuard(2_000);
+        // The collapsed <button> detaches immediately as images expand; per W3C Touch Events,
+        // `touchend`/`touchcancel` for that active touch stays on the detached subtree and never
+        // reaches `window` capture, so attach directly to `touchHost` (with `window` fallback).
+        const cleanupPendingTouchEnd = () => {
+          touchHost?.removeEventListener('touchend', onLift, true);
+          touchHost?.removeEventListener('touchcancel', onLift, true);
+          window.removeEventListener('touchend', onLift, true);
+          window.removeEventListener('touchcancel', onLift, true);
+          window.removeEventListener('touchstart', onNextTouchStart, true);
+          if (expandTouchEndCleanupRef.current === cleanupPendingTouchEnd) {
+            expandTouchEndCleanupRef.current = null;
+          }
+          // Release the orphaned scrollEl/window touch-interaction latch when `touchHost` detached
+          // mid-touch so `touchend` won't leave `touchActiveRef`/`userInteractingRef` stuck `true`
+          // and suppress above-viewport image scroll-anchor compensation or Live Mode auto-scroll.
+          if (touchHost && !touchHost.isConnected) {
+            if (pointerActiveRef.current) {
+              touchActiveRef.current = false;
+            } else {
+              resetUserInteraction();
+            }
+          }
+        };
+        const onNextTouchStart = (ev: TouchEvent) => {
+          if (ev.touches && ev.touches.length > 1) return;
+          cleanupPendingTouchEnd();
+        };
+        const onLift = (ev: TouchEvent) => {
+          if (ev.touches && ev.touches.length > 0) return;
+          if (ev.cancelable) ev.preventDefault();
+          cleanupPendingTouchEnd();
+          armGhostClickGuard(PUSH_LONG_PRESS_GHOST_CLICK_MS);
+        };
+        expandTouchEndCleanupRef.current?.();
+        expandTouchEndCleanupRef.current = cleanupPendingTouchEnd;
+        touchHost?.addEventListener('touchend', onLift, { capture: true, passive: false });
+        touchHost?.addEventListener('touchcancel', onLift, { capture: true, passive: false });
+        window.addEventListener('touchend', onLift, { capture: true, passive: false });
+        window.addEventListener('touchcancel', onLift, { capture: true, passive: false });
+        window.addEventListener('touchstart', onNextTouchStart, true);
+      }
+      setManuallyExpandedImgIds(EMPTY_EXPANDED_IMAGE_IDS);
+      setExpandImagesOverride(true);
+      showScopedReaderToast({
+        kind: 'info',
+        text: '已展開本篇全部圖片（僅限本次閱讀）',
+        actionLabel: '收合',
+        actionTestId: 'reader-collapse-images-toast-btn',
+        onAction: resetArticleImageExpansion,
+        testId: 'reader-expand-all-images-toast',
+        durationMs: 4_200,
+      });
+    },
+    [armGhostClickGuard, resetArticleImageExpansion, resetUserInteraction, showScopedReaderToast],
+  );
+
+  const handleExpandAllTouchEnd = useCallback(() => {
+    expandTouchEndCleanupRef.current?.();
+    clearWindowSelection();
+    armGhostClickGuard(PUSH_LONG_PRESS_GHOST_CLICK_MS);
+  }, [armGhostClickGuard]);
+
+  const imageExpandObserver = useMemo(() => {
+    if (settings.autoLoadImages) return null;
+    return {
+      resetKey: `${articleKey}:${imageResetSeq}`,
+      onManualExpandChange: expandImagesOverride ? null : handleManualImageExpandChange,
+      onExpandAll: canExpandAllImages ? handleExpandAllImages : null,
+      onExpandAllTouchEnd: handleExpandAllTouchEnd,
+      isGhostClickSuppressed,
+    };
+  }, [
+    settings.autoLoadImages,
+    articleKey,
+    imageResetSeq,
+    expandImagesOverride,
+    handleManualImageExpandChange,
+    canExpandAllImages,
+    handleExpandAllImages,
+    handleExpandAllTouchEnd,
+    isGhostClickSuppressed,
+  ]);
 
   const highlightCount = highlightedPushIndices.length;
   const safeHighlightCursor =
@@ -3940,8 +4136,9 @@ export const ArticleReader = React.memo(function ArticleReader({
 
   const handleMobileRefresh = useCallback(() => {
     clearPostPushTimers();
+    resetArticleImageExpansion();
     onRefresh();
-  }, [clearPostPushTimers, onRefresh]);
+  }, [clearPostPushTimers, resetArticleImageExpansion, onRefresh]);
 
   const handleScrollTop = useCallback(() => {
     cancelActiveScrollAnchor();
@@ -4563,6 +4760,7 @@ export const ArticleReader = React.memo(function ArticleReader({
 
         {/* Scrollable Content (Pull-to-Refresh for pushes) */}
         <ScrollAnchorContext.Provider value={scrollAnchorContextValue}>
+        <ImageExpandObserverContext.Provider value={imageExpandObserver}>
         <div
           ref={setScrollEl}
           style={{ overflowAnchor: 'none' }}
@@ -4819,7 +5017,10 @@ export const ArticleReader = React.memo(function ArticleReader({
                   <span>{error}</span>
                   <button
                     type="button"
-                    onClick={onRefresh}
+                    onClick={() => {
+                      resetArticleImageExpansion();
+                      onRefresh();
+                    }}
                     className="shrink-0 rounded-lg bg-rose-500/20 px-2.5 py-1 font-semibold hover:bg-rose-500/30"
                   >
                     重試
@@ -4839,6 +5040,29 @@ export const ArticleReader = React.memo(function ArticleReader({
                   </span>
                   <span className="shrink-0 font-bold text-emerald-400">跳至新推文 ↓</span>
                 </button>
+              )}
+
+              {/* Non-blocking notice when opening an article from a hidden board (#79) */}
+              {isBlockedBoard(article.board) && (
+                <div
+                  data-testid="reader-blocked-board-banner"
+                  className="mb-3 flex items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-300"
+                >
+                  <span className="inline-flex min-w-0 items-center gap-1.5">
+                    <EyeOff className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span className="truncate">
+                      此文章位於已隱藏看板 <strong>{article.board}</strong>，仍可繼續閱讀
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="reader-blocked-board-unblock"
+                    onClick={() => removeBlockedBoard(article.board)}
+                    className="shrink-0 rounded-lg bg-amber-500/20 px-2.5 py-1 text-[0.6875rem] font-semibold text-amber-200 transition hover:bg-amber-500/30 active:scale-95"
+                  >
+                    解除隱藏
+                  </button>
+                </div>
               )}
 
               {/* Article Header Card */}
@@ -4960,7 +5184,7 @@ export const ArticleReader = React.memo(function ArticleReader({
                 truncatedWarning={article.truncatedWarning}
                 boardMode={boardMode}
                 boardModeZoomed={boardModeZoomed}
-                autoLoadImages={settings.autoLoadImages}
+                autoLoadImages={effectiveAutoLoadImages}
                 showLinkPreviews={settings.showLinkPreviews}
                 onToggleBoardZoom={handleToggleBoardZoom}
                 onOpenLightbox={openLightboxByUrl}
@@ -5397,7 +5621,7 @@ export const ArticleReader = React.memo(function ArticleReader({
                   {/* Memoized, Incrementally Rendered Push Items */}
                   <div
                     data-testid="push-list-container"
-                    className="divide-y divide-[var(--border-subtle)]"
+                    className="divide-y divide-[var(--border-subtle)]/75"
                   >
                   {filteredPushes.length === 0 ? (
                     <div className="py-10 text-center text-xs text-[var(--text-muted)]">
@@ -5483,7 +5707,7 @@ export const ArticleReader = React.memo(function ArticleReader({
                             )}
                             pushColorStyle={pushColorStyle}
                             canManageOwnComment={canManageOwnComment}
-                            autoLoadImages={settings.autoLoadImages}
+                            autoLoadImages={effectiveAutoLoadImages}
                             linkPreviewUrls={pushLinkPreviews?.body}
                             inlineReplyLinkPreviewUrls={pushLinkPreviews?.inlineReplies}
                             onSelectUser={handleSelectPushUser}
@@ -5695,6 +5919,7 @@ export const ArticleReader = React.memo(function ArticleReader({
             </article>
           )}
         </div>
+        </ImageExpandObserverContext.Provider>
         </ScrollAnchorContext.Provider>
 
         {/* Floating Pills above QuickPushBar (Floor Return + Live-Mode New Pushes) */}
@@ -5820,9 +6045,15 @@ export const ArticleReader = React.memo(function ArticleReader({
           onSearchInArticle={canSearchArticle ? openReaderSearch : undefined}
           onSearchInBoard={onSearchInBoard}
           onOpenLightbox={() => setLightboxIdx(0)}
+          onCollapseExpandedImages={
+            !settings.autoLoadImages && expandImagesOverride && totalVisibleImageCount > 0
+              ? resetArticleImageExpansion
+              : undefined
+          }
           onToggleBoardMode={handleToggleBoardMode}
           onRefresh={() => {
             clearPostPushTimers();
+            resetArticleImageExpansion();
             onRefresh();
           }}
           onCopyAid={() => void handleCopyAid()}

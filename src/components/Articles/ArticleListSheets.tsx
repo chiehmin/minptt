@@ -713,21 +713,21 @@ export function BoardSearchSheet({
       onClose={onClose}
       swipe={sheetSwipe}
       flush
+      portal
+      keyboardMode="lift"
       maxWidthClass="max-w-none"
-      backdropClassName="bg-black/55 backdrop-blur-xs"
+      maxHeightClass="max-h-[calc(100%-var(--keyboard-height,0px)-env(safe-area-inset-top,0px)-1.5rem)]"
+      backdropClassName="bg-black/55"
       overlayClassName="sm:items-end sm:p-0"
       panelClassName="sm:rounded-t-3xl sm:rounded-b-none sm:border-x-0 sm:border-b-0 sm:pb-sheet-safe!"
       grabberClassName="sm:flex"
     >
-      <div
-        {...sheetSwipe.handleProps}
-        className="min-h-0 flex-1 overflow-y-auto px-4 pt-0.5 pb-2.5"
-      >
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-0.5 pb-2.5">
         <div>
           <div className="mb-1.5 flex items-center justify-between text-[0.6875rem] font-semibold text-[var(--text-muted)]">
             <span>推數與快捷</span>
           </div>
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1 sm:gap-1.5">
             {recommendPresets.map((threshold) => {
               const isBoom = threshold === 100;
               const isActive =
@@ -740,7 +740,7 @@ export function BoardSearchSheet({
                   type="button"
                   aria-pressed={isActive}
                   onClick={() => onSelectRecommend(threshold)}
-                  className={`inline-flex min-h-[2rem] items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-semibold transition active:scale-95 ${
+                  className={`inline-flex min-h-[2rem] items-center gap-0.5 rounded-full border px-2 py-1 text-[0.6875rem] font-semibold whitespace-nowrap transition active:scale-95 ${
                     isBoom
                       ? isActive
                         ? 'border-rose-600 bg-rose-600 text-white'
@@ -757,8 +757,9 @@ export function BoardSearchSheet({
             })}
             <button
               type="button"
+              onMouseDown={(e) => e.preventDefault()}
               onClick={() => onInsertPrefix('author:')}
-              className="font-mono-num inline-flex min-h-[2rem] items-center rounded-lg border border-[var(--border-subtle)] bg-transparent px-2.5 py-1 text-[0.6875rem] font-semibold text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] active:scale-95"
+              className="font-mono-num inline-flex min-h-[2rem] items-center rounded-lg border border-[var(--border-subtle)] bg-transparent px-2 py-1 text-[0.65625rem] font-semibold whitespace-nowrap text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] active:scale-95"
             >
               author:
             </button>
@@ -823,13 +824,13 @@ export function BoardSearchSheet({
             enterKeyHint="search"
             value={value}
             onChange={(e) => onChange(e.target.value)}
-            autoFocus={isVisible}
-            placeholder={`搜尋 ${board} 標題、author:ID、#AID…`}
+            placeholder={`搜尋 ${board}、author:ID 或 #AID`}
             className="h-10 w-full rounded-full border-[1.5px] border-[var(--accent)] bg-[var(--bg-app)] pr-9 pl-9 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
           />
           {hasDraft && (
             <button
               type="button"
+              onMouseDown={(e) => e.preventDefault()}
               onClick={onClearDraft}
               aria-label="清空搜尋輸入"
               className="absolute top-1/2 right-1.5 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full bg-[var(--bg-elevated)] text-[var(--text-muted)] transition hover:text-[var(--text-primary)]"

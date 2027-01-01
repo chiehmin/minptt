@@ -1884,23 +1884,29 @@ describe('ArticleList filters, search presets, #AID/URL jump, Escape, Over-18 & 
       )!;
       expect(trigger).not.toBeNull();
       expect(trigger.textContent).toContain('搜尋或分類…');
-      expect(view.container.querySelector('[data-testid="board-search-sheet"]')).toBeNull();
+      expect(document.querySelector('[data-testid="board-search-sheet"]')).toBeNull();
 
-      // 2. Tapping trigger opens BoardSearchSheet with static Stock categories and focuses input
+      // 2. Tapping trigger opens portaled BoardSearchSheet with static Stock categories and focuses input
       act(() => trigger.click());
-      const sheet = view.container.querySelector<HTMLElement>('[data-testid="board-search-sheet"]')!;
+      const sheet = document.querySelector<HTMLElement>('[data-testid="board-search-sheet"]')!;
       expect(sheet).not.toBeNull();
+      expect(sheet.parentElement).toBe(document.body);
       expect(sheet.querySelector('[data-testid="board-search-sheet-categories"]')?.textContent).toContain('標的');
       const sheetInput = sheet.querySelector<HTMLInputElement>('input')!;
       expect(document.activeElement).toBe(sheetInput);
 
-      // 3. Clicking author: populates prefix and keeps sheet open
+      // 3. Clicking author: populates prefix, prevents blur on mousedown, and keeps sheet open
       const authorBtn = Array.from(sheet.querySelectorAll('button')).find(
         (b) => b.textContent?.trim() === 'author:',
       )!;
+      const authorMouseDown = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+      act(() => {
+        authorBtn.dispatchEvent(authorMouseDown);
+      });
+      expect(authorMouseDown.defaultPrevented).toBe(true);
       act(() => authorBtn.click());
       expect(sheetInput.value).toBe('author:');
-      expect(view.container.querySelector('[data-testid="board-search-sheet"]')).not.toBeNull();
+      expect(document.querySelector('[data-testid="board-search-sheet"]')).not.toBeNull();
 
       // 4. Submitting a query calls onSearch and closes the modal sheet
       act(() => setNativeInputValue(sheetInput, '台積電'));
@@ -1908,7 +1914,7 @@ describe('ArticleList filters, search presets, #AID/URL jump, Escape, Over-18 & 
         sheetInput.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
       });
       expect(onSearch).toHaveBeenLastCalledWith('台積電');
-      expect(view.container.querySelector('[data-testid="board-search-sheet"]')).toBeNull();
+      expect(document.querySelector('[data-testid="board-search-sheet"]')).toBeNull();
 
       // 5. Active query renders on the bottom pill with a clear button (no duplicate header 搜: badge)
       view.rerender(
@@ -1924,11 +1930,11 @@ describe('ArticleList filters, search presets, #AID/URL jump, Escape, Over-18 & 
       act(() => {
         view.container.querySelector<HTMLButtonElement>('[data-testid="board-mobile-search-trigger"]')!.click();
       });
-      expect(view.container.querySelector('[data-testid="board-search-sheet"]')).not.toBeNull();
+      expect(document.querySelector('[data-testid="board-search-sheet"]')).not.toBeNull();
       act(() => {
         dispatchBackButton();
       });
-      expect(view.container.querySelector('[data-testid="board-search-sheet"]')).toBeNull();
+      expect(document.querySelector('[data-testid="board-search-sheet"]')).toBeNull();
       expect(onSearch).not.toHaveBeenCalled();
 
       // 7. Tapping the clear × button clears the active query
@@ -1947,18 +1953,18 @@ describe('ArticleList filters, search presets, #AID/URL jump, Escape, Over-18 & 
         view.container.querySelector<HTMLButtonElement>('[data-testid="board-mobile-search-trigger"]')!.click();
       });
       const targetCatBtn = Array.from(
-        view.container.querySelectorAll<HTMLButtonElement>('[data-testid="board-search-sheet-categories"] button'),
+        document.querySelectorAll<HTMLButtonElement>('[data-testid="board-search-sheet-categories"] button'),
       ).find((b) => b.textContent?.trim() === '標的')!;
       act(() => targetCatBtn.click());
       expect(onSearch).toHaveBeenLastCalledWith('[標的]');
-      expect(view.container.querySelector('[data-testid="board-search-sheet"]')).toBeNull();
+      expect(document.querySelector('[data-testid="board-search-sheet"]')).toBeNull();
 
       // 9. Selecting 50推+ inside sheet calls recommend:50 & shows amber tag on pill
       act(() => {
         view.container.querySelector<HTMLButtonElement>('[data-testid="board-mobile-search-trigger"]')!.click();
       });
       const p50Btn = Array.from(
-        view.container.querySelectorAll<HTMLButtonElement>('[data-testid="board-search-sheet"] button'),
+        document.querySelectorAll<HTMLButtonElement>('[data-testid="board-search-sheet"] button'),
       ).find((b) => b.textContent?.trim() === '50推+')!;
       act(() => p50Btn.click());
       expect(onSearch).toHaveBeenLastCalledWith('recommend:50');
@@ -1979,7 +1985,7 @@ describe('ArticleList filters, search presets, #AID/URL jump, Escape, Over-18 & 
       )!;
       expect(unlistedTrigger.textContent).toContain('搜尋文章…');
       act(() => unlistedTrigger.click());
-      expect(unlistedView.container.querySelector('[data-testid="board-search-sheet-categories"]')).toBeNull();
+      expect(document.querySelector('[data-testid="board-search-sheet-categories"]')).toBeNull();
       unlistedView.unmount();
 
       // 11. External activeQuery (e.g. thread:) does NOT auto-open modal sheet on mobile
@@ -1993,7 +1999,7 @@ describe('ArticleList filters, search presets, #AID/URL jump, Escape, Over-18 & 
           })}
         />,
       );
-      expect(threadView.container.querySelector('[data-testid="board-search-sheet"]')).toBeNull();
+      expect(document.querySelector('[data-testid="board-search-sheet"]')).toBeNull();
       expect(threadView.container.querySelector('[data-testid="board-mobile-search-trigger"]')?.textContent).toContain('同標題：某測試串');
       threadView.unmount();
     } finally {

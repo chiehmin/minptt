@@ -1,4 +1,5 @@
 import { useLayoutEffect, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { resolveTargetElement } from '../../hooks/gestureTargets';
 import { clearWindowSelection } from '../../hooks/useGhostClickGuard';
 import type { UseSheetSwipeDismissResult } from '../../hooks/useSheetSwipeDismiss';
@@ -17,6 +18,15 @@ export interface BottomSheetProps {
   grabberClassName?: string;
   flush?: boolean;
   showGrabber?: boolean;
+  /** Render the overlay via `createPortal(..., document.body)` to avoid parent transform/overflow clipping. */
+  portal?: boolean;
+  /**
+   * `'inset'` (default): anchors the overlay via `bottom: var(--keyboard-height, 0px)`.
+   * `'lift'`: keeps a full-screen `fixed inset-0` backdrop and lifts the panel via GPU
+   * `translate3d(0, calc(-1 * var(--keyboard-height, 0px)), 0)` with a solid surface skirt
+   * underneath so iOS keyboard pop-up never snaps the sheet above a blank void.
+   */
+  keyboardMode?: 'inset' | 'lift';
   onContextMenu?: (e: MouseEvent<HTMLDivElement>) => void;
 }
 
@@ -107,6 +117,8 @@ export function BottomSheet({
   grabberClassName = '',
   flush = false,
   showGrabber = Boolean(swipe),
+  portal = false,
+  keyboardMode = 'inset',
   onContextMenu,
 }: BottomSheetProps) {
   useLayoutEffect(() => {
@@ -142,7 +154,33 @@ export function BottomSheet({
     };
   }, []);
 
-  return (
+  const isLift = keyboardMode === 'lift';
+  const panelNode = (
+    <div
+      ref={swipe?.sheetRef}
+      style={swipe?.sheetStyle}
+      onClick={(e) => e.stopPropagation()}
+      className={`no-touch-callout ${
+        isLift ? 'minptt-fade-in max-h-full' : `minptt-sheet-up minptt-popover-desktop ${maxHeightClass}`
+      } pb-sheet-safe relative z-10 flex w-full ${maxWidthClass} select-none flex-col rounded-t-3xl border-t border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-2xl sm:origin-center sm:rounded-2xl sm:border ${
+        flush ? (isLift ? 'overflow-visible sm:pb-0' : 'overflow-hidden sm:pb-0') : 'px-4 sm:pt-3.5 sm:pb-4'
+      } ${panelClassName}`.trim()}
+    >
+      {showGrabber && (
+        <div
+          {...(swipe?.handleProps ?? {})}
+          data-sheet-grabber="true"
+          className={`${flush ? '' : '-mx-4 '}flex shrink-0 cursor-grab items-center justify-center pt-2.5 pb-1.5 touch-none active:cursor-grabbing sm:hidden ${grabberClassName}`.trim()}
+        >
+          <div className="h-1 w-10 rounded-full bg-[var(--border-strong)]" />
+        </div>
+      )}
+      {children}
+      {isLift && <div aria-hidden="true" className="board-search-sheet-skirt" />}
+    </div>
+  );
+
+  const overlayNode = (
     <div
       role="dialog"
       aria-modal="true"
@@ -150,7 +188,9 @@ export function BottomSheet({
       data-testid={testId}
       data-no-swipe="true"
       style={NO_CALLOUT_INLINE_STYLE}
-      className={`no-touch-callout fixed inset-x-0 top-0 keyboard-inset-overlay pt-safe pl-safe pr-safe z-50 flex select-none items-end justify-center sm:items-center sm:pt-[max(1rem,env(safe-area-inset-top,0px))] sm:pr-[max(1rem,env(safe-area-inset-right,0px))] sm:pl-[max(1rem,env(safe-area-inset-left,0px))] sm:pb-[max(1rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))] ${overlayClassName}`.trim()}
+      className={`no-touch-callout fixed inset-x-0 top-0 keyboard-inset-overlay ${
+        isLift ? 'board-search-sheet-overlay' : ''
+      } pt-safe pl-safe pr-safe z-50 flex select-none items-end justify-center sm:items-center sm:pt-[max(1rem,env(safe-area-inset-top,0px))] sm:pr-[max(1rem,env(safe-area-inset-right,0px))] sm:pl-[max(1rem,env(safe-area-inset-left,0px))] sm:pb-[max(1rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))] ${overlayClassName}`.trim()}
       onClick={onClose}
       onContextMenu={(e) => {
         if (onContextMenu) {
@@ -165,25 +205,16 @@ export function BottomSheet({
         style={{ ...NO_CALLOUT_INLINE_STYLE, ...(swipe?.backdropStyle ?? {}) }}
         className={`no-touch-callout minptt-fade-in pointer-events-none absolute inset-0 select-none ${backdropClassName}`.trim()}
       />
-      <div
-        ref={swipe?.sheetRef}
-        style={swipe?.sheetStyle}
-        onClick={(e) => e.stopPropagation()}
-        className={`no-touch-callout minptt-sheet-up minptt-popover-desktop pb-sheet-safe relative z-10 flex ${maxHeightClass} w-full ${maxWidthClass} select-none flex-col rounded-t-3xl border-t border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-2xl sm:origin-center sm:rounded-2xl sm:border ${
-          flush ? 'overflow-hidden sm:pb-0' : 'px-4 sm:pt-3.5 sm:pb-4'
-        } ${panelClassName}`.trim()}
-      >
-        {showGrabber && (
-          <div
-            {...(swipe?.handleProps ?? {})}
-            data-sheet-grabber="true"
-            className={`${flush ? '' : '-mx-4 '}flex shrink-0 cursor-grab items-center justify-center pt-2.5 pb-1.5 touch-none active:cursor-grabbing sm:hidden ${grabberClassName}`.trim()}
-          >
-            <div className="h-1 w-10 rounded-full bg-[var(--border-strong)]" />
-          </div>
-        )}
-        {children}
-      </div>
+      {isLift ? (
+        <div className={`board-search-sheet-lift ${maxHeightClass}`.trim()}>{panelNode}</div>
+      ) : (
+        panelNode
+      )}
     </div>
   );
+
+  if (portal && typeof document !== 'undefined' && document.body) {
+    return createPortal(overlayNode, document.body);
+  }
+  return overlayNode;
 }

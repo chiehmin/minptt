@@ -34,6 +34,7 @@ import {
 import { formatRelativeAge } from '../../../shared/hotRank';
 import { getThumbCacheKey, hydrateHotThumbnails } from '../../lib/hotThumbnailHydrator';
 import { useBackHandler } from '../../lib/backButton';
+import { useKeyboardOpen } from '../../lib/keyboardInset';
 import {
   clearCssAnimation,
   EASE_OUT_EXPO,
@@ -256,6 +257,25 @@ export const ArticleList = React.memo(function ArticleList({
   const isMobileBoardSearch = isCompactViewport && !isHotFeed;
   const isMobileBoardSearchRef = useRef(isMobileBoardSearch);
   isMobileBoardSearchRef.current = isMobileBoardSearch;
+  const isKeyboardOpen = useKeyboardOpen();
+  const [keyboardClosingHold, setKeyboardClosingHold] = useState(false);
+  const wasKeyboardOpenRef = useRef(isKeyboardOpen);
+  useEffect(() => {
+    const prev = wasKeyboardOpenRef.current;
+    wasKeyboardOpenRef.current = isKeyboardOpen;
+    if (isKeyboardOpen) {
+      setKeyboardClosingHold(false);
+      return;
+    }
+    if (prev && isMobileBoardSearchRef.current) {
+      // On iOS `keyboardWillHide` flips `data-keyboard-open` to false when the slide-down starts
+      // (~250ms before the keyboard clears the bottom); hold the dock briefly so it glides in
+      // once at the resting bottom instead of flashing mid-air above the dismissing keyboard.
+      setKeyboardClosingHold(true);
+      const timer = window.setTimeout(() => setKeyboardClosingHold(false), 220);
+      return () => window.clearTimeout(timer);
+    }
+  }, [isKeyboardOpen]);
 
   const exactRecommendThreshold = isHotFeed ? null : parseRecommendThreshold(activeQuery);
   const inlineRecommendThreshold = isHotFeed ? null : parseInlineRecommendThreshold(activeQuery);
@@ -2194,6 +2214,7 @@ export const ArticleList = React.memo(function ArticleList({
     isDockAwaitingEntrance ||
     filterDockScrollHidden ||
     searchOpen ||
+    (isMobileBoardSearch && (isKeyboardOpen || keyboardClosingHold)) ||
     (isReversedBoardList && isPullUpIndicatorVisible);
 
   const revealFilterDock = useCallback(() => {
@@ -2319,11 +2340,12 @@ export const ArticleList = React.memo(function ArticleList({
   }, [pushThresholdSheetOpen, revealFilterDock]);
 
   useEffect(() => {
-    if (isVisible && !searchOpen) {
-      // Avoid a large synthetic delta when returning mid-scroll from ArticleReader or closing search.
+    if (isVisible && !searchOpen && !isKeyboardOpen) {
+      // Avoid a large synthetic delta when returning mid-scroll from ArticleReader, closing
+      // search, or restoring viewport height after the software keyboard dismisses.
       syncFilterDockScrollAnchor(null);
     }
-  }, [isVisible, searchOpen, syncFilterDockScrollAnchor]);
+  }, [isVisible, searchOpen, isKeyboardOpen, syncFilterDockScrollAnchor]);
 
   const syncCategoryStripFade = useCallback(() => {
     const el = categoryStripRef.current;
@@ -2412,6 +2434,7 @@ export const ArticleList = React.memo(function ArticleList({
     !isFeedLoadingForDock &&
     !isDockAwaitingEntrance &&
     !searchOpen &&
+    !(isMobileBoardSearch && (isKeyboardOpen || keyboardClosingHold)) &&
     !showActiveQueryBadge
       ? selectedCategory === '__boom__'
         ? { label: '爆', tone: 'bg-rose-500/15 text-rose-400', isBoom: true }
@@ -3069,6 +3092,7 @@ export const ArticleList = React.memo(function ArticleList({
               showBoardCategoryStrip &&
               isVisible &&
               !searchOpen &&
+              !(isMobileBoardSearch && (isKeyboardOpen || keyboardClosingHold)) &&
               (!isReversedBoardList || reversedInitialSettledKeyRef.current === scrollKey)
             ) {
               const prevDock = filterDockScrollRef.current;

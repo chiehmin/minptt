@@ -539,6 +539,30 @@ describe('v0.5.18 API, parser, cache & store hardening', () => {
       vv.height = 844;
       listeners.get('resize')?.forEach((fn) => fn());
       expect(document.documentElement.getAttribute('data-keyboard-open')).toBe('false');
+
+      // Android adjustResize: both innerHeight and vv.height shrink together; keep
+      // data-keyboard-open="true" after blur while the IME steps back open, then clear once restored.
+      input.focus();
+      input.dispatchEvent(new Event('focusin', { bubbles: true }));
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: 520 });
+      vv.height = 520;
+      window.dispatchEvent(new Event('resize'));
+      expect(document.documentElement.getAttribute('data-keyboard-open')).toBe('true');
+
+      input.blur();
+      input.dispatchEvent(new Event('focusout', { bubbles: true }));
+      vi.advanceTimersByTime(50);
+      expect(document.documentElement.getAttribute('data-keyboard-open')).toBe('true');
+
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: 680 });
+      vv.height = 680;
+      window.dispatchEvent(new Event('resize'));
+      expect(document.documentElement.getAttribute('data-keyboard-open')).toBe('true');
+
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: 844 });
+      vv.height = 844;
+      window.dispatchEvent(new Event('resize'));
+      expect(document.documentElement.getAttribute('data-keyboard-open')).toBe('false');
       input.remove();
     } finally {
       uninstall();

@@ -64,8 +64,17 @@ export function installKeyboardInsetSync(): () => void {
   const vv = window.visualViewport;
   let baselineWidth = window.innerWidth;
   let baselineHeight = window.innerHeight;
+  let wasResizedByKeyboard = false;
   let focusOutTimer: ReturnType<typeof setTimeout> | null = null;
+  let resizeSettleTimer: ReturnType<typeof setTimeout> | null = null;
   let scrollResetRaf: number | null = null;
+
+  const clearResizeSettleTimer = () => {
+    if (resizeSettleTimer !== null) {
+      clearTimeout(resizeSettleTimer);
+      resizeSettleTimer = null;
+    }
+  };
 
   const resetViewportScroll = (scheduleFollowUp = true) => {
     if ((vv?.scale ?? 1) > 1.02) return;
@@ -99,26 +108,41 @@ export function installKeyboardInsetSync(): () => void {
 
     const curWidth = window.innerWidth;
     const curHeight = window.innerHeight;
+    const editableFocused = isEditableElementFocused();
     if (Math.abs(curWidth - baselineWidth) > 2 || curHeight > baselineHeight) {
       baselineWidth = curWidth;
       baselineHeight = curHeight;
-    } else if (
-      fromResize &&
-      !isEditableElementFocused() &&
-      baselineHeight - curHeight >= KEYBOARD_INSET_MIN_PX
-    ) {
+      wasResizedByKeyboard = false;
+      clearResizeSettleTimer();
+    } else if (baselineHeight - curHeight < KEYBOARD_INSET_MIN_PX) {
+      wasResizedByKeyboard = false;
+      clearResizeSettleTimer();
+    } else if (fromResize && !editableFocused && !wasResizedByKeyboard) {
       // Desktop window resize with no focused editable input — adopt new resting height.
-      // Only update on actual resize events so delayed Android adjustResize after focusout
-      // does not collapse baselineHeight to the shrunk keyboard-open viewport.
+      // When `wasResizedByKeyboard` is true, Android `adjustResize` is still animating the IME
+      // closed step-by-step after blur, so keep `baselineHeight` until height recovers (or the
+      // split-screen safety timer expires).
       baselineHeight = curHeight;
     }
 
     const rawInset = vv ? Math.max(0, Math.round(curHeight - vv.height - vv.offsetTop)) : 0;
     const inset = rawInset >= KEYBOARD_INSET_MIN_PX ? rawInset : 0;
-    const resizedByKeyboard =
-      inset === 0 &&
-      isEditableElementFocused() &&
-      baselineHeight - curHeight >= KEYBOARD_INSET_MIN_PX;
+    const shrunkByViewport = inset === 0 && baselineHeight - curHeight >= KEYBOARD_INSET_MIN_PX;
+    if (shrunkByViewport && editableFocused) {
+      wasResizedByKeyboard = true;
+      clearResizeSettleTimer();
+    } else if (shrunkByViewport && wasResizedByKeyboard && !editableFocused && resizeSettleTimer === null) {
+      // Safety fallback (e.g. entering Android split-screen right as an input blurs): if the
+      // viewport stays shrunk with no focused input for 600ms, stop treating it as an open IME.
+      resizeSettleTimer = setTimeout(() => {
+        resizeSettleTimer = null;
+        if (!isEditableElementFocused()) {
+          wasResizedByKeyboard = false;
+          sync(true);
+        }
+      }, 600);
+    }
+    const resizedByKeyboard = shrunkByViewport && (editableFocused || wasResizedByKeyboard);
     const isOpen = inset > 0 || resizedByKeyboard;
 
     root.style.setProperty('--keyboard-height', `${inset}px`);
@@ -153,6 +177,7 @@ export function installKeyboardInsetSync(): () => void {
       clearTimeout(focusOutTimer);
       focusOutTimer = null;
     }
+    clearResizeSettleTimer();
     if (scrollResetRaf !== null && typeof window.cancelAnimationFrame === 'function') {
       window.cancelAnimationFrame(scrollResetRaf);
       scrollResetRaf = null;

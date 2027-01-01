@@ -62,7 +62,7 @@ MinPtt 以單一共享的四分頁導覽模型（`熱門` · `看板` · `信箱
 
 ## 4. 本機資料儲存與雙向同步
 
-- **本機偏好與紀錄（`localStorage`）**：收藏書籤、最近 100 篇閱讀紀錄、黑名單（作者 ID 與標題關鍵字）、外觀主題（深邃暗黑 / 純黑 OLED / WCAG 高對比淺色）、字級與開圖設定、發文簽名檔（支援 iOS / Android 硬體機型偵測與開關）、發文草稿、依帳號隔離的冷卻與防風暴紀錄（`minptt_bbs_login_cooldown_v2`、`minptt_bbs_autologin_guard_v1`）與 SWR 冷啟動快取。
+- **本機偏好與紀錄（`localStorage`）**：收藏書籤、最近 100 篇閱讀紀錄、本機搜尋紀錄（分板／全站／看板目錄／文章內）、黑名單與過濾（作者 ID、標題關鍵字與隱藏看板）、外觀主題（深邃暗黑 / 純黑 OLED / WCAG 高對比淺色）、字級與開圖設定、發文簽名檔（支援 iOS / Android 硬體機型偵測與開關）、發文草稿、依帳號隔離的冷卻與防風暴紀錄（`minptt_bbs_login_cooldown_v2`、`minptt_bbs_autologin_guard_v1`）與 SWR 冷啟動快取。
 - **我的最愛多頁同步、自訂目錄與拖曳排序**：登入 PTT 或於看板頁下拉更新時自動同步多頁 PTT 我的最愛與自訂目錄資料夾（`MyFavFolder`／`目錄`），以可折疊樹狀列表呈現並將目錄內看板同步納入「熱門文章 → 我的最愛」；支援雙向星號新增／移除看板，並可透過拖曳重新排序後即時透過 BBS `M` 指令雙向寫回 PTT。
 - **v2 多帳號加密憑證**：絕不寫入 `localStorage`，僅加密存放於 Apple Keychain（iOS）或 AndroidKeyStore（Android），支援登出保留與一鍵切換。
 

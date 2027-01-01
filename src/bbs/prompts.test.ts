@@ -11,8 +11,10 @@ import {
   detectMailSendRejection,
   detectMailboxQuotaPrompt,
   detectPttLoginBlock,
+  detectPushYesNoAbortPrompt,
   detectVeditBodyStartRow,
   extractBbsCooldownSeconds,
+  extractUnexpectedRow23Vmsg,
   extractVeditOriginBoundariesInBody,
   findLatestRegularBoardArticle,
   findReplyDestPromptLine,
@@ -2444,5 +2446,402 @@ describe('BBS 24x80 bottom-line prompt detection', () => {
     expect(
       extractVeditOriginBoundariesInBody('hi\n--\n※ 發信站: 舊站\n推 alice: good\nbye'),
     ).toEqual(['--', '※ 發信站: 舊站', '推 alice: good']);
+  });
+
+  it('v0.6.0 push/reply/rate permission denials, vans() abort prompts, alert_screen, and row-23 vmsg fallback', () => {
+    const boardChrome = {
+      0: '【板主:mod】Test                             看板《Test》',
+      1: '[←]離開 [→]閱讀 [Ctrl-P]發表文章 [d]刪除 [z]精華區 [i]看板資訊/設定',
+      2: '   編號   日 期 作  者       文  章  標  題                           人氣:10',
+    };
+
+    // 1. hasBoardListFooter rejects vmsg `◆` banners and `vans()` `[y/N]` prompts even if they
+    // contain board-footer substrings like `發表` or `評分` and omit `[按任意鍵繼續]`.
+    expect(
+      isBoardListScreen(
+        makeScreen({
+          ...boardChrome,
+          23: ' ◆ 無法推文: 看板限制發表或評分文章請改用其他方式處理',
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      isBoardListScreen(
+        makeScreen({
+          ...boardChrome,
+          23: '此板目前禁止推文，要以管理身份強制推文嗎？ [y/N]: ',
+        }),
+      ),
+    ).toBe(false);
+
+    // 2. Classic `無法推文:` / `無法推薦:` and `無法修改標題:` preserve exact reason.
+    const pushReasons: Array<[string, string]> = [
+      [' ◆ 無法推文: 帳號尚未認證                                      [按任意鍵繼續]', '無法推文：帳號尚未認證'],
+      [' ◆ 無法推文: 未完成認證                                        [按任意鍵繼續]', '無法推文：未完成認證'],
+      [' ◆ 無法推文: 看板限制發文                                      [按任意鍵繼續]', '無法推文：看板限制發文'],
+      [' ◆ 無法推文: 罰單未繳                                          [按任意鍵繼續]', '無法推文：罰單未繳'],
+      [' ◆ 無法推文: 未達看板要求權限                                  [按任意鍵繼續]', '無法推文：未達看板要求權限'],
+      [' ◆ 無法推文: 看板唯讀                                          [按任意鍵繼續]', '無法推文：看板唯讀'],
+      [' ◆ 無法推文: 無發文權限                                        [按任意鍵繼續]', '無法推文：無發文權限'],
+      [' ◆ 無法推薦: 權限不足                                          [按任意鍵繼續]', '無法推薦：權限不足'],
+      [' ◆ 無法修改標題: 看板唯讀                                      [按任意鍵繼續]', '無法修改標題：看板唯讀'],
+      [' ◆ 無法推文: 使用者不可發言(尚有3天)                           [按任意鍵繼續]', '你目前無法在此看板發言（尚有3天）'],
+    ];
+    for (const [row23, expected] of pushReasons) {
+      expect(detectBbsRestriction(makeScreen({ ...boardChrome, 23: row23 }))).toBe(expected);
+    }
+
+    // Split-packet trailing colon without reason or `任意鍵` waits for the next packet.
+    expect(detectBbsRestriction(makeScreen({ ...boardChrome, 23: ' ◆ 無法推文: ' }))).toBeNull();
+    expect(detectBbsRestriction(makeScreen({ ...boardChrome, 23: ' ◆ 未達看板發文限制: ' }))).toBeNull();
+    expect(
+      detectBbsRestriction(makeScreen({ ...boardChrome, 23: ' ◆ 無法推文:   [按任意鍵繼續]' })),
+    ).toBe('無法推文');
+
+    // 3. Other real pttbbs comment/reply restrictions (classic & nest).
+    expect(
+      detectBbsRestriction(makeScreen({ ...boardChrome, 23: ' ◆ 抱歉, 禁止推文 [按任意鍵繼續]' })),
+    ).toBe('此看板或文章禁止推文');
+    expect(
+      detectBbsRestriction(makeScreen({ ...boardChrome, 23: ' ◆ 未達看板發文限制: 登入次數未滿 180 (目前5) [按任意鍵繼續]' })),
+    ).toBe('未達看板發文限制：登入次數未滿 180 (目前5)');
+    expect(
+      detectBbsRestriction(makeScreen({ ...boardChrome, 23: ' ◆ 未達看板推文限制: 退文超過 0 (目前2) [按任意鍵繼續]' })),
+    ).toBe('未達看板推文限制：退文超過 0 (目前2)');
+    expect(
+      detectBbsRestriction(makeScreen({ ...boardChrome, 23: ' ◆ 系統禁止短時間內大量推文 [按任意鍵繼續]' })),
+    ).toBe('RATE_LIMIT');
+    expect(
+      detectBbsRestriction(makeScreen({ ...boardChrome, 23: ' ◆ 本文已過長, 禁止快速連續推文 [按任意鍵繼續]' })),
+    ).toBe('RATE_LIMIT');
+    expect(detectBbsRestriction(makeScreen({ ...boardChrome, 23: ' ◆ 本文已刪除 [按任意鍵繼續]' }))).toBe(
+      '此文章已被刪除，無法操作',
+    );
+    expect(detectBbsRestriction(makeScreen({ ...boardChrome, 23: ' ◆ 限定管理人員使用 [按任意鍵繼續]' }))).toBe(
+      '此功能限定管理人員使用',
+    );
+    expect(
+      detectBbsRestriction(makeScreen({ ...boardChrome, 23: ' ◆ 檔案太大, 無法繼續 [按任意鍵繼續]' })),
+    ).toBe('文章檔案過大，無法繼續推文或留言');
+    expect(detectBbsRestriction(makeScreen({ ...boardChrome, 23: ' ◆ 推文已達上限 [按任意鍵繼續]' }))).toBe(
+      '此文章推文／留言已達上限，無法繼續',
+    );
+    expect(detectBbsRestriction(makeScreen({ ...boardChrome, 23: ' ◆ 文章已封存，無法留言 [按任意鍵繼續]' }))).toBe(
+      '文章已封存，無法留言',
+    );
+    expect(detectBbsRestriction(makeScreen({ ...boardChrome, 23: ' ◆ 系統異常，無法推文 [按任意鍵繼續]' }))).toBe(
+      '系統異常，無法推文',
+    );
+    expect(
+      detectBbsRestriction(makeScreen({ ...boardChrome, 23: ' ◆ 沒有送出，您的 Ptt幣 不夠 [按任意鍵繼續]' })),
+    ).toBe('沒有送出，您的 Ptt幣 不夠');
+    expect(detectBbsRestriction(makeScreen({ ...boardChrome, 23: ' ◆ 系統暫時無法使用 [按任意鍵繼續]' }))).toBe(
+      'PTT 系統暫時無法使用，請稍後再試',
+    );
+    expect(detectBbsRestriction(makeScreen({ ...boardChrome, 23: ' ◆ 資料庫連線異常 [按任意鍵繼續]' }))).toBe(
+      'PTT 資料庫連線異常，無法寫入，請稍後再試',
+    );
+    expect(detectBbsRestriction(makeScreen({ ...boardChrome, 23: ' ◆ 檔案正被它人編輯中 [按任意鍵繼續]' }))).toBe(
+      '文章正被他人編輯中，無法寫入，請稍後再試',
+    );
+    expect(detectBbsRestriction(makeScreen({ ...boardChrome, 23: ' ◆ 原檔案已被刪除 [按任意鍵繼續]' }))).toBe(
+      '原文章已被刪除，無法寫入',
+    );
+    expect(detectBbsRestriction(makeScreen({ ...boardChrome, 23: ' ◆ 系統目前唯讀中 [按任意鍵繼續]' }))).toBe(
+      'PTT 系統目前唯讀中，無法修改',
+    );
+    expect(
+      detectBbsRestriction(makeScreen({ ...boardChrome, 23: ' ◆ 很抱歉, 此文章已鎖定 [按任意鍵繼續]' })),
+    ).toBe('此文章已鎖定，無法回應');
+    expect(
+      detectBbsRestriction(makeScreen({ 22: '不相關的殘留行', 23: ' ◆ 登入次數未滿 2000 (目前0) [按任意鍵繼續]' })),
+    ).toBe('登入次數未滿 2000 (目前0)');
+    expect(
+      detectBbsRestriction(makeScreen({ 22: '不相關的殘留行', 23: ' ◆ 退文超過 1 篇(目前2篇) [按任意鍵繼續]' })),
+    ).toBe('退文超過 1 篇(目前2篇)');
+    expect(detectBbsRestriction(makeScreen({ ...boardChrome, 23: ' ◆ 帳號尚未認證 [按任意鍵繼續]' }))).toBe(
+      '帳號尚未完成認證，無法進行此操作',
+    );
+    expect(detectBbsRestriction(makeScreen({ ...boardChrome, 23: ' ◆ 罰單未繳 [按任意鍵繼續]' }))).toBe(
+      '帳號尚有罰單未繳，無法進行此操作',
+    );
+    expect(detectBbsRestriction(makeScreen({ ...boardChrome, 23: ' ◆ 沒有推文權限 [按任意鍵繼續]' }))).toBe(
+      '目前帳號權限不足，無法進行此操作',
+    );
+    // Do not cross-match `檔案太大` on row 22 with `無法繼續` on row 23.
+    expect(detectBbsRestriction(makeScreen({ 22: '檔案太大', 23: '無法繼續嗎' }))).toBeNull();
+
+    // 4. Full-screen `alert_screen` (`mbbsd/contentcheck.c`).
+    expect(
+      detectBbsRestriction(
+        makeScreen({
+          0: '【 使用限制 】',
+          3: '有問題的內容如下',
+          4: '本帳號目前暫停推文功能',
+          23: '請按任意鍵繼續',
+        }),
+      ),
+    ).toBe('使用限制：本帳號目前暫停推文功能');
+    expect(
+      detectBbsRestriction(
+        makeScreen({
+          0: '【 內容檢查 】',
+          3: '內容包含違規字詞',
+          23: '[按任意鍵繼續]',
+        }),
+      ),
+    ).toBe('內容檢查未送出：內容包含違規字詞');
+
+    // 5. `detectPushYesNoAbortPrompt` handles `vans()` `[y/N]` prompts & stays excluded from `detectBbsRestriction`.
+    const forceClassic = makeScreen({
+      ...boardChrome,
+      23: '此板目前禁止推文，要以管理身份強制推文嗎？ [y/N]: ',
+    });
+    expect(detectPushYesNoAbortPrompt(forceClassic)).toBe('此看板目前禁止推文（未以管理身份強制送出）');
+    expect(detectBbsRestriction(forceClassic)).toBeNull();
+    expect(extractUnexpectedRow23Vmsg(forceClassic)).toBeNull();
+
+    const forceNest = makeScreen({
+      ...boardChrome,
+      23: '此板目前禁止留言，要以管理身份強制留言嗎？ [y/N]: ',
+    });
+    expect(detectPushYesNoAbortPrompt(forceNest)).toBe('此看板目前禁止留言（未以管理身份強制送出）');
+
+    const archivePaid = makeScreen({
+      ...boardChrome,
+      23: '文章已封存，推文要付 10 Ptt幣，確定嗎？[y/N]: ',
+    });
+    expect(detectPushYesNoAbortPrompt(archivePaid)).toBe(
+      '此文章已封存且需付費，請改用終端機手動確認後再試',
+    );
+    expect(detectBbsRestriction(archivePaid)).toBeNull();
+    expect(extractUnexpectedRow23Vmsg(archivePaid)).toBeNull();
+
+    // 6. `findReplyDestPromptLine` matches `!CheckPostRestriction` (`mbbsd/bbs.c:1429`).
+    const cantReplyBoard = '▲ 無法回應至看板。 改回應至 (M)作者信箱 (Q)取消？[Q] ';
+    expect(findReplyDestPromptLine(makeScreen({ ...boardChrome, 22: cantReplyBoard, 23: '' }))).toBe(
+      cantReplyBoard,
+    );
+
+    // 7. `extractUnexpectedRow23Vmsg` fallback & partial-frame / title / input-row immunity.
+    expect(
+      extractUnexpectedRow23Vmsg(makeScreen({ ...boardChrome, 23: ' ◆ 自訂新限制訊息 [按任意鍵繼續]' })),
+    ).toBe('自訂新限制訊息');
+    const longDiamondNoAnyKey =
+      ' ◆ 此文章因特殊站方規則目前暫停所有外部互動請稍後再試或洽詢看板管理員處理謝謝';
+    expect(
+      extractUnexpectedRow23Vmsg(makeScreen({ ...boardChrome, 23: longDiamondNoAnyKey })),
+    ).toBe('此文章因特殊站方規則目前暫停所有外部互動請稍後再試或洽詢看板管理員處理謝謝');
+    expect(extractUnexpectedRow23Vmsg(makeScreen({ ...boardChrome, 23: ' ◆ 無法推文: ' }))).toBeNull();
+    expect(extractUnexpectedRow23Vmsg(makeScreen({ ...boardChrome, 23: ' ◆ 無法推文: ' }), true)).toBe(
+      '無法推文',
+    );
+    expect(
+      extractUnexpectedRow23Vmsg(makeScreen({ ...boardChrome, 23: '推 alice: ◆ 自訂新限制 [按任意鍵繼續]' })),
+    ).toBeNull();
+    expect(
+      extractUnexpectedRow23Vmsg(makeScreen({ ...boardChrome, 23: ' ◆ 處理中，請稍候... [按任意鍵繼續]' })),
+    ).toBeNull();
+    expect(
+      extractUnexpectedRow23Vmsg(
+        makeScreen({
+          ...boardChrome,
+          23: ' ◆ 這是一段超過六十個位元組寬度的確認提示訊息請問您確定嗎？[y/N]: ',
+        }),
+      ),
+    ).toBeNull();
+    // Normal board list with article title mentioning `無法推文` / `禁止推文` stays immune.
+    const normalBoard = makeScreen({
+      ...boardChrome,
+      10: '   701    12/27 alice        □ [問題] 無法推文: 帳號尚未認證 禁止推文',
+      23: ' 文章選讀  (y)回應(X/%)推文(■)轉錄 (=)相關主題(/)搜尋文字 (a)找作者',
+    });
+    expect(detectBbsRestriction(normalBoard)).toBeNull();
+    expect(detectPushYesNoAbortPrompt(normalBoard)).toBeNull();
+    expect(extractUnexpectedRow23Vmsg(normalBoard)).toBeNull();
+
+    // 8. R1 P0/P1/P2 hardening: split-frame `vans()`, split-before-colon / mid-reason `◆ `,
+    // row-22 echoed `標題：` / mid-stream reader immunity, `detectEditRejection`, 64-col floor, comma sep.
+    expect(detectBbsRestriction(makeScreen({ ...boardChrome, 23: '此板目前禁止推文，' }))).toBeNull();
+    expect(
+      detectBbsRestriction(makeScreen({ ...boardChrome, 23: '此板目前禁止推文，要以管理身份強制推文嗎？' })),
+    ).toBeNull();
+    expect(detectBbsRestriction(makeScreen({ ...boardChrome, 23: '文章已封存，' }))).toBeNull();
+    expect(
+      detectBbsRestriction(makeScreen({ ...boardChrome, 23: '文章已封存，推文要付 10 Ptt幣，' })),
+    ).toBeNull();
+    expect(detectBbsRestriction(makeScreen({ ...boardChrome, 23: ' ◆ 無法推文' }))).toBeNull();
+    expect(detectBbsRestriction(makeScreen({ ...boardChrome, 23: ' ◆ 未達看板發文限制' }))).toBeNull();
+    expect(detectBbsRestriction(makeScreen({ ...boardChrome, 23: ' ◆ 無法推文: 帳號' }))).toBeNull();
+    expect(
+      detectBbsRestriction(makeScreen({ ...boardChrome, 23: ' ◆ 無法推文: 使用者不可發言(尚有' })),
+    ).toBeNull();
+    expect(detectBbsRestriction(makeScreen({ ...boardChrome, 23: ' ◆ 無法發文: 未達' }))).toBeNull();
+    expect(detectBbsRestriction(makeScreen({ ...boardChrome, 23: ' ◆ 登入次數未滿 1' }))).toBeNull();
+    expect(detectBbsRestriction(makeScreen({ ...boardChrome, 23: ' ◆ 退文超過 0' }))).toBeNull();
+    expect(
+      detectBbsRestriction(makeScreen({ ...boardChrome, 23: ' ◆ 未達看板發文限制，登入次數未滿 100 [按任意鍵繼續]' })),
+    ).toBe('未達看板發文限制：登入次數未滿 100');
+
+    // Echoed reply title on row 22 & mid-stream article reader frame before row-23 pager footer
+    expect(
+      detectBbsRestriction(
+        makeScreen({
+          19: '發表文章於【 Test 】看板',
+          22: '標題：Re: [問題] 帳號尚未認證無法推文',
+          23: '請問要引用原文嗎(Y/N/All/Repost)?[Y] ',
+        }),
+      ),
+    ).toBeNull();
+    expect(
+      detectBbsRestriction(
+        makeScreen({
+          0: ' 作者  alice (Alice)                                            看板  Test',
+          22: '  內文提到本文已刪除、權限不足與無法推文',
+          23: '',
+        }),
+      ),
+    ).toBeNull();
+
+    // `detectEditRejection` preserves exact `無法修改標題:` reason & waits on partial `◆ ` frames
+    expect(
+      detectEditRejection(makeScreen({ ...boardChrome, 23: ' ◆ 無法修改標題: 看板唯讀 [按任意鍵繼續]' })),
+    ).toBe('無法修改標題：看板唯讀');
+    expect(
+      detectEditRejection(makeScreen({ ...boardChrome, 23: ' ◆ 無法修改標題: 罰單未繳 [按任意鍵繼續]' })),
+    ).toBe('無法修改標題：罰單未繳');
+    expect(detectEditRejection(makeScreen({ ...boardChrome, 23: ' ◆ 無法修改標題' }))).toBeNull();
+    expect(detectEditRejection(makeScreen({ ...boardChrome, 23: ' ◆ 無法修改標題: ' }))).toBeNull();
+    expect(detectEditRejection(makeScreen({ ...boardChrome, 23: ' ◆ 無法修改標題: 看板' }))).toBeNull();
+
+    // `extractUnexpectedRow23Vmsg` 64-col threshold & `[N/y]` / `(Y/N)` exclusion
+    const cols63 = ` ◆ ${'a'.repeat(60)}`; // trimmed length = 2 + 1 + 60 = 63 < 64
+    const cols64 = ` ◆ ${'a'.repeat(61)}`; // trimmed length = 2 + 1 + 61 = 64 >= 64
+    expect(extractUnexpectedRow23Vmsg(makeScreen({ ...boardChrome, 23: cols63 }))).toBeNull();
+    expect(extractUnexpectedRow23Vmsg(makeScreen({ ...boardChrome, 23: cols64 }))).toBe('a'.repeat(61));
+    expect(
+      extractUnexpectedRow23Vmsg(makeScreen({ ...boardChrome, 23: ` ◆ ${'a'.repeat(62)} [N/y]` })),
+    ).toBeNull();
+    expect(
+      extractUnexpectedRow23Vmsg(makeScreen({ ...boardChrome, 23: ` ◆ ${'a'.repeat(62)} (Y/N)` })),
+    ).toBeNull();
+
+    // 9. R2 P1/P2 hardening: `isMyCommentsListScreen`/`isVoteDetailsScreen` reject `◆`,
+    // `vedit` / `isPagerScreen` / `※ 引述《` / `post.note` row-22 immunity, split `系統目前唯讀`,
+    // and `detectEditRejection` per-line `isIncompleteDiamondVmsg` with non-empty row 22.
+    expect(
+      isMyCommentsListScreen(
+        makeScreen({
+          0: '我的留言',
+          1: '  樓層  作者     內容',
+          23: ' ◆ 無法留言: 權限不足',
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      isVoteDetailsScreen(
+        makeScreen({
+          0: '文章評分明細 推: 1 噓: 0',
+          23: ' ◆ 無法取得評分資料',
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      detectBbsRestriction(
+        makeScreen({
+          0: '※ 引述《alice (Alice)》之銘言：',
+          5: ': 使用者不可發言 只是原文引用',
+          22: ': 本文已刪除 帳號尚未認證 無法推文',
+          23: ' 編輯文章  (^X)存檔 (^C)色碼         (Esc-h)按鍵 (^Z)說明║插入│aipr║  1:  1',
+        }),
+      ),
+    ).toBeNull();
+    expect(
+      detectBbsRestriction(
+        makeScreen({
+          0: '※ 引述《alice (Alice)》之銘言：',
+          22: ': 權限不足 無法留言',
+          23: '',
+        }),
+      ),
+    ).toBeNull();
+    expect(
+      detectBbsRestriction(
+        makeScreen({
+          0: '發信人: bob@bbs.example',
+          22: '  帳號尚未認證',
+          23: '',
+        }),
+      ),
+    ).toBeNull();
+    expect(
+      detectBbsRestriction(
+        makeScreen({
+          0: '【進板畫面】',
+          22: '  若登入次數未滿 180 將無法推文，帳號尚未認證請先驗證',
+          23: ' ◆ 請按任意鍵繼續',
+        }),
+      ),
+    ).toBeNull();
+    expect(
+      detectBbsRestriction(
+        makeScreen({
+          ...boardChrome,
+          23: ' ◆ 系統目前唯讀',
+        }),
+      ),
+    ).toBeNull();
+    expect(
+      detectBbsRestriction(
+        makeScreen({
+          ...boardChrome,
+          23: ' ◆ 系統目前唯讀中 [按任意鍵繼續]',
+        }),
+      ),
+    ).toBe('PTT 系統目前唯讀中，無法修改');
+    expect(
+      detectEditRejection(
+        makeScreen({
+          22: '原標題：舊標題',
+          23: ' ◆ 無法修改標題: 看板',
+        }),
+      ),
+    ).toBeNull();
+    expect(
+      detectEditRejection(
+        makeScreen({
+          22: '原標題：舊標題',
+          23: ' ◆ 無法修改標題',
+        }),
+      ),
+    ).toBeNull();
+
+    // 10. R3 P2 hardening: `extractUnexpectedRow23Vmsg` catches row-23 `vmsg()` while Nest
+    // `vta_line`/`vtextarea` headers stay on rows 16..22, and `禁止短時間內大量推文` stays row-23 only.
+    expect(
+      extractUnexpectedRow23Vmsg(
+        makeScreen({
+          20: '請輸入留言 (Enter換行, ^Y刪行, ^X送出, ^C取消)',
+          23: ' ◆ 留言內容未通過站方檢查 [按任意鍵繼續]',
+        }),
+      ),
+    ).toBe('留言內容未通過站方檢查');
+    expect(
+      extractUnexpectedRow23Vmsg(
+        makeScreen({
+          22: '請輸入留言 (Tab/Ctrl-I 改為多行)',
+          23: ` ◆ ${'b'.repeat(61)}`,
+        }),
+      ),
+    ).toBe('b'.repeat(61));
+    expect(
+      detectBbsRestriction(
+        makeScreen({
+          0: '【進板畫面】',
+          22: '  本板禁止短時間內大量推文洗板',
+          23: ' ◆ 請按任意鍵繼續',
+        }),
+      ),
+    ).toBeNull();
   });
 });

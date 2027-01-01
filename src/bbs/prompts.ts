@@ -4,7 +4,7 @@ import type {
   PushType,
   VoteDetailItem,
 } from '../../shared/types';
-import { aidToArticleId, articleIdToAid } from '../../shared/aid';
+import { aidToArticleId, articleIdToAid, getBig5ByteLength } from '../../shared/aid';
 import type { ScreenCell } from './screen';
 
 /**
@@ -684,6 +684,8 @@ export function hasBoardListChrome(lines: string[]): boolean {
 function hasBoardListFooter(lines: string[]): boolean {
   const footer = lines[23] ?? '';
   if (
+    footer.trimStart().startsWith('◆') ||
+    /\[[yY]\/[nN]\]/.test(footer) ||
     /(?:^|\s)留言\s+\d+\/\d+\b/.test(footer) ||
     footer.includes('文章資訊') ||
     footer.includes('您覺得這篇') ||
@@ -862,12 +864,18 @@ export function isPostTitlePrompt(lines: string[]): boolean {
   return lines.slice(19, 24).some((line) => /^\s*(?:新)?標\s*題\s*[:：]/.test(line));
 }
 
-/** Returns the anchored reply destination prompt line (`▲ 回應至 (F)看板 ...`) on rows 21..23, ignoring board list rows & main menu. */
+/**
+ * Returns the anchored reply destination prompt line on rows 21..23:
+ * - `▲ 回應至 (F)看板 (M)作者信箱 (B)二者皆是 (Q)取消？[F]`
+ * - `▲ 回應至 (M)作者信箱 (Q)取消？[M]`
+ * - `▲ 無法回應至看板。 改回應至 (M)作者信箱 (Q)取消？[Q]` (`mbbsd/bbs.c:1429` when `!CheckPostRestriction`)
+ * Ignores board list rows & main menu.
+ */
 export function findReplyDestPromptLine(lines: string[]): string | null {
   if (hasMailListChrome(lines) || isMainMenuScreen(lines)) return null;
   for (const line of lines.slice(21, 24)) {
     if (BOARD_LIST_ROW_PREFIX_RE.test(line)) continue;
-    if (/^\s*(?:[▲◆►]\s*)?回應至\s*\(/.test(line)) {
+    if (/^\s*(?:[▲◆►]\s*)?(?:無法回應至看板[。.\s]*(?:改)?)?回應至\s*\(/.test(line)) {
       return line;
     }
   }
@@ -1173,6 +1181,7 @@ export function isDeleteMyCommentConfirmPrompt(lines: string[]): boolean {
  */
 export function isMyCommentsListScreen(lines: string[]): boolean {
   if (isMainMenuScreen(lines) || isBoardListScreen(lines)) return false;
+  if ((lines[23] ?? '').trimStart().startsWith('◆')) return false;
   if (
     isNewCommentSingleLinePrompt(lines) ||
     isNewCommentMultilinePrompt(lines) ||
@@ -1197,6 +1206,7 @@ export function isMyCommentsListScreen(lines: string[]): boolean {
  */
 export function isVoteDetailsScreen(lines: string[]): boolean {
   if (isMainMenuScreen(lines) || isBoardListScreen(lines)) return false;
+  if ((lines[23] ?? '').trimStart().startsWith('◆')) return false;
   const topHeader = `${lines[0] ?? ''}\n${lines[1] ?? ''}\n${lines[2] ?? ''}`;
   return topHeader.includes('文章評分明細');
 }
@@ -1299,13 +1309,84 @@ export function extractBbsCooldownSeconds(lines: string[]): number | null {
   return matchCooldownSecondsInText(lines.join('\n'));
 }
 
+/** `mbbsd/vtuikit.c:327-335` omits ` [按任意鍵繼續]` (15 cols) once `vgetx() > 64` (64 after trimming leading space). */
+const VMSG_DIAMOND_NO_ANYKEY_MIN_COLS = 64;
+const YES_NO_PROMPT_RE = /\[(?:[yY]\/[nN]|[nN]\/[yY])\]|\((?:[yY]\/[nN]|[nN]\/[yY])\)/;
+
+function stripVmsgTrailingPrompt(text: string): string {
+  return text
+    .replace(/\[?\s*請?按?任意鍵.*$/, '')
+    .trim()
+    .replace(/^◆\s*/, '')
+    .trim();
+}
+
+export function isIncompleteDiamondVmsg(line: string): boolean {
+  const t = line.trim();
+  return (
+    (t === '◆' || t.startsWith('◆ ')) &&
+    !t.includes('任意鍵') &&
+    getBig5ByteLength(t) < VMSG_DIAMOND_NO_ANYKEY_MIN_COLS
+  );
+}
+
+function extractColonReason(
+  lines: readonly string[],
+  pattern: RegExp,
+): { label: string; reason: string } | 'INCOMPLETE' | null {
+  for (const line of lines) {
+    const m = pattern.exec(line);
+    if (!m) continue;
+    if (isIncompleteDiamondVmsg(line)) return 'INCOMPLETE';
+    const label = m[1];
+    const reason = m[2] ? stripVmsgTrailingPrompt(m[2]) : '';
+    if (!reason && !line.includes('任意鍵')) return 'INCOMPLETE';
+    return { label, reason };
+  }
+  return null;
+}
+
+/**
+ * Matches interactive `vans()` `[y/N]` confirmation prompts inside `mbbsd/bbs.c` `comment()` and
+ * `archive_agree()` that MinPtt must explicitly decline with `'n\r'` (NOT `' '`, which `vgets`
+ * leaves stuck waiting for Enter) instead of silently force-posting or spending PttCoin.
+ */
+export function detectPushYesNoAbortPrompt(lines: string[]): string | null {
+  if (isMainMenuScreen(lines) || isBoardListScreen(lines)) return null;
+  const row23 = (lines[23] ?? '').trim();
+  if (!row23 || isPushOrCommentInputRow(row23)) return null;
+  if (!/\[[yY]\/[nN]\]/.test(row23)) return null;
+  if (/要以管理身份強制(?:推文|留言|推薦)/.test(row23)) {
+    const verb = row23.includes('留言') ? '留言' : '推文';
+    return `此看板目前禁止${verb}（未以管理身份強制送出）`;
+  }
+  if (row23.includes('文章已封存') && row23.includes('要付') && row23.includes('確定嗎')) {
+    return '此文章已封存且需付費，請改用終端機手動確認後再試';
+  }
+  return null;
+}
+
 /**
  * Detects real PTT posting/pushing/comment/rating restrictions without false-matching article titles.
  * Returns `'RATE_LIMIT'` for fast-push/comment cooldowns, a user-facing Traditional Chinese message
  * for permission/board restrictions, or `null` if no restriction is shown.
  */
 export function detectBbsRestriction(lines: string[]): 'RATE_LIMIT' | string | null {
-  if (isMainMenuScreen(lines) || isBoardListScreen(lines)) return null;
+  if (isMainMenuScreen(lines) || isBoardListScreen(lines) || hasVeditStatusBar(lines)) return null;
+  // Interactive `vans()` prompts require `'n\r'`, not `' '` — handle via `detectPushYesNoAbortPrompt`,
+  // and wait for `[y/N]` if a `vans()` prompt arrives split across TCP frames.
+  if (detectPushYesNoAbortPrompt(lines)) return null;
+  const rawRow23 = (lines[23] ?? '').trim();
+  if (
+    rawRow23 &&
+    !isPushOrCommentInputRow(rawRow23) &&
+    !rawRow23.startsWith('◆ ') &&
+    !rawRow23.includes('任意鍵') &&
+    (rawRow23.includes('要以管理身份強制') ||
+      (rawRow23.includes('文章已封存') && rawRow23.includes('要付')))
+  ) {
+    return null;
+  }
   const topHeader = `${lines[0] ?? ''}\n${lines[1] ?? ''}`;
   const colBar = `${lines[1] ?? ''}\n${lines[2] ?? ''}\n${lines[3] ?? ''}`;
   const hasMyCommentsChrome =
@@ -1320,33 +1401,70 @@ export function detectBbsRestriction(lines: string[]): 'RATE_LIMIT' | string | n
     hasBoardListChrome(lines) ||
     hasMailListChrome(lines) ||
     hasArticleReaderChrome(lines) ||
+    isPagerScreen(lines) ||
+    /^\s*(?:作者\s*(?:[:：]|\s+\S)|※\s*引述《|發信人\s*[:：])/.test(
+      stripVeditAnsiEscapes(lines[0] ?? ''),
+    ) ||
+    isPostFormScreen(lines) ||
     hasMyCommentsChrome ||
     hasActiveCommentEditor;
   const rawBottomLines = isBoardOrReader
     ? [lines[23] ?? '']
     : [lines[22] ?? '', lines[23] ?? ''];
-  // Skip echoed user push/comment input lines (`推 user: 太快了吧`, `→ user: 唯讀`) before ANY
-  // keyword checks so user-typed content never triggers false restriction or rate-limit errors.
-  const bottom = rawBottomLines
-    .filter((line) => !PUSH_OR_COMMENT_INPUT_ROW_RE.test(line))
-    .join('\n');
+  // Skip echoed user push/comment input lines (`推 user: 太快了吧`, `→ user: 唯讀`) and echoed
+  // post/reply title lines (`標題：...`) before ANY keyword checks so user-typed content never
+  // triggers false restriction or rate-limit errors.
+  const bottomLines = rawBottomLines.filter(
+    (line) =>
+      !PUSH_OR_COMMENT_INPUT_ROW_RE.test(line) &&
+      !/^\s*(?:原|新)?標\s*題\s*[:：]/.test(line),
+  );
+  const bottom = bottomLines.join('\n');
   const full = lines.join('\n');
+
+  // Exact official PTT full-screen `alert_screen` banners (`mbbsd/contentcheck.c:43,82,96`)
+  const row0 = lines[0] ?? '';
+  const row23 = lines[23] ?? '';
+  if (
+    !isBoardOrReader &&
+    row23.includes('任意鍵') &&
+    (row0.includes('【 內容檢查 】') || row0.includes('【 使用限制 】'))
+  ) {
+    const label = row0.includes('【 內容檢查 】') ? '內容檢查未送出' : '使用限制';
+    const detail = lines
+      .slice(2, 10)
+      .map((l) => l.trim())
+      .find((l) => l.length > 0 && !l.startsWith('有問題的內容'));
+    return detail ? `${label}：${detail}` : label;
+  }
 
   // Exact official PTT error banners (never scan board-list titles or article-reader bodies)
   if (!isBoardOrReader && full.includes('無法發文: 未達看板要求權限')) {
     return '權限不足，尚未達本板發文門檻';
   }
-  if (
-    bottom.includes('使用者不可發言') ||
-    (!isBoardOrReader && full.includes('使用者不可發言'))
-  ) {
-    return '你目前無法在此看板發言（可能水桶中或未達發文資格）';
+  const mutedBottomLine = bottomLines.find((l) => l.includes('使用者不可發言'));
+  if (mutedBottomLine && isIncompleteDiamondVmsg(mutedBottomLine)) return null;
+  const mutedSource = mutedBottomLine ?? (!isBoardOrReader && full.includes('使用者不可發言') ? full : null);
+  if (mutedSource) {
+    const daysMatch = /使用者不可發言\s*[（(]\s*(尚有\s*\d+\s*天)\s*[)）]/.exec(mutedSource);
+    return daysMatch
+      ? `你目前無法在此看板發言（${daysMatch[1]}）`
+      : '你目前無法在此看板發言（可能水桶中或未達發文資格）';
   }
 
-  // Bottom prompt line (row 23 when board/reader chrome is visible, else 22..23) — never scan article titles!
+  // All `pttbbs` `vmsg()` / `vmsgf()` banners write strictly to row 23 (`b_lines`); keep unanchored
+  // `vmsg()` patterns scoped to row 23 so single-page `post.note` `pressanykey()` row-22 prose
+  // cannot false-positive.
+  const row23Ready =
+    !PUSH_OR_COMMENT_INPUT_ROW_RE.test(row23) && !/^\s*(?:原|新)?標\s*題\s*[:：]/.test(row23)
+      ? row23
+      : '';
+  const row23ReadyLines = row23Ready ? [row23Ready] : [];
+
+  // Bottom prompt line (row 23 when board/reader/post-form chrome is visible, else 22..23) — never scan article titles!
   if (
     bottom.includes('禁止快速連續推文') ||
-    bottom.includes('禁止短時間內大量推文') ||
+    row23Ready.includes('禁止短時間內大量推文') ||
     bottom.includes('系統禁止短時間內大量留言') ||
     bottom.includes('本文已過長, 禁止快速連續留言') ||
     bottom.includes('禁止快速連續留言') ||
@@ -1355,36 +1473,57 @@ export function detectBbsRestriction(lines: string[]): 'RATE_LIMIT' | string | n
   ) {
     return 'RATE_LIMIT';
   }
+  // Defer all non-RATE_LIMIT checks while row 23 holds an incomplete `< 64`-col `◆ ` `vmsg()`
+  // frame so mid-packet TCP splits never emit truncated text or wrong-precedence fallbacks
+  // (e.g. ` ◆ 系統目前唯讀` matching generic `唯讀`, or row-22 text bleeding through).
+  if (isIncompleteDiamondVmsg(row23)) return null;
+
   if (bottom.includes('抱歉, 禁止留言') || bottom.includes('抱歉，禁止留言')) {
     return '抱歉, 禁止留言';
   }
-  if (bottom.includes('無法留言')) {
-    const reasonMatch = /無法留言\s*[:：]\s*([^\r\n]+)/.exec(bottom);
-    const reason = reasonMatch?.[1]?.replace(/\[?按?任意鍵.*$/, '').trim();
-    return reason ? `無法留言：${reason}` : '無法留言';
+  const commentDenied = extractColonReason(bottomLines, /(無法留言)\s*[:：]\s*([^\r\n]*)/);
+  if (commentDenied === 'INCOMPLETE') return null;
+  if (commentDenied) {
+    return commentDenied.reason ? `${commentDenied.label}：${commentDenied.reason}` : commentDenied.label;
   }
-  // pttbbs mbbsd/bbs.c:1110-1113 calls vmsgf("無法發文: %s", reason) on row 23 before clear(),
-  // leaving board chrome visible on rows 0..2; `bottom` is already strictly row 23 in that case.
-  if (/無法發文\s*[:：]/.test(bottom)) {
-    const reasonMatch = /無法發文\s*[:：]\s*([^\r\n]+)/.exec(bottom);
-    const reason = reasonMatch?.[1]?.replace(/\[?請?按?任意鍵.*$/, '').trim();
-    if (reason === '未達看板要求權限') {
+  // pttbbs mbbsd/bbs.c:2871 (`may_comment`) prints `vmsgf("無法" COMMENT_STR ": %s", reason)` where
+  // `COMMENT_STR` is `"推文"` when `CONFIG_RATING` is off (classic PTT1), and 2025 `recommend()`
+  // prints `無法推文: %s` (older builds may also use `無法推薦: %s`).
+  const pushDenied = extractColonReason(row23ReadyLines, /(無法(?:推文|推薦))\s*[:：]\s*([^\r\n]*)/);
+  if (pushDenied === 'INCOMPLETE') return null;
+  if (pushDenied) {
+    return pushDenied.reason ? `${pushDenied.label}：${pushDenied.reason}` : pushDenied.label;
+  }
+  // pttbbs mbbsd/bbs.c:1077 calls vmsgf("無法發文: %s", reason) on row 23 before clear(),
+  // leaving board chrome visible on rows 0..2; `bottomLines` is strictly row 23 in that case.
+  const postDenied = extractColonReason(bottomLines, /(無法發文)\s*[:：]\s*([^\r\n]*)/);
+  if (postDenied === 'INCOMPLETE') return null;
+  if (postDenied) {
+    if (postDenied.reason === '未達看板要求權限') {
       return '權限不足，尚未達本板發文門檻';
     }
-    return reason ? `無法發文：${reason}` : '無法發文';
+    return postDenied.reason ? `${postDenied.label}：${postDenied.reason}` : postDenied.label;
   }
-  if (bottom.includes('未達看板發文限制')) {
-    const reasonMatch = /未達看板發文限制\s*[:：]\s*([^\r\n]+)/.exec(bottom);
-    const reason = reasonMatch?.[1]?.replace(/\[?按?任意鍵.*$/, '').trim();
-    return reason ? `未達看板發文限制：${reason}` : '未達看板發文限制';
+  const titleDenied = extractColonReason(row23ReadyLines, /(無法修改標題)\s*[:：]\s*([^\r\n]*)/);
+  if (titleDenied === 'INCOMPLETE') return null;
+  if (titleDenied) {
+    return titleDenied.reason ? `${titleDenied.label}：${titleDenied.reason}` : titleDenied.label;
+  }
+  for (const line of row23ReadyLines) {
+    const limitMatch = /(未達看板(?:發文|推文|留言|回應)?限制)\s*([:：,，])?\s*([^\r\n]*)/.exec(line);
+    if (!limitMatch) continue;
+    const heading = limitMatch[1];
+    const reason = limitMatch[3] ? stripVmsgTrailingPrompt(limitMatch[3]) : '';
+    if (!reason && limitMatch[2] && !line.includes('任意鍵')) return null;
+    return reason ? `${heading}：${reason}` : heading;
   }
   if (bottom.includes('抱歉, 禁止評分') || bottom.includes('抱歉，禁止評分')) {
     return '抱歉, 禁止評分';
   }
-  if (bottom.includes('無法評分')) {
-    const reasonMatch = /無法評分\s*[:：]\s*([^\r\n]+)/.exec(bottom);
-    const reason = reasonMatch?.[1]?.replace(/\[?按?任意鍵.*$/, '').trim();
-    return reason ? `無法評分：${reason}` : '無法評分';
+  const rateDenied = extractColonReason(bottomLines, /(無法評分)\s*[:：]\s*([^\r\n]*)/);
+  if (rateDenied === 'INCOMPLETE') return null;
+  if (rateDenied) {
+    return rateDenied.reason ? `${rateDenied.label}：${rateDenied.reason}` : rateDenied.label;
   }
   if (bottom.includes('本板未開放評分')) {
     return '本板未開放評分';
@@ -1410,8 +1549,62 @@ export function detectBbsRestriction(lines: string[]): 'RATE_LIMIT' | string | n
   if (bottom.includes('您在此文章沒有留言')) {
     return '您在此文章沒有留言';
   }
-  if (bottom.includes('禁止推薦') || bottom.includes('抱歉, 禁止推薦')) {
+  if (
+    row23Ready &&
+    (row23Ready.includes('禁止推薦') || row23Ready.includes('禁止推文')) &&
+    !row23Ready.includes('強制') &&
+    (row23Ready.includes('抱歉') ||
+      row23Ready.trimStart().startsWith('◆') ||
+      row23Ready.includes('任意鍵'))
+  ) {
     return '此看板或文章禁止推文';
+  }
+  if (row23Ready.includes('本文已刪除')) {
+    return '此文章已被刪除，無法操作';
+  }
+  if (row23Ready.includes('限定管理人員使用')) {
+    return '此功能限定管理人員使用';
+  }
+  if (row23Ready.includes('檔案太大') && row23Ready.includes('無法繼續')) {
+    return '文章檔案過大，無法繼續推文或留言';
+  }
+  if (row23Ready.includes('推文已達上限') || row23Ready.includes('留言已達上限')) {
+    return '此文章推文／留言已達上限，無法繼續';
+  }
+  if (
+    row23Ready.includes('文章已封存') &&
+    !row23Ready.includes('要付') &&
+    !row23Ready.includes('確定') &&
+    (row23Ready.trimStart().startsWith('◆') ||
+      row23Ready.includes('任意鍵') ||
+      row23Ready.includes('無法') ||
+      row23Ready.includes('禁止'))
+  ) {
+    return stripVmsgTrailingPrompt(row23Ready) || '文章已封存，無法操作';
+  }
+  if (row23Ready.includes('沒有送出') && row23Ready.includes('不夠')) {
+    return stripVmsgTrailingPrompt(row23Ready) || '餘額不足，沒有送出';
+  }
+  if (row23Ready.includes('系統暫時無法使用')) {
+    return 'PTT 系統暫時無法使用，請稍後再試';
+  }
+  if (row23Ready.includes('資料庫連線異常')) {
+    return 'PTT 資料庫連線異常，無法寫入，請稍後再試';
+  }
+  if (row23Ready.includes('檔案正被它人編輯中') || row23Ready.includes('檔案正被他人編輯中')) {
+    return '文章正被他人編輯中，無法寫入，請稍後再試';
+  }
+  if (row23Ready.includes('原檔案已被刪除')) {
+    return '原文章已被刪除，無法寫入';
+  }
+  if (row23Ready.includes('系統目前唯讀中')) {
+    return 'PTT 系統目前唯讀中，無法修改';
+  }
+  if (row23Ready.includes('很抱歉, 此文章已鎖定') || row23Ready.includes('此文章已鎖定，停止回應')) {
+    return '此文章已鎖定，無法回應';
+  }
+  if (row23Ready.includes('登入次數未滿')) {
+    return stripVmsgTrailingPrompt(row23Ready) || '登入次數尚未達本板權限門檻';
   }
   if (bottom.includes('登入次數不足')) {
     return '登入次數尚未達本板權限門檻';
@@ -1419,8 +1612,26 @@ export function detectBbsRestriction(lines: string[]): 'RATE_LIMIT' | string | n
   if (bottom.includes('發文數不足')) {
     return '有效文章篇數尚未達本板權限門檻';
   }
+  if (row23Ready.includes('退文超過')) {
+    return stripVmsgTrailingPrompt(row23Ready) || '退文篇數超過本板限制';
+  }
   if (bottom.includes('退文篇數過多') || bottom.includes('劣文')) {
     return '退文篇數超過本板限制';
+  }
+  if (row23Ready.includes('帳號尚未認證') || row23Ready.includes('未完成認證')) {
+    return '帳號尚未完成認證，無法進行此操作';
+  }
+  if (row23Ready.includes('罰單未繳')) {
+    return '帳號尚有罰單未繳，無法進行此操作';
+  }
+  if (
+    row23Ready.includes('無發文權限') ||
+    row23Ready.includes('無推文權限') ||
+    row23Ready.includes('沒有推文權限') ||
+    row23Ready.includes('沒有權限') ||
+    row23Ready.includes('權限不足')
+  ) {
+    return '目前帳號權限不足，無法進行此操作';
   }
   if (
     bottom.includes('禁止發表') ||
@@ -1430,8 +1641,71 @@ export function detectBbsRestriction(lines: string[]): 'RATE_LIMIT' | string | n
   ) {
     return '此看板目前不開放發表或回覆文章';
   }
+  if (/無法(?:留言|推文|推薦|評分)/.test(row23Ready)) {
+    return stripVmsgTrailingPrompt(row23Ready) || '目前無法執行此操作';
+  }
 
   return null;
+}
+
+/**
+ * Fallback detector for any unrecognized `pttbbs` `vmsg()` / `vmsgf()` banner on row 23 during
+ * push/comment/rating waits so new or long server rejection messages fail fast with the actual
+ * PTT message instead of timing out after 4–6 seconds.
+ *
+ * Matches when row 23 contains `任意鍵`, OR starts with `VMSG_MSG_PREFIX` (`◆ `) and is at least
+ * 64 Big5 display columns wide (because `mbbsd/vtuikit.c:327-335` omits ` [按任意鍵繼續]` when
+ * `vgetx() > 79 - 15 = 64`, while the width floor prevents premature matches on partial TCP frames).
+ */
+export function extractUnexpectedRow23Vmsg(lines: string[], allowShortDiamond = false): string | null {
+  const row23 = (lines[23] ?? '').trim();
+  if (!row23 || isPushOrCommentInputRow(row23) || YES_NO_PROMPT_RE.test(row23)) return null;
+  if (
+    isMainMenuScreen(lines) ||
+    isBoardListScreen(lines) ||
+    isArticleReaderScreen(lines) ||
+    isEditorScreen(lines) ||
+    isPagerScreen(lines) ||
+    Boolean(detectPushYesNoAbortPrompt(lines))
+  ) {
+    return null;
+  }
+  // Evaluate multi-row inline prompt guards strictly against row 23: `vmsg()` overwrites only
+  // `b_lines`, leaving `vta_line`/`vtextarea` headers or `確定要送出嗎？` on rows 16..22.
+  const row23Only = Array.from({ length: 24 }, (_, i) => (i === 23 ? (lines[23] ?? '') : ''));
+  if (
+    isPushConfirmPrompt(row23Only) ||
+    isLegacyPushTypePrompt(row23Only) ||
+    isLegacyCompatVotePrompt(row23Only) ||
+    isIndependentRatingPrompt(row23Only) ||
+    isNewCommentSingleLinePrompt(row23Only) ||
+    isNewCommentMultilinePrompt(row23Only) ||
+    isNewCommentSubmitConfirmPrompt(row23Only) ||
+    isNewCommentDiscardConfirmPrompt(row23Only) ||
+    isPushTextInputPrompt(row23Only) ||
+    isEditChoicePrompt(row23Only) ||
+    isDeleteMyCommentConfirmPrompt(row23Only) ||
+    isReplyDestPrompt(row23Only)
+  ) {
+    return null;
+  }
+  const hasAnyKey = row23.includes('任意鍵');
+  const isDiamond =
+    row23.startsWith('◆ ') &&
+    (allowShortDiamond || getBig5ByteLength(row23) >= VMSG_DIAMOND_NO_ANYKEY_MIN_COLS);
+  if (!hasAnyKey && !isDiamond) return null;
+  if (
+    row23.includes('處理中') ||
+    row23.includes('檢查內容中') ||
+    row23.includes('這篇文章來自匿名板或外站轉信板')
+  ) {
+    return null;
+  }
+  const cleaned = stripVmsgTrailingPrompt(row23)
+    .replace(/^[▄▀─═\s]+|[▄▀─═\s]+$/g, '')
+    .replace(allowShortDiamond ? /[:：]\s*$/ : /$^/, '')
+    .trim();
+  return cleaned || null;
 }
 
 /**
@@ -1611,7 +1885,8 @@ export function detectEditRejection(lines: string[]): string | null {
   const hasBoardChrome = hasBoardListChrome(lines);
   const isBoardOrReader = hasBoardChrome || hasArticleReaderChrome(lines);
   const row23 = lines[23] ?? '';
-  const promptLine = hasBoardChrome ? row23 : getBottomPromptText(lines);
+  const promptLines = hasBoardChrome ? [row23] : [lines[22] ?? '', row23];
+  const promptLine = promptLines.join('\n');
   const inspectText =
     !isBoardOrReader || row23.includes('任意鍵')
       ? hasBoardChrome
@@ -1635,6 +1910,13 @@ export function detectEditRejection(lines: string[]): string | null {
     return '文章已被其他人修改或無法寫入，新內容已存入您的暫存檔，請重新編輯';
   }
 
+  if (isIncompleteDiamondVmsg(row23)) return null;
+
+  const titleDenied = extractColonReason(promptLines, /(無法修改標題)\s*[:：]\s*([^\r\n]*)/);
+  if (titleDenied === 'INCOMPLETE') return null;
+  if (titleDenied) {
+    return titleDenied.reason ? `${titleDenied.label}：${titleDenied.reason}` : titleDenied.label;
+  }
   if (
     promptLine.includes('禁止修改') ||
     promptLine.includes('禁止編輯') ||
@@ -1660,7 +1942,11 @@ export function detectEditRejection(lines: string[]): string | null {
   if (promptLine.includes('唯讀')) {
     return '此看板目前為唯讀狀態，無法編輯';
   }
-  if (promptLine.includes('無法修改') || promptLine.includes('無法編輯')) {
+  const editDeniedLine = promptLines.find(
+    (l) => l.includes('無法修改') || l.includes('無法編輯'),
+  );
+  if (editDeniedLine) {
+    if (isIncompleteDiamondVmsg(editDeniedLine)) return null;
     return '無法編輯此文章，請確認您為該篇文章作者';
   }
   return null;

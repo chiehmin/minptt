@@ -5785,5 +5785,543 @@ describe('PttBbsSession protocol state machine (regressions)', () => {
         env.restore();
       }
     });
+
+    fastIt('v0.6.0 pushArticle/replyArticle/rateArticle/editArticleTitle report permission denials and vans() aborts fast across split packets', async () => {
+      const longDiamond =
+        ' ◆ 此文章因特殊站方規則目前暫停所有外部互動請稍後再試或洽詢看板管理員處理謝謝';
+      const runPushScenario = async (
+        onX: (ws: FakePttWebSocket, setStage: (s: string) => void) => void,
+        onModalKey?: (text: string, ws: FakePttWebSocket, setStage: (s: string) => void) => boolean,
+        body = 'hi',
+      ) => {
+        const sent: string[] = [];
+        let stage = 'login_user';
+        let pushCount = 0;
+        const setStage = (s: string) => {
+          stage = s;
+        };
+        const env = installMockWs((text, ws) => {
+          sent.push(text);
+          if (stage === 'login_user' && text.includes(',')) {
+            stage = 'login_pass';
+            ws.emitScreen({ 20: '請輸入您的密碼：' });
+          } else if (stage === 'login_pass') {
+            stage = 'main';
+            ws.emitScreen(MAIN_MENU_SCREEN);
+          } else if (stage === 'main' && text === 's') {
+            ws.emitScreen({ 0: '【 選擇看板 】', 1: '請輸入看板名稱(按空白鍵自動搜尋): ' });
+          } else if (stage === 'main' && text === 'Test\r') {
+            stage = 'board';
+            ws.emitScreen(BOARD_LIST_SCREEN);
+          } else if (stage === 'board' && text.startsWith('#')) {
+            ws.emitScreen({ ...BOARD_LIST_SCREEN, 23: `搜尋文章代碼(AID): ${text.trim()}` });
+            setTimeout(() => ws.emitScreen(BOARD_LIST_SCREEN), 5);
+          } else if (stage === 'board' && text === 'X') {
+            pushCount++;
+            if (body.includes('\n') && pushCount === 1) {
+              stage = 'push_choice';
+              ws.emitScreen({
+                ...BOARD_LIST_SCREEN,
+                23: '您覺得這篇文章 1.值得推薦 2.給它噓聲 3.只加→註解 [1]?',
+              });
+            } else {
+              onX(ws, setStage);
+            }
+          } else if (stage === 'push_choice' && (text === '1' || text === '2' || text === '3')) {
+            stage = 'push_input';
+            ws.emitScreen({ ...BOARD_LIST_SCREEN, 23: '→ demo: ' });
+          } else if (stage === 'push_input' && text.endsWith('\r')) {
+            stage = 'push_confirm';
+            ws.emitScreen({ ...BOARD_LIST_SCREEN, 23: '確定[y/N]: ' });
+          } else if (stage === 'push_confirm' && text === 'y\r') {
+            stage = 'board';
+            ws.emitScreen(BOARD_LIST_SCREEN);
+          } else if (onModalKey && onModalKey(text, ws, setStage)) {
+            // handled
+          } else if (stage === 'vmsg' && text === ' ') {
+            stage = 'board';
+            ws.emitScreen(BOARD_LIST_SCREEN);
+          } else if (stage === 'vans' && text === 'n\r') {
+            stage = 'board';
+            ws.emitScreen(BOARD_LIST_SCREEN);
+          } else if (text.includes('\x1b[D')) {
+            stage = 'main';
+            ws.emitScreen(MAIN_MENU_SCREEN);
+          }
+        });
+        const session = new PttBbsSession();
+        try {
+          const loginP = session.login('demo', 'secret', { remember: false });
+          await new Promise((r) => setTimeout(r, 10));
+          env.getWs().emitScreen({ 20: '請輸入代號，或以 guest 參觀：' });
+          await loginP;
+          const t0 = Date.now();
+          const err: Error = await session
+            .pushArticle('Test', '#1Kd-77xF', 'arrow', body)
+            .then(
+              () => {
+                throw new Error('expected pushArticle to reject');
+              },
+              (e: unknown) => (e instanceof Error ? e : new Error(String(e))),
+            );
+          return { err, elapsed: Date.now() - t0, sent, status: session.getSnapshot().status };
+        } finally {
+          session.disconnect(false);
+          env.restore();
+        }
+      };
+
+      // 1. 無法推文: 帳號尚未認證 (split across cleared row 23 -> vmsg)
+      const unverified = await runPushScenario((ws, setStage) => {
+        setStage('vmsg');
+        ws.emitScreen({ ...BOARD_LIST_SCREEN, 23: '' });
+        setTimeout(() => {
+          ws.emitScreen({
+            ...BOARD_LIST_SCREEN,
+            23: ' ◆ 無法推文: 帳號尚未認證                                      [按任意鍵繼續]',
+          });
+        }, 15);
+      });
+      expect(unverified.err.message).toBe('無法推文：帳號尚未認證');
+      expect(unverified.elapsed).toBeLessThan(1_500);
+      expect(unverified.sent).toContain(' ');
+      expect(unverified.status).toBe('logged_in');
+
+      // 2. 未達看板發文限制: 登入次數未滿 180 (目前5)
+      const loginLimit = await runPushScenario((ws, setStage) => {
+        setStage('vmsg');
+        ws.emitScreen({
+          ...BOARD_LIST_SCREEN,
+          23: ' ◆ 未達看板發文限制: 登入次數未滿 180 (目前5) [按任意鍵繼續]',
+        });
+      });
+      expect(loginLimit.err.message).toBe('未達看板發文限制：登入次數未滿 180 (目前5)');
+      expect(loginLimit.elapsed).toBeLessThan(1_500);
+
+      // 3. Classic `抱歉, 禁止推文`
+      const noCmt = await runPushScenario((ws, setStage) => {
+        setStage('vmsg');
+        ws.emitScreen({
+          ...BOARD_LIST_SCREEN,
+          23: ' ◆ 抱歉, 禁止推文                                              [按任意鍵繼續]',
+        });
+      });
+      expect(noCmt.err.message).toBe('此看板或文章禁止推文');
+      expect(noCmt.elapsed).toBeLessThan(1_500);
+
+      // 4. Short partial `◆ 無法`, before-colon `◆ 無法推文`, trailing-colon, and mid-reason wait for final packet
+      const splitColon = await runPushScenario((ws, setStage) => {
+        setStage('vmsg');
+        ws.emitScreen({ ...BOARD_LIST_SCREEN, 23: ' ◆ 無法' });
+        setTimeout(() => {
+          ws.emitScreen({ ...BOARD_LIST_SCREEN, 23: ' ◆ 無法推文' });
+        }, 10);
+        setTimeout(() => {
+          ws.emitScreen({ ...BOARD_LIST_SCREEN, 23: ' ◆ 無法推文: ' });
+        }, 20);
+        setTimeout(() => {
+          ws.emitScreen({ ...BOARD_LIST_SCREEN, 23: ' ◆ 無法推文: 未完成' });
+        }, 30);
+        setTimeout(() => {
+          ws.emitScreen({
+            ...BOARD_LIST_SCREEN,
+            23: ' ◆ 無法推文: 未完成認證                                        [按任意鍵繼續]',
+          });
+        }, 40);
+      });
+      expect(splitColon.err.message).toBe('無法推文：未完成認證');
+      expect(splitColon.elapsed).toBeLessThan(1_500);
+
+      // 5. `vans()` force-push and paid-archive prompts (including TCP splits before `[y/N]`) send `'n\r'` (never `' '`)
+      const forcePush = await runPushScenario((ws, setStage) => {
+        setStage('vans');
+        ws.emitScreen({ ...BOARD_LIST_SCREEN, 23: '此板目前禁止推文，' });
+        setTimeout(() => {
+          ws.emitScreen({
+            ...BOARD_LIST_SCREEN,
+            23: '此板目前禁止推文，要以管理身份強制推文嗎？ [y/N]: ',
+          });
+        }, 15);
+      });
+      expect(forcePush.err.message).toBe('此看板目前禁止推文（未以管理身份強制送出）');
+      expect(forcePush.sent).toContain('n\r');
+      expect(forcePush.sent).not.toContain(' ');
+      expect(forcePush.elapsed).toBeLessThan(1_500);
+
+      const archivePaid = await runPushScenario((ws, setStage) => {
+        setStage('vans');
+        ws.emitScreen({ ...BOARD_LIST_SCREEN, 23: '文章已封存，推文要付 10 Ptt幣，' });
+        setTimeout(() => {
+          ws.emitScreen({
+            ...BOARD_LIST_SCREEN,
+            23: '文章已封存，推文要付 10 Ptt幣，確定嗎？[y/N]: ',
+          });
+        }, 15);
+      });
+      expect(archivePaid.err.message).toBe('此文章已封存且需付費，請改用終端機手動確認後再試');
+      expect(archivePaid.sent).toContain('n\r');
+      expect(archivePaid.sent).not.toContain(' ');
+
+      // 5b. `dismissVmsgAndWait` awaits delayed RTT ACK so `ensureMainMenu` does not emit a duplicate Space
+      const delayedAck = await runPushScenario(
+        (ws, setStage) => {
+          setStage('vmsg');
+          ws.emitScreen({ ...BOARD_LIST_SCREEN, 23: ' ◆ 抱歉, 禁止推文 [按任意鍵繼續]' });
+        },
+        (text, ws, setStage) => {
+          if (text === ' ') {
+            // Unrelated row-0 clock redraw while `任意鍵` stays on row 23 must not trigger a 2nd Space.
+            setTimeout(() => {
+              ws.emitScreen({
+                ...BOARD_LIST_SCREEN,
+                0: '【板主:mod】Test (clock tick)                看板《Test》',
+                23: ' ◆ 抱歉, 禁止推文 [按任意鍵繼續]',
+              });
+            }, 10);
+            setTimeout(() => {
+              setStage('board');
+              ws.emitScreen(BOARD_LIST_SCREEN);
+            }, 30);
+            return true;
+          }
+          return false;
+        },
+      );
+      expect(delayedAck.err.message).toBe('此看板或文章禁止推文');
+      expect(delayedAck.sent.filter((k) => k === ' ')).toHaveLength(1);
+
+      // 5c. `dismissVmsgAndWait` ignores continuation/clock frames while `任意鍵` stays on row 23,
+      // and preserves the captured rejection error if the socket closes mid-ACK.
+      const disconnectMidAck = await runPushScenario(
+        (ws, setStage) => {
+          setStage('vmsg');
+          ws.emitScreen({ ...BOARD_LIST_SCREEN, 23: ' ◆ 無法推文: 帳號尚未認證 [按任意鍵繼續]' });
+        },
+        (text, ws) => {
+          if (text === ' ') {
+            setTimeout(() => ws.close(), 10);
+            return true;
+          }
+          return false;
+        },
+      );
+      expect(disconnectMidAck.err.message).toBe('無法推文：帳號尚未認證');
+
+      // 6. Full-screen `alert_screen`, unrecognized `vmsg`, and long >= 60-col `◆ ` without `任意鍵`
+      const alertScreen = await runPushScenario((ws, setStage) => {
+        setStage('vmsg');
+        ws.emitScreen({
+          0: '【 使用限制 】',
+          3: '有問題的內容',
+          4: '帳號暫停推文至明日',
+          23: '請按任意鍵繼續',
+        });
+      });
+      expect(alertScreen.err.message).toBe('使用限制：帳號暫停推文至明日');
+      expect(alertScreen.sent).toContain(' ');
+
+      const customVmsg = await runPushScenario((ws, setStage) => {
+        setStage('vmsg');
+        ws.emitScreen({ ...BOARD_LIST_SCREEN, 23: ' ◆ 自訂新限制 [按任意鍵繼續]' });
+      });
+      expect(customVmsg.err.message).toBe('自訂新限制');
+
+      const longNoAnyKey = await runPushScenario((ws, setStage) => {
+        setStage('vmsg');
+        ws.emitScreen({ ...BOARD_LIST_SCREEN, 23: longDiamond });
+      });
+      expect(longNoAnyKey.err.message).toBe(longDiamond.replace(' ◆ ', ''));
+      expect(longNoAnyKey.elapsed).toBeLessThan(1_500);
+
+      // 7. Short `◆ 無法推文: ` with no follow-up packet surfaces cleanly on timeout instead of generic timeout
+      const shortTimeout = await runPushScenario((ws, setStage) => {
+        setStage('vmsg');
+        ws.emitScreen({ ...BOARD_LIST_SCREEN, 23: ' ◆ 無法推文: ' });
+      });
+      expect(shortTimeout.err.message).toBe('無法推文');
+      expect(shortTimeout.sent).toContain(' ');
+
+      // 8. Disconnect during `'X'` wait does not swallow disconnect error or send `' '`
+      const disconnected = await runPushScenario((ws, setStage) => {
+        setStage('vmsg');
+        ws.emitScreen({ ...BOARD_LIST_SCREEN, 23: ' ◆ 無法推文: ' });
+        setTimeout(() => ws.close(), 15);
+      });
+      expect(disconnected.err.message).not.toBe('無法推文');
+      expect(disconnected.sent).not.toContain(' ');
+
+      // 9. `idx > 0` (`PushPartialError`) on `無法推文` and `vans()` preserves `remainingText`
+      const partialVmsg = await runPushScenario(
+        (ws, setStage) => {
+          setStage('vmsg');
+          ws.emitScreen({ ...BOARD_LIST_SCREEN, 23: ' ◆ 無法推文: 權限不足 [按任意鍵繼續]' });
+        },
+        undefined,
+        'line1\nline2',
+      );
+      expect(partialVmsg.err).toBeInstanceOf(PushPartialError);
+      expect((partialVmsg.err as PushPartialError).sentCount).toBe(1);
+      expect((partialVmsg.err as PushPartialError).totalCount).toBe(2);
+      expect((partialVmsg.err as PushPartialError).remainingText).toBe('line2');
+      expect(partialVmsg.err.message).toContain('無法推文：權限不足');
+
+      const partialVans = await runPushScenario(
+        (ws, setStage) => {
+          setStage('vans');
+          ws.emitScreen({
+            ...BOARD_LIST_SCREEN,
+            23: '此板目前禁止推文，要以管理身份強制推文嗎？ [y/N]: ',
+          });
+        },
+        undefined,
+        'line1\nline2',
+      );
+      expect(partialVans.err).toBeInstanceOf(PushPartialError);
+      expect((partialVans.err as PushPartialError).remainingText).toBe('line2');
+      expect(partialVans.sent).toContain('n\r');
+
+      // 10. `replyArticle`, `rateArticle`, `editArticleTitle`, and `ensureMainMenu`
+      const runBoardOp = async (
+        action: (session: PttBbsSession) => Promise<unknown>,
+        onBoardKey: (text: string, ws: FakePttWebSocket, setStage: (s: string) => void) => void,
+      ) => {
+        const sent: string[] = [];
+        let stage = 'login_user';
+        const setStage = (s: string) => {
+          stage = s;
+        };
+        const env = installMockWs((text, ws) => {
+          sent.push(text);
+          if (stage === 'login_user' && text.includes(',')) {
+            stage = 'login_pass';
+            ws.emitScreen({ 20: '請輸入您的密碼：' });
+          } else if (stage === 'login_pass') {
+            stage = 'main';
+            ws.emitScreen(MAIN_MENU_SCREEN);
+          } else if (stage === 'main' && text === 's') {
+            ws.emitScreen({ 0: '【 選擇看板 】', 1: '請輸入看板名稱(按空白鍵自動搜尋): ' });
+          } else if (stage === 'main' && text === 'Test\r') {
+            stage = 'board';
+            ws.emitScreen(BOARD_LIST_SCREEN);
+          } else if (stage === 'board' && text.startsWith('#')) {
+            ws.emitScreen({ ...BOARD_LIST_SCREEN, 23: `搜尋文章代碼(AID): ${text.trim()}` });
+            setTimeout(() => ws.emitScreen(BOARD_LIST_SCREEN), 5);
+          } else if (text.includes('\x1b[D')) {
+            stage = 'main';
+            ws.emitScreen(MAIN_MENU_SCREEN);
+          } else if (stage === 'board') {
+            onBoardKey(text, ws, setStage);
+          } else if (stage === 'vmsg' && text === ' ') {
+            stage = 'board';
+            ws.emitScreen(BOARD_LIST_SCREEN);
+          } else if (stage === 'vans' && text === 'n\r') {
+            stage = 'board';
+            ws.emitScreen(BOARD_LIST_SCREEN);
+          } else if (stage === 'reply_dest' && text === 'q\r') {
+            stage = 'board';
+            ws.emitScreen(BOARD_LIST_SCREEN);
+          }
+        });
+        const session = new PttBbsSession();
+        try {
+          const loginP = session.login('demo', 'secret', { remember: false });
+          await new Promise((r) => setTimeout(r, 10));
+          env.getWs().emitScreen({ 20: '請輸入代號，或以 guest 參觀：' });
+          await loginP;
+          const t0 = Date.now();
+          const err: Error = await action(session).then(
+            () => {
+              throw new Error('expected board op to reject');
+            },
+            (e: unknown) => (e instanceof Error ? e : new Error(String(e))),
+          );
+          return { err, elapsed: Date.now() - t0, sent };
+        } finally {
+          session.disconnect(false);
+          env.restore();
+        }
+      };
+
+      const replyDenied = await runBoardOp(
+        (s) => s.replyArticle({ board: 'Test', aid: '#1Kd-77xF', body: 'hi' }),
+        (text, ws, setStage) => {
+          if (text === 'y') {
+            setStage('reply_dest');
+            ws.emitScreen({
+              ...BOARD_LIST_SCREEN,
+              22: '▲ 無法回應至看板。 改回應至 (M)作者信箱 (Q)取消？[Q] ',
+              23: '',
+            });
+          }
+        },
+      );
+      expect(replyDenied.err.message).toContain('無法回應至看板');
+      expect(replyDenied.sent).toContain('q\r');
+      expect(replyDenied.sent).not.toContain('f\r');
+      expect(replyDenied.elapsed).toBeLessThan(1_500);
+
+      const rateDenied = await runBoardOp(
+        (s) => s.rateArticle('Test', '#1Kd-77xF', 1),
+        (text, ws, setStage) => {
+          if (text === '%') {
+            setStage('vmsg');
+            ws.emitScreen({ ...BOARD_LIST_SCREEN, 23: ' ◆ 無法評分: 未達看板要求權限 [按任意鍵繼續]' });
+          }
+        },
+      );
+      expect(rateDenied.err.message).toBe('無法評分：未達看板要求權限');
+      expect(rateDenied.elapsed).toBeLessThan(1_500);
+
+      const rateVans = await runBoardOp(
+        (s) => s.rateArticle('Test', '#1Kd-77xF', 1),
+        (text, ws, setStage) => {
+          if (text === '%') {
+            setStage('vans');
+            ws.emitScreen({
+              ...BOARD_LIST_SCREEN,
+              23: '此板目前禁止留言，要以管理身份強制留言嗎？ [y/N]: ',
+            });
+          }
+        },
+      );
+      expect(rateVans.err.message).toBe('此看板目前禁止留言（未以管理身份強制送出）');
+      expect(rateVans.sent).toContain('n\r');
+      expect(rateVans.sent).not.toContain(' ');
+
+      const editTitleDenied = await runBoardOp(
+        (s) => s.editArticleTitle({ board: 'Test', aid: '#1Kd-77xF', title: 'New' }),
+        (text, ws, setStage) => {
+          if (text === 'Q') {
+            ws.emitScreen({
+              ...BOARD_LIST_SCREEN,
+              14: '│ 文章代碼(AID): #1Kd-77xF (Test) [ptt.cc] [測試] Title                │',
+              23: ' 文章資訊  (Q)價格列表 (V)推噓明細',
+            });
+          } else if (text === ' ') {
+            ws.emitScreen(BOARD_LIST_SCREEN);
+          } else if (text === 'T') {
+            setStage('vmsg');
+            ws.emitScreen({ ...BOARD_LIST_SCREEN, 23: '' });
+            setTimeout(() => {
+              ws.emitScreen({ ...BOARD_LIST_SCREEN, 23: ' ◆ 無法修改標題: 罰單未繳 [按任意鍵繼續]' });
+            }, 15);
+          }
+        },
+      );
+      expect(editTitleDenied.err.message).toBe('無法修改標題：罰單未繳');
+      expect(editTitleDenied.elapsed).toBeLessThan(1_500);
+
+      const editTitleStalled = await runBoardOp(
+        (s) => s.editArticleTitle({ board: 'Test', aid: '#1Kd-77xF', title: 'New' }),
+        (text, ws, setStage) => {
+          if (text === 'Q') {
+            ws.emitScreen({
+              ...BOARD_LIST_SCREEN,
+              14: '│ 文章代碼(AID): #1Kd-77xF (Test) [ptt.cc] [測試] Title                │',
+              23: ' 文章資訊  (Q)價格列表 (V)推噓明細',
+            });
+          } else if (text === ' ') {
+            ws.emitScreen(BOARD_LIST_SCREEN);
+          } else if (text === 'T') {
+            setStage('vmsg');
+            ws.emitScreen({ ...BOARD_LIST_SCREEN, 23: ' ◆ 無法修改標題: ' });
+          }
+        },
+      );
+      expect(editTitleStalled.err.message).toBe('無法修改標題');
+
+      const splitVoteDeny = await runBoardOp(
+        (s) => s.rateArticle('Test', '#1Kd-77xF', 1),
+        (text, ws, setStage) => {
+          if (text === '%') {
+            ws.emitScreen({
+              ...BOARD_LIST_SCREEN,
+              23: '您覺得這篇文章 1.值得推薦(推) 2.給它噓聲(噓) 0.取消評分 [0]? ',
+            });
+          } else if (text === '1') {
+            setStage('vmsg');
+            ws.emitScreen({ ...BOARD_LIST_SCREEN, 23: ' ◆ 無法評分: 權限不足' });
+            setTimeout(() => {
+              ws.emitScreen({
+                ...BOARD_LIST_SCREEN,
+                23: ' ◆ 無法評分: 權限不足 [按任意鍵繼續]',
+              });
+            }, 15);
+          }
+        },
+      );
+      expect(splitVoteDeny.err.message).toBe('無法評分：權限不足');
+
+      // `deleteArticle` settled wait catches split `◆ 使用者不可發言`
+      const deleteSplitDeny = await runBoardOp(
+        (s) => s.deleteArticle('Test', '#1Kd-77xF'),
+        (text, ws, setStage) => {
+          if (text === 'Q') {
+            ws.emitScreen({
+              ...BOARD_LIST_SCREEN,
+              14: '│ 文章代碼(AID): #1Kd-77xF (Test) [ptt.cc] [測試] Title                │',
+              23: ' 文章資訊  (Q)價格列表 (V)推噓明細',
+            });
+          } else if (text === ' ') {
+            ws.emitScreen(BOARD_LIST_SCREEN);
+          } else if (text === 'd') {
+            setStage('vmsg');
+            ws.emitScreen({ ...BOARD_LIST_SCREEN, 23: ' ◆ 使用者不可發言' });
+            setTimeout(() => {
+              ws.emitScreen({
+                ...BOARD_LIST_SCREEN,
+                23: ' ◆ 使用者不可發言(尚有2天) [按任意鍵繼續]',
+              });
+            }, 15);
+          }
+        },
+      );
+      expect(deleteSplitDeny.err.message).toBe('你目前無法在此看板發言（尚有2天）');
+
+      // ensureMainMenu unwinds `vans()` (both force-push & paid-archive) with `\x08\x08\x08n\r` and long `◆ ` without `任意鍵` with `' '`
+      const unwindSent: string[] = [];
+      let unwindStage: 'login_user' | 'login_pass' | 'vans' | 'archive' | 'vmsg' | 'main' = 'login_user';
+      const unwindEnv = installMockWs((text, ws) => {
+        if (unwindStage === 'login_user' && text.includes(',')) {
+          unwindStage = 'login_pass';
+          ws.emitScreen({ 20: '請輸入您的密碼：' });
+        } else if (unwindStage === 'login_pass') {
+          unwindStage = 'vans';
+          ws.emitScreen(MAIN_MENU_SCREEN);
+        } else {
+          unwindSent.push(text);
+          if (unwindStage === 'vans' && text === '\x08\x08\x08n\r') {
+            unwindStage = 'archive';
+            ws.emitScreen({
+              ...BOARD_LIST_SCREEN,
+              23: '文章已封存，推文要付 10 Ptt幣，確定嗎？[y/N]: ',
+            });
+          } else if (unwindStage === 'archive' && text === '\x08\x08\x08n\r') {
+            unwindStage = 'vmsg';
+            ws.emitScreen({ ...BOARD_LIST_SCREEN, 23: longDiamond });
+          } else if (unwindStage === 'vmsg' && text === ' ') {
+            unwindStage = 'main';
+            ws.emitScreen(MAIN_MENU_SCREEN);
+          }
+        }
+      });
+      const unwindSession = new PttBbsSession();
+      try {
+        const loginP = unwindSession.login('demo', 'secret', { remember: false });
+        await new Promise((r) => setTimeout(r, 10));
+        unwindEnv.getWs().emitScreen({ 20: '請輸入代號，或以 guest 參觀：' });
+        await loginP;
+        unwindSent.length = 0;
+        unwindEnv.getWs().emitScreen({
+          ...BOARD_LIST_SCREEN,
+          23: '此板目前禁止推文，要以管理身份強制推文嗎？ [y/N]: ',
+        });
+        await (unwindSession as unknown as { ensureMainMenu: () => Promise<void> }).ensureMainMenu();
+        expect(unwindSent.slice(0, 3)).toEqual(['\x08\x08\x08n\r', '\x08\x08\x08n\r', ' ']);
+      } finally {
+        unwindSession.disconnect(false);
+        unwindEnv.restore();
+      }
+    });
   });
 });

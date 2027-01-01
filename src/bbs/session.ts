@@ -57,8 +57,10 @@ import {
   detectMailSendRejection,
   detectMailboxQuotaPrompt,
   detectPttLoginBlock,
+  detectPushYesNoAbortPrompt,
   detectVeditBodyStartRow,
   extractBbsCooldownSeconds,
+  extractUnexpectedRow23Vmsg,
   extractVeditOriginBoundariesInBody,
   findLatestRegularBoardArticle,
   findReplyDestPromptLine,
@@ -84,6 +86,7 @@ import {
   isFavoriteDeleteConfirmPrompt,
   isFavoritesArticleCountMode,
   isFavoritesScreen,
+  isIncompleteDiamondVmsg,
   isIndependentRatingPrompt,
   isLegacyCompatVotePrompt,
   isLegacyPushTypePrompt,
@@ -4392,9 +4395,12 @@ export class PttBbsSession {
       } else if (isDeleteMyCommentConfirmPrompt(lines)) {
         // pttbbs psb_comment_editor delete uses vans() -> vgets(buf, 3): clear buffer + n\r
         this.sendRaw('\x08\x08\x08n\r', startEpoch);
+      } else if (detectPushYesNoAbortPrompt(lines) || isMailDeleteConfirmPrompt(lines)) {
+        // pttbbs comment() / archive_agree() / m_delete() use vans() -> vgets(buf, 3):
+        // clear any partial buffered keystroke before sending `n\r`.
+        this.sendRaw('\x08\x08\x08n\r', startEpoch);
       } else if (
         isFavoriteDeleteConfirmPrompt(lines) ||
-        isMailDeleteConfirmPrompt(lines) ||
         isDeleteConfirmPrompt(lines) ||
         isEditTitleConfirmPrompt(lines)
       ) {
@@ -4461,8 +4467,10 @@ export class PttBbsSession {
         this.sendRaw('q', startEpoch);
       } else if (
         hasListChrome
-          ? row23.includes('任意鍵')
-          : bottom.includes('任意鍵') || full.includes('請按任意鍵')
+          ? row23.includes('任意鍵') || Boolean(extractUnexpectedRow23Vmsg(lines))
+          : bottom.includes('任意鍵') ||
+            full.includes('請按任意鍵') ||
+            Boolean(extractUnexpectedRow23Vmsg(lines))
       ) {
         this.sendRaw(' ', startEpoch);
       } else if (!hasListChrome && isMailComposePrompt(lines)) {
@@ -7095,7 +7103,11 @@ export class PttBbsSession {
               const snap = this.screen.getPlainText();
               this.sendRaw('q\r');
               await this.waitForScreenUpdate(snap, 800);
-              throw new Error('此文章或看板不支援回應至看板');
+              throw new Error(
+                destPromptLine.includes('無法回應至看板')
+                  ? '無法回應至看板（可能未達本板發文門檻或無權限）'
+                  : '此文章或看板不支援回應至看板',
+              );
             }
             const snap = this.screen.getPlainText();
             this.sendRaw('f\r');
@@ -7228,14 +7240,21 @@ export class PttBbsSession {
             (l) =>
               isDeleteConfirmPrompt(l) ||
               isModRemovalFormScreen(l) ||
-              Boolean(detectDeleteRejection(l)),
+              Boolean(detectDeleteRejection(l)) ||
+              Boolean(detectBbsRestriction(l)) ||
+              Boolean(extractUnexpectedRow23Vmsg(l)),
             1_000,
           ).catch(this.catchWaitTimeoutLines(opEpoch));
 
           const settledRejection = detectDeleteRejection(settled);
           if (settledRejection) {
-            this.sendRaw(' ');
+            await this.dismissVmsgAndWait(opEpoch);
             throw new Error(settledRejection);
+          }
+          const settledRestriction = detectBbsRestriction(settled);
+          if (settledRestriction && settledRestriction !== 'RATE_LIMIT') {
+            await this.dismissVmsgAndWait(opEpoch);
+            throw new Error(settledRestriction);
           }
           if (isModRemovalFormScreen(settled)) {
             this.sendRaw(KEY_CTRL_C);
@@ -7244,6 +7263,11 @@ export class PttBbsSession {
           if (!isDeleteConfirmPrompt(settled)) {
             if (isBoardListScreen(settled)) {
               throw new Error('無權刪除此文章（非本人文章、文章已被刪除或看板未開放）');
+            }
+            const settledVmsg = extractUnexpectedRow23Vmsg(settled, true);
+            if (settledVmsg) {
+              await this.dismissVmsgAndWait(opEpoch);
+              throw new Error(settledVmsg);
             }
             throw new Error(`無法進入刪除確認畫面（${formatScreenDebugSnippet(settled)}）`);
           }
@@ -7364,9 +7388,35 @@ export class PttBbsSession {
     return Math.max(0, Math.min(22, fallbackRow));
   }
 
-  private async performEditArticleTitleOnBoard(cleanTitle: string): Promise<void> {
+  /**
+   * Dismisses a row-23 `vmsg()` banner with `' '` and briefly awaits row-23 dismissal ACK so
+   * `ensureMainMenu()` does not emit a duplicate Space (`KEY_PGDN`). Best-effort only: disconnects
+   * or timeouts are swallowed so callers never mask an already-captured PTT rejection error.
+   */
+  private async dismissVmsgAndWait(epoch: number, timeoutMs = 400): Promise<void> {
+    if (!this.isEpochActive(epoch)) return;
+    const beforeRev = this.screenRevision;
+    const beforeRow23 = this.screen.getLineText(23).trim();
+    this.sendRaw(' ', epoch);
+    await this.waitForLines(
+      (l) => {
+        if (isBoardListScreen(l) || isMainMenuScreen(l)) return true;
+        if (this.screenRevision === beforeRev) return false;
+        const curRow23 = (l[23] ?? '').trim();
+        return (
+          curRow23 !== beforeRow23 &&
+          !curRow23.includes('任意鍵') &&
+          curRow23 !== '◆' &&
+          !curRow23.startsWith('◆ ')
+        );
+      },
+      timeoutMs,
+    ).catch(() => {});
+  }
+
+  private async performEditArticleTitleOnBoard(cleanTitle: string, opEpoch: number): Promise<void> {
     const beforeT = this.screen.getPlainText();
-    this.sendRaw('T');
+    this.sendRaw('T', opEpoch);
 
     // pttbbs edit_title() silently returns DONOTHING (no screen change) if user is not author
     const afterT = await this.waitForLines(
@@ -7377,16 +7427,16 @@ export class PttBbsSession {
         !isBoardListScreen(l) ||
         this.screen.getPlainText() !== beforeT,
       2_500,
-    ).catch(this.catchWaitTimeoutLines(this.authEpoch));
+    ).catch(this.catchWaitTimeoutLines(opEpoch));
 
     const rejection = detectEditRejection(afterT);
     if (rejection) {
-      this.sendRaw(' ');
+      await this.dismissVmsgAndWait(opEpoch);
       throw new Error(rejection);
     }
     const restriction = detectBbsRestriction(afterT);
     if (restriction && restriction !== 'RATE_LIMIT') {
-      this.sendRaw(' ');
+      await this.dismissVmsgAndWait(opEpoch);
       throw new Error(restriction);
     }
 
@@ -7395,15 +7445,29 @@ export class PttBbsSession {
         throw new Error('無法修改標題，請確認您為該篇文章作者');
       }
       const settled = await this.waitForLines(
-        (l) => isEditTitlePrompt(l) || Boolean(detectEditRejection(l)),
+        (l) =>
+          isEditTitlePrompt(l) ||
+          Boolean(detectEditRejection(l)) ||
+          Boolean(detectBbsRestriction(l)) ||
+          Boolean(extractUnexpectedRow23Vmsg(l)),
         800,
-      ).catch(this.catchWaitTimeoutLines(this.authEpoch));
+      ).catch(this.catchWaitTimeoutLines(opEpoch));
       const settledRejection = detectEditRejection(settled);
       if (settledRejection) {
-        this.sendRaw(' ');
+        await this.dismissVmsgAndWait(opEpoch);
         throw new Error(settledRejection);
       }
+      const settledRestriction = detectBbsRestriction(settled);
+      if (settledRestriction && settledRestriction !== 'RATE_LIMIT') {
+        await this.dismissVmsgAndWait(opEpoch);
+        throw new Error(settledRestriction);
+      }
       if (!isEditTitlePrompt(settled)) {
+        const settledVmsg = extractUnexpectedRow23Vmsg(settled, true);
+        if (settledVmsg) {
+          await this.dismissVmsgAndWait(opEpoch);
+          throw new Error(settledVmsg);
+        }
         throw new Error('無法修改標題，請確認您為該篇文章作者');
       }
     }
@@ -7538,7 +7602,7 @@ export class PttBbsSession {
         await this.enterBoard(cleanBoard);
         const normalizedAid = await this.jumpToAid(cleanBoard, cleanAid);
         await this.verifyArticleAidViaQ(cleanBoard, normalizedAid);
-        await this.performEditArticleTitleOnBoard(cleanTitle);
+        await this.performEditArticleTitleOnBoard(cleanTitle, opEpoch);
 
         if (this.isEpochActive(opEpoch)) {
           await this.ensureMainMenu().catch(() => {});
@@ -8124,7 +8188,7 @@ export class PttBbsSession {
               await this.verifyArticleAidViaQ(cleanBoard, reNormalizedAid);
             }
           }
-          await this.performEditArticleTitleOnBoard(cleanTitle!);
+          await this.performEditArticleTitleOnBoard(cleanTitle!, opEpoch);
         } catch (titleErr) {
           const detail =
             titleErr instanceof Error && titleErr.message ? titleErr.message : '修改標題失敗';
@@ -8250,12 +8314,12 @@ export class PttBbsSession {
           truncated: false,
         };
 
-        const throwClassicRestriction = (
+        const throwClassicRestriction = async (
           screenLines: string[],
           restriction: 'RATE_LIMIT' | string,
           idx: number,
-        ): never => {
-          this.sendRaw(' ');
+        ): Promise<never> => {
+          await this.dismissVmsgAndWait(opEpoch);
           if (restriction === 'RATE_LIMIT') {
             const sec = extractBbsCooldownSeconds(screenLines);
             if (idx > 0) {
@@ -8351,18 +8415,52 @@ export class PttBbsSession {
             }
             const beforeX = this.screen.getPlainText();
             this.sendRaw('X', opEpoch);
-            const promptLines = await this.waitForLines(
-              (l) =>
-                this.screen.getPlainText() !== beforeX &&
-                (isNewCommentSingleLinePrompt(l) ||
-                  isNewCommentMultilinePrompt(l) ||
-                  isLegacyCompatVotePrompt(l) ||
-                  isLegacyPushTypePrompt(l) ||
-                  isPushTextInputPrompt(l) ||
-                  Boolean(detectBbsRestriction(l))),
-              6_000,
-              '開啟推文提示',
-            );
+            let promptLines: string[];
+            try {
+              promptLines = await this.waitForLines(
+                (l) =>
+                  this.screen.getPlainText() !== beforeX &&
+                  (isNewCommentSingleLinePrompt(l) ||
+                    isNewCommentMultilinePrompt(l) ||
+                    isLegacyCompatVotePrompt(l) ||
+                    isLegacyPushTypePrompt(l) ||
+                    isPushTextInputPrompt(l) ||
+                    Boolean(detectPushYesNoAbortPrompt(l)) ||
+                    Boolean(detectBbsRestriction(l)) ||
+                    Boolean(extractUnexpectedRow23Vmsg(l))),
+                6_000,
+                '開啟推文提示',
+              );
+            } catch (waitErr) {
+              if (this.isEpochActive(opEpoch) && !signal?.aborted) {
+                const cur = this.getScreenLines();
+                const timedOutVmsg =
+                  this.screen.getPlainText() !== beforeX
+                    ? extractUnexpectedRow23Vmsg(cur, true)
+                    : null;
+                if (timedOutVmsg) {
+                  await throwClassicRestriction(cur, timedOutVmsg, idx);
+                }
+              }
+              throw waitErr;
+            }
+
+            const yesNoAbort = detectPushYesNoAbortPrompt(promptLines);
+            if (yesNoAbort) {
+              this.sendRaw('n\r', opEpoch);
+              await this.waitForLines((l) => isBoardListScreen(l), 800).catch(() => {});
+              if (idx > 0) {
+                throw new PushPartialError(
+                  `已送出前 ${idx}/${classicChunks.length} 行，後續推文失敗（${yesNoAbort}），剩餘內容已保留`,
+                  {
+                    sentCount: idx,
+                    totalCount: classicChunks.length,
+                    remainingText: classicChunks.slice(idx).join('\n'),
+                  },
+                );
+              }
+              throw new Error(yesNoAbort);
+            }
 
             const restriction = detectBbsRestriction(promptLines);
             if (restriction === 'RATE_LIMIT') {
@@ -8394,7 +8492,9 @@ export class PttBbsSession {
                 await this.waitForLines(
                   (l) =>
                     isBoardListScreen(l) ||
-                    (this.screen.getPlainText() !== beforeDismiss && !detectBbsRestriction(l)),
+                    (this.screen.getPlainText() !== beforeDismiss &&
+                      !detectBbsRestriction(l) &&
+                      !isIncompleteDiamondVmsg(l[23] ?? '')),
                   1_500,
                 ).catch(this.catchWaitTimeoutLines(opEpoch));
                 for (let remaining = parsedSec; remaining >= 1; remaining--) {
@@ -8468,7 +8568,7 @@ export class PttBbsSession {
               );
             }
             if (restriction) {
-              this.sendRaw(' ');
+              await this.dismissVmsgAndWait(opEpoch);
               if (idx > 0) {
                 throw new PushPartialError(
                   `已送出前 ${idx}/${classicChunks.length} 行，後續推文失敗（${restriction}），剩餘內容已保留`,
@@ -8481,6 +8581,10 @@ export class PttBbsSession {
               }
               throw new Error(restriction);
             }
+            const unexpectedAfterX = extractUnexpectedRow23Vmsg(promptLines);
+            if (unexpectedAfterX) {
+              await throwClassicRestriction(promptLines, unexpectedAfterX, idx);
+            }
 
             // Path A: PTT CONFIG_NEST new comment flow (vta_line / vtextarea / UF_LEGACY_RECOMMEND 3.只留言)
             if (
@@ -8491,18 +8595,22 @@ export class PttBbsSession {
               let commentLines = promptLines;
               if (isLegacyCompatVotePrompt(commentLines)) {
                 const choice = choosePushOptionKey(lineType, getBottomPromptText(commentLines));
+                const beforeNestChoiceRev = this.screenRevision;
                 this.sendRaw(choice);
                 commentLines = await this.waitForLines(
                   (l) =>
                     isNewCommentSingleLinePrompt(l) ||
                     isNewCommentMultilinePrompt(l) ||
-                    Boolean(detectBbsRestriction(l)),
+                    Boolean(detectBbsRestriction(l)) ||
+                    (this.screenRevision !== beforeNestChoiceRev &&
+                      Boolean(extractUnexpectedRow23Vmsg(l))),
                   5_000,
                   '開啟留言輸入',
                 );
-                const postChoiceRestriction = detectBbsRestriction(commentLines);
+                const postChoiceRestriction =
+                  detectBbsRestriction(commentLines) ?? extractUnexpectedRow23Vmsg(commentLines);
                 if (postChoiceRestriction === 'RATE_LIMIT') {
-                  this.sendRaw(' ');
+                  await this.dismissVmsgAndWait(opEpoch);
                   const sec = extractBbsCooldownSeconds(commentLines);
                   throw new Error(
                     sec !== null
@@ -8511,7 +8619,7 @@ export class PttBbsSession {
                   );
                 }
                 if (postChoiceRestriction) {
-                  this.sendRaw(' ');
+                  await this.dismissVmsgAndWait(opEpoch);
                   throw new Error(postChoiceRestriction);
                 }
               }
@@ -8525,17 +8633,21 @@ export class PttBbsSession {
                 getBig5ByteLength(singleClean) <= 58;
 
               if (useSingleLine) {
+                const beforeSingleRev = this.screenRevision;
                 this.sendBytes(encodeUtf8Bytes(`${singleClean}\r`));
                 const confirmLines = await this.waitForLines(
                   (l) =>
                     isNewCommentSingleLineSubmitConfirmPrompt(l) ||
-                    Boolean(detectBbsRestriction(l)),
+                    Boolean(detectBbsRestriction(l)) ||
+                    (this.screenRevision !== beforeSingleRev &&
+                      Boolean(extractUnexpectedRow23Vmsg(l))),
                   5_000,
                   '確認送出留言',
                 );
-                const confirmRestriction = detectBbsRestriction(confirmLines);
+                const confirmRestriction =
+                  detectBbsRestriction(confirmLines) ?? extractUnexpectedRow23Vmsg(confirmLines);
                 if (confirmRestriction) {
-                  this.sendRaw(' ');
+                  await this.dismissVmsgAndWait(opEpoch);
                   throw new Error(
                     confirmRestriction === 'RATE_LIMIT'
                       ? '推文冷卻時間尚未結束，請稍候幾秒再試'
@@ -8554,13 +8666,16 @@ export class PttBbsSession {
                   (l) =>
                     isBoardListScreen(l) ||
                     Boolean(detectBbsRestriction(l)) ||
-                    isRow23PressAnyKey(l),
+                    isRow23PressAnyKey(l) ||
+                    (this.screenRevision !== beforeCommitRev &&
+                      Boolean(extractUnexpectedRow23Vmsg(l))),
                   5_000,
                   '等待留言完成',
                 );
-                const commitRestriction = detectBbsRestriction(afterCommit);
+                const commitRestriction =
+                  detectBbsRestriction(afterCommit) ?? extractUnexpectedRow23Vmsg(afterCommit);
                 if (commitRestriction) {
-                  this.sendRaw(' ');
+                  await this.dismissVmsgAndWait(opEpoch);
                   throw new Error(
                     commitRestriction === 'RATE_LIMIT'
                       ? '推文冷卻時間尚未結束，請稍候幾秒再試'
@@ -8582,16 +8697,21 @@ export class PttBbsSession {
                 };
               } else {
                 if (isNewCommentSingleLinePrompt(commentLines)) {
+                  const beforeNestTabRev = this.screenRevision;
                   this.sendRaw('\t');
                   const multiLines = await this.waitForLines(
                     (l) =>
-                      isNewCommentMultilinePrompt(l) || Boolean(detectBbsRestriction(l)),
+                      isNewCommentMultilinePrompt(l) ||
+                      Boolean(detectBbsRestriction(l)) ||
+                      (this.screenRevision !== beforeNestTabRev &&
+                        Boolean(extractUnexpectedRow23Vmsg(l))),
                     5_000,
                     '切換多行留言編輯器',
                   );
-                  const multiRestriction = detectBbsRestriction(multiLines);
+                  const multiRestriction =
+                    detectBbsRestriction(multiLines) ?? extractUnexpectedRow23Vmsg(multiLines);
                   if (multiRestriction) {
-                    this.sendRaw(' ');
+                    await this.dismissVmsgAndWait(opEpoch);
                     throw new Error(
                       multiRestriction === 'RATE_LIMIT'
                         ? '推文冷卻時間尚未結束，請稍候幾秒再試'
@@ -8600,18 +8720,22 @@ export class PttBbsSession {
                   }
                 }
 
+                const beforeNestConfirmRev = this.screenRevision;
                 await this.sendNestVtextareaPayload(wrapped.paragraphs);
 
                 const confirmLines = await this.waitForLines(
                   (l) =>
                     isNewCommentMultilineSubmitConfirmPrompt(l) ||
-                    Boolean(detectBbsRestriction(l)),
+                    Boolean(detectBbsRestriction(l)) ||
+                    (this.screenRevision !== beforeNestConfirmRev &&
+                      Boolean(extractUnexpectedRow23Vmsg(l))),
                   5_000,
                   '確認送出多行留言',
                 );
-                const confirmRestriction = detectBbsRestriction(confirmLines);
+                const confirmRestriction =
+                  detectBbsRestriction(confirmLines) ?? extractUnexpectedRow23Vmsg(confirmLines);
                 if (confirmRestriction) {
-                  this.sendRaw(' ');
+                  await this.dismissVmsgAndWait(opEpoch);
                   throw new Error(
                     confirmRestriction === 'RATE_LIMIT'
                       ? '推文冷卻時間尚未結束，請稍候幾秒再試'
@@ -8632,13 +8756,16 @@ export class PttBbsSession {
                   (l) =>
                     isBoardListScreen(l) ||
                     Boolean(detectBbsRestriction(l)) ||
-                    isRow23PressAnyKey(l),
+                    isRow23PressAnyKey(l) ||
+                    (this.screenRevision !== beforeCommitRev &&
+                      Boolean(extractUnexpectedRow23Vmsg(l))),
                   5_000,
                   '等待留言完成',
                 );
-                const commitRestriction = detectBbsRestriction(afterCommit);
+                const commitRestriction =
+                  detectBbsRestriction(afterCommit) ?? extractUnexpectedRow23Vmsg(afterCommit);
                 if (commitRestriction) {
-                  this.sendRaw(' ');
+                  await this.dismissVmsgAndWait(opEpoch);
                   throw new Error(
                     commitRestriction === 'RATE_LIMIT'
                       ? '推文冷卻時間尚未結束，請稍候幾秒再試'
@@ -8679,30 +8806,41 @@ export class PttBbsSession {
             if (isLegacyPushTypePrompt(promptLines)) {
               const choice = choosePushOptionKey(lineType, bottomLine);
               const beforeChoice = this.screen.getPlainText();
+              const beforeChoiceRev = this.screenRevision;
               this.sendRaw(choice, opEpoch);
               // Wait until PTT actually transitions to the `推/噓/→ id: ` input line!
               const afterChoice = await this.waitForLines(
                 (l) =>
                   this.screen.getPlainText() !== beforeChoice &&
-                  (isPushTextInputPrompt(l) || Boolean(detectBbsRestriction(l))),
+                  (isPushTextInputPrompt(l) ||
+                    Boolean(detectBbsRestriction(l)) ||
+                    (this.screenRevision !== beforeChoiceRev &&
+                      Boolean(extractUnexpectedRow23Vmsg(l)))),
                 4_000,
                 '輸入推文內容',
               );
-              const choiceRestriction = detectBbsRestriction(afterChoice);
+              const choiceRestriction =
+                detectBbsRestriction(afterChoice) ?? extractUnexpectedRow23Vmsg(afterChoice);
               if (choiceRestriction) {
-                throwClassicRestriction(afterChoice, choiceRestriction, idx);
+                await throwClassicRestriction(afterChoice, choiceRestriction, idx);
               }
             }
 
+            const beforeChunkRev = this.screenRevision;
             this.sendRaw(`${chunk}\r`, opEpoch);
             const confirmLines = await this.waitForLines(
-              (l) => isPushConfirmPrompt(l) || Boolean(detectBbsRestriction(l)),
+              (l) =>
+                isPushConfirmPrompt(l) ||
+                Boolean(detectBbsRestriction(l)) ||
+                (this.screenRevision !== beforeChunkRev &&
+                  Boolean(extractUnexpectedRow23Vmsg(l))),
               5_000,
               '確認送出推文',
             );
-            const confirmRestriction = detectBbsRestriction(confirmLines);
+            const confirmRestriction =
+              detectBbsRestriction(confirmLines) ?? extractUnexpectedRow23Vmsg(confirmLines);
             if (confirmRestriction) {
-              throwClassicRestriction(confirmLines, confirmRestriction, idx);
+              await throwClassicRestriction(confirmLines, confirmRestriction, idx);
             }
 
             const beforeCommitRev = this.screenRevision;
@@ -8720,19 +8858,22 @@ export class PttBbsSession {
                 isBoardListScreen(l) ||
                 Boolean(detectBbsRestriction(l)) ||
                 isRow23PressAnyKey(l) ||
+                (this.screenRevision !== beforeCommitRev &&
+                  Boolean(extractUnexpectedRow23Vmsg(l))) ||
                 isNewCommentMultilinePrompt(l),
               5_000,
               '等待推文完成',
             );
-            const commitRestriction = detectBbsRestriction(afterCommit);
+            const commitRestriction =
+              detectBbsRestriction(afterCommit) ?? extractUnexpectedRow23Vmsg(afterCommit);
             if (commitRestriction) {
-              throwClassicRestriction(afterCommit, commitRestriction, idx);
+              await throwClassicRestriction(afterCommit, commitRestriction, idx);
             }
             if (!isBoardListScreen(afterCommit) && isRow23PressAnyKey(afterCommit)) {
               const banner = (afterCommit[23] ?? '')
                 .replace(/\[?請?按任意鍵繼續\]?/g, '')
                 .trim();
-              throwClassicRestriction(afterCommit, banner || '推文未完成，請稍候再試', idx);
+              await throwClassicRestriction(afterCommit, banner || '推文未完成，請稍候再試', idx);
             }
 
             sentLinesTotal++;
@@ -8802,7 +8943,9 @@ export class PttBbsSession {
           row23.includes('已取消評分') ||
           row23.includes('已評分過') ||
           row23.includes('任意鍵') ||
-          (!isIndependentRatingPrompt(l) && this.screen.getPlainText() !== beforeKey)
+          (!isIndependentRatingPrompt(l) &&
+            this.screen.getPlainText() !== beforeKey &&
+            !isIncompleteDiamondVmsg(row23))
         );
       },
       5_000,
@@ -8871,23 +9014,47 @@ export class PttBbsSession {
         await this.enterBoard(cleanBoard);
         await this.jumpToAid(cleanBoard, cleanAid);
 
+        const beforePercentRev = this.screenRevision;
         this.sendRaw('%');
-        const afterPercent = await this.waitForLines(
-          (l) =>
-            isIndependentRatingPrompt(l) ||
-            isNewCommentSingleLinePrompt(l) ||
-            isNewCommentMultilinePrompt(l) ||
-            isLegacyCompatVotePrompt(l) ||
-            isLegacyPushTypePrompt(l) ||
-            isPushTextInputPrompt(l) ||
-            Boolean(detectBbsRestriction(l)),
-          5_000,
-          '開啟文章評分',
-        );
+        let afterPercent: string[];
+        try {
+          afterPercent = await this.waitForLines(
+            (l) =>
+              isIndependentRatingPrompt(l) ||
+              isNewCommentSingleLinePrompt(l) ||
+              isNewCommentMultilinePrompt(l) ||
+              isLegacyCompatVotePrompt(l) ||
+              isLegacyPushTypePrompt(l) ||
+              isPushTextInputPrompt(l) ||
+              Boolean(detectPushYesNoAbortPrompt(l)) ||
+              Boolean(detectBbsRestriction(l)) ||
+              (this.screenRevision !== beforePercentRev &&
+                Boolean(extractUnexpectedRow23Vmsg(l))),
+            5_000,
+            '開啟文章評分',
+          );
+        } catch (waitErr) {
+          if (this.isEpochActive(opEpoch) && this.screenRevision !== beforePercentRev) {
+            const timedOutVmsg = extractUnexpectedRow23Vmsg(this.getScreenLines(), true);
+            if (timedOutVmsg) {
+              await this.dismissVmsgAndWait(opEpoch);
+              throw new Error(timedOutVmsg);
+            }
+          }
+          throw waitErr;
+        }
 
-        const restriction = detectBbsRestriction(afterPercent);
+        const percentYesNoAbort = detectPushYesNoAbortPrompt(afterPercent);
+        if (percentYesNoAbort) {
+          this.sendRaw('n\r', opEpoch);
+          await this.waitForLines((l) => isBoardListScreen(l), 800).catch(() => {});
+          throw new Error(percentYesNoAbort);
+        }
+
+        const restriction =
+          detectBbsRestriction(afterPercent) ?? extractUnexpectedRow23Vmsg(afterPercent);
         if (restriction) {
-          this.sendRaw(' ');
+          await this.dismissVmsgAndWait(opEpoch);
           throw new Error(
             restriction === 'RATE_LIMIT' ? '評分操作過於頻繁，請稍候再試' : restriction,
           );

@@ -325,6 +325,36 @@ function readArticleFileFromContainer(board: string, articleId: string): string 
   }
 }
 
+function setContainerUserSysop(userid: string, enable: boolean): boolean {
+  if (!CONTAINER_NAME) return false;
+  if (!SAFE_CONTAINER_RE.test(CONTAINER_NAME) || !SAFE_SEGMENT_RE.test(userid)) {
+    throw new Error(`Unsafe docker exec segment: container=${CONTAINER_NAME} userid=${userid}`);
+  }
+  const args = [
+    'exec',
+    CONTAINER_NAME,
+    '/home/bbs/bin/person.ctl',
+    '-bbshome',
+    '/home/bbs',
+    'enable-sysop',
+    ...(enable ? [userid] : ['-r', userid]),
+  ];
+  try {
+    execFileSync('docker', args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    return true;
+  } catch (err) {
+    const stderr =
+      err && typeof err === 'object' && 'stderr' in err && Buffer.isBuffer(err.stderr)
+        ? err.stderr.toString('utf8').trim()
+        : err instanceof Error
+          ? err.message
+          : String(err);
+    throw new Error(
+      `docker exec person.ctl enable-sysop ${enable ? '' : '-r '}${userid} failed in container ${CONTAINER_NAME}: ${stderr}`,
+    );
+  }
+}
+
 function listBoardArticleFilesFromContainer(board: string): string[] | null {
   if (!CONTAINER_NAME) return null;
   if (!SAFE_CONTAINER_RE.test(CONTAINER_NAME) || !SAFE_SEGMENT_RE.test(board)) {
@@ -757,9 +787,73 @@ describe.skipIf(!RUN_DOCKER_BBS)('Real Docker pttbbs E2E integration', () => {
       if (otherStillThere !== null) {
         expect(otherStillThere).toContain('USER2 擁有此文');
       }
+      const noCmtStart = Date.now();
       await expect(
         s1.pushArticle('TestNoCmt', noCmtPost.aid!, 'push', '不應成功推文'),
-      ).rejects.toThrow();
+      ).rejects.toThrow(/禁止推文|禁止留言/);
+      expect(Date.now() - noCmtStart).toBeLessThan(5_000);
+
+      // 6. TestLock (post_limit_logins) push & reply rejections + sysop force-push `[y/N]` abort.
+      if (setContainerUserSysop(USER2, true)) {
+        const sSys = createSession();
+        let lockPostAid: string | undefined;
+        let blockFailed = false;
+        try {
+          await withScreenDump(sSys, 'sSys login', () =>
+            sSys.login(USER2, PASS2, { remember: false, autoKeepDuplicate: true }),
+          );
+          const lockPost = await withScreenDump(sSys, 'sSys post TestLock', () =>
+            sSys.postArticle({ board: 'TestLock', title: '門檻測試文', body: '供低登入數帳號測試。' }),
+          );
+          lockPostAid = lockPost.aid;
+          expect(lockPostAid).toBeTruthy();
+
+          const lockPushStart = Date.now();
+          await expect(
+            s1.pushArticle('TestLock', lockPostAid!, 'push', '不應成功推文'),
+          ).rejects.toThrow(/限制|權限|門檻|登入/);
+          expect(Date.now() - lockPushStart).toBeLessThan(5_000);
+
+          const lockReplyStart = Date.now();
+          await expect(
+            s1.replyArticle({ board: 'TestLock', aid: lockPostAid!, body: '不應成功回文' }),
+          ).rejects.toThrow(/無法回應至看板|限制|權限|門檻|登入/);
+          expect(Date.now() - lockReplyStart).toBeLessThan(5_000);
+
+          const sysNoCmtStart = Date.now();
+          await expect(
+            sSys.pushArticle('TestNoCmt', noCmtPost.aid!, 'push', '不應強制推文'),
+          ).rejects.toThrow(/未以管理身份強制送出/);
+          expect(Date.now() - sysNoCmtStart).toBeLessThan(5_000);
+          // Classic mode appends pushes directly into the article file on disk; CONFIG_NEST stores
+          // comments in `nest.svc`, where the `未以管理身份強制送出` rejection above is the guard.
+          if (!IS_NEST) {
+            const noCmtRaw = readArticleFileFromContainer('TestNoCmt', noCmtPost.articleId!);
+            if (noCmtRaw !== null) {
+              expect(noCmtRaw).not.toContain('不應強制推文');
+            }
+          }
+        } catch (err) {
+          blockFailed = true;
+          throw err;
+        } finally {
+          if (lockPostAid) {
+            await sSys.deleteArticle('TestLock', lockPostAid).catch(() => {});
+          }
+          closeSession(sSys);
+          // Let `mbbsd` complete `u_exit()` before revoking `PERM_SYSOP` via `person.ctl`.
+          await new Promise((r) => setTimeout(r, 300));
+          try {
+            setContainerUserSysop(USER2, false);
+          } catch (cleanupErr) {
+            if (blockFailed) {
+              console.error(cleanupErr);
+            } else {
+              throw cleanupErr;
+            }
+          }
+        }
+      }
 
       // Confirm s1 is still responsive after multiple rejections.
       await expect(withScreenDump(s1, 's1 post-error fetchFavorites', () =>

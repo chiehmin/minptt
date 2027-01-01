@@ -55,9 +55,10 @@ npm run test:live:dry # Dry-run liveGuard lockfile/cooldown/budget check (0 netw
 npm run test:live:status # Print current PTT live cooldown/lockout state and rolling budget
 npm run bbs:docker:up # Pull & start isolated Docker pttbbs (classic) on 127.0.0.1:3023 (0 PTT hits)
 npm run bbs:docker:up:nest # Pull & start isolated Docker pttbbs (CONFIG_NEST) on 127.0.0.1:3023 (0 PTT hits)
-npm run bbs:docker:build # Build from source & start classic Docker pttbbs (also bbs:docker:build:nest)
+npm run bbs:docker:up:web # Pull & start isolated Docker pttbbs + boardd + official ptt/pttweb on 127.0.0.1:3023/3080 (0 PTT hits; build via bbs:docker:build:web)
+npm run bbs:docker:build # Build from source & start classic Docker pttbbs (also bbs:docker:build:nest / bbs:docker:build:web)
 npm run bbs:docker:down # Stop & remove disposable Docker pttbbs container (resets seeded state)
-npm run test:bbs:docker # Run classic read/write BBS E2E suite against local Docker pttbbs (0 PTT hits; also test:bbs:docker:nest & CI bbs-e2e.yml)
+npm run test:bbs:docker # Run classic read/write BBS E2E suite against local Docker pttbbs (0 PTT hits; also test:bbs:docker:nest, test:bbs:docker:web & CI bbs-e2e.yml)
 npm run build:mobile  # Build standalone mobile web bundle (VITE_MOBILE_BUILD=1)
 npm run build:mobile:appstore  # Build App Store mobile bundle (disables in-app self-update)
 npm run build:mobile:playstore # Build Play Store mobile bundle (disables in-app self-update)

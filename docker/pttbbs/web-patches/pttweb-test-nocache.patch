@@ -1,0 +1,27 @@
+diff --git a/cache/cache.go b/cache/cache.go
+index 1111111..2222222 100644
+--- a/cache/cache.go
++++ b/cache/cache.go
+@@ -54,6 +54,9 @@ func NewCacheManager(server string, maxOpen int) *CacheManager {
+ }
+ 
+ func (m *CacheManager) Get(key Key, tp NewableFromBytes, expire time.Duration, generate GenerateFunc) (Cacheable, error) {
++	if m.server == "none" {
++		return generate(key)
++	}
+ 	keyString := key.String()
+ 
+ 	// Check if can be served from cache
+diff --git a/cached_inproc.go b/cached_inproc.go
+index 1111111..2222222 100644
+--- a/cached_inproc.go
++++ b/cached_inproc.go
+@@ -21,7 +21,7 @@ var (
+ )
+ 
+ const (
+-	brdCacheExpire = time.Minute * 5
++	brdCacheExpire = 0
+ )
+ 
+ func getBrdCache(brdname string) *pttbbs.Board {

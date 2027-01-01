@@ -33,7 +33,7 @@ import {
 } from './lib/native-smoke-bundle.mjs';
 import { prepareGuardedLiveBbsSession } from './lib/native-live-guard.mjs';
 import { startMockPttbbsTcp } from './lib/mock-pttbbs-tcp.mjs';
-import { assertLoopbackHost, startPttTestSite, waitForTcpReady } from './lib/ptt-test-site.mjs';
+import { assertLoopbackHost, startPttTestSite, waitForHttpReady, waitForTcpReady } from './lib/ptt-test-site.mjs';
 
 const APP_ID = 'dev.cmwang.minptt';
 const RESULT_MARKER = 'MINPTT_NATIVE_SMOKE_RESULT:';
@@ -94,6 +94,8 @@ function parseArgs(argv) {
     liveBbs: false,
     dockerBbs: false,
     mockBbs: false,
+    withWeb: false,
+    webPort: Number(process.env.PTT_DOCKER_WEB_PORT || '3080'),
     profile: (process.env.PTT_DOCKER_BBS_PROFILE || 'classic').trim().toLowerCase(),
     tcpHost: (process.env.PTT_DOCKER_BBS_HOST || '127.0.0.1').trim(),
     tcpPort: Number(process.env.PTT_DOCKER_BBS_PORT || '3023'),
@@ -117,6 +119,9 @@ function parseArgs(argv) {
     else if (a === '--live-bbs') opts.liveBbs = true;
     else if (a === '--docker-bbs') opts.dockerBbs = true;
     else if (a === '--mock-bbs') opts.mockBbs = true;
+    else if (a === '--with-web') opts.withWeb = true;
+    else if (a.startsWith('--web-port=')) { opts.withWeb = true; opts.webPort = Number(a.slice('--web-port='.length).trim()); }
+    else if (a === '--web-port' && i + 1 < argv.length) { opts.withWeb = true; opts.webPort = Number(argv[++i]); }
     else if (a.startsWith('--profile=')) opts.profile = a.slice('--profile='.length).trim().toLowerCase();
     else if (a === '--profile' && i + 1 < argv.length) opts.profile = argv[++i].trim().toLowerCase();
     else if (a.startsWith('--tcp-port=')) opts.tcpPort = Number(a.slice('--tcp-port='.length).trim());
@@ -241,6 +246,18 @@ async function main() {
   if (opts.mockBbs && !opts.dockerBbs) {
     throw new Error('--mock-bbs requires --docker-bbs.');
   }
+  if (opts.withWeb && !opts.dockerBbs) {
+    throw new Error('--with-web / --web-port requires --docker-bbs.');
+  }
+  if (opts.withWeb && opts.mockBbs) {
+    throw new Error('--with-web cannot be combined with --mock-bbs (requires real Docker pttbbs + pttweb).');
+  }
+  if (opts.withWeb && opts.profile !== 'classic') {
+    throw new Error(`--with-web currently supports only --profile classic (got "${opts.profile}").`);
+  }
+  if (opts.withWeb && (!Number.isInteger(opts.webPort) || opts.webPort < 1 || opts.webPort > 65535)) {
+    throw new Error(`Invalid --web-port "${opts.webPort}" (expected integer 1..65535).`);
+  }
   const mode = opts.dockerBbs ? 'docker-bbs' : opts.liveBbs ? 'live-bbs' : opts.liveHttp ? 'live-http' : 'offline';
   // Only --live-http (never offline, --docker-bbs, or --live-bbs) may downgrade verified IP/upstream blocks to warnings.
   const warnOnIpBlock = opts.warnOnIpBlock && mode === 'live-http';
@@ -316,15 +333,24 @@ async function main() {
         try {
           await waitForTcpReady(targetTcpHost, targetTcpPort, 5_000);
         } catch (err) {
-          throw new Error(
-            `${err.message}\nStart Docker pttbbs first (\`npm run bbs:docker:up\`), forward a remote port to 127.0.0.1:${targetTcpPort}, or pass \`--mock-bbs\` to test the native bridge without Docker.`,
-          );
+          const hint = opts.withWeb
+            ? `Start Docker pttbbs + pttweb first (\`npm run bbs:docker:up:web\` or \`npm run bbs:docker:build:web\`), or forward a remote port to 127.0.0.1:${targetTcpPort}.`
+            : `Start Docker pttbbs first (\`npm run bbs:docker:up\`), forward a remote port to 127.0.0.1:${targetTcpPort}, or pass \`--mock-bbs\` to test the native bridge without Docker.`;
+          throw new Error(`${err.message}\n${hint}`);
         }
         console.log(`[verify:android] Verified loopback pttbbs TCP at ${targetTcpHost}:${targetTcpPort} (profile=${opts.profile}).`);
+      }
+      let upstreamHttpUrl = '';
+      if (opts.withWeb) {
+        const hostForUrl = targetTcpHost.includes(':') ? `[${targetTcpHost.replace(/^\[|\]$/g, '')}]` : targetTcpHost;
+        upstreamHttpUrl = `http://${hostForUrl}:${opts.webPort}`;
+        await waitForHttpReady(`${upstreamHttpUrl}/bbs/hotboards.html`, 10_000);
+        console.log(`[verify:android] Verified loopback pttweb HTTP at ${upstreamHttpUrl}.`);
       }
       testSite = await startPttTestSite({
         tcpHost: targetTcpHost,
         tcpPort: targetTcpPort,
+        upstreamHttpUrl,
         profile: opts.profile,
         isMock: opts.mockBbs,
       });

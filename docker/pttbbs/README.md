@@ -33,6 +33,24 @@ npm run test:bbs:docker:nest   # nest profile
 npm run bbs:docker:down
 ```
 
+## Full-Stack HTTP + BBS Mode (Official `boardd` + `ptt/pttweb`)
+
+`Dockerfile.web` + `docker-compose.web.yml` extend the isolated container with `ptt/pttbbs`'s C++17 `daemon/boardd` gRPC service and the official Go [`ptt/pttweb`](https://github.com/ptt/pttweb) frontend on `127.0.0.1:3080` (keeping the BBS-only `classic-latest` / `nest-latest` images untouched):
+
+```bash
+npm run bbs:docker:build:web   # first local build from source (or bbs:docker:up:web once published to GHCR)
+npm run test:bbs:docker:web    # Vitest end-to-end: mbbsd -> boardd -> pttweb (/hotboards, /cls/5, Over-18, /search, /b/{aid}, /poll delta, edit, delete)
+npm run verify:ios:docker:web  # iOS Simulator against real mbbsd + boardd + pttweb
+npm run verify:android:docker:web # Android Emulator against real mbbsd + boardd + pttweb
+npm run bbs:docker:down
+```
+
+- **Templates (`pttweb-templates/`)**: `ptt/pttweb` omits its production `templates/` directory upstream (`.gitignore` excludes `templates/`; see `ptt/pttweb#9`), so `pttweb-templates/` provides the 11 required Go `html/template` files aligned with `scripts/fixtures/ui-golden/html/`. Article ANSI `<span>` rendering, Over-18 redirects/cookies, paging, `/search`, `/cls/`, `/b/{board}/{aidc}`, and `/poll` delta SHA-1 verification all execute official `pttweb` code.
+- **Test-only patches (`web-patches/`)**:
+  - `pttweb-test-nocache.patch`: bypasses memcached when `MemcachedAddress == "none"` (note memcached treats `Expiration: 0` as never-expire) and sets `brdCacheExpire = 0` so writes in `mbbsd` appear immediately without waiting 1–10 minutes.
+  - `boardd-test-hotboards.patch`: when `MINPTT_HOTBOARDS_FALLBACK=1`, appends public boards not already in `SHM->hotboards` so `utmp.svc`'s 1.3s `utmp_update` (which requires `nuser > 1`) never empties `/bbs/hotboards.html` in a single-user E2E container.
+- **Supplement seeding & upstream parity (`minptt_seed_web.c` + `entrypoint-web.sh`)**: adds `TestOver18` (`0x01000000`), compiles with `SAFE_ARTICLE_DELETE_NUSER=0` (official `pttbbs.conf` knob matching busy production boards so deleted posts leave real `(本文已被刪除)` tombstone rows in `.DIR`), seeds one Big5-encoded Over-18 article and one `TestClassic` welcome article, passes `"CaptchaRedisConfig": {}` (avoiding upstream `ptt/pttweb/config.go:85` nil deref when reCAPTCHA is disabled), and populates initial `SHM->hotboards`.
+
 To reset all seeded posts/mail/favorites between runs:
 
 ```bash

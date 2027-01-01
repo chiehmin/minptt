@@ -1,0 +1,211 @@
+# syntax=docker/dockerfile:1.7
+# Full-stack isolated PTT test server: ptt/pttbbs (mbbsd + svc + daemon/boardd)
+# + official ptt/pttweb (Go HTTP frontend with /poll delta & Over-18 gate).
+#
+# Kept separate from docker/pttbbs/Dockerfile so the BBS-only classic/nest GHCR
+# image cache keys and sizes remain untouched.
+ARG DEBIAN_VERSION=trixie
+
+FROM docker.io/library/debian:${DEBIAN_VERSION} AS builder
+
+ARG PTTBBS_REPO=https://github.com/ptt/pttbbs.git
+ARG PTTBBS_REF=aba147c577b7908815444c25bfad4751163aabcd
+ARG PTTBBS_PROFILE=classic
+ARG PTTWEB_REPO=https://github.com/ptt/pttweb.git
+ARG PTTWEB_REF=8033d61a7e684a64197ad922573f86b4d64a73f4
+
+ENV DEBIAN_FRONTEND=noninteractive
+ENV TZ=Asia/Taipei
+
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt,sharing=locked \
+    rm -f /etc/apt/apt.conf.d/docker-clean \
+    && echo 'Binary::apt::APT::Keep-Downloaded-Packages "true";' > /etc/apt/apt.conf.d/keep-cache \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends \
+        make \
+        clang \
+        gcc \
+        g++ \
+        libc6-dev \
+        ca-certificates \
+        git \
+        pkg-config \
+        python3 \
+        python-is-python3 \
+        libevent-dev \
+        libgrpc++-dev \
+        libprotobuf-dev \
+        libgflags-dev \
+        protobuf-compiler \
+        protobuf-compiler-grpc \
+        protoc-gen-go \
+        protoc-gen-go-grpc \
+        golang-go \
+        tzdata \
+    && ln -snf /usr/share/zoneinfo/Asia/Taipei /etc/localtime \
+    && echo Asia/Taipei > /etc/timezone \
+    && groupadd --gid 99 bbs \
+    && useradd -m -g bbs -s /bin/bash --uid 9999 bbs
+
+USER bbs
+WORKDIR /home/bbs
+ENV BBSHOME=/home/bbs
+ENV GOMODCACHE=/home/bbs/.cache/go-mod
+ENV GOCACHE=/home/bbs/.cache/go-build
+
+RUN mkdir -p /home/bbs/pttbbs /home/bbs/.cache \
+    && cd /home/bbs/pttbbs \
+    && git init \
+    && git remote add origin "${PTTBBS_REPO}" \
+    && git fetch --depth 1 origin "${PTTBBS_REF}" \
+    && git checkout --detach FETCH_HEAD
+
+COPY --chown=bbs:bbs pttbbs.conf.append /tmp/pttbbs.conf.append
+COPY --chown=bbs:bbs patches /tmp/patches
+
+RUN --mount=type=cache,target=/home/bbs/.cache/go-mod,uid=9999,gid=99 \
+    --mount=type=cache,target=/home/bbs/.cache/go-build,uid=9999,gid=99 \
+    set -eux; \
+    cd /home/bbs/pttbbs; \
+    if git apply --check /tmp/patches/fs-mail-utf8-export.patch 2>/dev/null; then \
+      git apply /tmp/patches/fs-mail-utf8-export.patch; \
+    elif grep -q 'bof_text_export' site/adapter/fs/mail.c || ! grep -q 'home_mail_end(&hm, req->bbs_owner, req->bbs_title' site/adapter/fs/mail.c; then \
+      echo "Skipping fs-mail-utf8-export.patch (already changed upstream)"; \
+    else \
+      echo "Failed to apply fs-mail-utf8-export.patch cleanly" >&2; \
+      exit 1; \
+    fi; \
+    cp sample/pttbbs.conf pttbbs.conf; \
+    cat /tmp/pttbbs.conf.append >> pttbbs.conf; \
+    printf '\n/* Match production PTT boards: always keep deleted tombstone rows in .DIR. */\n#undef SAFE_ARTICLE_DELETE_NUSER\n#define SAFE_ARTICLE_DELETE_NUSER 0\n' >> pttbbs.conf; \
+    if [ "${PTTBBS_PROFILE}" = "nest" ]; then \
+      printf '\n#undef USE_COMMENTD\n#define CONFIG_MAILBOX 1\n#define CONFIG_NEST 1\n#define CONFIG_RATING 1\n#define CONFIG_COMMENT_EDIT 1\n' >> pttbbs.conf; \
+    elif [ "${PTTBBS_PROFILE}" != "classic" ]; then \
+      echo "Unsupported PTTBBS_PROFILE=${PTTBBS_PROFILE}" >&2; \
+      exit 1; \
+    fi; \
+    if [ "$(uname -m)" = "aarch64" ]; then \
+      export EXT_CFLAGS="-fsigned-char -Wno-error=sign-compare ${EXT_CFLAGS:-}"; \
+    fi; \
+    make -j"$(nproc)" all; \
+    make install; \
+    make -C sample BBSHOME=/home/bbs install; \
+    make -C util -j"$(nproc)" .obj/util_var.o 2>/dev/null || make -C util -j"$(nproc)"; \
+    if [ "${PTTBBS_PROFILE}" = "nest" ] && [ -f /home/bbs/etc/nest.svc.conf ]; then \
+      sed -i 's/^cache_size_mb = 256$/cache_size_mb = 64/' /home/bbs/etc/nest.svc.conf; \
+    fi; \
+    if [ -f sample/etc/reg.methods ] && [ ! -f /home/bbs/etc/reg.methods ]; then \
+      cp sample/etc/reg.methods /home/bbs/etc/reg.methods; \
+    fi; \
+    printf '%s\n' "${PTTBBS_REF}" > /home/bbs/.pttbbs-ref; \
+    printf '%s\n' "${PTTBBS_PROFILE}" > /home/bbs/.pttbbs-profile; \
+    rm -rf /tmp/pttbbs.conf.append /tmp/patches
+
+COPY --chown=bbs:bbs web-patches/boardd-test-hotboards.patch /tmp/boardd-test-hotboards.patch
+COPY --chown=bbs:bbs minptt_seed.c /home/bbs/pttbbs/util/minptt_seed.c
+COPY --chown=bbs:bbs minptt_seed_web.c /home/bbs/pttbbs/util/minptt_seed_web.c
+RUN set -eux; \
+    cd /home/bbs/pttbbs; \
+    git apply /tmp/boardd-test-hotboards.patch; \
+    if [ "$(uname -m)" = "aarch64" ]; then \
+      export EXT_CFLAGS="-fsigned-char -Wno-error=sign-compare ${EXT_CFLAGS:-}"; \
+    fi; \
+    make -C daemon/boardd -j"$(nproc)" boardd; \
+    install -c -m 755 daemon/boardd/boardd /home/bbs/bin/boardd; \
+    make -C util CPROG_WITH_UTIL="minptt_seed" minptt_seed; \
+    make -C util CPROG_WITH_UTIL="minptt_seed_web" minptt_seed_web; \
+    install -c -m 755 util/minptt_seed /home/bbs/bin/minptt_seed; \
+    install -c -m 755 util/minptt_seed_web /home/bbs/bin/minptt_seed_web; \
+    rm -rf /home/bbs/pttbbs /tmp/boardd-test-hotboards.patch
+
+# Build official ptt/pttweb (with test-only cache bypass when MemcachedAddress == "none").
+RUN mkdir -p /home/bbs/pttweb \
+    && cd /home/bbs/pttweb \
+    && git init \
+    && git remote add origin "${PTTWEB_REPO}" \
+    && git fetch --depth 1 origin "${PTTWEB_REF}" \
+    && git checkout --detach FETCH_HEAD
+
+COPY --chown=bbs:bbs web-patches/pttweb-test-nocache.patch /tmp/pttweb-test-nocache.patch
+RUN --mount=type=cache,target=/home/bbs/.cache/go-mod,uid=9999,gid=99 \
+    --mount=type=cache,target=/home/bbs/.cache/go-build,uid=9999,gid=99 \
+    set -eux; \
+    cd /home/bbs/pttweb; \
+    git apply /tmp/pttweb-test-nocache.patch; \
+    make -C proto; \
+    go mod edit -go=1.23; \
+    go get google.golang.org/grpc@v1.68.1 google.golang.org/protobuf@v1.36.2; \
+    go mod tidy; \
+    CGO_ENABLED=0 go build -o /home/bbs/bin/pttweb .; \
+    printf '%s\n' "${PTTWEB_REF}" > /home/bbs/.pttweb-ref; \
+    rm -rf /home/bbs/pttweb /tmp/pttweb-test-nocache.patch
+
+# Record the exact Debian shared-library packages needed by shipped binaries so runtime stays minimal.
+RUN { for bin in /home/bbs/bin/*; do \
+        [ -f "$bin" ] && [ -x "$bin" ] || continue; \
+        ldd "$bin" 2>/dev/null || true; \
+      done | awk '/=> \// { print $3 }' | sort -u | while read -r lib; do \
+      real="$(readlink -f "$lib")"; \
+      dpkg -S "$real" 2>/dev/null || dpkg -S "${real#/usr}" 2>/dev/null || dpkg -S "/usr${real}" 2>/dev/null || true; \
+    done | cut -d: -f1 | sort -u | grep -vE '^(libc6|libstdc\+\+6|libgcc-s1)$' || true; } > /home/bbs/.boardd-deps.txt
+
+FROM docker.io/library/debian:${DEBIAN_VERSION}-slim AS runtime
+
+ARG PTTBBS_PROFILE=classic
+ENV DEBIAN_FRONTEND=noninteractive
+ENV TZ=Asia/Taipei
+ENV BBSHOME=/home/bbs
+ENV PTTBBS_PROFILE=${PTTBBS_PROFILE}
+
+COPY --from=builder /home/bbs/.boardd-deps.txt /tmp/.boardd-deps.txt
+RUN set -eux; \
+    apt-get update; \
+    EXTRA_PKGS="$(tr '\n' ' ' < /tmp/.boardd-deps.txt)"; \
+    apt-get install -y --no-install-recommends \
+        libevent-2.1-7t64 \
+        ca-certificates \
+        curl \
+        procps \
+        tzdata \
+        ${EXTRA_PKGS}; \
+    apt-get clean; \
+    rm -rf /var/lib/apt/lists/* /tmp/.boardd-deps.txt; \
+    ln -snf /usr/share/zoneinfo/Asia/Taipei /etc/localtime; \
+    echo Asia/Taipei > /etc/timezone; \
+    groupadd --gid 99 bbs; \
+    useradd -m -g bbs -s /bin/bash --uid 9999 bbs
+
+COPY --from=builder --chown=bbs:bbs /home/bbs/bin /home/bbs/bin
+COPY --from=builder --chown=bbs:bbs /home/bbs/etc /home/bbs/etc
+COPY --from=builder --chown=bbs:bbs /home/bbs/.pttbbs-ref /home/bbs/.pttbbs-ref
+COPY --from=builder --chown=bbs:bbs /home/bbs/.pttbbs-profile /home/bbs/.pttbbs-profile
+COPY --from=builder --chown=bbs:bbs /home/bbs/.pttweb-ref /home/bbs/.pttweb-ref
+COPY --chown=bbs:bbs pttweb-templates /home/bbs/pttweb-templates
+COPY --chown=bbs:bbs --chmod=0755 entrypoint-web.sh /home/bbs/entrypoint-web.sh
+
+RUN set -eu; \
+    for bin in /home/bbs/bin/boardd /home/bbs/bin/mbbsd /home/bbs/bin/pttweb /home/bbs/bin/minptt_seed /home/bbs/bin/minptt_seed_web /home/bbs/bin/initbbs /home/bbs/bin/shmctl /home/bbs/bin/post; do \
+      test -x "$bin"; \
+    done; \
+    for bin in /home/bbs/bin/*; do \
+      [ -f "$bin" ] && [ -x "$bin" ] || continue; \
+      out="$(ldd "$bin" 2>&1 || true)"; \
+      case "$bin" in \
+        /home/bbs/bin/boardd|/home/bbs/bin/mbbsd) \
+          printf '%s\n' "$out" | grep -q '=>' || { echo "Expected dynamic deps for $bin: $out" >&2; exit 1; } ;; \
+      esac; \
+      if printf '%s\n' "$out" | grep -q 'not found'; then \
+        echo "Missing shared library for $bin: $out" >&2; \
+        exit 1; \
+      fi; \
+    done
+
+USER bbs
+WORKDIR /home/bbs
+EXPOSE 3000 8080
+
+HEALTHCHECK --interval=3s --timeout=5s --start-period=8s --retries=30 \
+  CMD pgrep -x mbbsd >/dev/null && pgrep -x boardd >/dev/null && pgrep -x pttweb >/dev/null && /home/bbs/bin/svc.ctl -bbshome /home/bbs ping-all >/dev/null 2>&1 && curl -sf "http://127.0.0.1:${PTTWEB_PORT:-8080}/bbs/hotboards.html" >/dev/null 2>&1
+
+ENTRYPOINT ["/home/bbs/entrypoint-web.sh"]

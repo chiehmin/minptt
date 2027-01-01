@@ -8,6 +8,11 @@ on:
         required: false
         default: aba147c577b7908815444c25bfad4751163aabcd
         type: string
+      pttweb_ref:
+        description: ptt/pttweb commit SHA, branch, or tag to test against
+        required: false
+        default: 8033d61a7e684a64197ad922573f86b4d64a73f4
+        type: string
       profile:
         description: pttbbs compile-time profile
         required: false
@@ -47,6 +52,8 @@ on:
       - 'server/wsRelay.ts'
       - 'docker/pttbbs/**'
       - 'scripts/lib/cdp.mjs'
+      - 'scripts/lib/ptt-test-site.mjs'
+      - 'scripts/pttweb.integration.test.mjs'
       - 'scripts/verify-fullstack-bbs.mjs'
       - '.github/workflows/bbs-e2e.yml'
   pull_request:
@@ -74,6 +81,8 @@ on:
       - 'server/wsRelay.ts'
       - 'docker/pttbbs/**'
       - 'scripts/lib/cdp.mjs'
+      - 'scripts/lib/ptt-test-site.mjs'
+      - 'scripts/pttweb.integration.test.mjs'
       - 'scripts/verify-fullstack-bbs.mjs'
       - '.github/workflows/bbs-e2e.yml'
 
@@ -86,6 +95,7 @@ permissions:
 
 env:
   DEFAULT_PTTBBS_REF: aba147c577b7908815444c25bfad4751163aabcd
+  DEFAULT_PTTWEB_REF: 8033d61a7e684a64197ad922573f86b4d64a73f4
   GHCR_IMAGE: ghcr.io/chiehmin/minptt-pttbbs
 
 jobs:
@@ -505,3 +515,396 @@ jobs:
             -t "${{ steps.meta.outputs.latest_ref }}" \
             "${{ steps.meta.outputs.image_amd64 }}" \
             "${{ steps.meta.outputs.image_arm64 }}"
+
+  # Optional full-stack HTTP/BBS image (mbbsd + daemon/boardd + official ptt/pttweb).
+  # Uses a separate Dockerfile.web and classic-web-* GHCR tags so the BBS-only
+  # classic/nest cache keys above remain untouched.
+  prepare-web-image:
+    name: Prepare pttweb image (classic)
+    if: github.event_name != 'workflow_dispatch' || inputs.profile != 'nest'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image_ref: ${{ steps.meta.outputs.image_ref }}
+      image_amd64: ${{ steps.meta.outputs.image_amd64 }}
+      image_arm64: ${{ steps.meta.outputs.image_arm64 }}
+      latest_ref: ${{ steps.meta.outputs.latest_ref }}
+      pttbbs_ref: ${{ steps.meta.outputs.pttbbs_ref }}
+      pttweb_ref: ${{ steps.meta.outputs.pttweb_ref }}
+      can_login: ${{ steps.meta.outputs.can_login }}
+      is_default_refs: ${{ steps.meta.outputs.is_default_refs }}
+    env:
+      PTTBBS_REF: ${{ github.event_name == 'schedule' && 'main' || (inputs.pttbbs_ref || 'aba147c577b7908815444c25bfad4751163aabcd') }}
+      PTTWEB_REF: ${{ github.event_name == 'schedule' && 'main' || (inputs.pttweb_ref || '8033d61a7e684a64197ad922573f86b4d64a73f4') }}
+      PTTBBS_PROFILE: classic
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            docker/pttbbs
+
+      - name: Compute deterministic pttweb image key
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          TARGET_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          validate_ref() {
+            local val="$1"
+            local label="$2"
+            if [ -z "$val" ] || [[ "$val" == -* ]] || [[ "$val" == *$'\n'* ]] || [[ ! "$val" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+              echo "Invalid $label: $val" >&2
+              exit 1
+            fi
+          }
+          validate_ref "$PTTBBS_REF" "pttbbs_ref"
+          validate_ref "$PTTWEB_REF" "pttweb_ref"
+
+          RESOLVED_REF="$PTTBBS_REF"
+          if ! printf '%s' "$PTTBBS_REF" | grep -qE '^[0-9a-fA-F]{40}$'; then
+            REMOTE_SHA="$(git ls-remote https://github.com/ptt/pttbbs.git -- "$PTTBBS_REF" | awk 'NR==1 { print $1 }')"
+            if [ -n "$REMOTE_SHA" ]; then
+              RESOLVED_REF="$REMOTE_SHA"
+            fi
+          fi
+          RESOLVED_WEB_REF="$PTTWEB_REF"
+          if ! printf '%s' "$PTTWEB_REF" | grep -qE '^[0-9a-fA-F]{40}$'; then
+            REMOTE_WEB_SHA="$(git ls-remote https://github.com/ptt/pttweb.git -- "$PTTWEB_REF" | awk 'NR==1 { print $1 }')"
+            if [ -n "$REMOTE_WEB_SHA" ]; then
+              RESOLVED_WEB_REF="$REMOTE_WEB_SHA"
+            fi
+          fi
+          validate_ref "$RESOLVED_REF" "resolved pttbbs_ref"
+          validate_ref "$RESOLVED_WEB_REF" "resolved pttweb_ref"
+          IMAGE_KEY="$(
+            {
+              printf '%s\n%s\n%s\n' "$RESOLVED_REF" "$RESOLVED_WEB_REF" "$PTTBBS_PROFILE"
+              for f in \
+                docker/pttbbs/Dockerfile.web \
+                docker/pttbbs/pttbbs.conf.append \
+                docker/pttbbs/minptt_seed.c \
+                docker/pttbbs/minptt_seed_web.c \
+                docker/pttbbs/entrypoint-web.sh; do
+                printf '===%s===\n' "$f"
+                cat "$f"
+                printf '\n'
+              done
+              {
+                find docker/pttbbs/patches docker/pttbbs/web-patches -type f -name '*.patch' 2>/dev/null || true
+                find docker/pttbbs/pttweb-templates -type f -name '*.html' 2>/dev/null || true
+              } | LC_ALL=C sort | while IFS= read -r f; do
+                printf '===%s===\n' "$f"
+                cat "$f"
+                printf '\n'
+              done
+            } | sha256sum | cut -c1-12
+          )"
+          IMAGE_REF="${GHCR_IMAGE}:${PTTBBS_PROFILE}-web-${IMAGE_KEY}"
+          IMAGE_AMD64="${IMAGE_REF}-amd64"
+          IMAGE_ARM64="${IMAGE_REF}-arm64"
+          LATEST_REF="${GHCR_IMAGE}:${PTTBBS_PROFILE}-web-latest"
+          IS_DEFAULT_REFS="false"
+          if [ "$PTTBBS_REF" = "$DEFAULT_PTTBBS_REF" ] && [ "$PTTWEB_REF" = "$DEFAULT_PTTWEB_REF" ]; then
+            IS_DEFAULT_REFS="true"
+          fi
+          CAN_LOGIN="false"
+          if [ "$EVENT_NAME" != "pull_request" ] || [ "$PR_HEAD_REPO" = "$TARGET_REPO" ]; then
+            CAN_LOGIN="true"
+          fi
+          CAN_PUSH="false"
+          if [ "$CAN_LOGIN" = "true" ] && [ "$IS_DEFAULT_REFS" = "true" ] && [ "$EVENT_NAME" != "schedule" ]; then
+            CAN_PUSH="true"
+          fi
+          {
+            echo "image_ref=$IMAGE_REF"
+            echo "image_amd64=$IMAGE_AMD64"
+            echo "image_arm64=$IMAGE_ARM64"
+            echo "latest_ref=$LATEST_REF"
+            echo "pttbbs_ref=$RESOLVED_REF"
+            echo "pttweb_ref=$RESOLVED_WEB_REF"
+            echo "can_login=$CAN_LOGIN"
+            echo "is_default_refs=$IS_DEFAULT_REFS"
+            echo "can_push=$CAN_PUSH"
+          } >> "$GITHUB_OUTPUT"
+          echo "Resolved pttweb image key: $IMAGE_KEY (bbs=$RESOLVED_REF, web=$RESOLVED_WEB_REF, can_push=$CAN_PUSH)"
+
+      - name: Log in to GitHub Container Registry
+        if: steps.meta.outputs.can_login == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check whether prebuilt amd64 pttweb image exists in GHCR
+        id: check
+        env:
+          IMAGE_AMD64: ${{ steps.meta.outputs.image_amd64 }}
+        run: |
+          set -euo pipefail
+          if docker manifest inspect "$IMAGE_AMD64" >/dev/null 2>&1; then
+            echo "hit=true" >> "$GITHUB_OUTPUT"
+            echo "GHCR manifest hit: $IMAGE_AMD64"
+          else
+            echo "hit=false" >> "$GITHUB_OUTPUT"
+            echo "GHCR manifest miss."
+          fi
+
+      - name: Set up Docker Buildx
+        if: steps.check.outputs.hit != 'true' && steps.meta.outputs.can_push == 'true'
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and publish prebuilt pttweb image (same-repo pinned)
+        if: steps.check.outputs.hit != 'true' && steps.meta.outputs.can_push == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: docker/pttbbs
+          file: docker/pttbbs/Dockerfile.web
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.meta.outputs.image_amd64 }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.description=Isolated disposable pttbbs + boardd + pttweb container for MinPtt E2E tests
+          build-args: |
+            PTTBBS_REF=${{ steps.meta.outputs.pttbbs_ref }}
+            PTTBBS_PROFILE=${{ env.PTTBBS_PROFILE }}
+            PTTWEB_REF=${{ steps.meta.outputs.pttweb_ref }}
+          cache-from: |
+            type=gha,scope=pttbbs-${{ env.PTTBBS_PROFILE }}-web
+            type=registry,ref=${{ steps.meta.outputs.latest_ref }}
+          cache-to: |
+            type=inline
+            type=gha,mode=max,scope=pttbbs-${{ env.PTTBBS_PROFILE }}-web
+
+  docker-web-e2e:
+    name: Real pttweb + boardd E2E (classic)
+    needs: [prepare-web-image]
+    if: github.event_name != 'workflow_dispatch' || inputs.profile != 'nest'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read
+    env:
+      PTTBBS_PROFILE: classic
+      PTT_DOCKER_BBS_CONTAINER: minptt-pttbbs
+      PTT_DOCKER_BBS_PORT: '3023'
+      PTT_DOCKER_WEB_PORT: '3080'
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+
+      - name: Log in to GitHub Container Registry
+        if: needs.prepare-web-image.outputs.can_login == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Pull pttweb image and start container in parallel with npm ci
+        id: pull
+        env:
+          IMAGE_AMD64: ${{ needs.prepare-web-image.outputs.image_amd64 }}
+        run: |
+          set -euo pipefail
+          LOG_DIR="${RUNNER_TEMP}/bbs-web-setup"
+          mkdir -p "$LOG_DIR"
+          npm ci >"$LOG_DIR/node.log" 2>&1 &
+          pid_node=$!
+
+          HIT="false"
+          if docker pull "$IMAGE_AMD64"; then
+            HIT="true"
+            docker rm -f "$PTT_DOCKER_BBS_CONTAINER" 2>/dev/null || true
+            docker run -d \
+              --name "$PTT_DOCKER_BBS_CONTAINER" \
+              --shm-size=256m \
+              -p "127.0.0.1:${PTT_DOCKER_BBS_PORT}:3000" \
+              -p "127.0.0.1:${PTT_DOCKER_WEB_PORT}:8080" \
+              "$IMAGE_AMD64"
+          fi
+          echo "hit=$HIT" >> "$GITHUB_OUTPUT"
+
+          if ! wait "$pid_node"; then
+            echo "::error::npm ci failed"
+            cat "$LOG_DIR/node.log"
+            exit 1
+          fi
+
+      - name: Set up Docker Buildx (fallback local build)
+        if: steps.pull.outputs.hit != 'true'
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build pttweb image locally (fork PR / custom ref / scheduled drift check)
+        if: steps.pull.outputs.hit != 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: docker/pttbbs
+          file: docker/pttbbs/Dockerfile.web
+          platforms: linux/amd64
+          load: true
+          tags: ${{ needs.prepare-web-image.outputs.image_amd64 }}
+          build-args: |
+            PTTBBS_REF=${{ needs.prepare-web-image.outputs.pttbbs_ref }}
+            PTTBBS_PROFILE=${{ env.PTTBBS_PROFILE }}
+            PTTWEB_REF=${{ needs.prepare-web-image.outputs.pttweb_ref }}
+          cache-from: |
+            type=gha,scope=pttbbs-${{ env.PTTBBS_PROFILE }}-web
+            type=registry,ref=${{ needs.prepare-web-image.outputs.latest_ref }}
+
+      - name: Wait for isolated pttweb container to become healthy
+        env:
+          PULL_HIT: ${{ steps.pull.outputs.hit }}
+          IMAGE_AMD64: ${{ needs.prepare-web-image.outputs.image_amd64 }}
+        run: |
+          set -euo pipefail
+          if [ "$PULL_HIT" != "true" ]; then
+            docker rm -f "$PTT_DOCKER_BBS_CONTAINER" 2>/dev/null || true
+            docker run -d \
+              --name "$PTT_DOCKER_BBS_CONTAINER" \
+              --shm-size=256m \
+              -p "127.0.0.1:${PTT_DOCKER_BBS_PORT}:3000" \
+              -p "127.0.0.1:${PTT_DOCKER_WEB_PORT}:8080" \
+              "$IMAGE_AMD64"
+          fi
+          for i in $(seq 1 45); do
+            status="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$PTT_DOCKER_BBS_CONTAINER" 2>/dev/null || echo missing)"
+            echo "[wait $i/45] container status=$status"
+            if [ "$status" = "healthy" ]; then
+              docker logs "$PTT_DOCKER_BBS_CONTAINER"
+              exit 0
+            fi
+            if [ "$status" = "exited" ] || [ "$status" = "dead" ] || [ "$status" = "missing" ]; then
+              docker logs "$PTT_DOCKER_BBS_CONTAINER" || true
+              exit 1
+            fi
+            sleep 2
+          done
+          echo "Timed out waiting for pttweb container to become healthy" >&2
+          docker logs "$PTT_DOCKER_BBS_CONTAINER" || true
+          exit 1
+
+      - name: Run Docker pttbbs + boardd + pttweb E2E integration tests
+        env:
+          PTT_DOCKER_BBS_HOST: '127.0.0.1'
+          PTT_DOCKER_BBS_PROFILE: ${{ env.PTTBBS_PROFILE }}
+        run: npm run test:bbs:docker:web
+
+      - name: Collect container diagnostics on failure
+        if: failure()
+        run: |
+          mkdir -p artifacts/bbs-web-e2e
+          docker logs "$PTT_DOCKER_BBS_CONTAINER" > artifacts/bbs-web-e2e/container.log 2>&1 || true
+          docker exec "$PTT_DOCKER_BBS_CONTAINER" ps -ef > artifacts/bbs-web-e2e/ps.txt 2>&1 || true
+          docker exec "$PTT_DOCKER_BBS_CONTAINER" /home/bbs/bin/svc.ctl -bbshome /home/bbs ping-all > artifacts/bbs-web-e2e/svc-ping.log 2>&1 || true
+          curl -sS -i "http://127.0.0.1:${PTT_DOCKER_WEB_PORT}/bbs/hotboards.html" > artifacts/bbs-web-e2e/hotboards.http 2>&1 || true
+
+      - name: Upload failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: bbs-web-e2e-logs-classic
+          path: artifacts/bbs-web-e2e
+          retention-days: 7
+
+      - name: Tear down pttweb container
+        if: always()
+        run: docker rm -f "$PTT_DOCKER_BBS_CONTAINER" 2>/dev/null || true
+
+  publish-web-multiarch:
+    name: Publish multi-arch GHCR image (classic-web)
+    needs: [prepare-web-image, docker-web-e2e]
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.profile != 'nest' && needs.prepare-web-image.outputs.is_default_refs == 'true')
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            docker/pttbbs
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check if arm64 pttweb image and latest manifest already match
+        id: check
+        env:
+          IMAGE_REF: ${{ needs.prepare-web-image.outputs.image_ref }}
+          IMAGE_ARM64: ${{ needs.prepare-web-image.outputs.image_arm64 }}
+          LATEST_REF: ${{ needs.prepare-web-image.outputs.latest_ref }}
+        run: |
+          set -euo pipefail
+          if docker manifest inspect "$IMAGE_ARM64" >/dev/null 2>&1; then
+            echo "hit=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "hit=false" >> "$GITHUB_OUTPUT"
+          fi
+          REF_SHA="$(docker buildx imagetools inspect --raw "$IMAGE_REF" 2>/dev/null | sha256sum | awk '{print $1}' || true)"
+          LAT_SHA="$(docker buildx imagetools inspect --raw "$LATEST_REF" 2>/dev/null | sha256sum | awk '{print $1}' || true)"
+          if [ -n "$REF_SHA" ] && [ "$REF_SHA" != "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" ] && [ "$REF_SHA" = "$LAT_SHA" ]; then
+            echo "manifest_synced=true" >> "$GITHUB_OUTPUT"
+            echo "Multi-arch pttweb manifest already up to date (${REF_SHA:0:12})."
+          else
+            echo "manifest_synced=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up Docker Buildx
+        if: steps.check.outputs.hit != 'true'
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and push native linux/arm64 pttweb image
+        if: steps.check.outputs.hit != 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: docker/pttbbs
+          file: docker/pttbbs/Dockerfile.web
+          platforms: linux/arm64
+          push: true
+          tags: ${{ needs.prepare-web-image.outputs.image_arm64 }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.description=Isolated disposable pttbbs + boardd + pttweb container for MinPtt E2E tests
+          build-args: |
+            PTTBBS_REF=${{ needs.prepare-web-image.outputs.pttbbs_ref }}
+            PTTBBS_PROFILE=classic
+            PTTWEB_REF=${{ needs.prepare-web-image.outputs.pttweb_ref }}
+          cache-from: |
+            type=gha,scope=pttbbs-arm64-classic-web
+            type=registry,ref=${{ needs.prepare-web-image.outputs.latest_ref }}
+          cache-to: |
+            type=inline
+            type=gha,mode=max,scope=pttbbs-arm64-classic-web
+
+      - name: Publish multi-arch pttweb manifest list
+        if: steps.check.outputs.hit != 'true' || steps.check.outputs.manifest_synced != 'true'
+        env:
+          IMAGE_REF: ${{ needs.prepare-web-image.outputs.image_ref }}
+          IMAGE_AMD64: ${{ needs.prepare-web-image.outputs.image_amd64 }}
+          IMAGE_ARM64: ${{ needs.prepare-web-image.outputs.image_arm64 }}
+          LATEST_REF: ${{ needs.prepare-web-image.outputs.latest_ref }}
+        run: |
+          set -euo pipefail
+          docker buildx imagetools create \
+            -t "$IMAGE_REF" \
+            -t "$LATEST_REF" \
+            "$IMAGE_AMD64" \
+            "$IMAGE_ARM64"

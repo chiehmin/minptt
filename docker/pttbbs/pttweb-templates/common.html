@@ -1,0 +1,20 @@
+{{- define "bbs_rent" -}}
+{{- $board := index . 0 -}}
+{{- $a := index . 1 -}}
+    <div class="r-ent">
+      <div class="nrec">{{colored_counter $a.Recommend}}</div>
+      <div class="title">
+        {{- if and (valid_article $a) $a.Owner (ne $a.Owner "-") -}}
+          <a href="{{route_bbsarticle $board.BrdName $a.FileName $a.Title}}">{{$a.Title}}</a>
+        {{- else -}}
+          {{$a.Title}}
+        {{- end -}}
+      </div>
+      <div class="meta">
+        <div class="author">{{if $a.Owner}}{{$a.Owner}}{{else}}-{{end}}</div>
+        <div class="article-menu"></div>
+        <div class="date">{{$a.Date}}</div>
+        <div class="mark">{{post_mark $a.FileMode}}</div>
+      </div>
+    </div>
+{{- end -}}

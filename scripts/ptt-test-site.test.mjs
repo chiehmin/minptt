@@ -1,13 +1,17 @@
+import http from 'node:http';
 import { afterEach, describe, expect, it } from 'vitest';
 import NodeWebSocket from 'ws';
 import { parseArticle, parseBoardPage, parseHotBoards } from '../server/pttParser';
 import { startMockPttbbsTcp } from './lib/mock-pttbbs-tcp.mjs';
 import {
   assertLoopbackHost,
+  getPushChannelId,
+  normalizeLoopbackHttpUrl,
   renderArticleHtml,
   renderBoardPageHtml,
   renderHotBoardsHtml,
   renderOver18Html,
+  signPushNotification,
   startPttTestSite,
 } from './lib/ptt-test-site.mjs';
 
@@ -191,4 +195,173 @@ describe('ptt-test-site HTML parity & loopback bridge', () => {
     const mails = await session.fetchMailList(1);
     expect(mails).toEqual([]);
   }, 20_000);
+
+  it('reverse-proxies loopback upstreamHttpUrl, enforces force404Paths, blocks non-loopback upstream, and signs /v1/longpoll', async () => {
+    expect(() => normalizeLoopbackHttpUrl('https://www.ptt.cc')).toThrow();
+    expect(() => normalizeLoopbackHttpUrl('http://www.ptt.cc')).toThrow();
+    expect(() => normalizeLoopbackHttpUrl('http://10.0.0.5:8080')).toThrow();
+    expect(() => normalizeLoopbackHttpUrl('http://user:pass@127.0.0.1:8080')).toThrow();
+    expect(normalizeLoopbackHttpUrl('http://127.0.0.1:3080/bbs')).toBe('http://127.0.0.1:3080');
+
+    const secret = 'unit-test-secret';
+    let offset = 100;
+    let omitPolling = false;
+    const upstream = http.createServer((req, res) => {
+      if (req.url === '/bbs/TestClassic/M.1798400001.A.123.html' || req.url === '/bbs/testclassic/M.1798400001.A.123.html') {
+        const ch = getPushChannelId('TestClassic', 'M.1798400001.A.123', secret);
+        const sig = signPushNotification('TestClassic', 'M.1798400001.A.123', offset, secret);
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        if (omitPolling) {
+          res.end('<div id="main-content">ok</div>');
+          return;
+        }
+        res.end(`<div id="main-content">ok</div><div id="article-polling" data-pollurl="/poll/TestClassic/M.1798400001.A.123.html?cacheKey=1-1&amp;offset=${offset}&amp;offset-sig=${sig}" data-longpollurl="/v1/longpoll?id=${ch}" data-offset="${offset}"></div>`);
+        return;
+      }
+      if (req.url?.startsWith('/bbs/TestClassic/search')) {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end('<div>upstream-search-ok</div>');
+        return;
+      }
+      if (req.url === '/bbs/redir-ptt') {
+        res.writeHead(302, { Location: 'https://www.ptt.cc/bbs/hotboards.html?x=1' });
+        res.end();
+        return;
+      }
+      if (req.url === '/bbs/redir-evil') {
+        res.writeHead(302, { Location: 'https://evil.example/escape' });
+        res.end();
+        return;
+      }
+      if (req.url === '/bbs/redir-proto-rel') {
+        res.writeHead(302, { Location: 'https://www.ptt.cc//evil.example/pwn' });
+        res.end();
+        return;
+      }
+      if (req.url === '/bbs/redir-up-proto-rel') {
+        res.writeHead(302, { Location: `http://127.0.0.1:${upstream.address().port}//evil.example/pwn` });
+        res.end();
+        return;
+      }
+      if (req.url === '/bbs/echo-post' && req.method === 'POST') {
+        const chunks = [];
+        req.on('data', (c) => chunks.push(c));
+        req.on('end', () => {
+          res.writeHead(200, { 'Content-Type': 'text/plain' });
+          res.end(`len=${Buffer.concat(chunks).length}`);
+        });
+        return;
+      }
+      res.writeHead(404);
+      res.end('nope');
+    });
+    await new Promise((r) => upstream.listen(0, '127.0.0.1', r));
+    cleanups.push(() => new Promise((r) => upstream.close(() => r())));
+    const upPort = upstream.address().port;
+
+    const mock = await startMockPttbbsTcp();
+    cleanups.push(() => mock.close());
+    const site = await startPttTestSite({
+      tcpPort: mock.port,
+      upstreamHttpUrl: `http://127.0.0.1:${upPort}`,
+      pushStreamSecret: secret,
+    });
+    cleanups.push(() => site.close());
+    expect(site.realWeb).toBe(true);
+
+    const artPath = '/bbs/TestClassic/M.1798400001.A.123.html';
+    // Lowercase board fetch still registers canonical polling channel from data-pollurl
+    expect((await fetch(`${site.origin}/bbs/testclassic/M.1798400001.A.123.html`)).status).toBe(200);
+    expect(await (await fetch(`${site.origin}/bbs/TestClassic/search?q=hi`)).text()).toContain('upstream-search-ok');
+
+    // Path traversal, encoded slash/nul, malformed encoding, and protocol-relative URLs return 400
+    const rawStatus = (rawTarget) =>
+      new Promise((resolve, reject) => {
+        const req = http.request({ host: '127.0.0.1', port: site.port, path: rawTarget, method: 'GET' }, (res) => {
+          res.resume();
+          resolve(res.statusCode);
+        });
+        req.on('error', reject);
+        req.end();
+      });
+    expect(await rawStatus('//evil.com/bbs/hotboards.html')).toBe(400);
+    expect(await rawStatus('/bbs/..%2fman/index.html')).toBe(400);
+    expect(await rawStatus('/bbs/%2e%2e/man/index.html')).toBe(400);
+    expect(await rawStatus('/bbs/%ZZ')).toBe(400);
+
+    // Upstream Location headers are rewritten to relative for www.ptt.cc and rejected (502) for external hosts
+    const rPtt = await fetch(`${site.origin}/bbs/redir-ptt`, { redirect: 'manual' });
+    expect(rPtt.status).toBe(302);
+    expect(rPtt.headers.get('location')).toBe('/bbs/hotboards.html?x=1');
+    const rEvil = await fetch(`${site.origin}/bbs/redir-evil`, { redirect: 'manual' });
+    expect(rEvil.status).toBe(502);
+    expect((await fetch(`${site.origin}/bbs/redir-proto-rel`, { redirect: 'manual' })).status).toBe(502);
+    expect((await fetch(`${site.origin}/bbs/redir-up-proto-rel`, { redirect: 'manual' })).status).toBe(502);
+
+    // Oversized POST cleanly returns 413; 0-byte POST succeeds
+    const emptyPost = await fetch(`${site.origin}/bbs/echo-post`, { method: 'POST' });
+    expect(emptyPost.status).toBe(200);
+    expect(await emptyPost.text()).toBe('len=0');
+    const bigPost = await fetch(`${site.origin}/bbs/echo-post`, { method: 'POST', body: 'x'.repeat(70 * 1024) });
+    expect(bigPost.status).toBe(413);
+
+    // force404Paths overrides upstream 200 across case, encoding, and duplicate slashes
+    await fetch(`${site.controlBaseUrl}/state`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Test-Site-Token': site.token },
+      body: JSON.stringify({ force404Paths: [`${artPath}?ignored=1`] }),
+    });
+    expect((await fetch(`${site.origin}${artPath}`)).status).toBe(404);
+    expect((await fetch(`${site.origin}/bbs/%54estClassic/M.1798400001.A.123.html`)).status).toBe(404);
+    expect(await rawStatus('/bbs/TestClassic//M.1798400001.A.123.html')).toBe(404);
+
+    // /v1/longpoll signs the updated offset with exact SHA-1, rejects POST, and handles weak/multi/* If-None-Match
+    offset = 240;
+    const ch = getPushChannelId('TestClassic', 'M.1798400001.A.123', secret);
+    expect((await fetch(`${site.origin}/v1/longpoll?id=${ch}`, { method: 'POST' })).status).toBe(405);
+    const lpRes = await fetch(`${site.origin}/v1/longpoll?id=${ch}`);
+    expect(lpRes.status).toBe(200);
+    const etag = lpRes.headers.get('etag');
+    const lp = await lpRes.json();
+    expect(lp.size).toBe(240);
+    expect(lp.sig).toBe(signPushNotification('TestClassic', 'M.1798400001.A.123', 240, secret));
+    expect((await fetch(`${site.origin}/v1/longpoll?id=${ch}`, { headers: { 'If-None-Match': etag } })).status).toBe(304);
+    expect((await fetch(`${site.origin}/v1/longpoll?id=${ch}`, { headers: { 'If-None-Match': `W/${etag}` } })).status).toBe(304);
+    expect((await fetch(`${site.origin}/v1/longpoll?id=${ch}`, { headers: { 'If-None-Match': `"off-1", ${etag}` } })).status).toBe(304);
+    expect((await fetch(`${site.origin}/v1/longpoll?id=${ch}`, { headers: { 'If-None-Match': '*' } })).status).toBe(304);
+    expect((await fetch(`${site.origin}/v1/longpoll?id=${ch}`, { headers: { 'If-None-Match': '0' } })).status).toBe(200);
+
+    // Missing #article-polling on 200 returns 204
+    omitPolling = true;
+    expect((await fetch(`${site.origin}/v1/longpoll?id=${ch}`)).status).toBe(204);
+    omitPolling = false;
+
+    // Redirect-evil guard probe remains handled locally
+    const evil = await fetch(`${site.origin}/__control/redirect-evil`, { redirect: 'manual' });
+    expect(evil.status).toBe(302);
+    expect(evil.headers.get('location')).toBe('https://evil.example/pwn');
+  });
+
+  it('proxies IPv6 loopback http://[::1]:port upstream cleanly', async () => {
+    const upstream6 = http.createServer((_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/plain' });
+      res.end('ipv6-ok');
+    });
+    const bound = await new Promise((resolve) => {
+      upstream6.once('error', () => resolve(false));
+      upstream6.listen(0, '::1', () => resolve(true));
+    });
+    if (!bound) return;
+    cleanups.push(() => new Promise((r) => upstream6.close(() => r())));
+    const mock = await startMockPttbbsTcp();
+    cleanups.push(() => mock.close());
+    const site = await startPttTestSite({
+      tcpPort: mock.port,
+      upstreamHttpUrl: `http://[::1]:${upstream6.address().port}`,
+    });
+    cleanups.push(() => site.close());
+    const res = await fetch(`${site.origin}/bbs/hotboards.html`);
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe('ipv6-ok');
+  });
 });

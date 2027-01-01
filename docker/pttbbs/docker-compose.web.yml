@@ -1,0 +1,24 @@
+services:
+  pttbbs:
+    container_name: ${PTT_DOCKER_BBS_CONTAINER:-minptt-pttbbs}
+    image: ghcr.io/chiehmin/minptt-pttbbs:${PTTBBS_PROFILE:-classic}-web-latest
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+      args:
+        PTTBBS_REF: ${PTTBBS_REF:-aba147c577b7908815444c25bfad4751163aabcd}
+        PTTBBS_PROFILE: ${PTTBBS_PROFILE:-classic}
+        PTTWEB_REF: ${PTTWEB_REF:-8033d61a7e684a64197ad922573f86b4d64a73f4}
+    shm_size: 256m
+    environment:
+      PTTBBS_PORT: "3000"
+      PTTWEB_PORT: "8080"
+      PTTWEB_PUSH_SECRET: ${PTTWEB_PUSH_SECRET:-minptt-docker-test-push-secret}
+      PTT_TEST_USER1: ${PTT_TEST_USER1:-tester12char}
+      PTT_TEST_PASS1: ${PTT_TEST_PASS1:-ptt1234}
+      PTT_TEST_USER2: ${PTT_TEST_USER2:-testertwo}
+      PTT_TEST_PASS2: ${PTT_TEST_PASS2:-ptt5678}
+    ports:
+      # Strictly loopback-only so the test BBS and pttweb are never exposed to the LAN.
+      - "127.0.0.1:${PTT_DOCKER_BBS_PORT:-3023}:3000"
+      - "127.0.0.1:${PTT_DOCKER_WEB_PORT:-3080}:8080"

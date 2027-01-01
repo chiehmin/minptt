@@ -1,0 +1,22 @@
+{{- define "title" -}}{{if .IsHotboardList}}熱門看板{{else}}分類看板{{end}} - 批踢踢實業坊{{- end -}}
+{{- define "body" -}}
+<div id="topbar-container">
+  <div id="topbar" class="bbs-content">
+    <a id="logo" href="/bbs/">批踢踢實業坊</a>
+  </div>
+</div>
+<div id="main-container">
+  <div class="b-list-container action-bar-margin bbs-screen">
+{{- range .Boards}}
+    <div class="b-ent">
+      <a class="board" href="{{if .IsBoard}}{{route_bbsindex .}}{{else}}{{route_classlist .}}{{end}}">
+        <div class="board-name">{{.BrdName}}</div>
+        <div class="board-nuser">{{decorate_board_nuser .Nuser}}</div>
+        <div class="board-class">{{.Class}}</div>
+        <div class="board-title">{{if .IsBoard}}&#9678;{{else}}&#931;{{end}}{{.Title}}</div>
+      </a>
+    </div>
+{{- end}}
+  </div>
+</div>
+{{- end -}}

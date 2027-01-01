@@ -1,0 +1,43 @@
+diff --git a/daemon/boardd/board_service_impl.cpp b/daemon/boardd/board_service_impl.cpp
+--- a/daemon/boardd/board_service_impl.cpp
++++ b/daemon/boardd/board_service_impl.cpp
+@@ -1,4 +1,7 @@
++#include <cstdlib>
++#include <cstring>
+ #include <memory>
++#include <set>
+ #include <string>
+ #include <vector>
+ #include <grpc++/grpc++.h>
+@@ -174,12 +177,30 @@
+ Status BoardServiceImpl::Hotboard(ServerContext * /*context*/,
+                                   const HotboardRequest * /*req*/,
+                                   HotboardReply *rep) {
+-  for (int i = 0; i < SHM->hotboards.num; i++) {
++  std::set<int> seen;
++  for (int i = 0; i < SHM->hotboards.num && i < MAX_HOTBOARDS; i++) {
+     int bid = SHM->hotboards.bids[i] + 1;
+     auto bp = boards::Get(bid);
+     if (bp && boards::IsPublic(bp.value())) {
++      seen.insert(bid);
+       AsBoard(bid, bp.value()).Swap(rep->add_boards());
+     }
+   }
++  // Keep single-user isolated E2E containers' /bbs/hotboards.html populated even
++  // after utmp.svc's 1.3s utmp_update recomputes SHM->hotboards (requires nuser > 1).
++  const char *fallback = std::getenv("MINPTT_HOTBOARDS_FALLBACK");
++  if (fallback && std::strcmp(fallback, "1") == 0) {
++    for (int i = 0; i < SHM->Bnumber && i < MAX_BOARD; i++) {
++      int bid = i + 1;
++      if (seen.count(bid)) continue;
++      auto bp = boards::Get(bid);
++      if (!bp || !bp.value()->brdname[0]) continue;
++      if (!boards::IsPublic(bp.value())) continue;
++      if (!IS_BOARD(bp.value()) || (bp.value()->brdattr & BRD_COOLDOWN)) continue;
++      auto b = AsBoard(bid, bp.value());
++      if (b.num_users() <= 0) b.set_num_users(2);
++      b.Swap(rep->add_boards());
++    }
++  }
+   return Status::OK;
+ }

@@ -7,24 +7,87 @@
 // - Never reads `.env` or formal PTT credentials; never touches `liveGuard` lockfiles.
 // - Control endpoints (`/__control/*`) require a per-run random 24-byte token header.
 
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import http from 'node:http';
 import net from 'node:net';
+import path from 'node:path';
 import NodeWebSocket, { WebSocketServer } from 'ws';
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1']);
+export const DEFAULT_PTTWEB_PUSH_SECRET = 'minptt-docker-test-push-secret';
+
+export function sha1Hex(input) {
+  return createHash('sha1').update(String(input), 'utf8').digest('hex');
+}
+
+/** Exact SHA-1 channel hash from `ptt/pttweb/pushstream/stream.go` `GetPushChannel`. */
+export function getPushChannelId(brdname, filename, secret = DEFAULT_PTTWEB_PUSH_SECRET) {
+  return sha1Hex(`${brdname}/${filename}/${secret}`);
+}
+
+/** Exact SHA-1 payload signature from `ptt/pttweb/pushstream/stream.go` `PushNotification.Sign`. */
+export function signPushNotification(brdname, filename, size, secret = DEFAULT_PTTWEB_PUSH_SECRET) {
+  return sha1Hex(`${brdname}/${filename}/${size}/${secret}`);
+}
 
 export function normalizeLoopbackHost(host) {
   const trimmed = String(host || '').trim().toLowerCase();
   const unbracketed = trimmed.startsWith('[') && trimmed.endsWith(']') ? trimmed.slice(1, -1) : trimmed;
   if (!LOOPBACK_HOSTS.has(unbracketed)) {
-    throw new Error(`Refusing non-loopback TCP host "${host}" in PTT test-site bridge.`);
+    throw new Error(`Refusing non-loopback host "${host}" in PTT test-site bridge.`);
   }
   return unbracketed;
 }
 
 export function assertLoopbackHost(host) {
   normalizeLoopbackHost(host);
+}
+
+/**
+ * Validates and normalizes an optional upstream loopback `ptt/pttweb` HTTP base URL.
+ * Strictly requires plain `http://` on a loopback host with no credentials and returns
+ * the normalized `http://host[:port]` origin (ignoring any path/query/hash).
+ */
+export function normalizeLoopbackHttpUrl(rawUrl) {
+  let parsed;
+  try {
+    parsed = new URL(String(rawUrl || '').trim());
+  } catch {
+    throw new Error(`Invalid upstream HTTP URL "${rawUrl}" in PTT test-site bridge.`);
+  }
+  if (parsed.protocol !== 'http:') {
+    throw new Error(`Refusing non-http upstream URL "${rawUrl}" in PTT test-site bridge.`);
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error(`Refusing upstream URL with credentials in PTT test-site bridge.`);
+  }
+  const host = normalizeLoopbackHost(parsed.hostname);
+  const formattedHost = host.includes(':') ? `[${host}]` : host;
+  const port = parsed.port ? `:${parsed.port}` : '';
+  return `http://${formattedHost}${port}`;
+}
+
+export async function waitForHttpReady(urlStr, timeoutMs = 15_000) {
+  const origin = normalizeLoopbackHttpUrl(urlStr);
+  const parsed = new URL(String(urlStr).trim());
+  const probePath = parsed.pathname && parsed.pathname !== '/' ? `${parsed.pathname}${parsed.search}` : '/bbs/hotboards.html';
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const ok = await new Promise((resolveReady) => {
+      const req = http.get(`${origin}${probePath}`, { timeout: 1_500 }, (res) => {
+        res.resume();
+        resolveReady(Boolean(res.statusCode && res.statusCode >= 200 && res.statusCode < 400));
+      });
+      req.on('error', () => resolveReady(false));
+      req.on('timeout', () => {
+        req.destroy();
+        resolveReady(false);
+      });
+    });
+    if (ok) return;
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  throw new Error(`Upstream loopback pttweb HTTP endpoint ${origin}${probePath} not reachable after ${timeoutMs}ms.`);
 }
 
 function escapeHtml(s) {
@@ -165,6 +228,11 @@ export async function startPttTestSite(options = {}) {
     throw new Error(`Invalid test-site profile: "${options.profile}" (expected "classic" or "nest").`);
   }
   const isMock = Boolean(options.isMock);
+  const upstreamOrigin = options.upstreamHttpUrl ? normalizeLoopbackHttpUrl(options.upstreamHttpUrl) : '';
+  const realWeb = Boolean(upstreamOrigin);
+  const pushStreamSecret = String(
+    options.pushStreamSecret ?? (realWeb ? process.env.PTTWEB_PUSH_SECRET || DEFAULT_PTTWEB_PUSH_SECRET : ''),
+  ).trim();
   const username = (options.username || 'tester12char').trim();
   const password = options.password || 'ptt1234';
 
@@ -184,12 +252,18 @@ export async function startPttTestSite(options = {}) {
     boardArticles: [],
     nestArticles: [],
     articles: {}, // `${board.toLowerCase()}:${id}` -> { title, author, date, bodyLines, pushes, commentMode, rating }
+    force404Paths: [], // lowercase pathnames forced to 404 even when proxying real pttweb
+    pollChannels: Object.create(null), // channelId -> { board, id, lastOffset, cacheKey }
     counters: {
       hotBoardsFetches: 0,
+      classFetches: 0,
+      searchFetches: 0,
       boardFetches: 0,
       articleFetches: 0,
       over18GateHits: 0,
       over18UnlockedFetches: 0,
+      pollFetches: 0,
+      longPollFetches: 0,
       wsConnections: 0,
     },
     wsOrigins: [],
@@ -289,6 +363,204 @@ export async function startPttTestSite(options = {}) {
       req.on('error', rejectBody);
     });
 
+  const readRawBody = (req, maxBytes = 64 * 1024) =>
+    new Promise((resolveBody, rejectBody) => {
+      let settled = false;
+      let ended = false;
+      const done = (err, buf) => {
+        if (settled) return;
+        settled = true;
+        if (err) rejectBody(err);
+        else resolveBody(buf);
+      };
+      const tooLarge = () => {
+        const err = new Error('Body too large');
+        err.code = 'ERR_BODY_TOO_LARGE';
+        return err;
+      };
+      const cl = Number.parseInt(String(req.headers['content-length'] || ''), 10);
+      if (Number.isFinite(cl) && cl > maxBytes) {
+        req.resume();
+        done(tooLarge());
+        return;
+      }
+      const chunks = [];
+      let total = 0;
+      req.on('data', (c) => {
+        if (settled) return;
+        total += c.length;
+        if (total > maxBytes) {
+          req.resume();
+          done(tooLarge());
+          return;
+        }
+        chunks.push(c);
+      });
+      req.on('end', () => {
+        ended = true;
+        done(null, Buffer.concat(chunks));
+      });
+      req.on('close', () => {
+        if (!ended) done(new Error('Request aborted'));
+      });
+      req.on('error', (err) => done(err));
+    });
+
+  const safeDecode = (s) => {
+    try {
+      return decodeURIComponent(s);
+    } catch {
+      return s;
+    }
+  };
+
+  const normalizePathKey = (rawPath) => {
+    const stripped = String(rawPath || '').trim().split(/[?#]/, 1)[0];
+    if (!stripped) return '';
+    let decoded;
+    try {
+      decoded = decodeURIComponent(stripped);
+    } catch {
+      return '';
+    }
+    if (decoded.includes('\0') || decoded.includes('\\')) return '';
+    const collapsed = decoded.replace(/\/{2,}/g, '/');
+    return path.posix.normalize(collapsed.startsWith('/') ? collapsed : `/${collapsed}`).toLowerCase();
+  };
+
+  const matchesIfNoneMatch = (headerVal, etag) => {
+    const raw = String(headerVal || '').trim();
+    if (!raw) return false;
+    if (raw === '*') return true;
+    const stripWeak = (t) => t.trim().replace(/^W\//, '');
+    const target = stripWeak(etag);
+    return raw.split(',').some((part) => {
+      const candidate = stripWeak(part);
+      return candidate.startsWith('"') && candidate.endsWith('"') && candidate === target;
+    });
+  };
+
+  const sanitizeUpstreamLocation = (rawLocation) => {
+    const value = Array.isArray(rawLocation) ? rawLocation[0] : rawLocation;
+    if (!value || typeof value !== 'string') return null;
+    if (value.includes('\\') || /[\r\n\0]/.test(value)) return null;
+    let parsed;
+    try {
+      parsed = new URL(value, 'https://www.ptt.cc');
+    } catch {
+      return null;
+    }
+    if (parsed.username || parsed.password) return null;
+    if (parsed.origin !== 'https://www.ptt.cc' && parsed.origin !== upstreamOrigin) return null;
+    if (!parsed.pathname.startsWith('/') || parsed.pathname.startsWith('//')) return null;
+    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  };
+
+  const extractPollingAttrs = (html) => {
+    const tagMatch = /<div\b[^>]*\bid=["']article-polling["'][^>]*>/i.exec(html);
+    if (!tagMatch) return null;
+    const tag = tagMatch[0];
+    const pollMatch = /\bdata-pollurl=["']([^"']+)["']/i.exec(tag);
+    const offsetMatch = /\bdata-offset=["'](\d+)["']/i.exec(tag);
+    if (!pollMatch || !offsetMatch) return null;
+    const pollUrl = pollMatch[1].replace(/&amp;/g, '&');
+    const ckMatch = /(?:[?&])cacheKey=([^&]+)/i.exec(pollUrl);
+    return {
+      offset: Number.parseInt(offsetMatch[1], 10),
+      cacheKey: ckMatch ? safeDecode(ckMatch[1]) : '',
+      pollUrl,
+    };
+  };
+
+  const fetchUpstream = (method, pathAndQuery, headers, bodyBuf, maxBytes = 16 * 1024 * 1024) =>
+    new Promise((resolveUpstream, rejectUpstream) => {
+      const target = new URL(`${upstreamOrigin}${pathAndQuery}`);
+      if (target.origin !== upstreamOrigin) {
+        rejectUpstream(new Error(`Refusing cross-origin upstream path: ${pathAndQuery}`));
+        return;
+      }
+      let settled = false;
+      const done = (err, val) => {
+        if (settled) return;
+        settled = true;
+        if (err) rejectUpstream(err);
+        else resolveUpstream(val);
+      };
+      const req = http.request(
+        target,
+        {
+          method,
+          headers,
+          timeout: 12_000,
+        },
+        (upstreamRes) => {
+          const chunks = [];
+          let total = 0;
+          upstreamRes.on('data', (c) => {
+            if (settled) return;
+            total += c.length;
+            if (total > maxBytes) {
+              const err = new Error('Upstream response too large');
+              upstreamRes.destroy(err);
+              req.destroy(err);
+              done(err);
+              return;
+            }
+            chunks.push(c);
+          });
+          upstreamRes.on('end', () => {
+            done(null, {
+              status: upstreamRes.statusCode || 502,
+              headers: upstreamRes.headers,
+              body: Buffer.concat(chunks),
+            });
+          });
+          upstreamRes.on('error', (err) => done(err));
+        },
+      );
+      req.on('error', (err) => done(err));
+      req.on('timeout', () => {
+        req.destroy(new Error('Upstream pttweb timeout'));
+      });
+      if (bodyBuf && bodyBuf.length > 0) req.write(bodyBuf);
+      req.end();
+    });
+
+  const recordArticlePollingChannel = (board, id, html) => {
+    if (!pushStreamSecret) return;
+    const attrs = extractPollingAttrs(html);
+    if (!attrs || !Number.isFinite(attrs.offset)) return;
+    const channelId = getPushChannelId(board, id, pushStreamSecret);
+    state.pollChannels[channelId] = {
+      board,
+      id,
+      lastOffset: attrs.offset,
+      cacheKey: attrs.cacheKey,
+    };
+  };
+
+  const bumpPathCounter = (pathname, req, status) => {
+    if (pathname === '/ask/over18') state.counters.over18GateHits += 1;
+    else if (pathname === '/bbs/hotboards.html' || pathname === '/bbs/' || pathname === '/bbs/index.html') {
+      state.counters.hotBoardsFetches += 1;
+    } else if (/^\/cls\/\d+$/.test(pathname)) state.counters.classFetches += 1;
+    else if (/^\/poll\//.test(pathname)) state.counters.pollFetches += 1;
+    else if (/^\/bbs\/([^/]+)\/([MG]\.\d+\.A(?:\.[0-9A-Za-z]+)?)\.html$/.test(pathname)) {
+      state.counters.articleFetches += 1;
+    } else if (/^\/bbs\/([^/]+)\/search$/.test(pathname)) {
+      state.counters.searchFetches += 1;
+    } else {
+      const bm = /^\/bbs\/([^/]+)\/index\d*\.html$/.exec(pathname);
+      if (bm) {
+        if (safeDecode(bm[1]).toLowerCase() === 'testover18' && status === 200 && /(?:^|;\s*)over18=1(?:;|$)/.test(String(req.headers.cookie || ''))) {
+          state.counters.over18UnlockedFetches += 1;
+        } else {
+          state.counters.boardFetches += 1;
+        }
+      }
+    }
+  };
+
   const tokenBuf = Buffer.from(token, 'utf8');
   const isAuthorizedControl = (req) => {
     const hdr = String(req.headers['x-test-site-token'] || '');
@@ -300,7 +572,13 @@ export async function startPttTestSite(options = {}) {
   let listenPort = 0;
   const server = http.createServer(async (req, res) => {
     try {
-    const url = new URL(req.url || '/', 'http://127.0.0.1');
+    const rawUrl = req.url || '/';
+    if (!rawUrl.startsWith('/') || rawUrl.startsWith('//') || rawUrl.includes('\\')) {
+      res.writeHead(400, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' });
+      res.end('Bad Request');
+      return;
+    }
+    const url = new URL(rawUrl, 'http://127.0.0.1');
     const pathname = url.pathname;
 
     if (req.method === 'OPTIONS' && pathname.startsWith('/__control/')) {
@@ -333,12 +611,13 @@ export async function startPttTestSite(options = {}) {
         return;
       }
       if (pathname === '/__control/config' && req.method === 'GET') {
-        sendJson(res, 200, { username, password, profile, isMock });
+        sendJson(res, 200, { username, password, profile, isMock, realWeb });
         return;
       }
       if (pathname === '/__control/state' && req.method === 'GET') {
         sendJson(res, 200, {
           articleMode: state.articleMode,
+          force404Paths: state.force404Paths,
           counters: state.counters,
           wsOrigins: state.wsOrigins,
           boardArticleCount: state.boardArticles.length,
@@ -350,6 +629,9 @@ export async function startPttTestSite(options = {}) {
           const patch = await readJsonBody(req);
           if (patch.articleMode === '404' || patch.articleMode === '200') {
             state.articleMode = patch.articleMode;
+          }
+          if (Array.isArray(patch.force404Paths)) {
+            state.force404Paths = patch.force404Paths.map((p) => normalizePathKey(p)).filter(Boolean);
           }
           if (Array.isArray(patch.boardArticles)) state.boardArticles = patch.boardArticles;
           if (Array.isArray(patch.nestArticles)) state.nestArticles = patch.nestArticles;
@@ -365,6 +647,168 @@ export async function startPttTestSite(options = {}) {
         return;
       }
       sendJson(res, 404, { error: 'Unknown control endpoint' });
+      return;
+    }
+
+    if (realWeb) {
+      const rawPathPart = rawUrl.split(/[?#]/, 1)[0];
+      if (/%2f|%5c|%00/i.test(rawPathPart)) {
+        res.writeHead(400, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' });
+        res.end('Bad Request');
+        return;
+      }
+      let decodedPath;
+      try {
+        decodedPath = decodeURIComponent(rawPathPart);
+      } catch {
+        res.writeHead(400, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' });
+        res.end('Bad Request');
+        return;
+      }
+      if (decodedPath.includes('\0') || decodedPath.includes('\\') || decodedPath.split('/').includes('..')) {
+        res.writeHead(400, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' });
+        res.end('Bad Request');
+        return;
+      }
+      const normalizedPathKey = normalizePathKey(pathname);
+      if (normalizedPathKey && state.force404Paths.includes(normalizedPathKey)) {
+        bumpPathCounter(pathname, req, 404);
+        sendHtml(res, 404, '<!doctype html><html><head><title>404</title></head><body>404 - Not Found.</body></html>');
+        return;
+      }
+      if (pathname === '/v1/longpoll' && pushStreamSecret) {
+        const method = req.method || 'GET';
+        if (method !== 'GET' && method !== 'HEAD') {
+          res.writeHead(405, { Allow: 'GET, HEAD', 'Cache-Control': 'no-store' });
+          res.end();
+          return;
+        }
+        state.counters.longPollFetches += 1;
+        const channelId = url.searchParams.get('id') || '';
+        const entry = state.pollChannels[channelId];
+        if (!entry) {
+          sendJson(res, 404, { error: 'unknown channel' });
+          return;
+        }
+        try {
+          const artPath = `/bbs/${encodeURIComponent(entry.board)}/${encodeURIComponent(entry.id)}.html`;
+          const live = await fetchUpstream(
+            'GET',
+            artPath,
+            { host: 'www.ptt.cc', cookie: 'over18=1', 'accept-encoding': 'identity' },
+            null,
+          );
+          if (live.status !== 200) {
+            res.writeHead(live.status === 404 ? 404 : 502, { 'Cache-Control': 'no-store' });
+            res.end();
+            return;
+          }
+          const attrs = extractPollingAttrs(live.body.toString('utf8'));
+          if (!attrs || !Number.isFinite(attrs.offset)) {
+            res.writeHead(204, { 'Cache-Control': 'no-store' });
+            res.end();
+            return;
+          }
+          const etag = `"off-${attrs.offset}"`;
+          const lastMod = new Date().toUTCString();
+          if (matchesIfNoneMatch(req.headers['if-none-match'], etag)) {
+            res.writeHead(304, { ETag: etag, 'Cache-Control': 'no-store' });
+            res.end();
+            return;
+          }
+          entry.lastOffset = attrs.offset;
+          entry.cacheKey = attrs.cacheKey || entry.cacheKey;
+          const sig = signPushNotification(entry.board, entry.id, attrs.offset, pushStreamSecret);
+          res.writeHead(200, {
+            'Content-Type': 'application/json; charset=utf-8',
+            ETag: etag,
+            'Last-Modified': lastMod,
+            'Cache-Control': 'no-store',
+          });
+          if (method === 'HEAD') {
+            res.end();
+            return;
+          }
+          res.end(
+            JSON.stringify({
+              brdname: entry.board,
+              filename: entry.id,
+              size: attrs.offset,
+              sig,
+              cacheKey: entry.cacheKey,
+            }),
+          );
+        } catch {
+          res.writeHead(502, { 'Cache-Control': 'no-store' });
+          res.end('upstream error');
+        }
+        return;
+      }
+      if (
+        pathname.startsWith('/bbs/') ||
+        pathname.startsWith('/cls/') ||
+        pathname === '/ask/over18' ||
+        pathname.startsWith('/b/') ||
+        pathname.startsWith('/poll/')
+      ) {
+        const method = req.method || 'GET';
+        let reqBody = null;
+        if (method === 'POST' || method === 'PUT') {
+          try {
+            reqBody = await readRawBody(req);
+          } catch (err) {
+            if (!res.destroyed && !res.headersSent) {
+              if (err && err.code === 'ERR_BODY_TOO_LARGE') {
+                res.writeHead(413, { 'Content-Type': 'text/plain', Connection: 'close', 'Cache-Control': 'no-store' });
+                res.end('Payload Too Large');
+              } else {
+                res.writeHead(400, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' });
+                res.end('Bad Request');
+              }
+            }
+            return;
+          }
+        }
+        const fwdHeaders = { host: 'www.ptt.cc', 'accept-encoding': 'identity' };
+        for (const h of ['cookie', 'user-agent', 'accept', 'accept-language', 'content-type']) {
+          if (req.headers[h] !== undefined) fwdHeaders[h] = req.headers[h];
+        }
+        if (reqBody !== null) fwdHeaders['content-length'] = String(reqBody.length);
+        try {
+          const up = await fetchUpstream(method, `${pathname}${url.search}`, fwdHeaders, reqBody);
+          bumpPathCounter(pathname, req, up.status);
+          if (up.status === 200) {
+            const am = /^\/bbs\/([^/]+)\/([MG]\.\d+\.A(?:\.[0-9A-Za-z]+)?)\.html$/.exec(pathname);
+            if (am || pathname.startsWith('/b/')) {
+              const html = up.body.toString('utf8');
+              const attrs = extractPollingAttrs(html);
+              const pm = attrs && /^\/poll\/([^/]+)\/([MG]\.\d+\.A(?:\.[0-9A-Za-z]+)?)\.html(?:[?]|$)/.exec(attrs.pollUrl);
+              if (pm) recordArticlePollingChannel(safeDecode(pm[1]), safeDecode(pm[2]), html);
+              else if (am) recordArticlePollingChannel(safeDecode(am[1]), safeDecode(am[2]), html);
+            }
+          }
+          const respHeaders = { 'Cache-Control': 'no-store' };
+          for (const h of ['content-type', 'set-cookie', 'content-language']) {
+            if (up.headers[h] !== undefined) respHeaders[h] = up.headers[h];
+          }
+          if (up.headers.location !== undefined) {
+            const safeLoc = sanitizeUpstreamLocation(up.headers.location);
+            if (!safeLoc) {
+              res.writeHead(502, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' });
+              res.end('Bad Gateway (disallowed upstream redirect)');
+              return;
+            }
+            respHeaders.location = safeLoc;
+          }
+          res.writeHead(up.status, respHeaders);
+          res.end(up.body);
+        } catch {
+          res.writeHead(502, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' });
+          res.end('Bad Gateway (upstream pttweb unreachable)');
+        }
+        return;
+      }
+      sendHtml(res, 404, '<!doctype html><html><body>Not Found</body></html>');
       return;
     }
 
@@ -506,6 +950,8 @@ export async function startPttTestSite(options = {}) {
     token,
     profile,
     isMock,
+    realWeb,
+    upstreamOrigin,
     state,
     resetState,
     origin: `http://127.0.0.1:${port}`,

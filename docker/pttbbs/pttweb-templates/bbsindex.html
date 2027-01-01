@@ -1,0 +1,33 @@
+{{- define "title" -}}看板 {{.Board.BrdName}} 文章列表 - 批踢踢實業坊{{- end -}}
+{{- define "body" -}}
+<div id="topbar-container">
+  <div id="topbar" class="bbs-content">
+    <a id="logo" href="/bbs/">批踢踢實業坊</a>
+    <span>&rsaquo;</span>
+    <a class="board" href="{{route_bbsindex .Board}}"><span class="board-label">看板 </span>{{.Board.BrdName}}</a>
+  </div>
+</div>
+<div id="main-container">
+  <div id="action-bar-container">
+    <div class="action-bar">
+      <div class="btn-group btn-group-paging">
+        <a class="btn wide{{if not .FirstPage}} disabled{{end}}"{{if .FirstPage}} href="{{.FirstPage}}"{{end}}>最舊</a>
+        <a class="btn wide{{if not .PrevPage}} disabled{{end}}"{{if .PrevPage}} href="{{.PrevPage}}"{{end}}>&lsaquo; 上頁</a>
+        <a class="btn wide{{if not .NextPage}} disabled{{end}}"{{if .NextPage}} href="{{.NextPage}}"{{end}}>下頁 &rsaquo;</a>
+        <a class="btn wide{{if not .LastPage}} disabled{{end}}"{{if .LastPage}} href="{{.LastPage}}"{{end}}>最新</a>
+      </div>
+    </div>
+  </div>
+  <div class="r-list-container action-bar-margin bbs-screen">
+{{- range .Articles}}
+{{template "bbs_rent" (slice $.Board .)}}
+{{- end}}
+{{- if .Bottoms}}
+    <div class="r-list-sep"></div>
+{{- range .Bottoms}}
+{{template "bbs_rent" (slice $.Board .)}}
+{{- end}}
+{{- end}}
+  </div>
+</div>
+{{- end -}}

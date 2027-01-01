@@ -1,0 +1,10 @@
+{{- define "title" -}}精華區 {{.Board.BrdName}} - 批踢踢實業坊{{- end -}}
+{{- define "body" -}}
+<div id="main-container">
+  <div class="m-list-container bbs-screen">
+{{- range .Entries}}
+    <div class="m-ent"><a href="{{route_manentry .}}">{{.Title}}</a></div>
+{{- end}}
+  </div>
+</div>
+{{- end -}}

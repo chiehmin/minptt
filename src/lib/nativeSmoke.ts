@@ -987,14 +987,15 @@ export async function runNativeSmokeSuite(): Promise<void> {
           `skipped live board search sheet check (www.ptt.cc returned HTTP ${pttHttpBlockedStatus})`,
         );
       }
-      window.location.hash = '#/C_Chat';
+      const searchBoard = isLiveHttp ? 'NBA' : 'C_Chat';
+      window.location.hash = `#/${searchBoard}`;
       const trigger = await waitUntil(
         () =>
           document.querySelector(
             '[data-testid="board-mobile-search-trigger"]',
           ) as HTMLButtonElement | null,
         isLiveHttp ? 15_000 : 10_000,
-        'board-mobile-search-trigger on C_Chat',
+        `board-mobile-search-trigger on ${searchBoard}`,
       );
       trigger.click();
       const sheet = await waitUntil(
@@ -1190,6 +1191,7 @@ export async function runNativeSmokeSuite(): Promise<void> {
       let testPass = '';
       let testProfile = 'classic';
       let isMock = false;
+      let realWeb = false;
       let publishedId = '';
       const publishedTitle = '原生測試站發文';
       const bodyLine1 = '原生第一行內文';
@@ -1268,12 +1270,13 @@ export async function runNativeSmokeSuite(): Promise<void> {
         });
 
         await runCheck('docker-bbs-ui-login-and-origin-pin', async () => {
-          const cfg = await getControl<{ username: string; password: string; profile: string; isMock: boolean }>('/config');
+          const cfg = await getControl<{ username: string; password: string; profile: string; isMock: boolean; realWeb?: boolean }>('/config');
           testUser = cfg.username;
           testPass = cfg.password;
           if (testPass) secretsToRedact.push(testPass);
           testProfile = cfg.profile;
           isMock = Boolean(cfg.isMock);
+          realWeb = Boolean(cfg.realWeb);
 
           const settingsBtn = await waitUntil(() => findNavButton('設定'), 8_000, '設定 tab');
           settingsBtn.click();
@@ -1332,7 +1335,7 @@ export async function runNativeSmokeSuite(): Promise<void> {
             st.wsOrigins.every((o) => o === 'https://term.ptt.cc'),
             `Unexpected WS Origin header(s): ${JSON.stringify(st.wsOrigins)}`,
           );
-          return `backend=${isMock ? 'mock-tcp' : `docker-${testProfile}`} wsConnections=${st.counters.wsConnections} origin=https://term.ptt.cc`;
+          return `backend=${isMock ? 'mock-tcp' : `docker-${testProfile}`} web=${realWeb ? 'pttweb' : 'synthetic'} wsConnections=${st.counters.wsConnections} origin=https://term.ptt.cc`;
         });
 
         await runCheck('docker-bbs-post-404-push-200-dedup', async () => {
@@ -1370,46 +1373,56 @@ export async function runNativeSmokeSuite(): Promise<void> {
           });
           publishedId = (row.getAttribute('data-article-key') || '').replace(/^TestClassic:/, '');
           assert(/^M\.\d+\.A\.[0-9A-F]{3}$/.test(publishedId), `Unexpected article id: ${publishedId}`);
+          if (realWeb) {
+            await patchControl({ force404Paths: [`/bbs/TestClassic/${publishedId}.html`] });
+          }
+          try {
+            row.click();
+            await waitUntil(
+              () => (document.querySelector('article')?.textContent || '').includes(bodyLine1),
+              12_000,
+              'optimistic body while 404',
+            );
+            assert(!(document.body.textContent || '').includes('文章不存在或已被刪除'), 'False 404 shown');
 
-          row.click();
-          await waitUntil(
-            () => (document.querySelector('article')?.textContent || '').includes(bodyLine1),
-            12_000,
-            'optimistic body while 404',
-          );
-          assert(!(document.body.textContent || '').includes('文章不存在或已被刪除'), 'False 404 shown');
+            const pushInput = await waitUntil(
+              () => document.querySelector('[data-testid="quick-push-input"], [data-testid="nest-comment-input"]') as HTMLTextAreaElement | HTMLInputElement | null,
+              8_000,
+              'quick push input',
+            );
+            await setReactInputValue(pushInput, pushText);
+            await delay(40);
+            const submitBtn = document.querySelector('[data-testid="quick-push-submit"], [data-testid="nest-comment-submit"]') as HTMLButtonElement | null;
+            assert(submitBtn, 'Missing push submit button');
+            submitBtn.click();
+            await waitUntil(() => {
+              const container = document.querySelector('[data-testid="push-list-container"]');
+              return Boolean(pushInput.value === '' && container && (container.textContent || '').includes(pushText));
+            }, 25_000, 'immediate push rendered');
+            await requestScreenshot('01-docker-optimistic-404');
+          } finally {
+            if (realWeb) {
+              await patchControl({ force404Paths: [] }).catch(() => {});
+            }
+          }
 
-          const pushInput = await waitUntil(
-            () => document.querySelector('[data-testid="quick-push-input"], [data-testid="nest-comment-input"]') as HTMLTextAreaElement | HTMLInputElement | null,
-            8_000,
-            'quick push input',
-          );
-          await setReactInputValue(pushInput, pushText);
-          await delay(40);
-          const submitBtn = document.querySelector('[data-testid="quick-push-submit"], [data-testid="nest-comment-submit"]') as HTMLButtonElement | null;
-          assert(submitBtn, 'Missing push submit button');
-          submitBtn.click();
-          await waitUntil(() => {
-            const container = document.querySelector('[data-testid="push-list-container"]');
-            return Boolean(pushInput.value === '' && container && (container.textContent || '').includes(pushText));
-          }, 25_000, 'immediate push rendered');
-          await requestScreenshot('01-docker-optimistic-404');
-
-          // Flip test-site to HTTP 200 with synced push -> refresh -> zero duplicates.
-          await patchControl({
-            articleMode: '200',
-            boardArticles: [
-              { id: publishedId, title: publishedTitle, author: testUser, date: ' 1/01', pushRaw: '1', isDeleted: false },
-            ],
-            articles: {
-              [`testclassic:${publishedId}`]: {
-                title: publishedTitle,
-                author: `${testUser} (Tester12)`,
-                bodyLines: [bodyLine1, bodyLine2],
-                pushes: [{ tag: '→', userId: testUser, content: pushText, ipDatetime: '127.0.0.1 01/01 12:00' }],
+          // Flip test-site to HTTP 200 (real pttweb already cleared force404Paths; synthetic injects article) -> refresh -> zero duplicates.
+          if (!realWeb) {
+            await patchControl({
+              articleMode: '200',
+              boardArticles: [
+                { id: publishedId, title: publishedTitle, author: testUser, date: ' 1/01', pushRaw: '1', isDeleted: false },
+              ],
+              articles: {
+                [`testclassic:${publishedId}`]: {
+                  title: publishedTitle,
+                  author: `${testUser} (Tester12)`,
+                  bodyLines: [bodyLine1, bodyLine2],
+                  pushes: [{ tag: '→', userId: testUser, content: pushText, ipDatetime: '127.0.0.1 01/01 12:00' }],
+                },
               },
-            },
-          });
+            });
+          }
           const before = (await getControl<{ counters: { articleFetches: number } }>('/state')).counters.articleFetches;
           const refreshBtn = document.querySelector('[data-testid="reader-bottom-refresh"]') as HTMLButtonElement | null;
           assert(refreshBtn, 'Missing reader-bottom-refresh');
@@ -1429,8 +1442,62 @@ export async function runNativeSmokeSuite(): Promise<void> {
           const pushesTxt = document.querySelector('[data-testid="push-list-container"]')?.textContent || '';
           const matches = pushesTxt.split(pushText).length - 1;
           assert(matches === 1, `Expected push exactly once after 200 refresh, got ${matches}`);
-          return `id=${publishedId} dedup=1 ${checkNoOverflow('docker-reader')}`;
+          assert((document.querySelector('article')?.textContent || '').includes(bodyLine1), 'Body missing after 200 refresh');
+          return `id=${publishedId} dedup=1 web=${realWeb ? 'pttweb' : 'synthetic'} ${checkNoOverflow('docker-reader')}`;
         });
+
+        if (realWeb) {
+          await runCheck('docker-bbs-real-pttweb-search-cls-and-poll', async () => {
+            const cls = await PttNative.httpGet({ url: 'https://www.ptt.cc/cls/5' });
+            assert(cls.status === 200 && cls.body.includes('TestClassic'), 'Real pttweb /cls/5 missing TestClassic');
+
+            const search = await PttNative.httpGet({
+              url: `https://www.ptt.cc/bbs/TestClassic/search?q=${encodeURIComponent(publishedTitle)}`,
+            });
+            assert(search.status === 200 && search.body.includes(publishedId), 'Real pttweb /search missing published post');
+
+            const art = await PttNative.httpGet({ url: `https://www.ptt.cc/bbs/TestClassic/${publishedId}.html` });
+            assert(art.status === 200, `Expected real pttweb 200 article, got ${art.status}`);
+            const tagM = /<div\b[^>]*\bid=["']article-polling["'][^>]*>/i.exec(art.body);
+            assert(tagM, 'Real pttweb article missing #article-polling');
+            const pollM = /\bdata-pollurl=["']([^"']+)["']/i.exec(tagM[0]);
+            const lpM = /\bdata-longpollurl=["']([^"']+)["']/i.exec(tagM[0]);
+            const offM = /\bdata-offset=["'](\d+)["']/i.exec(tagM[0]);
+            assert(pollM && lpM && offM, 'Incomplete #article-polling attributes');
+            const pollUrl = pollM[1].replace(/&amp;/g, '&');
+            const longPollUrl = lpM[1].replace(/&amp;/g, '&');
+            const prevOffset = Number.parseInt(offM[1], 10);
+
+            const pushText2 = '原生即時推文二';
+            const pushInput = await waitUntil(
+              () => document.querySelector('[data-testid="quick-push-input"], [data-testid="nest-comment-input"]') as HTMLTextAreaElement | HTMLInputElement | null,
+              8_000,
+              'quick push input for 2nd push',
+            );
+            await setReactInputValue(pushInput, pushText2);
+            await delay(40);
+            const submitBtn = document.querySelector('[data-testid="quick-push-submit"], [data-testid="nest-comment-submit"]') as HTMLButtonElement | null;
+            assert(submitBtn, 'Missing push submit button for 2nd push');
+            submitBtn.click();
+            await waitUntil(() => {
+              const container = document.querySelector('[data-testid="push-list-container"]');
+              return Boolean(pushInput.value === '' && container && (container.textContent || '').includes(pushText2));
+            }, 25_000, '2nd push rendered');
+
+            const lpRes = await PttNative.httpGet({ url: `https://www.ptt.cc${longPollUrl}` });
+            assert(lpRes.status === 200, `Expected /v1/longpoll 200, got ${lpRes.status}`);
+            const lp = JSON.parse(lpRes.body) as { size: number; sig: string };
+            assert(lp.size > prevOffset, `Expected longpoll size ${lp.size} > ${prevOffset}`);
+
+            const deltaRes = await PttNative.httpGet({
+              url: `https://www.ptt.cc${pollUrl}&size=${encodeURIComponent(String(lp.size))}&size-sig=${encodeURIComponent(lp.sig)}`,
+            });
+            assert(deltaRes.status === 200, `Expected real pttweb /poll 200, got ${deltaRes.status}`);
+            const delta = JSON.parse(deltaRes.body) as { success?: boolean; contentHtml?: string };
+            assert(delta.success === true && (delta.contentHtml || '').includes(pushText2), 'Real pttweb /poll delta missing 2nd push');
+            return `/cls/5 + /search + /poll delta (${prevOffset}->${lp.size}) OK`;
+          });
+        }
 
         await runCheck('docker-bbs-edit-delete-tombstone', async () => {
           if (!isMock) {
@@ -1488,8 +1555,18 @@ export async function runNativeSmokeSuite(): Promise<void> {
           await delay(250);
           const listText = document.querySelector('[data-testid="article-list-scroll"]')?.textContent || '';
           assert(listText.includes('(本文已被刪除)'), 'Missing immediate tombstone after delete');
+          if (realWeb) {
+            const idx = await PttNative.httpGet({ url: 'https://www.ptt.cc/bbs/TestClassic/index.html' });
+            assert(idx.status === 200 && idx.body.includes('已被刪除'), 'Real pttweb index missing deleted tombstone');
+            const gone = await PttNative.httpGet({ url: `https://www.ptt.cc/bbs/TestClassic/${publishedId}.html` });
+            assert(gone.status === 404, `Expected real pttweb 404 after delete, got ${gone.status}`);
+          }
           await requestScreenshot('02-docker-tombstone');
-          return isMock ? 'delete+tombstone OK (mock-tcp)' : 'edit+delete+tombstone OK (real pttbbs)';
+          return isMock
+            ? 'delete+tombstone OK (mock-tcp)'
+            : realWeb
+              ? 'edit+delete+tombstone OK (real pttbbs + pttweb)'
+              : 'edit+delete+tombstone OK (real pttbbs)';
         });
 
         await runCheck('docker-bbs-favorites-and-mail', async () => {

@@ -1,0 +1,15 @@
+{{- define "title" -}}批踢踢實業坊{{- end -}}
+{{- define "body" -}}
+<div class="bbs-screen bbs-content center clear">
+  <div class="over18-notice">
+    <p>本網站已依網站內容分級規定處理</p>
+    <p>警告︰您即將進入之看板內容需滿十八歲方可瀏覽。</p>
+  </div>
+  <form action="{{route_askover18}}" method="post">
+    <input type="hidden" name="from" value="{{.From}}" />
+    <div class="over18-button-container">
+      <button class="btn-big" type="submit" name="yes" value="yes">我同意，我已年滿十八歲<br /><small>進入</small></button>
+    </div>
+  </form>
+</div>
+{{- end -}}

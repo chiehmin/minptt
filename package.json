@@ -23,6 +23,8 @@
     "icons": "node scripts/generate-icons.mjs",
     "screenshots": "node .agents/skills/site-screenshots/scripts/capture-screenshots.mjs",
     "screenshots:ios": "node scripts/capture-appstore-screenshots.mjs",
+    "screenshots:ios:duo-outer": "node scripts/capture-appstore-screenshots.mjs --target iphone-duo-outer --keep-booted",
+    "screenshots:ios:duo-inner": "node scripts/capture-appstore-screenshots.mjs --target iphone-duo-inner --skip-build",
     "playstore:assets": "node scripts/generate-playstore-assets.mjs",
     "wiki:push": "bash scripts/push-wiki.sh",
     "cap:sync": "cap sync",

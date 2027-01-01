@@ -1,11 +1,16 @@
 #!/usr/bin/env node
 // Captures clean, Apple Guideline 2.3.8 / 2.3.9 compliant (4+ safe) App Store screenshots
-// (iPhone 6.9" 1320x2868) directly from the compiled MinPtt iOS app running inside Xcode's iOS Simulator.
+// (iPhone 6.9" 1320x2868 and iPhone Duo 3x outer 1398x2034 / inner 2007x2853) directly from
+// the compiled MinPtt iOS app running inside Xcode's iOS Simulator.
 //
 // Usage:
 //   npm run screenshots:ios
+//   npm run screenshots:ios:duo-outer          # fold iPhone Duo closed in Xcode Device Hub first
+//   npm run screenshots:ios:duo-inner          # unfold iPhone Duo open in Xcode Device Hub first
 //   node scripts/capture-appstore-screenshots.mjs --skip-build
 //   node scripts/capture-appstore-screenshots.mjs --device "iPhone 17 Pro Max"
+//   node scripts/capture-appstore-screenshots.mjs --target iphone-duo-inner --display primary-1
+//   node scripts/capture-appstore-screenshots.mjs --list-targets
 
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync, statSync } from 'node:fs';
@@ -13,9 +18,66 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const OUT_DIR = join(ROOT, 'docs/screenshots/appstore/iphone-6.9');
 const DERIVED_DATA = '/tmp/minptt-ios-sim-build';
 const BUNDLE_ID = 'dev.cmwang.minptt';
+
+export const DEFAULT_DISPLAY_TARGET = 'iphone-6.9';
+
+const PREFERRED_DEVICES = [
+  'iPhone 17 Pro Max',
+  'iPhone 16 Pro Max',
+  'iPhone 15 Pro Max',
+];
+
+export const APPSTORE_DISPLAY_TARGETS = {
+  'iphone-6.9': {
+    id: 'iphone-6.9',
+    label: 'iPhone 6.9" (Dynamic Island)',
+    outDirRel: 'docs/screenshots/appstore/iphone-6.9',
+    preferredDevices: PREFERRED_DEVICES,
+    expectedSizes: [
+      { width: 1320, height: 2868 },
+      { width: 1290, height: 2796 },
+      { width: 1260, height: 2736 },
+      { width: 1284, height: 2778 },
+    ],
+    logicalSizes: [],
+    multiDisplay: false,
+    postureHint: null,
+  },
+  'iphone-duo-outer': {
+    id: 'iphone-duo-outer',
+    label: 'iPhone Duo Outer Display (Closed / 5.4", 3x)',
+    outDirRel: 'docs/screenshots/appstore/iphone-duo-outer',
+    preferredDevices: ['iPhone Duo'],
+    expectedSizes: [
+      { width: 1398, height: 2034 },
+      { width: 2034, height: 1398 },
+    ],
+    logicalSizes: [
+      { width: 466, height: 678 },
+      { width: 678, height: 466 },
+    ],
+    multiDisplay: true,
+    postureHint: 'closed (outer cover display)',
+  },
+  'iphone-duo-inner': {
+    id: 'iphone-duo-inner',
+    label: 'iPhone Duo Inner Display (Unfolded / 7.6", 3x)',
+    outDirRel: 'docs/screenshots/appstore/iphone-duo-inner',
+    preferredDevices: ['iPhone Duo'],
+    expectedSizes: [
+      { width: 2007, height: 2853 },
+      { width: 2853, height: 2007 },
+    ],
+    logicalSizes: [
+      { width: 669, height: 951 },
+      { width: 951, height: 669 },
+    ],
+    multiDisplay: true,
+    postureHint: 'unfolded (inner main display)',
+  },
+};
 
 // Curated 4+-safe non-18+ boards (deliberately excludes 18+ boards and Stock,
 // which frequently surfaces geopolitical/military breaking news).
@@ -156,30 +218,210 @@ export function selectSafeShowcaseBoards(boardEntriesMap, candidateBoards = DEFA
   return { activeFavorites, showcaseBoard, excluded };
 }
 
-const PREFERRED_DEVICES = [
-  'iPhone 17 Pro Max',
-  'iPhone 16 Pro Max',
-  'iPhone 15 Pro Max',
-];
+export function resolveDisplayTarget(targetId = DEFAULT_DISPLAY_TARGET) {
+  const key = String(targetId || DEFAULT_DISPLAY_TARGET).trim().toLowerCase();
+  const target = APPSTORE_DISPLAY_TARGETS[key];
+  if (!target) {
+    throw new Error(
+      `Unknown App Store display target "${targetId}". Expected one of: ${Object.keys(APPSTORE_DISPLAY_TARGETS).join(', ')}`,
+    );
+  }
+  return target;
+}
 
-function parseArgs(argv) {
+export function formatExpectedSizes(sizes) {
+  return (sizes || []).map((s) => `${s.width}×${s.height}`).join(' or ');
+}
+
+export function isExpectedScreenshotSize(info, target) {
+  if (!info || !target?.expectedSizes?.length) return true;
+  return target.expectedSizes.some((s) => s.width === info.width && s.height === info.height);
+}
+
+/**
+ * Parses `xcrun simctl io <udid> enumerate` output into structured display entries
+ * so multi-display simulators (such as iPhone Duo) can be targeted reliably.
+ */
+export function parseSimctlDisplayList(enumerateOutput) {
+  const text = String(enumerateOutput ?? '');
+  if (!text.trim()) return [];
+  const blocks = text.split(/(?=^(?:Port|Display|Screen)\s*[:#]|\n(?=UUID:\s))/im);
+  const displays = [];
+  const seen = new Set();
+
+  const pushEntry = (chunk) => {
+    const uuidMatch = chunk.match(
+      /[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}/i,
+    );
+    const idMatch = chunk.match(/\b(?:Screen\s*ID|Display\s*ID)\s*[:=]\s*([^\s,)]+)/i);
+    const nameMatch = chunk.match(
+      /\b(?:Screen\s*(?:Device\s*)?Name|Device\s*Name|Name|Identifier)\s*[:=]\s*([^\r\n,]+)/i,
+    );
+    const sizeMatch = chunk.match(/\b(\d{3,4})\s*[x×]\s*(\d{3,4})\b/);
+    const poweredMatch = chunk.match(/\b(?:Power(?:ed)?(?:\s*State)?|Active)\s*[:=]\s*(on|off|true|false|yes|no)\b/i);
+
+    const isDisplayChunk =
+      /display|screen|framebuffer|internal|primary|external|outer|inner/i.test(chunk) ||
+      Boolean(sizeMatch);
+    if (!isDisplayChunk) return;
+
+    const identifier =
+      (uuidMatch && uuidMatch[0]) ||
+      (nameMatch && nameMatch[1].trim().replace(/^["']|["']$/g, '')) ||
+      (idMatch && idMatch[1].trim()) ||
+      null;
+    if (!identifier || seen.has(identifier)) return;
+    seen.add(identifier);
+
+    displays.push({
+      id: identifier,
+      screenId: idMatch ? idMatch[1].trim() : null,
+      name: nameMatch ? nameMatch[1].trim().replace(/^["']|["']$/g, '') : '',
+      width: sizeMatch ? Number(sizeMatch[1]) : null,
+      height: sizeMatch ? Number(sizeMatch[2]) : null,
+      powered: poweredMatch ? /^(?:on|true|yes)$/i.test(poweredMatch[1]) : null,
+      raw: chunk.trim(),
+    });
+  };
+
+  for (const block of blocks) {
+    pushEntry(block);
+  }
+  return displays;
+}
+
+/**
+ * Picks the best `--display` argument for `xcrun simctl io screenshot` on a target.
+ * Returns `null` when default single-display capture should be used or when no
+ * unambiguous match is found (callers then probe candidate display aliases).
+ */
+export function selectSimulatorDisplayArg(targetId, enumerateOutput, explicitDisplay = null) {
+  if (explicitDisplay && String(explicitDisplay).trim()) {
+    return String(explicitDisplay).trim();
+  }
+  const target = resolveDisplayTarget(targetId);
+  if (!target.multiDisplay) return null;
+
+  const displays = parseSimctlDisplayList(enumerateOutput);
+  if (displays.length === 0) return null;
+
+  const allSizes = [...target.expectedSizes, ...(target.logicalSizes || [])];
+  const matchesTargetSize = (d) =>
+    d.width && d.height && allSizes.some((s) => s.width === d.width && s.height === d.height);
+
+  const byExactSize = displays.filter(matchesTargetSize);
+  if (byExactSize.length > 0) {
+    const powered = byExactSize.find((d) => d.powered === true);
+    return (powered ?? byExactSize[0]).id;
+  }
+
+  const nameRe =
+    target.id === 'iphone-duo-inner'
+      ? /\b(?:inner|main|unfolded|primary-1|internal-2)\b/i
+      : /\b(?:outer|cover|folded|primary|internal-1)\b/i;
+  const byName = displays.filter((d) => nameRe.test(`${d.name} ${d.raw}`));
+  if (byName.length > 0) {
+    const exactPrimary =
+      target.id === 'iphone-duo-outer'
+        ? byName.find((d) => /\b(?:outer|cover|folded|internal-1)\b/i.test(`${d.name} ${d.raw}`)) ??
+          byName.find((d) => /\bprimary\b/i.test(d.name) && !/primary-1/i.test(d.name))
+        : byName.find((d) => d.powered === true);
+    return (exactPrimary ?? byName[0]).id;
+  }
+
+  return null;
+}
+
+export function buildDisplayProbeCandidates(targetId, enumerateOutput, explicitDisplay = null) {
+  if (explicitDisplay && String(explicitDisplay).trim()) {
+    return [String(explicitDisplay).trim()];
+  }
+  const target = resolveDisplayTarget(targetId);
+  if (!target.multiDisplay) return [null];
+
+  const preferred = selectSimulatorDisplayArg(targetId, enumerateOutput, null);
+  const enumerated = parseSimctlDisplayList(enumerateOutput);
+  const fallbackAliases =
+    target.id === 'iphone-duo-inner'
+      ? ['primary-1', 'internal', 'primary', '2', '1']
+      : ['primary', 'internal', 'primary-1', '1', '2'];
+
+  return Array.from(
+    new Set([
+      ...(preferred ? [preferred] : []),
+      ...enumerated.filter((d) => d.powered === true).map((d) => d.id),
+      ...enumerated.map((d) => d.id),
+      ...fallbackAliases,
+    ]),
+  );
+}
+
+export function parseArgs(argv) {
   let skipBuild = false;
   let keepBooted = false;
+  let allowSizeMismatch = false;
+  let listTargets = false;
+  let help = false;
   let deviceName = null;
+  let targetId = DEFAULT_DISPLAY_TARGET;
+  let displayArg = null;
   let only = null;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--skip-build') skipBuild = true;
     else if (arg === '--keep-booted') keepBooted = true;
+    else if (arg === '--allow-size-mismatch') allowSizeMismatch = true;
+    else if (arg === '--list-targets') listTargets = true;
+    else if (arg === '--help' || arg === '-h') help = true;
+    else if (arg === '--duo-outer') targetId = 'iphone-duo-outer';
+    else if (arg === '--duo-inner') targetId = 'iphone-duo-inner';
+    else if (arg === '--target' && i + 1 < argv.length) targetId = argv[++i];
+    else if (arg.startsWith('--target=')) targetId = arg.slice('--target='.length);
+    else if (arg === '--display' && i + 1 < argv.length) displayArg = argv[++i];
+    else if (arg.startsWith('--display=')) displayArg = arg.slice('--display='.length);
     else if (arg === '--device' && i + 1 < argv.length) deviceName = argv[++i];
+    else if (arg.startsWith('--device=')) deviceName = arg.slice('--device='.length);
     else if (arg === '--only' && i + 1 < argv.length) {
       only = argv[++i]
         .split(',')
         .map((s) => s.trim())
         .filter(Boolean);
+    } else if (arg.startsWith('--only=')) {
+      only = arg
+        .slice('--only='.length)
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
     }
   }
-  return { skipBuild, keepBooted, deviceName, only };
+  return {
+    skipBuild,
+    keepBooted,
+    allowSizeMismatch,
+    listTargets,
+    help,
+    deviceName,
+    targetId,
+    displayArg,
+    only,
+  };
+}
+
+function printUsage() {
+  console.log(`Usage: node scripts/capture-appstore-screenshots.mjs [options]
+
+Options:
+  --target <id>           Display target (${Object.keys(APPSTORE_DISPLAY_TARGETS).join(', ')}; default: ${DEFAULT_DISPLAY_TARGET})
+  --duo-outer             Shorthand for --target iphone-duo-outer (1398x2034 / 2034x1398)
+  --duo-inner             Shorthand for --target iphone-duo-inner (2007x2853 / 2853x2007)
+  --display <id>          Explicit \`simctl io screenshot --display\` ID/alias/UUID (multi-display)
+  --device <name>         Override Simulator device name
+  --only <csv>            Capture only filenames matching comma-separated substrings
+  --skip-build            Reuse ${DERIVED_DATA} App.app without rebuilding
+  --keep-booted           Leave the Simulator running after capture (useful between Duo postures)
+  --allow-size-mismatch   Warn instead of failing if PNG dimensions differ from App Store specs
+  --list-targets          Print supported App Store display targets & exit
+  -h, --help              Show this help message`);
 }
 
 function resolveDeveloperDir() {
@@ -261,7 +503,7 @@ export function findReusableSimulatorDevice(
   return null;
 }
 
-function ensureSimulatorDevice(preferredName) {
+function ensureSimulatorDevice(preferredName, preferredDevices = PREFERRED_DEVICES) {
   const runtime = getLatestIosRuntime();
   const devicesJson = JSON.parse(
     execFileSync('xcrun', ['simctl', 'list', 'devices', 'available', '-j'], {
@@ -270,13 +512,13 @@ function ensureSimulatorDevice(preferredName) {
     }),
   );
   const runtimeDevices = devicesJson.devices?.[runtime.identifier] || [];
-  const existing = findReusableSimulatorDevice(runtimeDevices, preferredName);
+  const existing = findReusableSimulatorDevice(runtimeDevices, preferredName, preferredDevices);
   if (existing) {
     return { udid: existing.udid, name: existing.name, runtime: runtime.name };
   }
 
   const candidates = Array.from(
-    new Set(preferredName ? [preferredName, ...PREFERRED_DEVICES] : PREFERRED_DEVICES),
+    new Set(preferredName ? [preferredName, ...preferredDevices] : preferredDevices),
   );
 
   // Create a fresh Simulator device on the installed iOS runtime
@@ -300,7 +542,9 @@ function ensureSimulatorDevice(preferredName) {
     }
   }
 
-  throw new Error('Could not find a 6.9"/6.7" iPhone Simulator device type in Xcode.');
+  throw new Error(
+    `Could not find a matching iPhone Simulator device type in Xcode (tried: ${candidates.join(', ')}).`,
+  );
 }
 
 function parseBoardHtmlEntries(html, { includeRemoved = false } = {}) {
@@ -487,7 +731,62 @@ function ensureOpaquePng(filePath) {
 
 const MIN_RENDERED_PNG_BYTES = 180_000;
 
-async function captureScenario(udid, scenario, favoritesCsv) {
+function formatPostureGuidance(target, observedInfo) {
+  const expected = formatExpectedSizes(target.expectedSizes);
+  const observed = observedInfo ? `${observedInfo.width}×${observedInfo.height}` : 'none';
+  if (!target.multiDisplay) {
+    return `Captured size ${observed} does not match expected ${target.label} (${expected}). Pass --device or --allow-size-mismatch to override.`;
+  }
+  return [
+    `Captured size ${observed} does not match ${target.label} (${expected}).`,
+    `Apple's \`simctl\` has no built-in fold/posture CLI command.`,
+    `Please set the iPhone Duo simulator to ${target.postureHint} in Xcode's Device Hub / Simulator window, then re-run with \`--skip-build --keep-booted\`.`,
+    `If both displays are enumerated, inspect \`xcrun simctl io booted enumerate\` and pass \`--display <id>\`.`,
+  ].join('\n');
+}
+
+function captureDisplayPng(udid, outPath, target, displayCandidates) {
+  let lastInfo = null;
+  let lastBytes = 0;
+  let lastDisplay = null;
+  let lastErr = null;
+
+  for (const display of displayCandidates) {
+    const args = ['simctl', 'io', udid, 'screenshot', '--type=png'];
+    if (target.multiDisplay) args.push('--mask=ignored');
+    if (display) args.push(`--display=${display}`);
+    args.push(outPath);
+
+    rmSync(outPath, { force: true });
+    const res = runCmd('xcrun', args, { allowFail: true });
+    if (res.status !== 0 || !existsSync(outPath)) {
+      lastErr = [res.stdout, res.stderr].filter(Boolean).join(' ').trim();
+      continue;
+    }
+    const info = ensureOpaquePng(outPath);
+    const bytes = statSync(outPath).size;
+    lastInfo = info;
+    lastBytes = bytes;
+    lastDisplay = display;
+    if (isExpectedScreenshotSize(info, target) && bytes >= MIN_RENDERED_PNG_BYTES) {
+      return { info, bytes, display, matchedSize: true };
+    }
+  }
+
+  if (lastInfo) {
+    return {
+      info: lastInfo,
+      bytes: lastBytes,
+      display: lastDisplay,
+      matchedSize: isExpectedScreenshotSize(lastInfo, target),
+    };
+  }
+  throw new Error(
+    `Failed to capture screenshot via simctl io (tried displays: ${displayCandidates.map((d) => d ?? 'default').join(', ')})${lastErr ? `: ${lastErr}` : ''}`,
+  );
+}
+
+async function captureScenario(udid, scenario, favoritesCsv, { outDir, target, displayCandidates, allowSizeMismatch }) {
   const { filename, appearance, hash, theme, action, waitMs } = scenario;
   runCmd('xcrun', ['simctl', 'terminate', udid, BUNDLE_ID], { allowFail: true });
   runCmd('xcrun', ['simctl', 'ui', udid, 'appearance', appearance]);
@@ -503,33 +802,72 @@ async function captureScenario(udid, scenario, favoritesCsv) {
   runCmd('xcrun', ['simctl', 'launch', udid, BUNDLE_ID], { env: launchEnv });
   await sleep(waitMs);
 
-  const outPath = join(OUT_DIR, filename);
-  let info = null;
-  let bytes = 0;
+  const outPath = join(outDir, filename);
+  let shot = null;
   for (let attempt = 0; attempt < 3; attempt++) {
-    runCmd('xcrun', ['simctl', 'io', udid, 'screenshot', '--type=png', outPath]);
-    info = ensureOpaquePng(outPath);
-    bytes = statSync(outPath).size;
-    if (bytes >= MIN_RENDERED_PNG_BYTES) break;
+    shot = captureDisplayPng(udid, outPath, target, displayCandidates);
+    if (shot.bytes >= MIN_RENDERED_PNG_BYTES && (shot.matchedSize || allowSizeMismatch)) {
+      break;
+    }
     if (attempt < 2) {
-      console.log(`  … ${filename} looks blank (${Math.round(bytes / 1024)}KB), waiting 4s and retrying...`);
+      if (shot.bytes < MIN_RENDERED_PNG_BYTES) {
+        console.log(`  … ${filename} looks blank (${Math.round(shot.bytes / 1024)}KB), waiting 4s and retrying...`);
+      } else if (!shot.matchedSize) {
+        console.log(
+          `  … ${filename} captured ${shot.info.width}×${shot.info.height} (expected ${formatExpectedSizes(target.expectedSizes)}), waiting 4s and retrying...`,
+        );
+      }
       await sleep(4000);
     }
   }
-  if (bytes < MIN_RENDERED_PNG_BYTES) {
+  if (!shot || shot.bytes < MIN_RENDERED_PNG_BYTES) {
     throw new Error(
-      `Captured ${filename} appears blank (${bytes} bytes < ${MIN_RENDERED_PNG_BYTES}); aborting to avoid blank store screenshot.`,
+      `Captured ${filename} appears blank (${shot?.bytes ?? 0} bytes < ${MIN_RENDERED_PNG_BYTES}); aborting to avoid blank store screenshot.${target.multiDisplay ? `\n${formatPostureGuidance(target, shot?.info)}` : ''}`,
     );
   }
+  if (!shot.matchedSize) {
+    const msg = formatPostureGuidance(target, shot.info);
+    if (!allowSizeMismatch) {
+      throw new Error(msg);
+    }
+    console.warn(`  ! Warning: ${msg}`);
+  }
   console.log(
-    `  ✓ ${filename} (${info.width}×${info.height}, alpha=${info.hasAlpha ? 'yes' : 'no'}, ${Math.round(bytes / 1024)}KB)`,
+    `  ✓ ${filename} (${shot.info.width}×${shot.info.height}, alpha=${shot.info.hasAlpha ? 'yes' : 'no'}, ${Math.round(shot.bytes / 1024)}KB${shot.display ? `, display=${shot.display}` : ''})`,
   );
-  return { filename, outPath, ...info, bytes };
+  return { filename, outPath, ...shot.info, bytes: shot.bytes, display: shot.display };
 }
 
 async function main() {
-  const { skipBuild, keepBooted, deviceName, only } = parseArgs(process.argv.slice(2));
-  const sim = ensureSimulatorDevice(deviceName);
+  const {
+    skipBuild,
+    keepBooted,
+    allowSizeMismatch,
+    listTargets,
+    help,
+    deviceName,
+    targetId,
+    displayArg,
+    only,
+  } = parseArgs(process.argv.slice(2));
+
+  if (help) {
+    printUsage();
+    return;
+  }
+  if (listTargets) {
+    for (const t of Object.values(APPSTORE_DISPLAY_TARGETS)) {
+      console.log(
+        `${t.id.padEnd(18)} ${formatExpectedSizes(t.expectedSizes).padEnd(23)} -> ${t.outDirRel}  (${t.label})`,
+      );
+    }
+    return;
+  }
+
+  const target = resolveDisplayTarget(targetId);
+  const outDir = join(ROOT, target.outDirRel);
+  const sim = ensureSimulatorDevice(deviceName, target.preferredDevices);
+  console.log(`Target: ${target.id} — ${target.label} (${formatExpectedSizes(target.expectedSizes)})`);
   console.log(`Using Simulator: ${sim.name} (${sim.runtime}, UDID=${sim.udid})`);
 
   if (!skipBuild) {
@@ -620,7 +958,17 @@ async function main() {
   });
   await sleep(7500);
 
-  mkdirSync(OUT_DIR, { recursive: true });
+  mkdirSync(outDir, { recursive: true });
+
+  let displayCandidates = [null];
+  if (target.multiDisplay) {
+    const enumRes = runCmd('xcrun', ['simctl', 'io', sim.udid, 'enumerate'], { allowFail: true });
+    const enumOut = enumRes.stdout || '';
+    displayCandidates = buildDisplayProbeCandidates(target.id, enumOut, displayArg);
+    console.log(
+      `   - Multi-display mode (${target.postureHint}); probe order: ${displayCandidates.join(', ')}`,
+    );
+  }
 
   const scenarios = [
     {
@@ -682,10 +1030,17 @@ async function main() {
     ? scenarios.filter((sc) => only.some((token) => sc.filename.includes(token)))
     : scenarios;
 
-  console.log(`5. Capturing ${activeScenarios.length} App Store screenshots into ${OUT_DIR}...`);
+  console.log(`5. Capturing ${activeScenarios.length} App Store screenshots into ${outDir}...`);
   const results = [];
   for (const sc of activeScenarios) {
-    results.push(await captureScenario(sim.udid, sc, favoritesCsv));
+    results.push(
+      await captureScenario(sim.udid, sc, favoritesCsv, {
+        outDir,
+        target,
+        displayCandidates,
+        allowSizeMismatch,
+      }),
+    );
   }
 
   runCmd('xcrun', ['simctl', 'terminate', sim.udid, BUNDLE_ID], { allowFail: true });
@@ -693,7 +1048,7 @@ async function main() {
     runCmd('xcrun', ['simctl', 'shutdown', sim.udid], { allowFail: true });
   }
 
-  console.log(`\nDone! Captured ${results.length} opaque App Store PNG screenshots in ${OUT_DIR}`);
+  console.log(`\nDone! Captured ${results.length} opaque App Store PNG screenshots in ${outDir}`);
   console.log('Visual review required (Apple Guideline 2.3.8 / 2.3.9): inspect every PNG to confirm zero 18+ banners, zero military/violent/profane headlines, and crisp 4+-safe copy before uploading.');
 }
 

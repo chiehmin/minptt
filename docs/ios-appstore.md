@@ -6,7 +6,7 @@
 
 ## 1. 專案內已備妥的合規前置作業
 
-- **iPhone Only 目標**：`ios/App/App.xcodeproj/project.pbxproj` 已設為 `TARGETED_DEVICE_FAMILY = 1`（無須額外準備 iPad 截圖；未來若要開放 iPad 版再改回 `"1,2"`）。
+- **iPhone Only 目標**：`ios/App/App.xcodeproj/project.pbxproj` 已設為 `TARGETED_DEVICE_FAMILY = 1`（無須額外準備 iPad 截圖；未來若要開放 iPad 版再改回 `"1,2"`）。此設定同樣支援 **iPhone Duo**（展開內螢幕會自動取得 `.regular` horizontal size class，無須開啟 iPad target），且 CI 以 **Xcode 27.1 / `iphoneos27.1` SDK** 建置。
 - **App Store 建置通道（停用自更新）**：`npm run build:mobile:appstore` 帶入 `VITE_DISTRIBUTION_CHANNEL=appstore`，完全切換為 `noopUpdateProvider`（零 GitHub API 請求），並隱藏更新橫幅與設定頁「檢查更新」區塊（符合 Guideline 2.5.2）。
 - **Privacy Manifest**：`ios/App/App/PrivacyInfo.xcprivacy` 已註冊於 Xcode target Resources，宣告 `NSPrivacyTracking = false` 與非關聯身分之裝置識別碼（`Device ID`，本機隨機安裝識別碼）、產品互動（`Product Interaction`）與粗略位置（`Coarse Location`，Umami Cloud 依連線 IP 推算之國家／地區）。
 - **Info.plist 權限與語系**：
@@ -120,18 +120,26 @@ open ios/App/App.xcodeproj
 - **Name**：`MinPtt`（備案：`MinPtt - 純淨開源 PTT`）
 - **Subtitle**（30 字內）：`零廣告、開源直連的現代 PTT 閱讀器`
 - **Promotional Text**（170 字內）：
-  `免費、零廣告、完全開源的批踢踢實業坊（PTT）iPhone 閱讀器。免登入即可瀏覽熱門文章與看板，支援 80 欄 ANSI 看板模式、即時推文與流暢單手手勢。`
-- **Keywords**（100 字元內，逗號分隔）：
-  `PTT,批踢踢,批踢踢實業坊,BBS,看板,熱門文章,NBA,股板,八卦,開源,無廣告,閱讀器`
+  `免費、零廣告、完全開源的批踢踢實業坊（PTT）iPhone 閱讀器。免登入即可瀏覽熱門文章與看板，支援 iPhone Duo 合蓋單手與展開雙欄閱讀、80 欄 ANSI 看板模式與即時推文。`
+- **Keywords**（100 字元內，逗號分隔；**勿**填入 `iPhone` 等 Apple 商標字以免觸犯規範）：
+  `PTT,批踢踢,批踢踢實業坊,BBS,看板,熱門文章,NBA,股板,八卦,開源,無廣告,閱讀器,摺疊,折疊,雙欄,雙螢幕`
 - **Support URL**：`https://cmwang.dev/minptt/support.html`
 - **Marketing URL**：`https://cmwang.dev/minptt/`
+- **Copyright**：`2026-2027 Chieh-Min Wang`（跨年時更新為 `2026-<currentYear>`）
+- **What's New**（下一版補上 iPhone Duo 3× 截圖與更新時可參考）：
+  ```text
+  • 完整支援 iPhone Duo：合蓋外螢幕採用右側共享垂直導覽列方便單手操作，展開內螢幕自動切換左列右文雙欄閱讀，並補齊 3× 商店預覽截圖。
+  • 新增本機推文追蹤與回覆提醒、文章解析加速與跨模組限流保護。
+  • 修正多項捲動、手勢與 iOS 鍵盤轉換細節，提升日常閱讀穩定度。
+  ```
 - **Description**：
   ```text
-  MinPtt 是一款免費、完全無廣告且 MIT 授權開源的批踢踢實業坊（PTT）第三方 iPhone 客戶端，專為流暢閱讀與直覺單手操作設計。
+  MinPtt 是一款免費、完全無廣告且 MIT 授權開源的批踢踢實業坊（PTT）第三方 iPhone 客戶端，專為流暢閱讀與直覺單手操作設計，並原生適配 iPhone Duo。
 
   【核心特色】
   • 零伺服器直連與硬體加密：瀏覽直接連線 PTT 官方網站，推文、發文、站內信與我的最愛同步隨需直連 PTT BBS；帳密僅加密存於本機 Apple Keychain，絕不經過開發者伺服器。
   • 免登入即可閱讀：打開 App 立即瀏覽全站熱門文章、熱門看板、站內搜尋與推文討論。
+  • 原生適配 iPhone Duo：合蓋外螢幕自動將導覽列收至右側，方便單手拇指操作並保留完整閱讀高度；展開內螢幕即時切換左列右文雙欄閱讀，開合之間流暢銜接。
   • 自動偵測 80 欄 ANSI 看板模式：看 NBA Boxscore、棒球文字轉播與 ANSI 表格自動原色零折行顯示。
   • 即時推文與順暢手勢：支援即時拉取新推文、長文多段自動分段推文、回覆／修文／刪文、站內信箱與左右滑動切換分頁。
   • 舒適護眼與無障礙排版：內建深邃暗黑、純黑 OLED、清爽淺色三種主題，支援 iOS 動態字體縮放、現代／PTT 原色推文配色與可選隱藏熱門縮圖。
@@ -145,17 +153,24 @@ open ios/App/App.xcodeproj
 
 - **Name**：`MinPtt`
 - **Subtitle**：`Ad-Free Open-Source PTT Client`
-- **Promotional Text**：
-  `Free, ad-free, open-source PTT (批踢踢實業坊) reader for iPhone. Browse hot posts without signing in, with 80-col ANSI Board Mode, live comments, and smooth gestures.`
-- **Keywords**：
-  `PTT,BBS,Taiwan,forum,reader,open source,ad free,ANSI,NBA,news,community`
+- **Promotional Text**（170 字內）：
+  `Free, ad-free, open-source PTT (批踢踢實業坊) reader. Browse hot posts without signing in, with iPhone Duo dual-pane support, 80-col ANSI Board Mode, and live comments.`
+- **Keywords**（100 字元內，逗號分隔；avoid Apple trademarks like `iPhone`）：
+  `PTT,BBS,Taiwan,forum,reader,open source,ad free,ANSI,NBA,news,community,foldable,dual screen`
+- **What's New**：
+  ```text
+  • Optimized for iPhone Duo: right-edge vertical navigation bar when folded for one-handed browsing, and seamless two-pane list-and-reader layout when unfolded.
+  • Added on-device push tracking with reply alerts, faster article parsing, and smarter rate-limit protection.
+  • Refined scrolling, swipe gestures, and iOS keyboard transitions for smoother daily reading.
+  ```
 - **Description**：
   ```text
-  MinPtt is a free, ad-free, MIT-licensed open-source third-party client for PTT (批踢踢實業坊), designed for clean reading and effortless one-handed navigation on iPhone.
+  MinPtt is a free, ad-free, MIT-licensed open-source third-party client for PTT (批踢踢實業坊), designed for clean reading, effortless one-handed navigation, and native iPhone Duo adaptation.
 
   Key Features:
   • Direct Connection & Keychain Security: Connects directly to official PTT servers with no developer relay. Optional saved credentials stay encrypted on-device in Apple Keychain.
   • Browse Without Login: Read hot articles, browse boards, and search posts immediately without signing in.
+  • Made for iPhone Duo: Moves the shared navigation bar to the right edge on the outer display for one-handed use, and expands seamlessly into a side-by-side two-pane reader on the unfolded inner display.
   • 80-Column ANSI Board Mode: Automatically detects ANSI art and boxscore tables for crisp, zero-wrap rendering.
   • Live Comments & Full Interaction: Real-time comment updates, auto-split long replies, posting, editing, deleting, mailbox, and two-way PTT Favorites sync.
   • Customizable Reading Experience: Dark, OLED Black, and High-Contrast Light themes, Dynamic Type support, and classic/modern comment color styles.
@@ -191,19 +206,50 @@ MinPtt does NOT create, register, or manage its own user accounts, and does NOT 
 
 6. Optional Consumable Tip Jar (Guideline 3.1.1):
 Settings -> 支持 MinPtt -> 請作者喝杯咖啡 offers 4 voluntary, one-time consumable in-app purchases processed solely via StoreKit 2 (dev.cmwang.minptt.tip.espresso, .latte, .double, .beans). Tips unlock no features or content, so no "Restore Purchases" button is shown. No external payment links exist in the app.
+
+7. iPhone Duo Adaptive Layout (iOS 27.1+):
+Built with the iOS 27.1+ SDK. MinPtt bridges UITraitCollection.verticalBarEdge and fold geometry into the UI so the outer cover display tucks navigation onto the shared vertical bar and the unfolded inner display dynamically adapts into a two-pane list-and-reader layout without restarting or letterboxing.
 ```
 
 ---
 
-## 7. 自動擷取 App Store 截圖（iPhone 6.9" `1320×2868`）與 4+ 合規檢查
+## 7. 自動擷取 App Store 截圖（iPhone 6.9" 與 iPhone Duo 3×）與 4+ 合規檢查
 
-使用本機 Xcode 27 iOS Simulator 一鍵自動編譯 App Store 版並擷取所有無透明通道、9:41 乾淨狀態列截圖：
+### 7.1 支援的顯示規格
+
+| Target ID | 裝置 / 螢幕 | 規定解析度（無 Alpha 通道） | 輸出目錄 | 備註 |
+| :--- | :--- | :--- | :--- | :--- |
+| `iphone-6.9` | iPhone 6.9"（Dynamic Island） | `1320×2868`（相容 `1290×2796` 等） | `docs/screenshots/appstore/iphone-6.9/` | 必填欄位（Media Manager 標示為 *iPhone with Dynamic Island (medium display)*） |
+| `iphone-duo-outer` | iPhone Duo 外螢幕（合蓋 5.4"） | 直向 `1398×2034` ／ 橫向 `2034×1398` | `docs/screenshots/appstore/iphone-duo-outer/` | 3× 實機尺寸（勿直接拿官網 2× `932×1356` 圖上傳） |
+| `iphone-duo-inner` | iPhone Duo 內螢幕（展開 7.6"） | 直向 `2007×2853` ／ 橫向 `2853×2007` | `docs/screenshots/appstore/iphone-duo-inner/` | 3× 實機尺寸（勿直接拿官網 2× `1902×1338` 圖上傳） |
+
+> **Made for iPhone Duo 徽章與期限**：於 App Store Connect 上傳 iPhone Duo 專用截圖即可自動取得 **Made for iPhone Duo** 徽章（無需另外申請）。目前為選填，**2027 年 4 月起**以 iOS 27.1+ SDK 建置的新送審／更新版本將**強制**要求提供。
+> **新行銷版位**：App Store Connect 另有選填的 **Header** 與 **Search Results** 視覺素材欄位（位於 `Header and Search Results` 分頁），日後可視需要設計補上。
+
+### 7.2 擷取指令
+
+#### 標準 iPhone 6.9"
 
 ```bash
 npm run screenshots:ios
 ```
 
-截圖會輸出至 `docs/screenshots/appstore/iphone-6.9/`（`1320×2868` PNG，可直接拖曳上傳至 App Store Connect 的 **iPhone 6.9" Display** 欄位）。
+#### iPhone Duo 3×（外螢幕 ＋ 內螢幕）
+
+Apple 的 `xcrun simctl` 目前**沒有**內建切換摺疊機開合姿態（posture / hinge）的 CLI 指令，因此分兩段執行，中間於 Xcode 的 **Device Hub / Simulator** 視窗手動展開：
+
+```bash
+# 1. 先將 iPhone Duo 模擬器保持「合蓋（外螢幕）」狀態，編譯並擷取 1398×2034 截圖（保留開機）
+npm run screenshots:ios:duo-outer
+
+# 2. 在 Xcode Device Hub / Simulator 視窗將 iPhone Duo 切換為「展開（內螢幕）」
+
+# 3. 沿用既有編譯產物擷取 2007×2853（或橫向 2853×2007）截圖
+npm run screenshots:ios:duo-inner
+```
+
+- 腳本會自動帶入 `--mask=ignored` 避免圓角透明遮罩、透過 `simctl io <udid> enumerate` 偵測對應螢幕並驗證解析度；若開合狀態不符或擷取到錯誤螢幕，會中止並提示切換姿態（也可先執行 `xcrun simctl io booted enumerate` 後加上 `--display <id>` 指定螢幕）。
+- 查看所有支援目標：`node scripts/capture-appstore-screenshots.mjs --list-targets`。
 
 ### 商店截圖 4+ 合規檢查清單（Apple Guideline 2.3.8 / 2.3.9，必檢）
 
@@ -212,4 +258,33 @@ npm run screenshots:ios
 1. **禁止出現 18+ 橫幅或 18+ 看板**：畫面上不得出現 `已略過 ... 18+ 看板`、`滿 18 歲並納入` 提示條，亦不得出現 `Gossiping`、`C_Chat`、`HatePolitics`、`Sex`、`Beauty` 等 18+ 看板。
 2. **禁止出現軍事、戰爭、暴力、犯罪或重大政治爭議新聞**：`scripts/capture-appstore-screenshots.mjs` 預設排除 `Stock`（常出現軍事／地緣政治即時新聞）並對候選看板標題與內文執行 `isScreenshotSafeTitle` / `isScreenshotSafeContent` 前置過濾；如遇突發新聞仍須人工複檢。
 3. **禁止出現粗話、不雅手勢／用語或大量刪文／水桶公告**：避免 `(本文已被移除)`、`比中指`、髒話或版務懲處公告出現在截圖可見範圍內，必要時自動切換至乾淨看板或常綠範例文章（`NBA/M.1798265140.A.C62`、`Soft_Job/M.1797814677.A.688`）。
-4. **檔案格式規範**：每張皆須為不透明 PNG（`hasAlpha: no`）、精準 `1320×2868` 解析度、完整載入無骨架／錯誤提示，且狀態列為乾淨 `9:41`。
+4. **檔案格式規範**：每張皆須為不透明 PNG（`hasAlpha: no`）、精準符合上方目標解析度（`1320×2868`、`1398×2034`/`2034×1398` 或 `2007×2853`/`2853×2007`）、完整載入無骨架／錯誤提示，且狀態列為乾淨 `9:41`。
+
+---
+
+## 8. App Store 編輯精選提名（Featuring Nominations）草稿
+
+前往 **App Store Connect → MinPtt → Featuring → Nominations → Get Started** 提交（建議**先**隨新版上傳 iPhone Duo 3× 截圖、確認 `Made for iPhone Duo` 徽章就緒後再送出，並將預計發佈日期設在提交後約 2–3 週的視窗）。
+
+| 欄位 | 建議填寫值 |
+| :--- | :--- |
+| **Related Apps** | `MinPtt`（Apple ID：`6853591373`） |
+| **Nomination Type** | `App Enhancements`（`0.4.11` 上架後隨更新提名）；若於首發窗口期則改選 `App Launch` |
+| **Nomination Name**（≤ 60 字元） | `MinPtt — Ad-Free PTT Reader Optimized for iPhone Duo`（52 字元） |
+| **Target Countries / Regions** | Taiwan（可加上 Hong Kong、Macao、Singapore、United States 等海外華語社群地區） |
+| **Publish Date (Start / End)** | 填入下一版預計發佈日期起算之 1–2 週視窗 |
+
+### Nomination Description（英文，≤ 1,000 字元，可直接貼上）
+
+```text
+MinPtt is a free, ad-free, MIT-licensed open-source reader for PTT (批踢踢實業坊), Taiwan's largest online community—rebuilt from the ground up with native iOS 27.1 support for iPhone Duo.
+
+When folded, MinPtt follows iPhone Duo's shared verticalBarEdge navigation bar along the right edge, keeping tabs effortless to reach one-handed while maximizing vertical reading space. Unfolding instantly transitions into a clean, side-by-side two-pane workspace—browse boards or hot feeds on the left while reading posts and live comments on the right, with zero restarts or letterboxing.
+
+Beyond foldable ergonomics, MinPtt separates reading from persistent BBS connections so switching between Wi-Fi, 5G, and elevators never interrupts readers with disconnect alerts. It also includes an auto-detected 80-column ANSI Board Mode for crisp, zero-wrap sports boxscores, on-device hot article ranking and reply tracking, Apple Keychain multi-account encryption, and zero developer relay servers.
+```
+
+> **送出前確認**：
+> - `Nomination Type` 與 `Related Apps` 送出後無法修改，請確認無誤。
+> - 切勿在提名內容提及任何競品 PTT App 名稱。
+> - 若 Apple 台灣區編輯來信需要中文補充簡介，可直接附上上方繁中版 `Description` 與官網（`https://cmwang.dev/minptt/`）。

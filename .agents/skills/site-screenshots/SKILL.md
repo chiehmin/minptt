@@ -67,10 +67,11 @@ Even when MinPtt carries a **16+ / 18+** UGC age rating, **store listing screens
 3. **Zero profanity, vulgarity, or moderation clutter**: Reject titles or visible article excerpts containing swear words, crude gestures/slang, `(本文已被移除)` / `(本文已被刪除)`, or `[公告]` / `水桶` moderation rows; fall back to clean boards or evergreen pinned showcase articles (`NBA/M.1798265140.A.C62`, `Soft_Job/M.1797814677.A.688`).
 4. **Platform & format hygiene**:
    - App Store iPhone 6.9" PNGs (`docs/screenshots/appstore/iphone-6.9/*.png`) must be opaque (`hasAlpha: no`), `1320×2868`, with clean `9:41` status bar.
+   - App Store iPhone Duo 3× PNGs (`docs/screenshots/appstore/iphone-duo-outer/*.png` at `1398×2034` / `2034×1398`, and `docs/screenshots/appstore/iphone-duo-inner/*.png` at `2007×2853` / `2853×2007`) must be opaque (`hasAlpha: no`) with clean `9:41` status bar (required by Apple starting **April 2027** for iOS 27.1+ SDK builds; uploading early displays the **Made for iPhone Duo** badge).
    - Google Play screenshots (`docs/screenshots/playstore/phone/*.png`, `tablet/*.png`) must contain zero iOS status bars/home indicators and be opaque PNGs.
 5. **Mandatory visual audit**: Never commit or upload newly captured store screenshots without opening **every single PNG** via `read_file` and manually confirming every visible headline, push snippet, and banner is 4+-safe.
 
 ## 4. Companion Store Asset Scripts & Copy Hygiene
 
-- For App Store and Google Play assets, use `npm run screenshots:ios` (iOS Simulator `simctl` captures) and `npm run playstore:assets` (`scripts/generate-playstore-assets.mjs`).
+- For App Store and Google Play assets, use `npm run screenshots:ios`, `npm run screenshots:ios:duo-outer`, `npm run screenshots:ios:duo-inner` (iOS Simulator `simctl` captures), and `npm run playstore:assets` (`scripts/generate-playstore-assets.mjs`).
 - Never mention competing PTT clients in `README.md`, `site/`, store/release metadata, or generated captions.

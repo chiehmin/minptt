@@ -72,7 +72,9 @@ npm run version:sync -- <X.Y.Z>  # Sync version across all 9 tracked files (pack
 npm run version:check # Verify all 9 tracked version files match
 npm run icons         # Regenerate Web PWA, iOS 1024px AppIcon & Android Adaptive PNGs from public/favicon.svg
 npm run screenshots   # Capture fresh Desktop/Mobile screenshots & README/OG composites via local Chrome CDP
-npm run screenshots:ios  # Capture App Store screenshots via iOS Simulator (simctl)
+npm run screenshots:ios  # Capture App Store iPhone 6.9" screenshots via iOS Simulator (simctl)
+npm run screenshots:ios:duo-outer  # Capture App Store iPhone Duo 3x outer screenshots (1398x2034)
+npm run screenshots:ios:duo-inner  # Capture App Store iPhone Duo 3x inner screenshots (2007x2853; reuses build)
 npm run playstore:assets # Generate Google Play Store graphic assets
 npm run wiki:push     # Publish docs/wiki/*.md to the GitHub Wiki repository
 ```

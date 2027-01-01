@@ -1,11 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import {
+  APPSTORE_DISPLAY_TARGETS,
+  buildDisplayProbeCandidates,
   DEFAULT_CLEAN_FAVORITES,
   findReusableSimulatorDevice,
   formatManagedSimulatorName,
+  isExpectedScreenshotSize,
   isScreenshotSafeContent,
   isScreenshotSafeTitle,
+  parseArgs,
+  parseSimctlDisplayList,
+  resolveDisplayTarget,
   selectSafeShowcaseBoards,
+  selectSimulatorDisplayArg,
 } from './capture-appstore-screenshots.mjs';
 
 describe('App Store screenshot 4+ compliance filters (Guideline 2.3.8 / 2.3.9)', () => {
@@ -161,5 +168,103 @@ describe('findReusableSimulatorDevice (avoids duplicate App Store simulators)', 
     expect(findReusableSimulatorDevice([unavailable], null)).toBeNull();
     expect(findReusableSimulatorDevice([unavailable, shutdown, booted], null)).toBe(booted);
     expect(findReusableSimulatorDevice([], null)).toBeNull();
+  });
+});
+
+describe('iPhone Duo & multi-display App Store screenshot targets', () => {
+  it('defines exact 3x App Store Connect resolutions for iPhone Duo outer and inner displays', () => {
+    const outer = resolveDisplayTarget('iphone-duo-outer');
+    const inner = resolveDisplayTarget('iphone-duo-inner');
+    expect(outer.outDirRel).toBe('docs/screenshots/appstore/iphone-duo-outer');
+    expect(inner.outDirRel).toBe('docs/screenshots/appstore/iphone-duo-inner');
+    expect(outer.multiDisplay).toBe(true);
+    expect(inner.multiDisplay).toBe(true);
+
+    expect(isExpectedScreenshotSize({ width: 1398, height: 2034 }, outer)).toBe(true);
+    expect(isExpectedScreenshotSize({ width: 2034, height: 1398 }, outer)).toBe(true);
+    expect(isExpectedScreenshotSize({ width: 2007, height: 2853 }, outer)).toBe(false);
+
+    expect(isExpectedScreenshotSize({ width: 2007, height: 2853 }, inner)).toBe(true);
+    expect(isExpectedScreenshotSize({ width: 2853, height: 2007 }, inner)).toBe(true);
+    expect(isExpectedScreenshotSize({ width: 1902, height: 1338 }, inner)).toBe(false);
+
+    expect(resolveDisplayTarget().id).toBe('iphone-6.9');
+    expect(APPSTORE_DISPLAY_TARGETS['iphone-6.9'].multiDisplay).toBe(false);
+    expect(() => resolveDisplayTarget('unknown-device')).toThrow(/Unknown App Store display target/);
+  });
+
+  it('parses CLI target, shorthand, display, and list flags', () => {
+    expect(parseArgs([])).toMatchObject({
+      targetId: 'iphone-6.9',
+      displayArg: null,
+      skipBuild: false,
+      keepBooted: false,
+      allowSizeMismatch: false,
+      listTargets: false,
+    });
+    expect(parseArgs(['--duo-outer', '--keep-booted'])).toMatchObject({
+      targetId: 'iphone-duo-outer',
+      keepBooted: true,
+    });
+    expect(parseArgs(['--duo-inner', '--skip-build', '--display=primary-1'])).toMatchObject({
+      targetId: 'iphone-duo-inner',
+      skipBuild: true,
+      displayArg: 'primary-1',
+    });
+    expect(parseArgs(['--target', 'iphone-duo-inner', '--only=01,04', '--list-targets'])).toMatchObject({
+      targetId: 'iphone-duo-inner',
+      only: ['01', '04'],
+      listTargets: true,
+    });
+  });
+
+  it('selects matching iPhone Duo display from simctl io enumerate output or explicit override', () => {
+    const sampleEnum = `
+Port:
+\tUUID: 11111111-1111-1111-1111-111111111111
+\tScreen Device Name: primary
+\tScreen ID: 1
+\tResolution: 1398x2034
+\tPower State: on
+
+Port:
+\tUUID: 22222222-2222-2222-2222-222222222222
+\tScreen Device Name: primary-1
+\tScreen ID: 2
+\tResolution: 2007x2853
+\tPower State: off
+`;
+    const parsed = parseSimctlDisplayList(sampleEnum);
+    expect(parsed).toHaveLength(2);
+    expect(selectSimulatorDisplayArg('iphone-duo-outer', sampleEnum)).toBe(
+      '11111111-1111-1111-1111-111111111111',
+    );
+    expect(selectSimulatorDisplayArg('iphone-duo-inner', sampleEnum)).toBe(
+      '22222222-2222-2222-2222-222222222222',
+    );
+    expect(selectSimulatorDisplayArg('iphone-duo-inner', sampleEnum, 'Internal-2')).toBe('Internal-2');
+    expect(selectSimulatorDisplayArg('iphone-6.9', sampleEnum)).toBeNull();
+
+    const probes = buildDisplayProbeCandidates('iphone-duo-inner', sampleEnum);
+    expect(probes[0]).toBe('22222222-2222-2222-2222-222222222222');
+    expect(probes).toContain('primary-1');
+    expect(buildDisplayProbeCandidates('iphone-6.9', sampleEnum)).toEqual([null]);
+  });
+
+  it('falls back to display name matching when enumerate output omits resolution', () => {
+    const nameOnlyEnum = `
+Display:
+\tScreen Device Name: primary
+\tUUID: AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA
+Display:
+\tScreen Device Name: primary-1
+\tUUID: BBBBBBBB-BBBB-BBBB-BBBB-BBBBBBBBBBBB
+`;
+    expect(selectSimulatorDisplayArg('iphone-duo-outer', nameOnlyEnum)).toBe(
+      'AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA',
+    );
+    expect(selectSimulatorDisplayArg('iphone-duo-inner', nameOnlyEnum)).toBe(
+      'BBBBBBBB-BBBB-BBBB-BBBB-BBBBBBBBBBBB',
+    );
   });
 });

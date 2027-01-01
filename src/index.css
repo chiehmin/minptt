@@ -455,6 +455,7 @@
       -apple-system, BlinkMacSystemFont, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei",
       "Segoe UI", Roboto, sans-serif;
     overflow: hidden;
+    overflow: clip;
     overscroll-behavior: none;
     touch-action: manipulation;
     -webkit-text-size-adjust: 100%;
@@ -505,7 +506,7 @@
 
 /* Safe area & keyboard inset utilities for iOS/Android standalone PWA (@utility emits after py, px, and p shorthands in Tailwind v4 — never combine with unprefixed colliding padding on the same element; put py/px on an inner wrapper or use calc(env(...) + ...)) */
 :root {
-  --app-safe-top: env(safe-area-inset-top, 0px);
+  --app-safe-top: max(env(safe-area-inset-top, 0px), var(--safe-area-inset-top, 0px));
 }
 /* Avoid double top safe-area padding when DemoBanner or PwaInstallPrompt already consumes it above the workspace; restore for full-screen fixed overlays. */
 [data-app-shell]:has(> [data-top-banner="true"]) > [data-app-workspace] {
@@ -513,7 +514,29 @@
 }
 /* Restore full viewport top safe area for fixed overlays and their descendants (e.g. PostComposerModal, MailPanel compose) */
 [data-app-workspace] .fixed {
-  --app-safe-top: env(safe-area-inset-top, 0px);
+  --app-safe-top: max(env(safe-area-inset-top, 0px), var(--safe-area-inset-top, 0px));
+}
+/* Prevent Chromium's ScrollFocusedEditableNodeIntoView from programmatically scrolling
+   non-scrollable shell wrappers (`overflow: hidden` allows script/focus scroll, whereas
+   `overflow: clip` cannot scroll). Scoped to `.overflow-hidden` so transient
+   `overflow-visible` swipe-back peeking states remain untouched. */
+@layer utilities {
+  :is(
+    [data-app-shell],
+    [data-app-workspace],
+    [data-app-workspace] > div,
+    [data-app-workspace] > div > div,
+    [data-testid="article-list-pane"],
+    [data-testid="article-list-pane"] > div,
+    [data-testid="boards-pane"],
+    [data-testid="boards-pane"] > div,
+    [data-testid="mail-pane"],
+    [data-testid="mail-pane"] > div,
+    [data-testid="article-reader-pane"],
+    [data-testid="article-reader-pane"] > div
+  ).overflow-hidden {
+    overflow: clip;
+  }
 }
 @utility pt-safe {
   padding-top: max(var(--app-safe-top, env(safe-area-inset-top, 0px)), var(--ios-duo-top-clearance, 0px));

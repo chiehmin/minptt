@@ -5,10 +5,16 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
+import android.view.Window;
+import android.view.WindowManager;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebView;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import androidx.lifecycle.Lifecycle;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.WebViewListener;
@@ -20,6 +26,60 @@ public class MainActivity extends BridgeActivity {
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private boolean rendererRecoveryPending = false;
     private boolean pendingRendererRecreate = false;
+    private boolean resettingWebViewScroll = false;
+
+    private void snapWebViewScrollToOrigin(View view) {
+        if (resettingWebViewScroll) {
+            return;
+        }
+        resettingWebViewScroll = true;
+        try {
+            view.scrollTo(0, 0);
+        } finally {
+            resettingWebViewScroll = false;
+        }
+    }
+
+    /**
+     * Prevents Chromium WebView >= 139 from double-handling IME insets or panning the outer
+     * document above the edge-to-edge status bar while Capacitor's SystemBars already reserves
+     * IME height via decorView bottom padding (adjustResize layout pass).
+     */
+    private void configureWebViewViewportGuards(WebView webView) {
+        ViewCompat.setOnApplyWindowInsetsListener(webView, (v, insets) -> {
+            WindowInsetsCompat target = insets;
+            Window window = getWindow();
+            if (window != null) {
+                int softInputAdjust =
+                    window.getAttributes().softInputMode & WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST;
+                boolean isAdjustNothing = softInputAdjust == WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING;
+                int decorPadBottom = window.getDecorView() != null ? window.getDecorView().getPaddingBottom() : 0;
+                Insets imeInsets = insets.getInsets(WindowInsetsCompat.Type.ime());
+                if (!isAdjustNothing && decorPadBottom > 0 && imeInsets.bottom > 0) {
+                    int remainingBottom = Math.max(0, imeInsets.bottom - decorPadBottom);
+                    // Zeroing instead of consuming preserves Chromium safe-area recalculation (crbug/461332423).
+                    target = new WindowInsetsCompat.Builder(insets)
+                        .setInsets(
+                            WindowInsetsCompat.Type.ime(),
+                            Insets.of(imeInsets.left, imeInsets.top, imeInsets.right, remainingBottom)
+                        )
+                        .setVisible(WindowInsetsCompat.Type.ime(), remainingBottom > 0)
+                        .build();
+                }
+            }
+            WindowInsetsCompat applied = ViewCompat.onApplyWindowInsets(v, target);
+            if (v.getScrollX() != 0 || v.getScrollY() != 0) {
+                snapWebViewScrollToOrigin(v);
+            }
+            return applied;
+        });
+
+        webView.setOnScrollChangeListener((v, scrollX, scrollY, oldScrollX, oldScrollY) -> {
+            if (scrollX != 0 || scrollY != 0) {
+                snapWebViewScrollToOrigin(v);
+            }
+        });
+    }
 
     private static void stripStaleDeepLinkIntent(Intent intent, boolean isRecreated) {
         if (
@@ -40,6 +100,9 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(PttNativePlugin.class);
         super.onCreate(savedInstanceState);
         if (bridge != null) {
+            if (bridge.getWebView() != null) {
+                configureWebViewViewportGuards(bridge.getWebView());
+            }
             bridge.addWebViewListener(new WebViewListener() {
                 @Override
                 public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {

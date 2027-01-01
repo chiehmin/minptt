@@ -1609,6 +1609,13 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     expect(mainActivity).toContain('Lifecycle.State.STARTED');
     expect(mainActivity).toContain('mainHandler.post(');
     expect(mainActivity).toContain('-RENDERER_RECOVERY_COOLDOWN_MS');
+    expect(mainActivity).toContain('configureWebViewViewportGuards');
+    expect(mainActivity).toContain('ViewCompat.setOnApplyWindowInsetsListener');
+    expect(mainActivity).toContain('WindowInsetsCompat.Type.ime()');
+    expect(mainActivity).toContain('ViewCompat.onApplyWindowInsets');
+    expect(mainActivity).toContain('setOnScrollChangeListener');
+    expect(mainActivity).toContain('resettingWebViewScroll');
+    expect(mainActivity).not.toContain('WindowInsetsCompat.CONSUMED');
 
     expect(androidGuards).toContain('1_048_576L');
     expect(androidGuards).toContain('codePointAt');

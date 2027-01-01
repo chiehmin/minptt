@@ -65,12 +65,35 @@ export function installKeyboardInsetSync(): () => void {
   let baselineWidth = window.innerWidth;
   let baselineHeight = window.innerHeight;
   let focusOutTimer: ReturnType<typeof setTimeout> | null = null;
+  let scrollResetRaf: number | null = null;
+
+  const resetViewportScroll = (scheduleFollowUp = true) => {
+    if ((vv?.scale ?? 1) > 1.02) return;
+    const hasStrayOffset =
+      (vv != null && (vv.offsetTop > 0 || (vv.offsetLeft ?? 0) > 0)) ||
+      (window.scrollY ?? 0) > 0 ||
+      (window.scrollX ?? 0) > 0 ||
+      root.scrollTop > 0 ||
+      (document.body?.scrollTop ?? 0) > 0;
+    if (!hasStrayOffset) return;
+    if (root.scrollTop > 0) root.scrollTop = 0;
+    if (document.body && document.body.scrollTop > 0) document.body.scrollTop = 0;
+    window.scrollTo?.(0, 0);
+    if (
+      scheduleFollowUp &&
+      scrollResetRaf === null &&
+      typeof window.requestAnimationFrame === 'function'
+    ) {
+      scrollResetRaf = window.requestAnimationFrame(() => {
+        scrollResetRaf = null;
+        resetViewportScroll(false);
+      });
+    }
+  };
 
   const sync = (fromResize = false) => {
     if (root.getAttribute('data-native-keyboard') === 'ios') {
-      if (vv && vv.offsetTop > 0) {
-        window.scrollTo?.(0, 0);
-      }
+      resetViewportScroll();
       return;
     }
 
@@ -100,13 +123,12 @@ export function installKeyboardInsetSync(): () => void {
 
     root.style.setProperty('--keyboard-height', `${inset}px`);
     root.setAttribute('data-keyboard-open', isOpen ? 'true' : 'false');
-    if (vv && vv.offsetTop > 0 && (inset > 0 || curHeight - vv.height >= KEYBOARD_INSET_MIN_PX)) {
-      window.scrollTo?.(0, 0);
-    }
+    resetViewportScroll();
   };
 
   const onResize = () => sync(true);
   const onNonResize = () => sync(false);
+  const onWindowScroll = () => resetViewportScroll();
   const onFocusChange = () => {
     if (focusOutTimer !== null) {
       clearTimeout(focusOutTimer);
@@ -122,6 +144,7 @@ export function installKeyboardInsetSync(): () => void {
   vv?.addEventListener('resize', onResize);
   vv?.addEventListener('scroll', onNonResize);
   window.addEventListener('resize', onResize);
+  window.addEventListener('scroll', onWindowScroll, { passive: true });
   document.addEventListener('focusin', onNonResize);
   document.addEventListener('focusout', onFocusChange);
 
@@ -130,9 +153,14 @@ export function installKeyboardInsetSync(): () => void {
       clearTimeout(focusOutTimer);
       focusOutTimer = null;
     }
+    if (scrollResetRaf !== null && typeof window.cancelAnimationFrame === 'function') {
+      window.cancelAnimationFrame(scrollResetRaf);
+      scrollResetRaf = null;
+    }
     vv?.removeEventListener('resize', onResize);
     vv?.removeEventListener('scroll', onNonResize);
     window.removeEventListener('resize', onResize);
+    window.removeEventListener('scroll', onWindowScroll);
     document.removeEventListener('focusin', onNonResize);
     document.removeEventListener('focusout', onFocusChange);
   };

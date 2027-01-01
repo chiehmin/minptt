@@ -9,6 +9,8 @@ import { installKeyboardInsetSync, useKeyboardOpen } from './keyboardInset';
 interface FakeVisualViewport extends EventTarget {
   height: number;
   offsetTop: number;
+  offsetLeft?: number;
+  scale?: number;
 }
 
 function createFakeVisualViewport(height: number, offsetTop = 0): FakeVisualViewport {
@@ -224,5 +226,67 @@ describe('installKeyboardInsetSync', () => {
     expect(document.documentElement.getAttribute('data-keyboard-open')).toBe('false');
 
     cleanup();
+  });
+
+  it('snaps sub-80px visualViewport offsetTop and stray window/root scroll back to (0, 0) unless zoomed', () => {
+    const vv = createFakeVisualViewport(915, 0);
+    const scrollToSpy = vi.fn();
+    window.scrollTo = scrollToSpy;
+    const rafCallbacks: FrameRequestCallback[] = [];
+    const origRaf = window.requestAnimationFrame;
+    const origCancelRaf = window.cancelAnimationFrame;
+    const cancelSpy = vi.fn();
+    window.requestAnimationFrame = vi.fn((cb: FrameRequestCallback) => {
+      rafCallbacks.push(cb);
+      return rafCallbacks.length;
+    });
+    window.cancelAnimationFrame = cancelSpy;
+    setViewport(915, vv);
+
+    const cleanup = installKeyboardInsetSync();
+    try {
+      // Sub-80px offsetTop (e.g. ~48px Pixel status-bar shift during IME resize) must still reset
+      vv.height = 867;
+      vv.offsetTop = 48;
+      vv.dispatchEvent(new Event('scroll'));
+      expect(scrollToSpy).toHaveBeenCalledTimes(1);
+      expect(scrollToSpy).toHaveBeenCalledWith(0, 0);
+
+      // Follow-up rAF resets once more if still offset (and does not loop infinitely)
+      expect(rafCallbacks).toHaveLength(1);
+      rafCallbacks.shift()!(16);
+      expect(scrollToSpy).toHaveBeenCalledTimes(2);
+      expect(rafCallbacks).toHaveLength(0);
+
+      // window scroll with vv.offsetTop === 0 still snaps scrollTop back to 0
+      vv.height = 915;
+      vv.offsetTop = 0;
+      document.documentElement.scrollTop = 36;
+      document.body.scrollTop = 12;
+      window.dispatchEvent(new Event('scroll'));
+      expect(document.documentElement.scrollTop).toBe(0);
+      expect(document.body.scrollTop).toBe(0);
+      expect(scrollToSpy).toHaveBeenCalledTimes(3);
+
+      // Pinch-zoomed viewport must not be snapped
+      scrollToSpy.mockClear();
+      vv.scale = 1.5;
+      vv.offsetTop = 48;
+      vv.dispatchEvent(new Event('scroll'));
+      expect(scrollToSpy).not.toHaveBeenCalled();
+    } finally {
+      cleanup();
+      window.requestAnimationFrame = origRaf;
+      window.cancelAnimationFrame = origCancelRaf;
+    }
+
+    expect(cancelSpy).toHaveBeenCalled();
+
+    // After cleanup, stray window scroll is no longer intercepted
+    scrollToSpy.mockClear();
+    document.documentElement.scrollTop = 20;
+    window.dispatchEvent(new Event('scroll'));
+    expect(scrollToSpy).not.toHaveBeenCalled();
+    document.documentElement.scrollTop = 0;
   });
 });

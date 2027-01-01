@@ -919,10 +919,18 @@ export async function runNativeSmokeSuite(): Promise<void> {
       await delay(350);
       const scaleFocused = window.visualViewport?.scale ?? 1;
       const scrollYFocused = window.scrollY;
+      const docScrollTop = document.documentElement.scrollTop;
+      const vvOffsetTop = window.visualViewport?.offsetTop ?? 0;
+      const rootOverflowY = getComputedStyle(document.documentElement).overflowY;
       assert(scaleFocused <= 1.02, `Expected no WebView auto-zoom on focus, got scale=${scaleFocused}`);
-      if (getNativePlatform() === 'ios') {
-        assert(scrollYFocused === 0, `Expected locked outer WKWebView scrollY=0, got ${scrollYFocused}`);
-      }
+      assert(
+        rootOverflowY === 'clip',
+        `Expected html overflow-y=clip to block focus scroll, got "${rootOverflowY}"`,
+      );
+      assert(
+        scrollYFocused === 0 && docScrollTop === 0 && vvOffsetTop <= 1,
+        `Expected locked outer WebView viewport scroll (scrollY=${scrollYFocused}, docScrollTop=${docScrollTop}, vvOffsetTop=${vvOffsetTop})`,
+      );
       const overflowFocused = checkNoOverflow('boards-input-focused');
       input.blur();
       await delay(200);

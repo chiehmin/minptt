@@ -2415,6 +2415,57 @@ async function main() {
       await assertNoHorizontalOverflow(cdp, 'mobile-settings-oled');
       await saveShot(cdp, opts.outDir, 'mobile-settings-oled.png');
 
+      // Verify stacked filter submit buttons (`封鎖 ID`, `過濾詞`, `隱藏看板`) share equal width
+      // and left-aligned `+` icon x-coordinates at both default 100% and 150% font scale.
+      const assertSettingsFilterButtonsAligned = async (tag) => {
+        const rects = await evalJs(
+          cdp,
+          `(() => {
+            const labels = ['封鎖 ID', '過濾詞', '隱藏看板'];
+            const btns = Array.from(document.querySelectorAll('button[type="submit"]'))
+              .filter((b) => labels.includes(b.textContent?.trim() ?? ''));
+            return btns.map((b) => {
+              const br = b.getBoundingClientRect();
+              const ir = b.querySelector('svg')?.getBoundingClientRect();
+              return {
+                label: b.textContent?.trim() ?? '',
+                left: br.left,
+                width: br.width,
+                scrollWidth: b.scrollWidth,
+                clientWidth: b.clientWidth,
+                iconLeft: ir ? ir.left : null,
+              };
+            });
+          })()`,
+        );
+        assert(
+          Array.isArray(rects) && rects.length === 3,
+          `[${tag}] Expected 3 filter submit buttons, got ${JSON.stringify(rects)}`,
+        );
+        const [first, ...rest] = rects;
+        assert(first.iconLeft !== null, `[${tag}] Missing + icon on ${first.label}`);
+        for (const r of [first, ...rest]) {
+          assert(
+            r.scrollWidth <= r.clientWidth + 1,
+            `[${tag}] Filter button clipped: ${JSON.stringify(r)}`,
+          );
+          assert(
+            Math.abs(r.left - first.left) <= 0.5 &&
+              Math.abs(r.width - first.width) <= 0.5 &&
+              r.iconLeft !== null &&
+              Math.abs(r.iconLeft - first.iconLeft) <= 0.5,
+            `[${tag}] Filter buttons misaligned: ${JSON.stringify(rects)}`,
+          );
+        }
+      };
+      await evalJs(
+        cdp,
+        `document.querySelector('[data-testid="settings-blocked-board-input"]')?.scrollIntoView({ block: 'center', behavior: 'instant' })`,
+      );
+      await delay(80);
+      await assertSettingsFilterButtonsAligned('mobile-settings-filters-100');
+      await saveShot(cdp, opts.outDir, 'mobile-settings-filters-oled.png');
+
       // 3. Font scale extremes (80% & 150%) + independent article font scale (T1-2).
       const setRange = async (selector, value) => {
         const ok = await evalJs(
@@ -2447,6 +2498,7 @@ async function main() {
       );
       assert(label150 === '150%', `Expected font scale 150%, got ${label150}`);
       await assertNoHorizontalOverflow(cdp, 'mobile-settings-oled-scale-150');
+      await assertSettingsFilterButtonsAligned('mobile-settings-filters-150');
 
       // Toggle independent article font scale ON, verify CSS custom properties update cleanly.
       await clickSelector(cdp, '[data-testid="settings-article-font-scale-toggle"]');

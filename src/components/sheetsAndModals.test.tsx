@@ -1103,13 +1103,17 @@ describe('Bottom sheets, modals & UI audit regression tests', () => {
     const blockKwBtn = Array.from(panel.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('過濾詞'),
     ) as HTMLButtonElement;
+    const blockBoardBtn = Array.from(panel.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('隱藏看板'),
+    ) as HTMLButtonElement;
     expect(blockIdBtn.disabled).toBe(true);
     expect(blockKwBtn.disabled).toBe(true);
-    // Stacked blacklist submit buttons share the same minimum width & centered alignment
-    expect(blockIdBtn.className).toContain('min-w-[6rem]');
-    expect(blockIdBtn.className).toContain('justify-center');
-    expect(blockKwBtn.className).toContain('min-w-[6rem]');
-    expect(blockKwBtn.className).toContain('justify-center');
+    expect(blockBoardBtn.disabled).toBe(true);
+    // Stacked filter submit buttons share the same minimum width & left alignment so `+` icons line up
+    for (const btn of [blockIdBtn, blockKwBtn, blockBoardBtn]) {
+      expect(btn.className).toContain('min-w-[6.25rem]');
+      expect(btn.className).toContain('justify-start');
+    }
 
     // Typing an ID enables submit & adds chip
     const idInput = panel.querySelector('input[placeholder="新增封鎖 PTT ID..."]') as HTMLInputElement;

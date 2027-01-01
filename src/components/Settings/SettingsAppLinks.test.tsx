@@ -409,4 +409,21 @@ describe('SettingsPanel Android app-link settings guide', () => {
     expect(view.container.querySelectorAll('[data-testid="settings-blocked-board-chip"]')).toHaveLength(0);
     view.unmount();
   });
+
+  it('left-aligns plus icons with identical min-width across all three filter submit buttons', async () => {
+    const view = await renderSettings();
+    const expectedLabels = ['封鎖 ID', '過濾詞', '隱藏看板'];
+    const buttons = Array.from(view.container.querySelectorAll<HTMLButtonElement>('button[type="submit"]')).filter(
+      (btn) => expectedLabels.includes(btn.textContent?.trim() ?? ''),
+    );
+    expect(buttons.map((btn) => btn.textContent?.trim())).toEqual(expectedLabels);
+    for (const btn of buttons) {
+      expect(btn.classList.contains('justify-start')).toBe(true);
+      expect(btn.classList.contains('justify-center')).toBe(false);
+      expect(btn.classList.contains('min-w-[6.25rem]')).toBe(true);
+      const icon = btn.querySelector('svg');
+      expect(icon?.classList.contains('shrink-0')).toBe(true);
+    }
+    view.unmount();
+  });
 });

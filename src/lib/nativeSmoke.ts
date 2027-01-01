@@ -1535,11 +1535,20 @@ export async function runNativeSmokeSuite(): Promise<void> {
             10_000,
             'Settings logged-out state',
           );
+          assert(
+            !document.querySelector('[data-testid="settings-daily-auto-login-row"]'),
+            'Daily auto-login row must stay hidden while logged out',
+          );
           clickButtonByText(document, '登入', true);
           const userInput = await waitUntil(
             () => document.querySelector('input[placeholder="輸入你的 PTT 帳號"]') as HTMLInputElement | null,
             8_000,
             'LoginModal username input',
+          );
+          const loginDlgText = document.querySelector('[role="dialog"]')?.textContent || '';
+          assert(
+            loginDlgText.includes('記住帳號密碼') && !loginDlgText.includes('記住帳密並自動登入'),
+            'LoginModal missing updated remember-credentials copy (#97)',
           );
           let passInput = document.querySelector('input[placeholder="輸入密碼"]') as HTMLInputElement | null;
           assert(passInput, 'Missing password input');
@@ -1584,6 +1593,26 @@ export async function runNativeSmokeSuite(): Promise<void> {
           assert(
             st.wsOrigins.every((o) => o === 'https://term.ptt.cc'),
             `Unexpected WS Origin header(s): ${JSON.stringify(st.wsOrigins)}`,
+          );
+          const connectedSnap = pttBbsSession.getSnapshot();
+          assert(
+            typeof connectedSnap.lastConnectedAt === 'number' && connectedSnap.lastConnectedAt > 0,
+            'Expected lastConnectedAt after real login (#97)',
+          );
+          await waitUntil(
+            () =>
+              (document.querySelector('[data-testid="settings-ptt-last-connected"]')?.textContent || '').includes('上次連線：'),
+            8_000,
+            'Settings last-connected timestamp',
+          );
+          const dailyToggle = await waitUntil(
+            () => document.querySelector('[data-testid="settings-daily-auto-login-toggle"]') as HTMLButtonElement | null,
+            8_000,
+            'Settings daily auto-login toggle',
+          );
+          assert(
+            dailyToggle.getAttribute('aria-checked') === 'false',
+            `Expected daily auto-login default OFF, got ${dailyToggle.getAttribute('aria-checked')}`,
           );
           return `backend=${isMock ? 'mock-tcp' : `docker-${testProfile}`} web=${realWeb ? 'pttweb' : 'synthetic'} wsConnections=${st.counters.wsConnections} origin=https://term.ptt.cc`;
         });
@@ -1838,6 +1867,138 @@ export async function runNativeSmokeSuite(): Promise<void> {
             return `favs CRUD + mail CRUD OK (base favs=${favs.boards.length}, mails=${mails.length})`;
           }
           return `favs=${favs.boards.length} mails=${mails.length} (mock-tcp)`;
+        });
+
+        await runCheck('docker-bbs-daily-auto-login', async () => {
+          const {
+            DAILY_LOGIN_STORAGE_KEY,
+            clearAllDailyLoginState,
+          } = await import('./bbsDailyLogin');
+          const readWsCount = async () =>
+            (await getControl<{ counters: { wsConnections: number } }>('/state')).counters.wsConnections;
+
+          const settingsBtn = await waitUntil(() => findNavButton('設定'), 8_000, '設定 tab');
+          settingsBtn.click();
+          const toggle = await waitUntil(
+            () => document.querySelector('[data-testid="settings-daily-auto-login-toggle"]') as HTMLButtonElement | null,
+            8_000,
+            'daily auto-login toggle',
+          );
+          const overflowBefore = checkNoOverflow('docker-settings-daily-login');
+          const wsBeforeToggle = await readWsCount();
+          try {
+            // 1. Toggle ON -> persists in minptt_state_v1 and does NOT open a new WS while connected.
+            if (toggle.getAttribute('aria-checked') !== 'true') {
+              toggle.click();
+            }
+            await waitUntil(
+              () => toggle.getAttribute('aria-checked') === 'true',
+              4_000,
+              'daily auto-login toggled ON',
+            );
+            await waitUntil(() => {
+              const persisted = JSON.parse(window.localStorage.getItem('minptt_state_v1') || '{}') as {
+                settings?: { dailyAutoLogin?: boolean };
+              };
+              return persisted.settings?.dailyAutoLogin === true;
+            }, 4_000, 'dailyAutoLogin persisted to minptt_state_v1');
+            await requestScreenshot('03-docker-settings-daily-login');
+            assert((await readWsCount()) === wsBeforeToggle, 'Toggling dailyAutoLogin opened an unexpected WS');
+
+            // 2. While connected -> tryDailyAutoLogin returns false with 0 new WS.
+            assert((await pttBbsSession.tryDailyAutoLogin()) === false, 'Expected skip while already connected');
+            assert((await readWsCount()) === wsBeforeToggle, 'Unexpected WS while already connected');
+
+            // 3. Simulate remote idle socket close -> offline_ready while retaining Keychain credentials.
+            const closeRes = await fetch(`${controlUrl}/close-ws`, {
+              method: 'POST',
+              headers: controlHeaders,
+              body: '{}',
+              cache: 'no-store',
+            });
+            assert(closeRes.ok, `Control POST /close-ws failed (${closeRes.status})`);
+            await waitUntil(
+              () => pttBbsSession.getSnapshot().accountState === 'offline_ready',
+              12_000,
+              `offline_ready after remote WS close (got ${pttBbsSession.getSnapshot().accountState})`,
+            );
+
+            // 4. Same UTC+8 day -> skipped with 0 new WS.
+            assert((await pttBbsSession.tryDailyAutoLogin()) === false, 'Expected same-day skip');
+            assert((await readWsCount()) === wsBeforeToggle, 'Unexpected WS on same UTC+8 day');
+
+            // 5. Yesterday UTC+8, but another account logged in 5m ago -> 30m cross-account cooldown skips without burning slot.
+            const now = Date.now();
+            const yesterday = now - 26 * 3_600_000;
+            const userKey = testUser.trim().toLowerCase();
+            window.localStorage.setItem(
+              DAILY_LOGIN_STORAGE_KEY,
+              JSON.stringify({
+                version: 1,
+                lastAnyLoginAt: now - 5 * 60_000,
+                lastAnyLoginUser: '__other__',
+                users: { [userKey]: { lastConnectedAt: yesterday } },
+              }),
+            );
+            assert((await pttBbsSession.tryDailyAutoLogin()) === false, 'Expected cross-account cooldown skip');
+            assert((await readWsCount()) === wsBeforeToggle, 'Unexpected WS during cross-account cooldown');
+            const afterCrossSkip = JSON.parse(window.localStorage.getItem(DAILY_LOGIN_STORAGE_KEY) || '{}') as {
+              users?: Record<string, { lastAttemptAt?: number }>;
+            };
+            assert(
+              afterCrossSkip.users?.[userKey]?.lastAttemptAt === undefined,
+              'Cross-account cooldown must not consume target account daily slot',
+            );
+
+            // 6. Yesterday UTC+8 & cooldown clear -> reconnects once via real Keychain/Keystore + test-site mbbsd.
+            window.localStorage.setItem(
+              DAILY_LOGIN_STORAGE_KEY,
+              JSON.stringify({
+                version: 1,
+                lastAnyLoginAt: yesterday,
+                lastAnyLoginUser: userKey,
+                users: { [userKey]: { lastConnectedAt: yesterday } },
+              }),
+            );
+            const beforeReconnectAt = Date.now();
+            const ok = await pttBbsSession.tryDailyAutoLogin({ isForeground: () => true });
+            assert(
+              ok === true,
+              `Expected tryDailyAutoLogin() to succeed (status=${pttBbsSession.getSnapshot().status} err=${pttBbsSession.getSnapshot().lastError || 'none'})`,
+            );
+            const wsAfter = await readWsCount();
+            assert(wsAfter === wsBeforeToggle + 1, `Expected wsConnections=${wsBeforeToggle + 1}, got ${wsAfter}`);
+            const afterSnap = pttBbsSession.getSnapshot();
+            assert(afterSnap.isAuthenticated && afterSnap.accountState === 'connected', 'Expected connected after daily login');
+            assert(
+              typeof afterSnap.lastConnectedAt === 'number' && afterSnap.lastConnectedAt >= beforeReconnectAt,
+              'Expected lastConnectedAt refreshed after daily login',
+            );
+            await waitUntil(
+              () =>
+                (document.querySelector('[data-testid="settings-ptt-last-connected"]')?.textContent || '').includes('上次連線：'),
+              6_000,
+              'Updated last-connected row after daily login',
+            );
+            return `toggle + same-day skip + cross-account cooldown + Keychain reconnect OK (ws ${wsBeforeToggle}->${wsAfter}) ${overflowBefore}`;
+          } finally {
+            const currentToggle = document.querySelector('[data-testid="settings-daily-auto-login-toggle"]') as HTMLButtonElement | null;
+            if (currentToggle && currentToggle.getAttribute('aria-checked') === 'true') {
+              currentToggle.click();
+              await waitUntil(() => {
+                const persisted = JSON.parse(window.localStorage.getItem('minptt_state_v1') || '{}') as {
+                  settings?: { dailyAutoLogin?: boolean };
+                };
+                return persisted.settings?.dailyAutoLogin !== true;
+              }, 4_000, 'dailyAutoLogin reset to false').catch(() => {});
+            }
+            clearAllDailyLoginState();
+            try {
+              window.localStorage.removeItem('minptt_bbs_autologin_guard_v1');
+            } catch {
+              // ignore
+            }
+          }
         });
 
         if (testProfile === 'nest' && !isMock) {

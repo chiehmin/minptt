@@ -646,6 +646,19 @@ export async function startPttTestSite(options = {}) {
         }
         return;
       }
+      if (pathname === '/__control/close-ws' && req.method === 'POST') {
+        let closed = 0;
+        for (const client of wss.clients) {
+          closed += 1;
+          try {
+            client.close(1001, 'Simulated idle disconnect');
+          } catch {
+            // ignore
+          }
+        }
+        sendJson(res, 200, { ok: true, closed });
+        return;
+      }
       sendJson(res, 404, { error: 'Unknown control endpoint' });
       return;
     }

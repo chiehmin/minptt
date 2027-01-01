@@ -1,5 +1,5 @@
 import http from 'node:http';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import NodeWebSocket from 'ws';
 import { parseArticle, parseBoardPage, parseHotBoards } from '../server/pttParser';
 import { startMockPttbbsTcp } from './lib/mock-pttbbs-tcp.mjs';
@@ -194,6 +194,19 @@ describe('ptt-test-site HTML parity & loopback bridge', () => {
     expect(favs.boards).toContain('TestClassic');
     const mails = await session.fetchMailList(1);
     expect(mails).toEqual([]);
+
+    // POST /__control/close-ws requires the per-run token and disconnects active WS sessions cleanly.
+    const unauthClose = await fetch(`${site.controlBaseUrl}/close-ws`, { method: 'POST' });
+    expect(unauthClose.status).toBe(403);
+    const authClose = await fetch(`${site.controlBaseUrl}/close-ws`, {
+      method: 'POST',
+      headers: { 'X-Test-Site-Token': site.token },
+    });
+    expect(authClose.status).toBe(200);
+    expect(await authClose.json()).toEqual({ ok: true, closed: 1 });
+    await vi.waitFor(() => {
+      expect(session.getSnapshot().isAuthenticated).toBe(false);
+    });
   }, 20_000);
 
   it('reverse-proxies loopback upstreamHttpUrl, enforces force404Paths, blocks non-loopback upstream, and signs /v1/longpoll', async () => {

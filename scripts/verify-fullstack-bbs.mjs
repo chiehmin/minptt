@@ -649,6 +649,19 @@ async function main() {
         15_000,
         'authenticated UI state',
       );
+      // Web PWA hides the native-only daily auto-login switch, while showing the recorded last-connected row (#97).
+      const webDailyCheck = await evalJs(
+        cdp,
+        `({
+          hasDailyToggle: Boolean(document.querySelector('[data-testid="settings-daily-auto-login-row"]')),
+          lastConnectedText: document.querySelector('[data-testid="settings-ptt-last-connected"]')?.textContent || '',
+        })`,
+      );
+      assert(!webDailyCheck.hasDailyToggle, 'Web PWA must hide native-only daily auto-login toggle (#97)');
+      assert(
+        webDailyCheck.lastConnectedText.includes('上次連線：'),
+        `Expected last-connected row after Docker login, got "${webDailyCheck.lastConnectedText}"`,
+      );
     });
 
     await step('2. Publish post on TestClassic & verify immediate optimistic list row (stale board API)', async () => {

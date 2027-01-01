@@ -19,6 +19,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import NodeWebSocket, { WebSocketServer } from 'ws';
 import { CLASSIC_PUSH_MAX_BYTES, getBig5ByteLength, splitPushText } from '../../shared/aid';
 import { wrapCommentForNest } from '../../shared/nestComments';
+import {
+  DAILY_LOGIN_STORAGE_KEY,
+  evaluateDailyAutoLogin,
+  readDailyLoginState,
+} from '../lib/bbsDailyLogin';
 import { isAnonymousRequiredError, PttBbsSession, PushPartialError } from './session';
 import type { PushArticleResult } from './session';
 
@@ -450,6 +455,17 @@ describe.skipIf(!RUN_DOCKER_BBS)('Real Docker pttbbs E2E integration', () => {
         s.login(USER1, PASS1, { remember: false }),
       );
       expect(s.getSnapshot().isAuthenticated).toBe(true);
+      const loginSnap = s.getSnapshot();
+      expect(typeof loginSnap.lastConnectedAt).toBe('number');
+      expect(loginSnap.lastConnectedAt!).toBeGreaterThan(0);
+      expect(evaluateDailyAutoLogin(readDailyLoginState(), USER1)).toEqual({
+        eligible: false,
+        reason: 'already_connected_today',
+      });
+      expect(evaluateDailyAutoLogin(readDailyLoginState(), USER2)).toEqual({
+        eligible: false,
+        reason: 'cross_account_cooldown',
+      });
 
       // Verify raw TELNET_NOP heartbeat & keepalive-only handleAppResume keep mbbsd alive.
       const sock = latestRawSocket;
@@ -462,6 +478,33 @@ describe.skipIf(!RUN_DOCKER_BBS)('Real Docker pttbbs E2E integration', () => {
       // Unexpected abrupt socket drop updates isAuthenticated cleanly.
       sock?.close();
       expect(await waitUntil(() => !s.getSnapshot().isAuthenticated, 3_000)).toBe(true);
+
+      closeSession(s);
+    },
+    45_000,
+  );
+
+  it(
+    'clears per-account daily login timestamp on removeSavedAccount while preserving device cooldown and refusing non-native tryDailyAutoLogin (#97)',
+    async () => {
+      shim.clearStorage();
+      const s = createSession();
+      await withScreenDump(s, 'login tester12char for daily-login removal', () =>
+        s.login(USER1, PASS1, { remember: false }),
+      );
+      const connectedAt = s.getSnapshot().lastConnectedAt!;
+      expect(connectedAt).toBeGreaterThan(0);
+
+      // Node/Web environment (non-native) never triggers tryDailyAutoLogin.
+      expect(await s.tryDailyAutoLogin()).toBe(false);
+
+      await s.removeSavedAccount(USER1);
+      expect(s.getSnapshot().lastConnectedAt).toBeNull();
+      const state = readDailyLoginState();
+      expect(state.users[USER1.toLowerCase()]).toBeUndefined();
+      expect(state.lastAnyLoginUser).toBeUndefined();
+      expect(state.lastAnyLoginAt).toBe(connectedAt);
+      expect(window.localStorage.getItem(DAILY_LOGIN_STORAGE_KEY)).not.toBeNull();
 
       closeSession(s);
     },

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import {
   ArrowLeft,
   ArrowUp,
@@ -41,15 +42,7 @@ import {
   triggerIconPop,
 } from '../../lib/motion';
 import { scheduleScrollRestore } from '../../lib/scrollRestore';
-import {
-  areSearchResultsStaleOrEmpty,
-  BOARD_CATEGORY_INITIAL_MIN_SAMPLE,
-  buildCategorySearchQuery,
-  categoriesMatch,
-  evictRememberedBoardCategory,
-  previewBoardCategories,
-  recordBoardCategories,
-} from '../../lib/boardCategoryMemory';
+import { getBoardCategorySeed } from '../../data/pttBoardCategorySeeds';
 import { makeArticleKey, normalizeArticleKey } from '../../store/appStorePersistence';
 import {
   DEFAULT_BOARD_PUSH_THRESHOLD,
@@ -80,7 +73,9 @@ const ReportContentModal = React.lazy(() =>
   import('../Moderation/ReportContentModal').then((m) => ({ default: m.ReportContentModal })),
 );
 import {
+  buildCategorySearchQuery,
   captureTopVisibleArticleAnchor,
+  categoriesMatch,
   createFilterDockScrollState,
   findArticleRowByKey,
   getArticleThreadKey,
@@ -112,7 +107,7 @@ import {
   HotGroupedSection,
   PinnedArticleRow,
 } from './HotGroupedSection';
-import { ArticleActionSheet, PushThresholdSheet } from './ArticleListSheets';
+import { ArticleActionSheet, BoardSearchSheet, PushThresholdSheet } from './ArticleListSheets';
 
 export {
   areHotGroupedSectionPropsEqual,
@@ -241,6 +236,27 @@ export const ArticleList = React.memo(function ArticleList({
         typeof thresholdMap[boardLower] === 'number'
       ? thresholdMap[boardLower]
       : DEFAULT_BOARD_PUSH_THRESHOLD;
+  const [isCompactViewport, setIsCompactViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? !window.matchMedia('(min-width: 768px)').matches
+      : true,
+  );
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mql = window.matchMedia('(min-width: 768px)');
+    const sync = () => setIsCompactViewport(!mql.matches);
+    sync();
+    if (typeof mql.addEventListener === 'function') {
+      mql.addEventListener('change', sync);
+      return () => mql.removeEventListener('change', sync);
+    }
+    mql.addListener?.(sync);
+    return () => mql.removeListener?.(sync);
+  }, []);
+  const isMobileBoardSearch = isCompactViewport && !isHotFeed;
+  const isMobileBoardSearchRef = useRef(isMobileBoardSearch);
+  isMobileBoardSearchRef.current = isMobileBoardSearch;
+
   const exactRecommendThreshold = isHotFeed ? null : parseRecommendThreshold(activeQuery);
   const inlineRecommendThreshold = isHotFeed ? null : parseInlineRecommendThreshold(activeQuery);
   const initialSelectedCategory =
@@ -250,7 +266,8 @@ export const ArticleList = React.memo(function ArticleList({
         ? '__hot30__'
         : '__all__';
   const [searchOpen, setSearchOpen] = useState(
-    Boolean(activeQuery) &&
+    !isMobileBoardSearch &&
+      Boolean(activeQuery) &&
       (exactRecommendThreshold === null ||
         (exactRecommendThreshold !== 100 && exactRecommendThreshold !== pushThreshold)),
   );
@@ -276,17 +293,6 @@ export const ArticleList = React.memo(function ArticleList({
   }, []);
   const categoryStripRef = useRef<HTMLDivElement | null>(null);
   const categoryStripFadeRef = useRef<HorizontalFadeClass>('');
-  const [lockedCategories, setLockedCategories] = useState<{
-    board: string;
-    categories: string[];
-  } | null>(null);
-  const lockedCategoryMetaRef = useRef<{
-    board: string;
-    headId: string | null;
-    count: number;
-  } | null>(null);
-  const pendingCategoryRefreshRef = useRef(false);
-  const hasUserScrolledBoardRef = useRef(false);
   const dockSawLoadingBoardRef = useRef<string | null>(null);
   const { scope: toastScope, show: showScopedToast, dismiss: dismissScopedToast } = useScopedToast();
   const [ptrRefreshing, setPtrRefreshing] = useState(false);
@@ -535,8 +541,6 @@ export const ArticleList = React.memo(function ArticleList({
     };
     reversedZeroGrowthRef.current = { key: '', count: 0, lastVisibleCount: -1 };
     setReversedZeroGrowthCapped(false);
-    pendingCategoryRefreshRef.current = true;
-    hasUserScrolledBoardRef.current = false;
     setPtrRefreshing(true);
     onRefresh();
   }, [onRefresh]);
@@ -559,6 +563,7 @@ export const ArticleList = React.memo(function ArticleList({
       actionSheetArticle === null &&
       reportTarget === null &&
       !pushThresholdSheetOpen &&
+      !(isMobileBoardSearch && searchOpen) &&
       !isReversedBoardList,
   });
 
@@ -571,8 +576,6 @@ export const ArticleList = React.memo(function ArticleList({
     };
     reversedZeroGrowthRef.current = { key: '', count: 0, lastVisibleCount: -1 };
     setReversedZeroGrowthCapped(false);
-    pendingCategoryRefreshRef.current = true;
-    hasUserScrolledBoardRef.current = false;
     if (isReversedBoardList) {
       pendingPrependScrollHeightRef.current = null;
       reversedAnchorRef.current = null;
@@ -622,7 +625,8 @@ export const ArticleList = React.memo(function ArticleList({
       !requiresOver18 &&
       actionSheetArticle === null &&
       reportTarget === null &&
-      !pushThresholdSheetOpen,
+      !pushThresholdSheetOpen &&
+      !(isMobileBoardSearch && searchOpen),
   });
 
   const isPullUpRefreshing =
@@ -679,14 +683,11 @@ export const ArticleList = React.memo(function ArticleList({
       !requiresOver18 &&
       actionSheetArticle === null &&
       reportTarget === null &&
-      !pushThresholdSheetOpen,
+      !pushThresholdSheetOpen &&
+      !(isMobileBoardSearch && searchOpen),
   });
 
-  const isMobileViewportDefault =
-    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-      ? !window.matchMedia('(min-width: 768px)').matches
-      : true;
-  const effectiveCanSwipeBackToBoards = canSwipeBackToBoards ?? isMobileViewportDefault;
+  const effectiveCanSwipeBackToBoards = canSwipeBackToBoards ?? isCompactViewport;
   const boardBackSwipeEnabled =
     isVisible &&
     !isHotFeed &&
@@ -694,7 +695,8 @@ export const ArticleList = React.memo(function ArticleList({
     effectiveCanSwipeBackToBoards &&
     actionSheetArticle === null &&
     reportTarget === null &&
-    !pushThresholdSheetOpen;
+    !pushThresholdSheetOpen &&
+    !(isMobileBoardSearch && searchOpen);
 
   const handleBoardBackSwipeRight = useCallback(() => {
     onOpenBoardsDrawer?.();
@@ -726,8 +728,9 @@ export const ArticleList = React.memo(function ArticleList({
     replayCssAnimation(el, hotTabSlide.className);
   }, [isHotFeed, hotTabSlide.slideKey, hotTabSlide.className]);
 
-  // Android back closes open search bar & clears active search query instead of leaving the board
-  useBackHandler(isVisible && searchOpen, () => {
+  // Android back closes open inline search bar & clears active search query instead of leaving the board.
+  // (Mobile board search uses `BoardSearchSheet`, which registers its own back/Escape dismiss handler.)
+  useBackHandler(isVisible && searchOpen && !isMobileBoardSearch, () => {
     setSearchOpen(false);
     if (isHotFeed) {
       setLocalHotFilter('');
@@ -748,6 +751,9 @@ export const ArticleList = React.memo(function ArticleList({
   useEffect(() => {
     if (!isVisible) {
       searchInputRef.current?.blur();
+      if (isMobileBoardSearchRef.current) {
+        setSearchOpen(false);
+      }
       setActionSheetArticle(null);
       setReportTarget(null);
       setPushThresholdSheetOpen(false);
@@ -950,7 +956,7 @@ export const ArticleList = React.memo(function ArticleList({
       if (suppressed) {
         suppressAutoOpenSearchForQueryRef.current = null;
       }
-      if (trimmed && !suppressed) {
+      if (trimmed && !suppressed && !isMobileBoardSearchRef.current) {
         setSearchOpen(true);
       }
       if (!isHotFeed && !trimmed) {
@@ -1025,12 +1031,6 @@ export const ArticleList = React.memo(function ArticleList({
     chipRecommendQueryRef.current = null;
     chipCategoryQueryRef.current = null;
     suppressAutoOpenSearchForQueryRef.current = null;
-    lockedCategoryMetaRef.current = null;
-    pendingCategoryRefreshRef.current = false;
-    hasUserScrolledBoardRef.current = false;
-    if (board === HOT_ARTICLES_BOARD) {
-      setLockedCategories(null);
-    }
     const trimmed = activeQueryRef.current.trim();
     const exactRec = board === HOT_ARTICLES_BOARD ? null : parseRecommendThreshold(trimmed);
     const inlineRec = board === HOT_ARTICLES_BOARD ? null : parseInlineRecommendThreshold(trimmed);
@@ -1050,7 +1050,7 @@ export const ArticleList = React.memo(function ArticleList({
     dismissScopedToast();
     const isExactChipQuery =
       exactRec !== null && (exactRec === 100 || exactRec === pushThreshold);
-    if (board === HOT_ARTICLES_BOARD || !trimmed || isExactChipQuery) {
+    if (board === HOT_ARTICLES_BOARD || !trimmed || isExactChipQuery || isMobileBoardSearchRef.current) {
       setSearchOpen(false);
       if (!trimmed) setSearchInput('');
     }
@@ -1100,134 +1100,12 @@ export const ArticleList = React.memo(function ArticleList({
     articles.length > 0 &&
     Boolean(articles[0]?.board) &&
     articles[0].board.toLowerCase() !== boardLower;
-  const hasLockedBoardCategories = lockedCategories !== null && lockedCategories.board === boardLower;
 
-  const realBoardArticles = useMemo(() => {
-    if (isHotFeed || articles.length === 0) return articles;
-    let hasOptimistic = false;
-    for (let i = 0; i < articles.length; i += 1) {
-      const id = articles[i].id;
-      if (id.startsWith('optimistic-') && !isValidArticleId(id)) {
-        hasOptimistic = true;
-        break;
-      }
-    }
-    return hasOptimistic
-      ? articles.filter((a) => !a.id.startsWith('optimistic-') || isValidArticleId(a.id))
-      : articles;
-  }, [isHotFeed, articles]);
-
-  // Lock each board's top categories per visit using decayed per-board memory (+ curated initial
-  // seeds for major boards on first visit) so scrolling/pagination, background SWR head rollovers,
-  // optimistic post inserts, or returning from chip filters never reorder pills mid-visit.
-  // Only re-records on initial board entry, one-time initial auto-fill of short (< 12) pages before
-  // user scroll, or explicit manual refresh — never on filtered/search queries.
-  useEffect(() => {
-    if (isHotFeed || requiresOver18 || isStaleBoardDuringLoad) return;
-    if (pendingCategoryRefreshRef.current && loading) return;
-    if (pendingCategoryRefreshRef.current && error) {
-      pendingCategoryRefreshRef.current = false;
-      return;
-    }
-    if (trimmedActiveQuery) {
-      pendingCategoryRefreshRef.current = false;
-      return;
-    }
-    if (realBoardArticles.length === 0) return;
-
-    const headId = realBoardArticles[0]?.id ?? null;
-    const prevMeta = lockedCategoryMetaRef.current;
-    const sameBoard = prevMeta !== null && prevMeta.board === boardLower;
-    const isManualRefresh = pendingCategoryRefreshRef.current;
-
-    const commitLock = (nextCats: string[], count: number) => {
-      lockedCategoryMetaRef.current = { board: boardLower, headId, count };
-      pendingCategoryRefreshRef.current = false;
-      setLockedCategories((prev) => {
-        if (
-          prev &&
-          prev.board === boardLower &&
-          prev.categories.length === nextCats.length &&
-          prev.categories.every((c, i) => c === nextCats[i])
-        ) {
-          return prev;
-        }
-        return { board: boardLower, categories: nextCats };
-      });
-    };
-
-    if (sameBoard && !isManualRefresh) {
-      const isHeadStableAppend =
-        headId !== null && prevMeta.headId === headId && realBoardArticles.length > prevMeta.count;
-      const needsInitialTopUp =
-        isHeadStableAppend &&
-        prevMeta.count < BOARD_CATEGORY_INITIAL_MIN_SAMPLE &&
-        !hasUserScrolledBoardRef.current;
-      if (!needsInitialTopUp) return;
-      const incremental = realBoardArticles.slice(prevMeta.count);
-      const tailId = realBoardArticles[realBoardArticles.length - 1]?.id ?? '';
-      const toppedUp = recordBoardCategories(board, incremental, {
-        applyVisitDecay: false,
-        force: true,
-        batchSig: `${headId ?? ''}:${tailId}:${realBoardArticles.length}`,
-      });
-      commitLock(toppedUp, realBoardArticles.length);
-      return;
-    }
-
-    const recorded = recordBoardCategories(board, realBoardArticles, {
-      applyVisitDecay: true,
-      force: isManualRefresh,
-    });
-    commitLock(recorded, realBoardArticles.length);
-  }, [isHotFeed, requiresOver18, isStaleBoardDuringLoad, loading, error, trimmedActiveQuery, realBoardArticles, board, boardLower]);
-
-  // Evict a remembered/seeded category from localStorage if a silent chip search comes back empty
-  // or with only stale archived posts (> 90 days old), while keeping the current visit chip intact.
-  useEffect(() => {
-    const activeChip = chipCategoryQueryRef.current;
-    if (isHotFeed || requiresOver18 || loading || error || !activeChip) return;
-    if (trimmedActiveQuery !== activeChip.query) return;
-    if (areSearchResultsStaleOrEmpty(articles, undefined, activeChip.category)) {
-      evictRememberedBoardCategory(board, activeChip.category);
-    }
-  }, [isHotFeed, requiresOver18, loading, error, trimmedActiveQuery, articles, board]);
-
-  const baseBoardCategories = useMemo(() => {
-    if (isHotFeed) return [];
-    if (hasLockedBoardCategories && lockedCategories) {
-      return lockedCategories.categories;
-    }
-    if (isStaleBoardDuringLoad) return [];
-    const includeArticles = !trimmedActiveQuery && realBoardArticles.length > 0;
-    const preview = previewBoardCategories(board, realBoardArticles, {
-      includeArticles,
-      applyVisitDecay: includeArticles,
-    });
-    if (preview.length > 0 || includeArticles || realBoardArticles.length === 0) return preview;
-    return previewBoardCategories(board, realBoardArticles);
-  }, [
-    isHotFeed,
-    hasLockedBoardCategories,
-    lockedCategories,
-    isStaleBoardDuringLoad,
-    board,
-    realBoardArticles,
-    trimmedActiveQuery,
-  ]);
-
-  // Always keep an actively selected category chip visible even if it falls outside the top 6.
-  const topCategories = useMemo(() => {
-    if (
-      selectedCategory !== '__all__' &&
-      selectedCategory !== '__boom__' &&
-      selectedCategory !== '__hot30__' &&
-      !baseBoardCategories.some((c) => categoriesMatch(c, selectedCategory))
-    ) {
-      return [...baseBoardCategories, selectedCategory];
-    }
-    return baseBoardCategories;
-  }, [baseBoardCategories, selectedCategory]);
+  // Static curated category list for major high-traffic boards (4–6 tags; empty hides the filter).
+  const displayedCategories = useMemo(
+    () => (isHotFeed || isStaleBoardDuringLoad ? [] : getBoardCategorySeed(board)),
+    [isHotFeed, isStaleBoardDuringLoad, board],
+  );
 
   // Filter hot articles by selected time window (6h / 24h / 72h) instantaneously with 0 extra fetches
   const timeFilteredArticles = useMemo(() => {
@@ -2207,6 +2085,9 @@ export const ArticleList = React.memo(function ArticleList({
       return prev;
     });
     onSearch(next);
+    if (isMobileBoardSearch) {
+      setSearchOpen(false);
+    }
   };
 
   const handleClearSearch = useCallback(() => {
@@ -2229,11 +2110,12 @@ export const ArticleList = React.memo(function ArticleList({
     setSearchOpen(false);
   }, [isHotFeed, onSearch]);
 
-  // Escape closes open search input & clears transient filter (yields to any open overlay/dialog)
+  // Escape closes open inline search input & clears transient filter (yields to any open overlay/dialog)
   useEffect(() => {
     if (
       !isVisible ||
       !searchOpen ||
+      isMobileBoardSearch ||
       actionSheetArticle !== null ||
       reportTarget !== null ||
       pushThresholdSheetOpen
@@ -2257,6 +2139,7 @@ export const ArticleList = React.memo(function ArticleList({
   }, [
     isVisible,
     searchOpen,
+    isMobileBoardSearch,
     actionSheetArticle,
     reportTarget,
     pushThresholdSheetOpen,
@@ -2313,11 +2196,72 @@ export const ArticleList = React.memo(function ArticleList({
     searchOpen ||
     (isReversedBoardList && isPullUpIndicatorVisible);
 
-  const displayedCategories = topCategories;
-
   const revealFilterDock = useCallback(() => {
     filterDockScrollRef.current = createFilterDockScrollState(false);
     setFilterDockScrollHidden(false);
+  }, []);
+
+  const handleOpenMobileSearch = useCallback(() => {
+    revealFilterDock();
+    const trimmed = activeQueryRef.current.trim();
+    const isChipOnlyCat =
+      chipCategoryQueryRef.current !== null && chipCategoryQueryRef.current.query === trimmed;
+    const exactRec = parseRecommendThreshold(trimmed);
+    const isChipOnlyRec =
+      exactRec !== null && (exactRec === 100 || exactRec === pushThreshold);
+    setSearchInput(isChipOnlyCat || isChipOnlyRec ? '' : activeQueryRef.current);
+    flushSync(() => {
+      setSearchOpen(true);
+    });
+    searchInputRef.current?.focus({ preventScroll: true });
+  }, [pushThreshold, revealFilterDock]);
+
+  const handleSelectMobileSearchRecommend = useCallback(
+    (threshold: number) => {
+      searchInputRef.current?.blur();
+      if (threshold === 100) {
+        handleToggleRecommendChip('__boom__', 100);
+      } else if (threshold === pushThreshold) {
+        handleToggleRecommendChip('__hot30__', pushThreshold);
+      } else if (parseRecommendThreshold(activeQueryRef.current.trim()) === threshold) {
+        handleClearSearch();
+      } else {
+        const nextQuery = `recommend:${threshold}`;
+        chipCategoryQueryRef.current = null;
+        chipRecommendQueryRef.current = null;
+        suppressAutoOpenSearchForQueryRef.current = null;
+        setSelectedCategory('__all__');
+        setSearchInput(nextQuery);
+        onSearch(nextQuery);
+      }
+      setSearchOpen(false);
+    },
+    [pushThreshold, handleToggleRecommendChip, handleClearSearch, onSearch],
+  );
+
+  const handleSelectMobileSearchCategory = useCallback(
+    (cat: string) => {
+      searchInputRef.current?.blur();
+      handleSelectCategoryChip(cat);
+      setSearchOpen(false);
+    },
+    [handleSelectCategoryChip],
+  );
+
+  const handleClearMobileSearchDraft = useCallback(() => {
+    setSearchInput('');
+    searchInputRef.current?.focus({ preventScroll: true });
+  }, []);
+
+  const handleInsertMobileSearchPrefix = useCallback((prefix: string) => {
+    flushSync(() => {
+      setSearchInput(prefix);
+    });
+    const el = searchInputRef.current;
+    if (el) {
+      el.focus({ preventScroll: true });
+      el.setSelectionRange(prefix.length, prefix.length);
+    }
   }, []);
 
   useLayoutEffect(() => {
@@ -2408,33 +2352,87 @@ export const ArticleList = React.memo(function ArticleList({
     !isHotFeed &&
     chipCategoryQueryRef.current !== null &&
     trimmedActiveQuery === chipCategoryQueryRef.current.query;
+  const isExactChipRecommendQuery =
+    exactRecommendThreshold !== null &&
+    ((selectedCategory === '__boom__' && exactRecommendThreshold === 100) ||
+      (selectedCategory === '__hot30__' && exactRecommendThreshold === pushThreshold));
+  const isCustomSelectedCategory =
+    selectedCategory !== '__all__' &&
+    selectedCategory !== '__boom__' &&
+    selectedCategory !== '__hot30__';
+  const mobileSearchPillBadge: {
+    label: string;
+    tone: 'cat' | 'amber' | 'query';
+  } | null = (() => {
+    if (isHotFeed) return null;
+    if (isExactChipCategoryQuery || isCustomSelectedCategory) {
+      return { label: `[${selectedCategory}]`, tone: 'cat' };
+    }
+    if (trimmedActiveQuery && !isExactChipRecommendQuery) {
+      if (exactRecommendThreshold !== null) {
+        return { label: `${exactRecommendThreshold}推+`, tone: 'amber' };
+      }
+      if (isThreadSearchQuery(trimmedActiveQuery)) {
+        const subject = trimmedActiveQuery.slice('thread:'.length).trim();
+        return { label: subject ? `同標題：${subject}` : '同標題', tone: 'query' };
+      }
+      const stripped =
+        selectedCategory === '__boom__' || selectedCategory === '__hot30__'
+          ? withRecommendQuery(trimmedActiveQuery, null)?.trim() || trimmedActiveQuery
+          : trimmedActiveQuery;
+      return { label: stripped, tone: 'query' };
+    }
+    return null;
+  })();
+  const handleClearMobileSearchPill = useCallback(() => {
+    if (mobileSearchPillBadge?.tone === 'cat') {
+      if (isExactChipCategoryQuery || !trimmedActiveQuery) {
+        handleSelectAllCategory();
+      } else {
+        setSelectedCategory('__all__');
+      }
+      return;
+    }
+    handleClearSearch();
+  }, [
+    mobileSearchPillBadge?.tone,
+    isExactChipCategoryQuery,
+    trimmedActiveQuery,
+    handleSelectAllCategory,
+    handleClearSearch,
+  ]);
   const showActiveQueryBadge =
     !isHotFeed &&
     Boolean(activeQuery) &&
-    !(
-      !searchOpen &&
-      (isExactChipCategoryQuery ||
-        (exactRecommendThreshold !== null &&
-          ((selectedCategory === '__boom__' && exactRecommendThreshold === 100) ||
-            (selectedCategory === '__hot30__' && exactRecommendThreshold === pushThreshold))))
-    );
+    !(isMobileBoardSearch && showBoardCategoryStrip) &&
+    !(!searchOpen && (isExactChipCategoryQuery || isExactChipRecommendQuery));
   const collapsedFilterBadge =
     showBoardCategoryStrip &&
     filterDockScrollHidden &&
     !isFeedLoadingForDock &&
     !isDockAwaitingEntrance &&
     !searchOpen &&
-    !showActiveQueryBadge &&
-    selectedCategory !== '__all__'
+    !showActiveQueryBadge
       ? selectedCategory === '__boom__'
         ? { label: '爆', tone: 'bg-rose-500/15 text-rose-400', isBoom: true }
         : selectedCategory === '__hot30__'
           ? { label: `${pushThreshold}推+`, tone: 'bg-amber-500/15 text-amber-400', isBoom: false }
-          : {
-              label: selectedCategory,
-              tone: 'bg-[var(--accent-soft)] text-[var(--accent-strong)]',
-              isBoom: false,
-            }
+          : isCustomSelectedCategory
+            ? {
+                label: selectedCategory,
+                tone: 'bg-[var(--accent-soft)] text-[var(--accent-strong)]',
+                isBoom: false,
+              }
+            : mobileSearchPillBadge
+              ? {
+                  label: mobileSearchPillBadge.label,
+                  tone:
+                    mobileSearchPillBadge.tone === 'amber'
+                      ? 'bg-amber-500/15 text-amber-400'
+                      : 'bg-[var(--accent-soft)] text-[var(--accent-strong)]',
+                  isBoom: false,
+                }
+              : null
       : null;
 
   const hotTimeWindowLabel = hotTimeWindow === '6h' ? '6h' : hotTimeWindow === '24h' ? '24h' : '3天';
@@ -2592,7 +2590,9 @@ export const ArticleList = React.memo(function ArticleList({
               onClick={() => setSearchOpen((v) => !v)}
               title={isHotFeed ? '過濾熱門文章標題或看板' : '搜尋看板文章'}
               aria-label={isHotFeed ? '過濾熱門文章' : '搜尋看板文章'}
-              className={`flex h-9 w-9 items-center justify-center rounded-xl transition active:scale-95 hover:bg-[var(--bg-hover)] ${
+              className={`${
+                isHotFeed ? 'flex' : 'hidden md:flex'
+              } h-9 w-9 items-center justify-center rounded-xl transition active:scale-95 hover:bg-[var(--bg-hover)] ${
                 searchOpen || activeQuery || localHotFilter
                   ? 'bg-[var(--accent-soft)] text-[var(--accent-strong)]'
                   : 'text-[var(--text-secondary)]'
@@ -2695,8 +2695,8 @@ export const ArticleList = React.memo(function ArticleList({
           </div>
         )}
 
-        {/* Collapsible Native PTT Search Bar (or Instant Local Filter in Hot Feed) */}
-        {searchOpen && (
+        {/* Collapsible Native PTT Search Bar (Desktop/Tablet or Instant Local Filter in Hot Feed) */}
+        {searchOpen && !isMobileBoardSearch && (
           <form onSubmit={handleSubmitSearch} className="minptt-preview-in border-t border-[var(--border-subtle)] px-3 py-2">
             <div className="flex items-center gap-1.5">
               <div className="relative flex-1">
@@ -2804,15 +2804,16 @@ export const ArticleList = React.memo(function ArticleList({
 
       </div>
 
-      {/* Instant Category & Popularity Filter Chips (Regular Board):
-          Single DOM node — floating frosted-glass capsule at bottom on mobile (< md) with gentle
-          scroll-to-hide for one-handed reach; normal flat header bar below title on tablet/desktop (>= md). */}
+      {/* Instant Search & Popularity Dock (Regular Board):
+          Single DOM node — on mobile (< md), a zero-horizontal-scroll split floating dock
+          (search trigger pill + 爆 / N推+ companion pill; static categories live inside the
+          expanded `BoardSearchSheet`). Promoted to a flat header bar on tablet/desktop (>= md). */}
       {showBoardCategoryStrip && (
         <div
           data-testid="board-category-dock"
           data-dock-hidden={isFilterDockHidden ? 'true' : 'false'}
           data-has-bottom-nav={hasBottomNav ? 'true' : 'false'}
-          className={`board-filter-dock pointer-events-none absolute inset-x-0 bottom-0 z-10 px-2.5 pt-5 md:pointer-events-auto md:static md:inset-auto md:z-auto md:shrink-0 md:border-b md:border-[var(--border-subtle)] md:bg-[var(--bg-surface)]/95 md:p-0 md:backdrop-blur-md ${
+          className={`board-filter-dock pointer-events-none absolute inset-x-0 bottom-0 z-10 px-2.5 pt-6 md:pointer-events-auto md:static md:inset-auto md:z-auto md:shrink-0 md:border-b md:border-[var(--border-subtle)] md:bg-[var(--bg-surface)]/95 md:p-0 md:backdrop-blur-md ${
             hasBottomNav
               ? 'pb-2'
               : 'pb-[max(0.5rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))]'
@@ -2820,7 +2821,7 @@ export const ArticleList = React.memo(function ArticleList({
         >
           <div
             data-no-swipe="true"
-            className={`board-filter-capsule mx-auto w-fit max-w-full overflow-hidden rounded-full border border-[var(--border-strong)]/80 bg-[var(--bg-surface)]/88 p-1 shadow-[var(--filter-capsule-shadow)] backdrop-blur-md md:pointer-events-auto md:mx-0 md:w-full md:rounded-none md:border-0 md:bg-transparent md:p-0 md:shadow-none md:backdrop-blur-none ${
+            className={`board-filter-capsule w-full md:pointer-events-auto ${
               isFilterDockHidden ? 'pointer-events-none' : 'pointer-events-auto'
             }`}
           >
@@ -2828,12 +2829,61 @@ export const ArticleList = React.memo(function ArticleList({
               ref={categoryStripRef}
               data-testid="board-category-strip"
               onScroll={syncCategoryStripFade}
-              className="no-scrollbar flex items-center gap-1 overflow-x-auto overflow-y-hidden overscroll-x-contain text-[0.6875rem] md:gap-1.5 md:px-3 md:py-2"
+              className="no-scrollbar flex w-full items-center gap-1.5 text-[0.6875rem] md:overflow-x-auto md:overflow-y-hidden md:overscroll-x-contain md:px-3 md:py-2"
             >
+              {/* Mobile Bottom Search & Category Trigger Pill (< md) */}
+              <div
+                className={`flex min-h-[2.5rem] min-w-0 flex-1 items-center rounded-full border bg-[var(--bg-surface)]/88 p-1 shadow-[var(--filter-capsule-shadow)] backdrop-blur-md transition-colors md:hidden ${
+                  mobileSearchPillBadge
+                    ? 'border-[var(--accent)]/50'
+                    : 'border-[var(--border-strong)]/80'
+                }`}
+              >
+                <button
+                  type="button"
+                  data-testid="board-mobile-search-trigger"
+                  aria-label="開啟看板搜尋與篩選"
+                  onClick={handleOpenMobileSearch}
+                  className="flex min-h-[2rem] min-w-0 flex-1 items-center gap-1.5 rounded-full pr-1.5 pl-2 text-left text-xs font-medium text-[var(--text-muted)] transition active:scale-[0.99]"
+                >
+                  <Search
+                    className={`h-3.5 w-3.5 shrink-0 ${
+                      mobileSearchPillBadge ? 'text-[var(--accent-strong)]' : ''
+                    }`}
+                  />
+                  {mobileSearchPillBadge ? (
+                    <span
+                      className={`inline-flex max-w-full min-w-0 items-center truncate rounded-full px-2 py-0.5 text-[0.6875rem] font-semibold ${
+                        mobileSearchPillBadge.tone === 'amber'
+                          ? 'bg-amber-500/15 text-amber-400'
+                          : 'bg-[var(--accent-soft)] text-[var(--accent-strong)]'
+                      }`}
+                    >
+                      <span className="truncate">{mobileSearchPillBadge.label}</span>
+                    </span>
+                  ) : (
+                    <span className="truncate">
+                      {displayedCategories.length > 0 ? '搜尋或分類…' : '搜尋文章…'}
+                    </span>
+                  )}
+                </button>
+                {mobileSearchPillBadge && (
+                  <button
+                    type="button"
+                    data-testid="board-mobile-search-clear"
+                    aria-label="清除篩選"
+                    onClick={handleClearMobileSearchPill}
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--bg-elevated)] text-[var(--text-secondary)] transition hover:text-[var(--text-primary)] active:scale-95"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+
               <button
                 type="button"
                 onClick={handleSelectAllCategory}
-                className={`inline-flex min-h-[2rem] shrink-0 items-center rounded-full px-2.5 py-1 font-medium transition-[background-color,color,opacity] md:min-h-[2.125rem] md:px-3 md:py-1.5 ${
+                className={`hidden min-h-[2.125rem] shrink-0 items-center rounded-full px-3 py-1.5 font-medium transition-[background-color,color,opacity] md:inline-flex ${
                   selectedCategory === '__all__'
                     ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
                     : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -2841,64 +2891,77 @@ export const ArticleList = React.memo(function ArticleList({
               >
                 全部
               </button>
-              <button
-                type="button"
-                aria-pressed={selectedCategory === '__boom__'}
-                onClick={() => handleToggleRecommendChip('__boom__', 100)}
-                className={`inline-flex min-h-[2rem] shrink-0 items-center gap-0.5 rounded-full px-2.5 py-1 font-medium transition-[background-color,color,opacity] md:min-h-[2.125rem] md:px-3 md:py-1.5 ${
-                  selectedCategory === '__boom__'
-                    ? 'bg-rose-600 text-white'
-                    : 'bg-[var(--bg-elevated)] text-rose-400 hover:bg-rose-500/15'
-                }`}
-              >
-                <Flame className="h-3 w-3" />
-                爆
-              </button>
-              <div
-                className={`inline-flex min-h-[2rem] shrink-0 items-center overflow-hidden rounded-full transition-[background-color,color] md:min-h-[2.125rem] ${
-                  selectedCategory === '__hot30__'
-                    ? 'bg-amber-500 text-[var(--accent-fg)]'
-                    : 'bg-[var(--bg-elevated)] text-amber-400'
-                }`}
-              >
+
+              {/* Heat Companion Pill (grouped frosted pill on < md, flat separate pills on >= md) */}
+              <div className="flex min-h-[2.5rem] shrink-0 items-center gap-0.5 rounded-full border border-[var(--border-strong)]/80 bg-[var(--bg-surface)]/88 p-1 shadow-[var(--filter-capsule-shadow)] backdrop-blur-md md:min-h-0 md:gap-1.5 md:rounded-none md:border-0 md:bg-transparent md:p-0 md:shadow-none md:backdrop-blur-none">
                 <button
                   type="button"
-                  data-testid="board-push-threshold-pill"
-                  aria-pressed={selectedCategory === '__hot30__'}
-                  onClick={() => handleToggleRecommendChip('__hot30__', pushThreshold)}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    setPushThresholdSheetOpen(true);
-                  }}
-                  className={`inline-flex min-h-[2rem] items-center py-1 pl-2.5 pr-1.5 font-medium transition-[background-color,color,filter] md:min-h-[2.125rem] md:py-1.5 md:pl-3 ${
-                    selectedCategory === '__hot30__' ? 'hover:brightness-95' : 'hover:bg-amber-500/15'
+                  aria-pressed={selectedCategory === '__boom__'}
+                  onClick={() => handleToggleRecommendChip('__boom__', 100)}
+                  className={`inline-flex min-h-[2rem] shrink-0 items-center gap-0.5 rounded-full px-2.5 py-1 font-medium transition-[background-color,color,opacity] md:min-h-[2.125rem] md:px-3 md:py-1.5 ${
+                    selectedCategory === '__boom__'
+                      ? 'bg-rose-600 text-white'
+                      : 'bg-transparent text-rose-400 hover:bg-rose-500/15 md:bg-[var(--bg-elevated)]'
                   }`}
                 >
-                  {pushThreshold}推+
+                  <Flame className="h-3 w-3" />
+                  爆
                 </button>
-                <button
-                  type="button"
-                  data-testid="board-push-threshold-trigger"
-                  aria-label={`調整 ${board} 推數篩選門檻`}
-                  aria-haspopup="dialog"
-                  title="自訂此板推數門檻"
-                  onClick={() => setPushThresholdSheetOpen(true)}
-                  className={`inline-flex min-h-[2rem] items-center justify-center border-l py-1 pl-1 pr-2 transition-[background-color,color,filter] md:min-h-[2.125rem] md:py-1.5 ${
+                <span
+                  aria-hidden="true"
+                  className={`h-3.5 w-px shrink-0 bg-[var(--border-strong)]/70 transition-opacity md:hidden ${
+                    selectedCategory === '__boom__' || selectedCategory === '__hot30__'
+                      ? 'opacity-0'
+                      : 'opacity-100'
+                  }`}
+                />
+                <div
+                  className={`inline-flex min-h-[2rem] shrink-0 items-center overflow-hidden rounded-full transition-[background-color,color] md:min-h-[2.125rem] ${
                     selectedCategory === '__hot30__'
-                      ? 'border-current/20 hover:brightness-95'
-                      : 'border-amber-500/20 hover:bg-amber-500/15'
+                      ? 'bg-amber-500 text-[var(--accent-fg)]'
+                      : 'bg-transparent text-amber-400 md:bg-[var(--bg-elevated)]'
                   }`}
                 >
-                  <ChevronUp className="h-3 w-3 opacity-80 md:hidden" aria-hidden="true" />
-                  <ChevronDown className="hidden h-3 w-3 opacity-80 md:block" aria-hidden="true" />
-                </button>
+                  <button
+                    type="button"
+                    data-testid="board-push-threshold-pill"
+                    aria-pressed={selectedCategory === '__hot30__'}
+                    onClick={() => handleToggleRecommendChip('__hot30__', pushThreshold)}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      setPushThresholdSheetOpen(true);
+                    }}
+                    className={`inline-flex min-h-[2rem] items-center py-1 pr-1.5 pl-2.5 font-medium transition-[background-color,color,filter] md:min-h-[2.125rem] md:py-1.5 md:pl-3 ${
+                      selectedCategory === '__hot30__' ? 'hover:brightness-95' : 'hover:bg-amber-500/15'
+                    }`}
+                  >
+                    {pushThreshold}推+
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="board-push-threshold-trigger"
+                    aria-label={`調整 ${board} 推數篩選門檻`}
+                    aria-haspopup="dialog"
+                    title="自訂此板推數門檻"
+                    onClick={() => setPushThresholdSheetOpen(true)}
+                    className={`inline-flex min-h-[2rem] items-center justify-center border-l py-1 pr-2 pl-1 transition-[background-color,color,filter] md:min-h-[2.125rem] md:py-1.5 ${
+                      selectedCategory === '__hot30__'
+                        ? 'border-current/20 hover:brightness-95'
+                        : 'border-amber-500/20 hover:bg-amber-500/15'
+                    }`}
+                  >
+                    <ChevronUp className="h-3 w-3 opacity-80 md:hidden" aria-hidden="true" />
+                    <ChevronDown className="hidden h-3 w-3 opacity-80 md:block" aria-hidden="true" />
+                  </button>
+                </div>
               </div>
+
               {displayedCategories.map((cat) => (
                 <button
                   key={cat}
                   type="button"
                   onClick={() => handleSelectCategoryChip(cat)}
-                  className={`inline-flex min-h-[2rem] shrink-0 items-center rounded-full px-2.5 py-1 font-medium transition-[background-color,color,opacity] md:min-h-[2.125rem] md:px-3 md:py-1.5 ${
+                  className={`hidden min-h-[2.125rem] shrink-0 items-center rounded-full px-3 py-1.5 font-medium transition-[background-color,color,opacity] md:inline-flex ${
                     categoriesMatch(selectedCategory, cat)
                       ? 'bg-[var(--text-primary)] text-[var(--bg-app)]'
                       : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -3002,19 +3065,6 @@ export const ArticleList = React.memo(function ArticleList({
               pendingAutoFillAnchorRef.current = null;
             }
             onScrollTopChange?.(st);
-            if (
-              !isHotFeed &&
-              isVisible &&
-              !hasUserScrolledBoardRef.current &&
-              (!isReversedBoardList || reversedInitialSettledKeyRef.current === scrollKey)
-            ) {
-              const distFromNewest = isReversedBoardList
-                ? Math.max(0, el.scrollHeight - el.clientHeight - st)
-                : st;
-              if (distFromNewest > 24) {
-                hasUserScrolledBoardRef.current = true;
-              }
-            }
             if (
               showBoardCategoryStrip &&
               isVisible &&
@@ -3633,6 +3683,45 @@ export const ArticleList = React.memo(function ArticleList({
 
       {/* Standalone toast fallback when rendered outside app-level ToastProvider */}
       <ToastHost standaloneScope={toastScope} extraBottomOffset={showBoardCategoryStrip} />
+
+      {/* Mobile Bottom Board Search & Category Sheet (< md) */}
+      {isVisible && isMobileBoardSearch && searchOpen && (
+        <BoardSearchSheet
+          board={board}
+          isVisible={isVisible}
+          value={searchInput}
+          onChange={setSearchInput}
+          onSubmit={handleSubmitSearch}
+          onClose={() => {
+            searchInputRef.current?.blur();
+            setSearchOpen(false);
+          }}
+          onClearDraft={handleClearMobileSearchDraft}
+          onInsertPrefix={handleInsertMobileSearchPrefix}
+          inputRef={searchInputRef}
+          pushThreshold={pushThreshold}
+          selectedCategory={selectedCategory}
+          activeRecommendThreshold={exactRecommendThreshold}
+          categories={displayedCategories}
+          onSelectRecommend={handleSelectMobileSearchRecommend}
+          onSelectCategory={handleSelectMobileSearchCategory}
+          parsedJump={
+            parsedSearchJump && parsedSearchJump.board && onJumpToArticle
+              ? { board: parsedSearchJump.board, aid: parsedSearchJump.aid }
+              : null
+          }
+          onJumpSubmit={
+            parsedSearchJump && parsedSearchJump.board && onJumpToArticle
+              ? () => {
+                  searchInputRef.current?.blur();
+                  onJumpToArticle(parsedSearchJump.board!, parsedSearchJump.articleId);
+                  setSearchInput('');
+                  setSearchOpen(false);
+                }
+              : undefined
+          }
+        />
+      )}
 
       {/* Per-Board Custom Push Threshold Sheet (#56) */}
       {isVisible && !isHotFeed && pushThresholdSheetOpen && (

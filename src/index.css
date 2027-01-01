@@ -41,7 +41,7 @@
   --skeleton-base: #151d2b;
   --skeleton-highlight: rgba(148, 163, 184, 0.14);
   --loading-card-shadow: 0 10px 30px rgba(0, 0, 0, 0.36);
-  --filter-dock-scrim: linear-gradient(to top, rgba(11, 15, 23, 0.95) 0%, rgba(11, 15, 23, 0.7) 52%, rgba(11, 15, 23, 0) 100%);
+  --filter-dock-scrim: linear-gradient(to top, #0b0f17 0%, rgba(11, 15, 23, 0.96) 56%, rgba(11, 15, 23, 0.65) 76%, rgba(11, 15, 23, 0) 100%);
   --filter-capsule-shadow: 0 8px 24px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.06);
   --ansi-f0: #64748b;
   --ansi-f1: #e06c75;
@@ -106,7 +106,7 @@
   --skeleton-base: #111318;
   --skeleton-highlight: rgba(255, 255, 255, 0.085);
   --loading-card-shadow: 0 10px 30px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.06);
-  --filter-dock-scrim: linear-gradient(to top, rgba(0, 0, 0, 0.98) 0%, rgba(0, 0, 0, 0.76) 52%, rgba(0, 0, 0, 0) 100%);
+  --filter-dock-scrim: linear-gradient(to top, #000000 0%, rgba(0, 0, 0, 0.98) 58%, rgba(0, 0, 0, 0.72) 78%, rgba(0, 0, 0, 0) 100%);
   --filter-capsule-shadow: 0 8px 24px rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(255, 255, 255, 0.1);
   --ansi-f0: #71717a;
   --ansi-f1: #e06c75;
@@ -171,7 +171,7 @@
   --skeleton-base: #e5eaf1;
   --skeleton-highlight: rgba(255, 255, 255, 0.8);
   --loading-card-shadow: 0 10px 28px rgba(15, 23, 42, 0.1);
-  --filter-dock-scrim: linear-gradient(to top, rgba(244, 246, 250, 0.97) 0%, rgba(244, 246, 250, 0.76) 52%, rgba(244, 246, 250, 0) 100%);
+  --filter-dock-scrim: linear-gradient(to top, #f4f6fa 0%, rgba(244, 246, 250, 0.97) 58%, rgba(244, 246, 250, 0.72) 78%, rgba(244, 246, 250, 0) 100%);
   --filter-capsule-shadow: 0 8px 22px rgba(15, 23, 42, 0.15), 0 0 0 1px rgba(15, 23, 42, 0.06);
   --ansi-f0: #475569;
   --ansi-f1: #b91c1c;

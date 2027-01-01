@@ -16,7 +16,7 @@ import {
 } from './articleListUtils';
 import { areHotGroupedSectionPropsEqual, type HotGroupedSectionProps } from './HotGroupedSection';
 import { articleIdToAid } from '../../../shared/aid';
-import { clearAllBackHandlers } from '../../lib/backButton';
+import { clearAllBackHandlers, dispatchBackButton } from '../../lib/backButton';
 
 const mocks = vi.hoisted(() => ({
   bbsSnapshot: {
@@ -1778,94 +1778,33 @@ describe('ArticleList filters, search presets, #AID/URL jump, Escape, Over-18 & 
     }
   });
 
-  it('locks category chips per visit across pagination, refreshes on manual reload, and silently searches & evicts missing/stale remembered chips', () => {
+  it('uses static hot-board category lists only (hides categories on unlisted boards) and silently searches absent seeded chips', () => {
     const getChipLabels = (container: HTMLElement) =>
       Array.from(
         container.querySelectorAll<HTMLButtonElement>('[data-testid="board-category-strip"] button'),
       )
+        .filter((b) => b.dataset.testid !== 'board-mobile-search-trigger' && b.dataset.testid !== 'board-mobile-search-clear')
         .map((b) => b.textContent?.trim() || '')
         .filter((t) => t && t !== '全部' && t !== '爆' && !t.endsWith('推+'));
 
-    // 1. Seeded first visit on an unseeded board with >= 12 articles locks chips on entry
-    const page1 = Array.from({ length: 12 }, (_, i) =>
+    // 1. Unlisted board hides category chips completely (even across refreshes/pagination)
+    const unlistedArticles = Array.from({ length: 12 }, (_, i) =>
       makeArticle({
         id: `M.${1798761100 - i}.A.001`,
-        board: 'LockBoard',
+        board: 'UnlistedSmallBoard',
         category: i < 8 ? '閒聊' : '情報',
         title: `[${i < 8 ? '閒聊' : '情報'}] 第 ${i} 篇`,
       }),
     );
-    const onRefresh = vi.fn();
-    const view = renderWithStore(
-      <ArticleList {...makeDefaultProps({ board: 'LockBoard', articles: page1, onRefresh })} />,
+    const unlistedView = renderWithStore(
+      <ArticleList {...makeDefaultProps({ board: 'UnlistedSmallBoard', articles: unlistedArticles })} />,
     );
-    expect(getChipLabels(view.container)).toEqual(['閒聊', '情報']);
+    expect(getChipLabels(unlistedView.container)).toEqual([]);
+    expect(window.localStorage.getItem('minptt_board_categories_v1')).toBeNull();
+    unlistedView.unmount();
 
-    // Paginating older articles with brand-new dominant categories must NOT add or reorder chips
-    const page2 = Array.from({ length: 15 }, (_, i) =>
-      makeArticle({
-        id: `M.${1798760900 - i}.A.001`,
-        board: 'LockBoard',
-        category: '新分類',
-        title: `[新分類] 舊頁 ${i}`,
-      }),
-    );
-    view.rerender(
-      <ArticleList
-        {...makeDefaultProps({ board: 'LockBoard', articles: [...page1, ...page2], onRefresh })}
-      />,
-    );
-    expect(getChipLabels(view.container)).toEqual(['閒聊', '情報']);
-
-    // Explicit manual refresh updates & re-locks when fresh articles arrive
-    const refreshBtn = view.container.querySelector<HTMLButtonElement>(
-      'button[aria-label="重新整理文章列表"]',
-    )!;
-    act(() => refreshBtn.click());
-    expect(onRefresh).toHaveBeenCalledTimes(1);
-    const refreshed = Array.from({ length: 12 }, (_, i) =>
-      makeArticle({
-        id: `M.${1798762000 - i}.A.001`,
-        board: 'LockBoard',
-        category: i < 9 ? '討論' : '閒聊',
-        title: `[${i < 9 ? '討論' : '閒聊'}] 刷新 ${i}`,
-      }),
-    );
-    view.rerender(
-      <ArticleList
-        {...makeDefaultProps({ board: 'LockBoard', articles: refreshed, loading: false, onRefresh })}
-      />,
-    );
-    // Decayed 閒聊 (8 * 0.8 + 3 = 9.4) stays #1, newly dominant 討論 (9) becomes #2, 情報 (3.2) #3
-    expect(getChipLabels(view.container)).toEqual(['閒聊', '討論', '情報']);
-    view.unmount();
-
-    // 2. Short initial page (< 12) performs a one-time top-up before user scroll
-    const shortPage1 = [
-      makeArticle({ id: 'M.1798761500.A.001', board: 'ShortBoard', category: '開箱', title: '[開箱] 1' }),
-      makeArticle({ id: 'M.1798761499.A.001', board: 'ShortBoard', category: '開箱', title: '[開箱] 2' }),
-    ];
-    const shortView = renderWithStore(
-      <ArticleList {...makeDefaultProps({ board: 'ShortBoard', articles: shortPage1 })} />,
-    );
-    expect(getChipLabels(shortView.container)).toEqual(['開箱']);
-    const shortTopUp = Array.from({ length: 10 }, (_, i) =>
-      makeArticle({
-        id: `M.${1798761400 - i}.A.001`,
-        board: 'ShortBoard',
-        category: '心得',
-        title: `[心得] 補頁 ${i}`,
-      }),
-    );
-    shortView.rerender(
-      <ArticleList
-        {...makeDefaultProps({ board: 'ShortBoard', articles: [...shortPage1, ...shortTopUp] })}
-      />,
-    );
-    expect(getChipLabels(shortView.container)).toEqual(['心得', '開箱']);
-    shortView.unmount();
-
-    // 3. Seeded board chip absent from page 1 triggers silent search & evicts on 0 results
+    // 2. Seeded board shows its static curated chips; tapping a present chip filters locally,
+    //    while tapping an absent chip silently searches without opening the search bar.
     const onSearch = vi.fn();
     const gossipArticles = Array.from({ length: 12 }, (_, i) =>
       makeArticle({
@@ -1878,9 +1817,8 @@ describe('ArticleList filters, search presets, #AID/URL jump, Escape, Over-18 & 
     const gView = renderWithStore(
       <ArticleList {...makeDefaultProps({ board: 'Gossiping', articles: gossipArticles, onSearch })} />,
     );
-    expect(getChipLabels(gView.container)).toContain('協尋');
+    expect(getChipLabels(gView.container)).toEqual(['問卦', '新聞', '爆卦', '協尋']);
 
-    // Tapping locally present 問卦 does NOT trigger onSearch
     const findBtn = (label: string) =>
       Array.from(
         gView.container.querySelectorAll<HTMLButtonElement>('[data-testid="board-category-strip"] button'),
@@ -1888,7 +1826,7 @@ describe('ArticleList filters, search presets, #AID/URL jump, Escape, Over-18 & 
     act(() => findBtn('問卦').click());
     expect(onSearch).not.toHaveBeenCalled();
 
-    // Tapping seeded-only 協尋 silently issues [協尋] without opening search bar
+    // Tapping absent seeded 協尋 silently issues [協尋] without opening search bar
     act(() => findBtn('協尋').click());
     expect(onSearch).toHaveBeenLastCalledWith('[協尋]');
     gView.rerender(
@@ -1912,13 +1850,155 @@ describe('ArticleList filters, search presets, #AID/URL jump, Escape, Over-18 & 
     act(() => findBtn('爆').click());
     expect(onSearch).toHaveBeenLastCalledWith('recommend:100');
     gView.unmount();
+  });
 
-    // Next fresh visit confirms 協尋 was evicted from localStorage and is NOT re-seeded
-    const gView2 = renderWithStore(
-      <ArticleList {...makeDefaultProps({ board: 'Gossiping', articles: gossipArticles, onSearch })} />,
-    );
-    expect(getChipLabels(gView2.container)).not.toContain('協尋');
-    gView2.unmount();
+  it('renders mobile bottom search trigger pill & BoardSearchSheet (Option A) with static categories and non-destructive dismiss', () => {
+    const origMatchMedia = window.matchMedia;
+    window.matchMedia = ((query: string) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    })) as typeof window.matchMedia;
+    try {
+      const onSearch = vi.fn();
+      const stockArticles = [
+        makeArticle({ id: 'M.1798761800.A.001', board: 'Stock', category: '新聞', title: '[新聞] 測試' }),
+      ];
+      // 1. Seeded board trigger says 搜尋或分類… and header search icon is md-only
+      const view = renderWithStore(
+        <ArticleList {...makeDefaultProps({ board: 'Stock', articles: stockArticles, onSearch })} />,
+      );
+      const headerSearch = view.container.querySelector<HTMLButtonElement>(
+        'button[aria-label="搜尋看板文章"]',
+      )!;
+      expect(headerSearch.className).toContain('hidden');
+      expect(headerSearch.className).toContain('md:flex');
+
+      const trigger = view.container.querySelector<HTMLButtonElement>(
+        '[data-testid="board-mobile-search-trigger"]',
+      )!;
+      expect(trigger).not.toBeNull();
+      expect(trigger.textContent).toContain('搜尋或分類…');
+      expect(view.container.querySelector('[data-testid="board-search-sheet"]')).toBeNull();
+
+      // 2. Tapping trigger opens BoardSearchSheet with static Stock categories and focuses input
+      act(() => trigger.click());
+      const sheet = view.container.querySelector<HTMLElement>('[data-testid="board-search-sheet"]')!;
+      expect(sheet).not.toBeNull();
+      expect(sheet.querySelector('[data-testid="board-search-sheet-categories"]')?.textContent).toContain('標的');
+      const sheetInput = sheet.querySelector<HTMLInputElement>('input')!;
+      expect(document.activeElement).toBe(sheetInput);
+
+      // 3. Clicking author: populates prefix and keeps sheet open
+      const authorBtn = Array.from(sheet.querySelectorAll('button')).find(
+        (b) => b.textContent?.trim() === 'author:',
+      )!;
+      act(() => authorBtn.click());
+      expect(sheetInput.value).toBe('author:');
+      expect(view.container.querySelector('[data-testid="board-search-sheet"]')).not.toBeNull();
+
+      // 4. Submitting a query calls onSearch and closes the modal sheet
+      act(() => setNativeInputValue(sheetInput, '台積電'));
+      act(() => {
+        sheetInput.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      });
+      expect(onSearch).toHaveBeenLastCalledWith('台積電');
+      expect(view.container.querySelector('[data-testid="board-search-sheet"]')).toBeNull();
+
+      // 5. Active query renders on the bottom pill with a clear button (no duplicate header 搜: badge)
+      view.rerender(
+        <ArticleList
+          {...makeDefaultProps({ board: 'Stock', articles: stockArticles, activeQuery: '台積電', onSearch })}
+        />,
+      );
+      expect(view.container.querySelector('[data-testid="board-mobile-search-trigger"]')?.textContent).toContain('台積電');
+      expect(view.container.querySelector('h1')?.textContent).not.toContain('搜:');
+
+      // 6. Re-opening & dismissing via Android back preserves the active filter
+      onSearch.mockClear();
+      act(() => {
+        view.container.querySelector<HTMLButtonElement>('[data-testid="board-mobile-search-trigger"]')!.click();
+      });
+      expect(view.container.querySelector('[data-testid="board-search-sheet"]')).not.toBeNull();
+      act(() => {
+        dispatchBackButton();
+      });
+      expect(view.container.querySelector('[data-testid="board-search-sheet"]')).toBeNull();
+      expect(onSearch).not.toHaveBeenCalled();
+
+      // 7. Tapping the clear × button clears the active query
+      act(() => {
+        view.container.querySelector<HTMLButtonElement>('[data-testid="board-mobile-search-clear"]')!.click();
+      });
+      expect(onSearch).toHaveBeenLastCalledWith('');
+
+      // 8. Selecting a category inside the sheet triggers silent search & closes sheet
+      view.rerender(
+        <ArticleList
+          {...makeDefaultProps({ board: 'Stock', articles: stockArticles, activeQuery: '', onSearch })}
+        />,
+      );
+      act(() => {
+        view.container.querySelector<HTMLButtonElement>('[data-testid="board-mobile-search-trigger"]')!.click();
+      });
+      const targetCatBtn = Array.from(
+        view.container.querySelectorAll<HTMLButtonElement>('[data-testid="board-search-sheet-categories"] button'),
+      ).find((b) => b.textContent?.trim() === '標的')!;
+      act(() => targetCatBtn.click());
+      expect(onSearch).toHaveBeenLastCalledWith('[標的]');
+      expect(view.container.querySelector('[data-testid="board-search-sheet"]')).toBeNull();
+
+      // 9. Selecting 50推+ inside sheet calls recommend:50 & shows amber tag on pill
+      act(() => {
+        view.container.querySelector<HTMLButtonElement>('[data-testid="board-mobile-search-trigger"]')!.click();
+      });
+      const p50Btn = Array.from(
+        view.container.querySelectorAll<HTMLButtonElement>('[data-testid="board-search-sheet"] button'),
+      ).find((b) => b.textContent?.trim() === '50推+')!;
+      act(() => p50Btn.click());
+      expect(onSearch).toHaveBeenLastCalledWith('recommend:50');
+      view.rerender(
+        <ArticleList
+          {...makeDefaultProps({ board: 'Stock', articles: stockArticles, activeQuery: 'recommend:50', onSearch })}
+        />,
+      );
+      expect(view.container.querySelector('[data-testid="board-mobile-search-trigger"]')?.textContent).toContain('50推+');
+      view.unmount();
+
+      // 10. Unlisted board hides categories section in sheet & shows 搜尋文章… placeholder
+      const unlistedView = renderWithStore(
+        <ArticleList {...makeDefaultProps({ board: 'UnlistedSmallBoard', articles: stockArticles, onSearch })} />,
+      );
+      const unlistedTrigger = unlistedView.container.querySelector<HTMLButtonElement>(
+        '[data-testid="board-mobile-search-trigger"]',
+      )!;
+      expect(unlistedTrigger.textContent).toContain('搜尋文章…');
+      act(() => unlistedTrigger.click());
+      expect(unlistedView.container.querySelector('[data-testid="board-search-sheet-categories"]')).toBeNull();
+      unlistedView.unmount();
+
+      // 11. External activeQuery (e.g. thread:) does NOT auto-open modal sheet on mobile
+      const threadView = renderWithStore(
+        <ArticleList
+          {...makeDefaultProps({
+            board: 'Stock',
+            articles: stockArticles,
+            activeQuery: 'thread:某測試串',
+            onSearch,
+          })}
+        />,
+      );
+      expect(threadView.container.querySelector('[data-testid="board-search-sheet"]')).toBeNull();
+      expect(threadView.container.querySelector('[data-testid="board-mobile-search-trigger"]')?.textContent).toContain('同標題：某測試串');
+      threadView.unmount();
+    } finally {
+      window.matchMedia = origMatchMedia;
+    }
   });
 
   it('keeps floating capsule anchored across same-board chip reloads, cached board switches, reversed prepend compensation, and SWR head rollovers', () => {
@@ -1944,6 +2024,7 @@ describe('ArticleList filters, search presets, #AID/URL jump, Escape, Over-18 & 
       Array.from(
         view.container.querySelectorAll<HTMLButtonElement>('[data-testid="board-category-strip"] button'),
       )
+        .filter((b) => b.dataset.testid !== 'board-mobile-search-trigger' && b.dataset.testid !== 'board-mobile-search-clear')
         .map((b) => b.textContent?.trim() || '')
         .filter((t) => t && t !== '全部' && t !== '爆' && !t.endsWith('推+'));
     const initialLabels = getChipLabels();

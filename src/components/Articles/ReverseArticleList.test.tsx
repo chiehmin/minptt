@@ -1144,8 +1144,8 @@ describe('Reverse Article List (classic PTT bottom-newest order)', () => {
     const onLoadMore = vi.fn();
     const page1 = Array.from({ length: 14 }, (_, idx) =>
       makeArticle(20 - idx, {
-        category: idx === 0 ? '討論' : '新聞',
-        title: idx === 0 ? '[討論] 唯一討論' : `[新聞] 新聞 #${20 - idx}`,
+        category: idx === 0 ? '爆卦' : '新聞',
+        title: idx === 0 ? '[爆卦] 唯一爆卦' : `[新聞] 新聞 #${20 - idx}`,
       }),
     );
 
@@ -1161,9 +1161,9 @@ describe('Reverse Article List (classic PTT bottom-newest order)', () => {
     );
     expect(onLoadMore).toHaveBeenCalledTimes(0);
 
-    // Filter to 討論 (only 1 visible article) -> auto-fill #1 fires
+    // Filter to 爆卦 (only 1 visible article) -> auto-fill #1 fires
     const discussBtn = Array.from(view.container.querySelectorAll('button')).find(
-      (b) => b.textContent?.trim() === '討論',
+      (b) => b.textContent?.trim() === '爆卦',
     );
     expect(discussBtn).toBeTruthy();
     setScrollMetrics(scrollEl, { scrollHeight: 120, clientHeight: 600 });

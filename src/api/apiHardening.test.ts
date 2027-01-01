@@ -51,7 +51,6 @@ import {
 } from '../lib/boardUnreadPrefetch';
 import { clearDemoSnapshotCacheForTests, loadDemoSnapshot } from '../lib/demoSnapshot';
 import { trackedThreadsStore } from '../lib/trackedThreadsStore';
-import { previewBoardCategories, recordBoardCategories } from '../lib/boardCategoryMemory';
 import { installKeyboardInsetSync } from '../lib/keyboardInset';
 
 function makeOkRes(url: string, body: string, status = 200): PttHttpResponse {
@@ -504,18 +503,7 @@ describe('v0.5.18 API, parser, cache & store hardening', () => {
     expect(deps.fetchDetail).toHaveBeenCalledTimes(1);
   });
 
-  it('does not poison boardCategoryMemory cache on storage failure and preserves keyboardInset baseline on focusout before resize', () => {
-    const spy = vi.spyOn(memStorage, 'setItem').mockImplementation(() => {
-      throw new DOMException('QuotaExceededError', 'QuotaExceededError');
-    });
-    const articles = Array.from({ length: 15 }, (_, i) => ({
-      ...makeSummary('QuotaBoard', `M.${i}.A.001`, `[新聞] item ${i}`),
-      category: '新聞',
-    }));
-    recordBoardCategories('QuotaBoard', articles, { now: Date.now() });
-    spy.mockRestore();
-    expect(previewBoardCategories('QuotaBoard', [])).toEqual([]);
-
+  it('preserves keyboardInset baseline on focusout before resize', () => {
     vi.useFakeTimers();
     const listeners = new Map<string, Set<() => void>>();
     const vv = {

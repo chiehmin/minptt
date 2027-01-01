@@ -5,10 +5,13 @@ import {
   BellOff,
   Bookmark,
   CheckCheck,
+  CornerDownRight,
   Flag,
+  Flame,
   Layers,
   Loader2,
   Pencil,
+  Search,
   Share2,
   Trash2,
   User,
@@ -41,7 +44,7 @@ import { resolveTrackedOwnerKey } from '../../lib/trackedThreads';
 import { trackedThreadsStore, useTrackedThread } from '../../lib/trackedThreadsStore';
 import { shareArticleNative } from '../../native/pttNative';
 import { useSheetSwipeDismiss } from '../../hooks/useSheetSwipeDismiss';
-import { resolveDeletableArticleAid } from './articleListUtils';
+import { categoriesMatch, resolveDeletableArticleAid } from './articleListUtils';
 
 export interface ArticleActionSheetProps {
   article: ArticleSummary;
@@ -637,6 +640,221 @@ export function PushThresholdSheet({
             恢復此板預設（{DEFAULT_BOARD_PUSH_THRESHOLD}推+）
           </button>
         )}
+    </BottomSheet>
+  );
+}
+
+export interface BoardSearchSheetProps {
+  board: string;
+  isVisible: boolean;
+  value: string;
+  onChange: (next: string) => void;
+  onSubmit: (e: React.FormEvent) => void;
+  onClose: () => void;
+  onClearDraft: () => void;
+  onInsertPrefix: (prefix: string) => void;
+  inputRef: React.RefObject<HTMLInputElement | null>;
+  pushThreshold: number;
+  selectedCategory: string;
+  activeRecommendThreshold: number | null;
+  categories: readonly string[];
+  onSelectRecommend: (threshold: number) => void;
+  onSelectCategory: (cat: string) => void;
+  parsedJump?: { board: string; aid: string } | null;
+  onJumpSubmit?: () => void;
+}
+
+export function BoardSearchSheet({
+  board,
+  isVisible,
+  value,
+  onChange,
+  onSubmit,
+  onClose,
+  onClearDraft,
+  onInsertPrefix,
+  inputRef,
+  pushThreshold,
+  selectedCategory,
+  activeRecommendThreshold,
+  categories,
+  onSelectRecommend,
+  onSelectCategory,
+  parsedJump,
+  onJumpSubmit,
+}: BoardSearchSheetProps) {
+  const sheetSwipe = useSheetSwipeDismiss({
+    enabled: isVisible,
+    onClose,
+  });
+
+  useBackHandler(isVisible, onClose);
+
+  useEffect(() => {
+    if (!isVisible) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isVisible, onClose]);
+
+  const recommendPresets = Array.from(new Set([100, 50, pushThreshold, 20])).sort((a, b) => b - a);
+  const hasDraft = value.length > 0;
+  const hasTrimmedDraft = value.trim().length > 0;
+
+  return (
+    <BottomSheet
+      testId="board-search-sheet"
+      ariaLabel={`搜尋 ${board} 文章與分類`}
+      onClose={onClose}
+      swipe={sheetSwipe}
+      flush
+      maxWidthClass="max-w-none"
+      backdropClassName="bg-black/55 backdrop-blur-xs"
+      overlayClassName="sm:items-end sm:p-0"
+      panelClassName="sm:rounded-t-3xl sm:rounded-b-none sm:border-x-0 sm:border-b-0 sm:pb-sheet-safe!"
+      grabberClassName="sm:flex"
+    >
+      <div
+        {...sheetSwipe.handleProps}
+        className="min-h-0 flex-1 overflow-y-auto px-4 pt-0.5 pb-2.5"
+      >
+        <div>
+          <div className="mb-1.5 flex items-center justify-between text-[0.6875rem] font-semibold text-[var(--text-muted)]">
+            <span>推數與快捷</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {recommendPresets.map((threshold) => {
+              const isBoom = threshold === 100;
+              const isActive =
+                activeRecommendThreshold === threshold ||
+                (isBoom && selectedCategory === '__boom__') ||
+                (threshold === pushThreshold && selectedCategory === '__hot30__');
+              return (
+                <button
+                  key={threshold}
+                  type="button"
+                  aria-pressed={isActive}
+                  onClick={() => onSelectRecommend(threshold)}
+                  className={`inline-flex min-h-[2rem] items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-semibold transition active:scale-95 ${
+                    isBoom
+                      ? isActive
+                        ? 'border-rose-600 bg-rose-600 text-white'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-rose-400 hover:bg-rose-500/15'
+                      : isActive
+                        ? 'border-amber-500 bg-amber-500 text-[var(--accent-fg)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-amber-400 hover:bg-amber-500/15'
+                  }`}
+                >
+                  {isBoom && <Flame className="h-3 w-3 shrink-0" />}
+                  {isBoom ? '爆 100+' : `${threshold}推+`}
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              onClick={() => onInsertPrefix('author:')}
+              className="font-mono-num inline-flex min-h-[2rem] items-center rounded-lg border border-[var(--border-subtle)] bg-transparent px-2.5 py-1 text-[0.6875rem] font-semibold text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] active:scale-95"
+            >
+              author:
+            </button>
+          </div>
+        </div>
+
+        {categories.length > 0 && (
+          <div data-testid="board-search-sheet-categories" className="mt-3">
+            <div className="mb-1.5 flex items-center justify-between text-[0.6875rem] font-semibold text-[var(--text-muted)]">
+              <span>{board} 分類</span>
+              <span className="font-normal opacity-80">常用分類</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {categories.map((cat) => {
+                const isActive = categoriesMatch(selectedCategory, cat);
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    aria-pressed={isActive}
+                    onClick={() => onSelectCategory(cat)}
+                    className={`inline-flex min-h-[2rem] items-center rounded-full border px-2.5 py-1 text-xs font-semibold transition active:scale-95 ${
+                      isActive
+                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-strong)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {cat}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {parsedJump && onJumpSubmit && (
+          <button
+            type="button"
+            onClick={onJumpSubmit}
+            className="mt-3 flex min-h-[2.375rem] w-full items-center justify-between gap-2 rounded-xl border border-emerald-500/35 bg-[var(--accent-soft)] px-3 py-2 text-left text-xs font-semibold text-[var(--accent-strong)] transition active:scale-[0.99] hover:brightness-110"
+          >
+            <span className="flex min-w-0 items-center gap-1.5 truncate">
+              <CornerDownRight className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">
+                直達文章：{parsedJump.board} · {parsedJump.aid}
+              </span>
+            </span>
+            <span className="font-mono-num shrink-0 text-[0.6875rem] opacity-80">開啟 ↵</span>
+          </button>
+        )}
+      </div>
+
+      <form
+        onSubmit={onSubmit}
+        className="flex shrink-0 items-center gap-1.5 border-t border-[var(--border-subtle)] px-3 py-2.5"
+      >
+        <div className="relative min-w-0 flex-1">
+          <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
+          <input
+            ref={inputRef}
+            type="text"
+            enterKeyHint="search"
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+            autoFocus={isVisible}
+            placeholder={`搜尋 ${board} 標題、author:ID、#AID…`}
+            className="h-10 w-full rounded-full border-[1.5px] border-[var(--accent)] bg-[var(--bg-app)] pr-9 pl-9 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+          />
+          {hasDraft && (
+            <button
+              type="button"
+              onClick={onClearDraft}
+              aria-label="清空搜尋輸入"
+              className="absolute top-1/2 right-1.5 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full bg-[var(--bg-elevated)] text-[var(--text-muted)] transition hover:text-[var(--text-primary)]"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          )}
+        </div>
+        {hasTrimmedDraft ? (
+          <button
+            type="submit"
+            className="h-10 shrink-0 rounded-full bg-[var(--accent)] px-3.5 text-xs font-bold text-[var(--accent-fg)] transition hover:brightness-110 active:scale-95"
+          >
+            搜尋
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={onClose}
+            className="h-10 shrink-0 rounded-full px-2.5 text-xs font-semibold text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          >
+            取消
+          </button>
+        )}
+      </form>
     </BottomSheet>
   );
 }

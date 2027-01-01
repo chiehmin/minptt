@@ -418,13 +418,12 @@ describe('Issue #26 hardening (ArticleList, ErrorBoundary, UpdateBanner)', () =>
     view.unmount();
   });
 
-  it('keeps selectedCategory chip visible even when it falls outside the top 6 categories', () => {
-    const categories = ['問卦', '新聞', '爆卦', '心得', '討論', '情報', '稀有'];
-    const initial = categories.map((cat, idx) =>
-      makeArticle(idx + 1, { category: cat, title: `[${cat}] #${idx}` }),
-    );
-    // Give '稀有' 2 items initially so it appears in top 6
-    initial.push(makeArticle(10, { category: '稀有', title: '[稀有] #10' }));
+  it('keeps selected static category chip visible even when reloaded articles contain zero matches', () => {
+    const initial = [
+      makeArticle(1, { category: '協尋', title: '[協尋] #1' }),
+      makeArticle(2, { category: '問卦', title: '[問卦] #2' }),
+      makeArticle(3, { category: '新聞', title: '[新聞] #3' }),
+    ];
 
     const view = mount(
       <AppStoreProvider>
@@ -433,17 +432,17 @@ describe('Issue #26 hardening (ArticleList, ErrorBoundary, UpdateBanner)', () =>
     );
     const strip = view.container.querySelector('[data-testid="board-category-strip"]')!;
     const rareBtn = Array.from(strip.querySelectorAll('button')).find(
-      (b) => b.textContent?.trim() === '稀有',
+      (b) => b.textContent?.trim() === '協尋',
     )!;
     expect(rareBtn).toBeTruthy();
     act(() => {
       rareBtn.click();
     });
 
-    // Reload with 6 other categories having 3 items each, pushing '稀有' (0 items) outside top 6
+    // Reload with 18 articles of other categories (0 '協尋' rows); static chip must remain visible
     const nextArticles: ArticleSummary[] = [];
     let seq = 1;
-    for (const cat of categories.slice(0, 6)) {
+    for (const cat of ['問卦', '新聞', '心得', '討論', '情報', '閒聊']) {
       for (let k = 0; k < 3; k++) {
         nextArticles.push(makeArticle(seq++, { category: cat, title: `[${cat}] #${seq}` }));
       }
@@ -456,7 +455,7 @@ describe('Issue #26 hardening (ArticleList, ErrorBoundary, UpdateBanner)', () =>
     const updatedStrip = view.container.querySelector('[data-testid="board-category-strip"]')!;
     expect(
       Array.from(updatedStrip.querySelectorAll('button')).some(
-        (b) => b.textContent?.trim() === '稀有',
+        (b) => b.textContent?.trim() === '協尋',
       ),
     ).toBe(true);
     view.unmount();
@@ -632,7 +631,7 @@ describe('Issue #26 hardening (ArticleList, ErrorBoundary, UpdateBanner)', () =>
       const onLoadMore = vi.fn();
       // Only 1 matching rare article -> unfilled viewport in normal mode
       const page1 = [
-        makeArticle(1, { category: '稀有', title: '[稀有] 第一篇' }),
+        makeArticle(1, { category: '協尋', title: '[協尋] 第一篇' }),
         ...Array.from({ length: 10 }, (_, i) =>
           makeArticle(i + 2, { category: '問卦', title: `[問卦] 其他 #${i}` }),
         ),
@@ -660,7 +659,7 @@ describe('Issue #26 hardening (ArticleList, ErrorBoundary, UpdateBanner)', () =>
 
       const strip = view.container.querySelector('[data-testid="board-category-strip"]')!;
       const rareBtn = Array.from(strip.querySelectorAll('button')).find(
-        (b) => b.textContent?.trim() === '稀有',
+        (b) => b.textContent?.trim() === '協尋',
       )!;
       act(() => {
         rareBtn.click();

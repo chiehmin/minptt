@@ -446,3 +446,42 @@ export function getHorizontalFadeClass(
   if (atRight) return 'chip-strip-fade-left';
   return 'chip-strip-fade-both';
 }
+
+/** Case-insensitive category label equality (e.g. `Live` vs `LIVE`). */
+export function categoriesMatch(
+  a: string | null | undefined,
+  b: string | null | undefined,
+): boolean {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  return a.trim().toLowerCase() === b.trim().toLowerCase();
+}
+
+/**
+ * Builds the `www.ptt.cc` board search query for a silent category chip click.
+ * Uses an unclosed prefix (`[BOX`) for classic 3-letter ASCII categories or categories observed
+ * with padded brackets (`[BOX ]`) because `extractTitleParts` trims whitespace inside `[...]`,
+ * while `www.ptt.cc/bbs/.../search?q=[BOX]` misses padded `[BOX ]` titles. CJK and all other
+ * categories keep the closing `]` so short tags like `[問]` never collide with `[問卦]`.
+ */
+export function buildCategorySearchQuery(
+  category: string,
+  articles?: ReadonlyArray<Pick<ArticleSummary, 'title' | 'isDeleted'>>,
+): string {
+  const trimmed = category.trim();
+  if (!trimmed) return '';
+  const targetLower = trimmed.toLowerCase();
+  if (articles && articles.length > 0) {
+    for (const a of articles) {
+      if (a.isDeleted || typeof a.title !== 'string') continue;
+      const withoutPrefix = a.title.trim().replace(/^(?:(?:Re|Fw|R)\s*:\s*)+/i, '');
+      const m = /^\[([^\]]{1,12})\]/.exec(withoutPrefix);
+      if (m && m[1].trim().toLowerCase() === targetLower && m[1] !== m[1].trim()) {
+        return `[${trimmed}`;
+      }
+    }
+  }
+  if (/^[A-Za-z]{3}$/.test(trimmed)) {
+    return `[${trimmed}`;
+  }
+  return `[${trimmed}]`;
+}

@@ -50,8 +50,8 @@ export const EXCLUDED_SEED_BOARDS = new Set([
   'watchforsale',
 ]);
 
-// Moderator/system categories omitted from everyday quick-filter seeds.
-export const EXCLUDED_SEED_CATEGORIES = new Set(['公告', '置底', '水桶']);
+// Moderator/system and low-signal catch-all categories omitted from quick-filter seeds.
+export const EXCLUDED_SEED_CATEGORIES = new Set(['公告', '置底', '水桶', '其他']);
 
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
@@ -185,16 +185,12 @@ export function formatSeedsFile(rows, updatedAt) {
       `  ['${escapeSingleQuoted(board)}', [${cats.map((c) => `'${escapeSingleQuoted(c)}'`).join(', ')}]],`,
   );
   return `/**
- * Initial curated category seeds for major high-traffic PTT boards (Option 3).
+ * Curated static category filter lists for major high-traffic PTT boards (4–6 high-signal tags).
  *
- * IMPORTANT: These entries are used strictly as initial low-weight seeds when a board has no
- * persisted entry in \`boardCategoryMemory.ts\` yet (or when an infrequent visitor returns after
- * long inactivity / a newer release). They are NOT hardcoded permanently — once a user visits a
- * board, real observed articles plus visit/time decay and stale-search eviction take over so
- * renamed or retired board categories fade out automatically without an app update.
- *
- * Boards whose \`[category]\` token encodes dynamic metadata (e.g. \`HardwareSale\`'s \`[賣/台北/皆可]\`)
- * are intentionally omitted so they rely on observed categories.
+ * Used directly by \`ArticleList\` (inside the mobile bottom search sheet and the desktop top strip)
+ * without runtime \`localStorage\` collection or decay. Unlisted boards and boards whose \`[category]\`
+ * token encodes dynamic metadata (e.g. \`HardwareSale\`'s \`[賣/台北/皆可]\`) are intentionally omitted
+ * and hide the category filter section.
  *
  * Refreshed before releases via \`npm run categories:sync\` (stateless www.ptt.cc HTTPS, 0 BBS logins).
  */

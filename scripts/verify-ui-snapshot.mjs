@@ -2214,17 +2214,49 @@ async function main() {
         `(() => {
           const strips = document.querySelectorAll('[data-testid="board-category-strip"]').length;
           const capsule = document.querySelector('[data-testid="board-category-dock"] .board-filter-capsule');
+          const searchTrigger = document.querySelector('[data-testid="board-mobile-search-trigger"]');
+          const headerSearch = document.querySelector('button[aria-label="搜尋看板文章"]');
+          const headerSearchVisible = headerSearch ? getComputedStyle(headerSearch).display !== 'none' : false;
           const scroller = document.querySelector('[data-testid="article-list-scroll"]');
           return {
             strips,
             noSwipe: capsule?.getAttribute('data-no-swipe'),
+            hasSearchTrigger: Boolean(searchTrigger),
+            searchTriggerText: searchTrigger?.textContent?.trim() ?? '',
+            headerSearchVisible,
             overflowPx: scroller ? scroller.scrollHeight - scroller.clientHeight : 0,
           };
         })()`,
       );
       assert(dockInfo.strips === 1, `Expected 1 board-category-strip DOM node, got ${dockInfo.strips}`);
       assert(dockInfo.noSwipe === 'true', `Expected data-no-swipe="true" on capsule, got ${dockInfo.noSwipe}`);
+      assert(dockInfo.hasSearchTrigger, 'Expected mobile board-mobile-search-trigger pill in bottom dock');
+      assert(!dockInfo.headerSearchVisible, 'Expected top-right board search icon hidden on mobile (< md)');
       await saveShot(cdp, opts.outDir, 'mobile-board-dock-visible-dark.png');
+
+      // Open & dismiss the mobile bottom search sheet (verifies static C_Chat categories & clean close)
+      await clickSelector(cdp, '[data-testid="board-mobile-search-trigger"]');
+      await waitUntil(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="board-search-sheet"]'))`,
+        3_000,
+        'board search sheet open',
+      );
+      const sheetCats = await evalJs(
+        cdp,
+        `Boolean(document.querySelector('[data-testid="board-search-sheet-categories"]'))`,
+      );
+      assert(sheetCats, 'Expected C_Chat static categories inside mobile board-search-sheet');
+      await delay(180);
+      await saveShot(cdp, opts.outDir, 'mobile-board-search-sheet-dark.png');
+      await clickButtonByText(cdp, '[data-testid="board-search-sheet"]', '取消');
+      await waitUntil(
+        cdp,
+        `!document.querySelector('[data-testid="board-search-sheet"]')`,
+        3_000,
+        'board search sheet closed',
+      );
+      await delay(150);
 
       if (dockInfo.overflowPx >= 80) {
         await clickButtonByText(cdp, '[data-testid="board-category-strip"]', '爆');
@@ -2244,7 +2276,7 @@ async function main() {
           })()`,
         );
         if (filteredOverflow < 80) {
-          await clickButtonByText(cdp, '[data-testid="board-category-strip"]', '全部');
+          await clickButtonByText(cdp, '[data-testid="board-category-strip"]', '爆');
           await delay(150);
         }
         await evalJs(
@@ -2290,8 +2322,10 @@ async function main() {
           3_000,
           'board category dock revealed',
         );
-        await clickButtonByText(cdp, '[data-testid="board-category-strip"]', '全部');
-        await delay(120);
+        if (filteredOverflow >= 80) {
+          await clickButtonByText(cdp, '[data-testid="board-category-strip"]', '爆');
+          await delay(120);
+        }
       }
       await navigateHash(cdp, '#/_hot');
       await delay(150);

@@ -1475,6 +1475,11 @@ describe('Bottom sheets, modals & UI audit regression tests', () => {
     expect(
       container.querySelector('[data-testid="settings-ptt-last-connected"]')?.textContent,
     ).toContain('上次連線：3 小時前');
+    const switchCard = container.querySelector('[data-testid="settings-switch-accounts"]')!;
+    const dailyRow = container.querySelector('[data-testid="settings-daily-auto-login-row"]')!;
+    expect(switchCard).not.toBeNull();
+    expect(dailyRow).not.toBeNull();
+    expect(switchCard.compareDocumentPosition(dailyRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     const toggleBtn = container.querySelector<HTMLButtonElement>(
       '[data-testid="settings-daily-auto-login-toggle"]',
     )!;

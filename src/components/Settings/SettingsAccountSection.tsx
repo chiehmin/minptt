@@ -284,29 +284,6 @@ export function SettingsAccountSection({
                   ) : null}
                 </div>
 
-                {showDailyAutoLogin && onToggleDailyAutoLogin && (
-                  <div
-                    data-testid="settings-daily-auto-login-row"
-                    onClick={() => onToggleDailyAutoLogin(!dailyAutoLogin)}
-                    className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2.5 transition-[background-color] active:bg-[var(--bg-hover)]"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="text-[0.8125rem] font-semibold leading-snug text-[var(--text-primary)]">
-                        每日首次開啟自動登入
-                      </div>
-                      <div className="mt-0.5 text-[0.6875rem] leading-snug text-[var(--text-muted)]">
-                        每天第一次打開 App 時為目前帳號自動連線一次；當天已推文、看信或手動連線過則不重複。僅於前景執行，開啟兩步驟驗證（2FA）的帳號無法自動完成。
-                      </div>
-                    </div>
-                    <ToggleSwitch
-                      checked={dailyAutoLogin}
-                      ariaLabel="每日首次開啟自動登入"
-                      testId="settings-daily-auto-login-toggle"
-                      onChange={onToggleDailyAutoLogin}
-                    />
-                  </div>
-                )}
-
                 {!demoMode && accountActionError && (
                   <div
                     role="alert"
@@ -437,6 +414,29 @@ export function SettingsAccountSection({
                         )}
                       </div>
                     )}
+                  </div>
+                )}
+
+                {showDailyAutoLogin && onToggleDailyAutoLogin && (
+                  <div
+                    data-testid="settings-daily-auto-login-row"
+                    onClick={() => onToggleDailyAutoLogin(!dailyAutoLogin)}
+                    className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2.5 transition-[background-color] active:bg-[var(--bg-hover)]"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[0.8125rem] font-semibold leading-snug text-[var(--text-primary)]">
+                        每日首次開啟自動登入
+                      </div>
+                      <div className="mt-0.5 text-[0.6875rem] leading-snug text-[var(--text-muted)]">
+                        每天第一次打開 App 時為目前帳號自動連線一次；當天已推文、看信或手動連線過則不重複。僅於前景執行，開啟兩步驟驗證（2FA）的帳號無法自動完成。
+                      </div>
+                    </div>
+                    <ToggleSwitch
+                      checked={dailyAutoLogin}
+                      ariaLabel="每日首次開啟自動登入"
+                      testId="settings-daily-auto-login-toggle"
+                      onChange={onToggleDailyAutoLogin}
+                    />
                   </div>
                 )}
 

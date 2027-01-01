@@ -56,7 +56,7 @@ MinPtt 以單一共享的四分頁導覽模型（`熱門` · `看板` · `信箱
 - **靜態每日 Web Demo（`https://cmwang.dev/minptt/demo/`）**：由 GitHub Actions 定期從 PTT 公開網頁擷取最新快照建置為純靜態站點並部署至 GitHub Pages（含備援快照機制），無需後端中繼即可於瀏覽器體驗熱門文章、主題切換與 80 欄看板模式。
 - **可插拔、商店合規的自我更新模組（`src/lib/update/`）**：
   - 透過編譯期環境變數 `VITE_DISTRIBUTION_CHANNEL=sideload|playstore|appstore|web`（或 `VITE_ENABLE_SELF_UPDATE=false`）決定更新提供者。
-  - 側載版透過 `sideload` 通道檢查新版；`playstore`、`appstore` 與停用旗標皆強制切換至零網路請求的 `noopUpdateProvider` 並隱藏更新橫幅與檢查按鈕，確保上架審查合規。
+  - 手動安裝版透過 `sideload` 通道檢查新版；`playstore`、`appstore` 與停用旗標皆強制切換至零網路請求的 `noopUpdateProvider` 並隱藏更新橫幅與檢查按鈕，確保上架審查合規。
 
 ---
 

@@ -8,7 +8,7 @@
  *
  * Refreshed before releases via `npm run categories:sync` (stateless www.ptt.cc HTTPS, 0 BBS logins).
  */
-export const BOARD_CATEGORY_SEEDS_UPDATED_AT = '2026-12-31';
+export const BOARD_CATEGORY_SEEDS_UPDATED_AT = '2027-01-01';
 
 const RAW_BOARD_CATEGORY_SEEDS: ReadonlyArray<readonly [string, readonly string[]]> = [
   ['Gossiping', ['問卦', '新聞', '爆卦', '協尋']],
@@ -68,6 +68,27 @@ const RAW_BOARD_CATEGORY_SEEDS: ReadonlyArray<readonly [string, readonly string[
   ['Aviation', ['分享', '情報', '問題', '新聞', '討論']],
   ['Railway', ['新聞', '情報', '分享', '問題', '討論']],
   ['MRT', ['新聞', '情報', '問題', '討論', '分享']],
+  ['BaseballXXXX', ['閒聊', '分享', '新聞', '整理']],
+  ['KoreaStar', ['新聞', '閒聊', '情報']],
+  ['Lakers', ['外電', 'BOX', 'LIVE', '閒聊']],
+  ['basketballTW', ['新聞', '討論', '情報']],
+  ['J-PopStation', ['情報', '新聞', 'Live', '心得', '請益']],
+  ['Palmar_Drama', ['霹靂', '金光', '問題', '情報', '新聞']],
+  ['FATE_GO', ['日GO', '台GO', '召喚', '心得', '閒聊', '繁GO']],
+  ['Road_Running', ['新聞', '討論', '心得', '問題', '徵人', 'LIVE']],
+  ['AI', ['閒聊', '分享', '討論', '情報']],
+  ['TaichungBun', ['閒聊', '贈送', '徵求', '交換', '交易']],
+  ['Tainan', ['新聞', '問題', '贈送', '徵求', '交易']],
+  ['Kaohsiung', ['新聞', '問題', '贈送', '交換']],
+  ['miHoYo', ['原神', '崩壞', '絕區', '內鬼', '閒聊']],
+  ['SakaTalk', ['乃木', '坂道', '日向', '活動', 'Live']],
+  ['CFantasy', ['討論', '閒聊', '推薦', '求書', '實況', '原創']],
+  ['MobilePay', ['情報', '閒聊', '新聞', '討論', '請益', '心得']],
+  ['PuzzleDragon', ['情報', '閒聊', '統計', '板友']],
+  ['TypeMoon', ['日GO', 'FGO', '閒聊', '問題', '情報', '翻譯']],
+  ['DMM_GAMES', ['情報', '閒聊', '心得']],
+  ['DIABLO', ['心得', '互動', '交易']],
+  ['PathofExile', ['閒聊', '問題', '心得', '情報']],
 ];
 
 const SEED_MAP = new Map<string, readonly string[]>(

@@ -71,7 +71,7 @@ body:
     id: app_version
     attributes:
       label: MinPtt 版本
-      description: 可於 App 內「設定」頁底查看版本號（Nightly 請附上 build 編號或 commit SHA）。
+      description: 可於 App 內「設定」→「關於 MinPtt」→「目前版本」查看版本號（Nightly 請附上 build 編號或 commit SHA）。
       placeholder: 例如：v0.4.6 或 Nightly #107
     validations:
       required: true

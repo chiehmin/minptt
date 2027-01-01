@@ -518,6 +518,7 @@ export function PushThresholdSheet({
   const [draft, setDraft] = useState(String(value));
   const sheetSwipe = useSheetSwipeDismiss({
     enabled: isVisible,
+    handleOnly: true,
     onClose,
   });
 
@@ -685,6 +686,7 @@ export function BoardSearchSheet({
 }: BoardSearchSheetProps) {
   const sheetSwipe = useSheetSwipeDismiss({
     enabled: isVisible,
+    handleOnly: true,
     onClose,
   });
 
@@ -716,16 +718,16 @@ export function BoardSearchSheet({
       portal
       keyboardMode="lift"
       maxWidthClass="max-w-none"
-      maxHeightClass="max-h-[calc(100%-var(--keyboard-height,0px)-env(safe-area-inset-top,0px)-1.5rem)]"
+      maxHeightClass="max-h-[calc(100%-1.5rem)]"
       backdropClassName="bg-black/55"
-      overlayClassName="sm:items-end sm:p-0"
-      panelClassName="sm:rounded-t-3xl sm:rounded-b-none sm:border-x-0 sm:border-b-0 sm:pb-sheet-safe!"
-      grabberClassName="sm:flex"
     >
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-0.5 pb-2.5">
+      <div ref={sheetSwipe.scrollRef} className="min-h-0 flex-1 overflow-y-auto px-4 pt-0.5 pb-2.5">
         <div>
-          <div className="mb-1.5 flex items-center justify-between text-[0.6875rem] font-semibold text-[var(--text-muted)]">
-            <span>推數與快捷</span>
+          <div className="mb-1.5 flex items-center justify-between gap-2 text-[0.6875rem] font-semibold text-[var(--text-muted)]">
+            <span className="shrink-0">推數與快捷</span>
+            {categories.length === 0 && (
+              <span className="truncate font-normal opacity-80">{board}</span>
+            )}
           </div>
           <div className="flex flex-wrap items-center gap-1 sm:gap-1.5">
             {recommendPresets.map((threshold) => {
@@ -824,8 +826,10 @@ export function BoardSearchSheet({
             enterKeyHint="search"
             value={value}
             onChange={(e) => onChange(e.target.value)}
-            placeholder={`搜尋 ${board}、author:ID 或 #AID`}
-            className="h-10 w-full rounded-full border-[1.5px] border-[var(--accent)] bg-[var(--bg-app)] pr-9 pl-9 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+            placeholder="搜尋標題或 #AID"
+            className={`h-10 w-full rounded-full border-[1.5px] border-[var(--accent)] bg-[var(--bg-app)] pl-9 text-sm text-ellipsis text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none ${
+              hasDraft ? 'pr-10' : 'pr-3.5'
+            }`}
           />
           {hasDraft && (
             <button
@@ -833,9 +837,11 @@ export function BoardSearchSheet({
               onMouseDown={(e) => e.preventDefault()}
               onClick={onClearDraft}
               aria-label="清空搜尋輸入"
-              className="absolute top-1/2 right-1.5 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full bg-[var(--bg-elevated)] text-[var(--text-muted)] transition hover:text-[var(--text-primary)]"
+              className="group absolute top-1/2 right-0 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full text-[var(--text-muted)] transition hover:text-[var(--text-primary)]"
             >
-              <X className="h-3 w-3" />
+              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[var(--bg-elevated)] transition group-active:scale-95">
+                <X className="h-3 w-3" />
+              </span>
             </button>
           )}
         </div>

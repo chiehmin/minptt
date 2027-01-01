@@ -34,7 +34,7 @@ import {
 import { formatRelativeAge } from '../../../shared/hotRank';
 import { getThumbCacheKey, hydrateHotThumbnails } from '../../lib/hotThumbnailHydrator';
 import { useBackHandler } from '../../lib/backButton';
-import { useKeyboardOpen } from '../../lib/keyboardInset';
+import { readKeyboardOpenState, useKeyboardOpen } from '../../lib/keyboardInset';
 import {
   clearCssAnimation,
   EASE_OUT_EXPO,
@@ -78,6 +78,8 @@ import {
   captureTopVisibleArticleAnchor,
   categoriesMatch,
   createFilterDockScrollState,
+  FILTER_DOCK_EDGE_PIN_PX,
+  FILTER_DOCK_MIN_OVERFLOW_PX,
   findArticleRowByKey,
   getArticleThreadKey,
   getHorizontalFadeClass,
@@ -257,17 +259,18 @@ export const ArticleList = React.memo(function ArticleList({
   const isMobileBoardSearch = isCompactViewport && !isHotFeed;
   const isMobileBoardSearchRef = useRef(isMobileBoardSearch);
   isMobileBoardSearchRef.current = isMobileBoardSearch;
-  const isKeyboardOpen = useKeyboardOpen();
+  const isKeyboardTrackingEnabled = isVisible && isMobileBoardSearch;
+  const isKeyboardOpen = useKeyboardOpen(isKeyboardTrackingEnabled);
   const [keyboardClosingHold, setKeyboardClosingHold] = useState(false);
   const wasKeyboardOpenRef = useRef(isKeyboardOpen);
   useEffect(() => {
     const prev = wasKeyboardOpenRef.current;
     wasKeyboardOpenRef.current = isKeyboardOpen;
-    if (isKeyboardOpen) {
+    if (isKeyboardOpen || !isKeyboardTrackingEnabled) {
       setKeyboardClosingHold(false);
       return;
     }
-    if (prev && isMobileBoardSearchRef.current) {
+    if (prev) {
       // On iOS `keyboardWillHide` flips `data-keyboard-open` to false when the slide-down starts
       // (~250ms before the keyboard clears the bottom); hold the dock briefly so it glides in
       // once at the resting bottom instead of flashing mid-air above the dismissing keyboard.
@@ -275,7 +278,7 @@ export const ArticleList = React.memo(function ArticleList({
       const timer = window.setTimeout(() => setKeyboardClosingHold(false), 220);
       return () => window.clearTimeout(timer);
     }
-  }, [isKeyboardOpen]);
+  }, [isKeyboardOpen, isKeyboardTrackingEnabled]);
 
   const exactRecommendThreshold = isHotFeed ? null : parseRecommendThreshold(activeQuery);
   const inlineRecommendThreshold = isHotFeed ? null : parseInlineRecommendThreshold(activeQuery);
@@ -292,6 +295,25 @@ export const ArticleList = React.memo(function ArticleList({
         (exactRecommendThreshold !== 100 && exactRecommendThreshold !== pushThreshold)),
   );
   const [searchInput, setSearchInput] = useState(activeQuery);
+  const searchOpenRef = useRef(searchOpen);
+  searchOpenRef.current = searchOpen;
+  const searchInputValueRef = useRef(searchInput);
+  searchInputValueRef.current = searchInput;
+  const prevCompactViewportRef = useRef(isCompactViewport);
+  useLayoutEffect(() => {
+    const wasCompact = prevCompactViewportRef.current;
+    prevCompactViewportRef.current = isCompactViewport;
+    if (wasCompact === isCompactViewport || isHotFeed) return;
+    if (isCompactViewport) {
+      // Crossing >= 768px -> < 768px must never auto-open the modal BoardSearchSheet over results.
+      searchInputRef.current?.blur();
+      setSearchOpen(false);
+    } else if (searchOpenRef.current && !searchInputValueRef.current.trim()) {
+      // Crossing < 768px -> >= 768px with an empty sheet draft (e.g. opened over a chip filter)
+      // closes instead of leaving an empty inline search bar open.
+      setSearchOpen(false);
+    }
+  }, [isCompactViewport, isHotFeed]);
   const [localHotFilter, setLocalHotFilter] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>(initialSelectedCategory);
   const [hotTimeWindow, setHotTimeWindow] = useState<HotTimeWindow>('24h');
@@ -304,6 +326,40 @@ export const ArticleList = React.memo(function ArticleList({
   const [reportTarget, setReportTarget] = useState<ReportContentTarget | null>(null);
   const [filterDockScrollHidden, setFilterDockScrollHidden] = useState(false);
   const filterDockScrollRef = useRef<FilterDockScrollState>(createFilterDockScrollState(false));
+  const lastRestingReversedScrollRef = useRef<{
+    scrollKey: string;
+    selectedCategory: string;
+    scrollTop: number;
+    wasAtBottom: boolean;
+  } | null>(null);
+  const pendingReversedKeyboardRestoreRef = useRef(false);
+  const recordRestingReversedScroll = useCallback(
+    (
+      el: HTMLDivElement,
+      key: string,
+      category: string,
+      options?: { forceAtBottom?: boolean },
+    ) => {
+      if (options?.forceAtBottom) {
+        lastRestingReversedScrollRef.current = {
+          scrollKey: key,
+          selectedCategory: category,
+          scrollTop: Number.MAX_SAFE_INTEGER,
+          wasAtBottom: true,
+        };
+        return;
+      }
+      if (readKeyboardOpenState() || el.clientHeight <= 0) return;
+      const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+      lastRestingReversedScrollRef.current = {
+        scrollKey: key,
+        selectedCategory: category,
+        scrollTop: el.scrollTop,
+        wasAtBottom: maxScroll - el.scrollTop <= FILTER_DOCK_EDGE_PIN_PX,
+      };
+    },
+    [],
+  );
   const syncFilterDockScrollAnchor = useCallback((scrollTop: number | null) => {
     filterDockScrollRef.current = {
       ...filterDockScrollRef.current,
@@ -1767,6 +1823,7 @@ export const ArticleList = React.memo(function ArticleList({
         feedScrollEl.scrollTop = feedScrollEl.scrollHeight;
         syncFilterDockScrollAnchor(feedScrollEl.scrollTop);
         setScrollPos(scrollKey, feedScrollEl.scrollTop);
+        recordRestingReversedScroll(feedScrollEl, scrollKey, selectedCategory, { forceAtBottom: true });
         pendingPullUpAnchorRef.current = null;
         pendingAutoFillAnchorRef.current = null;
         pendingPrependScrollHeightRef.current = null;
@@ -1796,6 +1853,7 @@ export const ArticleList = React.memo(function ArticleList({
         feedScrollEl.scrollTop = feedScrollEl.scrollHeight;
         syncFilterDockScrollAnchor(feedScrollEl.scrollTop);
         setScrollPos(scrollKey, feedScrollEl.scrollTop);
+        recordRestingReversedScroll(feedScrollEl, scrollKey, selectedCategory, { forceAtBottom: true });
         pendingAutoFillAnchorRef.current = null;
       } else {
         const anchor = reversedAnchorRef.current;
@@ -1809,6 +1867,7 @@ export const ArticleList = React.memo(function ArticleList({
             feedScrollEl.scrollTop = nextScrollTop;
             syncFilterDockScrollAnchor(feedScrollEl.scrollTop);
             setScrollPos(scrollKey, feedScrollEl.scrollTop);
+            recordRestingReversedScroll(feedScrollEl, scrollKey, selectedCategory);
           }
         } else {
           const baseScrollHeight = pendingPrependScrollHeightRef.current ?? prev.scrollHeight;
@@ -1821,6 +1880,7 @@ export const ArticleList = React.memo(function ArticleList({
             feedScrollEl.scrollTop = nextScrollTop;
             syncFilterDockScrollAnchor(feedScrollEl.scrollTop);
             setScrollPos(scrollKey, feedScrollEl.scrollTop);
+            recordRestingReversedScroll(feedScrollEl, scrollKey, selectedCategory);
           }
         }
       }
@@ -1844,20 +1904,25 @@ export const ArticleList = React.memo(function ArticleList({
       const saved = scrollPosMapRef.current.get(scrollKey);
       if (saved !== undefined) {
         feedScrollEl.scrollTop = saved;
+        syncFilterDockScrollAnchor(feedScrollEl.scrollTop);
+        recordRestingReversedScroll(feedScrollEl, scrollKey, selectedCategory);
       } else {
         feedScrollEl.scrollTop = feedScrollEl.scrollHeight;
+        syncFilterDockScrollAnchor(feedScrollEl.scrollTop);
+        recordRestingReversedScroll(feedScrollEl, scrollKey, selectedCategory, { forceAtBottom: true });
       }
-      syncFilterDockScrollAnchor(feedScrollEl.scrollTop);
       reversedInitialSettledKeyRef.current = scrollKey;
     } else if (prev && prev.scrollKey === scrollKey && prev.selectedCategory !== selectedCategory) {
       feedScrollEl.scrollTop = feedScrollEl.scrollHeight;
       syncFilterDockScrollAnchor(feedScrollEl.scrollTop);
       setScrollPos(scrollKey, feedScrollEl.scrollTop);
+      recordRestingReversedScroll(feedScrollEl, scrollKey, selectedCategory, { forceAtBottom: true });
     } else if (prev && !prev.wasVisible) {
       const saved = scrollPosMapRef.current.get(scrollKey);
       if (saved !== undefined) {
         feedScrollEl.scrollTop = saved;
         syncFilterDockScrollAnchor(feedScrollEl.scrollTop);
+        recordRestingReversedScroll(feedScrollEl, scrollKey, selectedCategory);
       }
     }
 
@@ -1889,6 +1954,48 @@ export const ArticleList = React.memo(function ArticleList({
     loading,
     loadingMore,
     syncFilterDockScrollAnchor,
+    recordRestingReversedScroll,
+  ]);
+
+  // On fixed-height viewports (native iOS), hiding `mobile-bottom-nav` while `data-keyboard-open`
+  // is true grows `clientHeight` and causes the browser to clamp a bottom-pinned reversed list's
+  // `scrollTop` upward; restore the pre-keyboard resting bottom/offset once the keyboard closes.
+  useLayoutEffect(() => {
+    if (!isReversedBoardList || !isVisible || !feedScrollEl) {
+      pendingReversedKeyboardRestoreRef.current = false;
+      return;
+    }
+    if (isKeyboardOpen) {
+      pendingReversedKeyboardRestoreRef.current = true;
+      return;
+    }
+    if (!pendingReversedKeyboardRestoreRef.current) return;
+    pendingReversedKeyboardRestoreRef.current = false;
+    const saved = lastRestingReversedScrollRef.current;
+    if (
+      saved &&
+      saved.scrollKey === scrollKey &&
+      saved.selectedCategory === selectedCategory &&
+      reversedInitialSettledKeyRef.current === scrollKey &&
+      feedScrollEl.clientHeight > 0
+    ) {
+      const maxScroll = Math.max(0, feedScrollEl.scrollHeight - feedScrollEl.clientHeight);
+      const target = saved.wasAtBottom ? maxScroll : Math.min(maxScroll, saved.scrollTop);
+      if (feedScrollEl.scrollTop < target - 1) {
+        feedScrollEl.scrollTop = target;
+        syncFilterDockScrollAnchor(feedScrollEl.scrollTop);
+        setScrollPos(scrollKey, feedScrollEl.scrollTop);
+      }
+    }
+  }, [
+    isReversedBoardList,
+    isVisible,
+    feedScrollEl,
+    isKeyboardOpen,
+    scrollKey,
+    selectedCategory,
+    syncFilterDockScrollAnchor,
+    setScrollPos,
   ]);
 
   // Scroll newly expanded bottom pinned announcements into view in reversed mode
@@ -2089,11 +2196,17 @@ export const ArticleList = React.memo(function ArticleList({
       return;
     }
     if (isHotFeed) return;
+    const next = searchInput.trim();
+    if (isMobileBoardSearch && !next) {
+      // Match the visible `取消` button inside BoardSearchSheet: pressing Enter/Search with an
+      // empty draft dismisses without wiping an active `爆` / `N推+` / category chip filter.
+      setSearchOpen(false);
+      return;
+    }
     const hadChipCat = chipCategoryQueryRef.current?.category ?? null;
     chipRecommendQueryRef.current = null;
     chipCategoryQueryRef.current = null;
     suppressAutoOpenSearchForQueryRef.current = null;
-    const next = searchInput.trim();
     const inlineRec = parseInlineRecommendThreshold(next);
     setSelectedCategory((prev) => {
       if (prev === hadChipCat) return '__all__';
@@ -2240,18 +2353,35 @@ export const ArticleList = React.memo(function ArticleList({
   const handleSelectMobileSearchRecommend = useCallback(
     (threshold: number) => {
       searchInputRef.current?.blur();
-      if (threshold === 100) {
+      const trimmed = activeQueryRef.current.trim();
+      const isActiveChipCat =
+        chipCategoryQueryRef.current !== null && chipCategoryQueryRef.current.query === trimmed;
+      if (parseInlineRecommendThreshold(trimmed) === threshold) {
+        const stripped = withRecommendQuery(trimmed, null)?.trim() ?? '';
+        if (!stripped) {
+          handleClearSearch();
+        } else {
+          chipRecommendQueryRef.current = null;
+          suppressAutoOpenSearchForQueryRef.current = stripped;
+          setSearchInput(stripped);
+          setSelectedCategory((prev) =>
+            prev === '__boom__' || prev === '__hot30__' ? '__all__' : prev,
+          );
+          onSearch(stripped);
+        }
+      } else if (threshold === 100) {
         handleToggleRecommendChip('__boom__', 100);
       } else if (threshold === pushThreshold) {
         handleToggleRecommendChip('__hot30__', pushThreshold);
-      } else if (parseRecommendThreshold(activeQueryRef.current.trim()) === threshold) {
-        handleClearSearch();
       } else {
-        const nextQuery = `recommend:${threshold}`;
+        const baseQuery = isActiveChipCat ? '' : trimmed;
+        const nextQuery = withRecommendQuery(baseQuery, threshold) ?? `recommend:${threshold}`;
         chipCategoryQueryRef.current = null;
         chipRecommendQueryRef.current = null;
         suppressAutoOpenSearchForQueryRef.current = null;
-        setSelectedCategory('__all__');
+        setSelectedCategory((prev) =>
+          isActiveChipCat || prev === '__boom__' || prev === '__hot30__' ? '__all__' : prev,
+        );
         setSearchInput(nextQuery);
         onSearch(nextQuery);
       }
@@ -2273,6 +2403,31 @@ export const ArticleList = React.memo(function ArticleList({
     setSearchInput('');
     searchInputRef.current?.focus({ preventScroll: true });
   }, []);
+
+  const handleCloseMobileSearch = useCallback(() => {
+    searchInputRef.current?.blur();
+    setSearchOpen(false);
+  }, []);
+
+  const mobileParsedJump = useMemo(
+    () =>
+      parsedSearchJump && parsedSearchJump.board && onJumpToArticle
+        ? {
+            board: parsedSearchJump.board,
+            aid: parsedSearchJump.aid,
+            articleId: parsedSearchJump.articleId,
+          }
+        : null,
+    [parsedSearchJump, onJumpToArticle],
+  );
+
+  const handleJumpFromMobileSearch = useCallback(() => {
+    if (!mobileParsedJump || !onJumpToArticle) return;
+    searchInputRef.current?.blur();
+    onJumpToArticle(mobileParsedJump.board, mobileParsedJump.articleId);
+    setSearchInput('');
+    setSearchOpen(false);
+  }, [mobileParsedJump, onJumpToArticle]);
 
   const handleInsertMobileSearchPrefix = useCallback((prefix: string) => {
     flushSync(() => {
@@ -2340,16 +2495,39 @@ export const ArticleList = React.memo(function ArticleList({
   }, [pushThresholdSheetOpen, revealFilterDock]);
 
   useEffect(() => {
-    if (isVisible && !searchOpen && !isKeyboardOpen) {
+    if (isVisible && !searchOpen && !(isMobileBoardSearch && (isKeyboardOpen || keyboardClosingHold))) {
       // Avoid a large synthetic delta when returning mid-scroll from ArticleReader, closing
       // search, or restoring viewport height after the software keyboard dismisses.
       syncFilterDockScrollAnchor(null);
+      if (
+        feedScrollEl &&
+        feedScrollEl.clientHeight > 0 &&
+        feedScrollEl.scrollHeight - feedScrollEl.clientHeight <= FILTER_DOCK_MIN_OVERFLOW_PX
+      ) {
+        revealFilterDock();
+      }
     }
-  }, [isVisible, searchOpen, isKeyboardOpen, syncFilterDockScrollAnchor]);
+  }, [
+    isVisible,
+    searchOpen,
+    isMobileBoardSearch,
+    isKeyboardOpen,
+    keyboardClosingHold,
+    feedScrollEl,
+    syncFilterDockScrollAnchor,
+    revealFilterDock,
+  ]);
 
   const syncCategoryStripFade = useCallback(() => {
     const el = categoryStripRef.current;
     if (!el) return;
+    if (isMobileBoardSearchRef.current) {
+      if (categoryStripFadeRef.current) {
+        el.classList.remove(categoryStripFadeRef.current);
+        categoryStripFadeRef.current = '';
+      }
+      return;
+    }
     const next = getHorizontalFadeClass(el.scrollLeft, el.scrollWidth, el.clientWidth);
     if (next === categoryStripFadeRef.current) return;
     if (categoryStripFadeRef.current) el.classList.remove(categoryStripFadeRef.current);
@@ -2368,7 +2546,14 @@ export const ArticleList = React.memo(function ArticleList({
     const observer = new ResizeObserver(syncCategoryStripFade);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [showBoardCategoryStrip, displayedCategories, pushThreshold, selectedCategory, syncCategoryStripFade]);
+  }, [
+    showBoardCategoryStrip,
+    isMobileBoardSearch,
+    displayedCategories,
+    pushThreshold,
+    selectedCategory,
+    syncCategoryStripFade,
+  ]);
 
   const isExactChipCategoryQuery =
     !isHotFeed &&
@@ -2382,27 +2567,43 @@ export const ArticleList = React.memo(function ArticleList({
     selectedCategory !== '__all__' &&
     selectedCategory !== '__boom__' &&
     selectedCategory !== '__hot30__';
+  const strippedMobileQuery = (() => {
+    if (!trimmedActiveQuery || isExactChipCategoryQuery || isExactChipRecommendQuery) return '';
+    if (exactRecommendThreshold !== null) {
+      return `${exactRecommendThreshold}推+`;
+    }
+    if (isThreadSearchQuery(trimmedActiveQuery)) {
+      const subject = trimmedActiveQuery.slice('thread:'.length).trim();
+      return subject ? `同標題：${subject}` : '同標題';
+    }
+    return selectedCategory === '__boom__' || selectedCategory === '__hot30__'
+      ? withRecommendQuery(trimmedActiveQuery, null)?.trim() || trimmedActiveQuery
+      : trimmedActiveQuery;
+  })();
+  const isManualMatchingCategoryQuery =
+    isCustomSelectedCategory &&
+    Boolean(trimmedActiveQuery) &&
+    (trimmedActiveQuery.toLowerCase() === `[${selectedCategory.trim().toLowerCase()}]` ||
+      trimmedActiveQuery.toLowerCase() ===
+        buildCategorySearchQuery(selectedCategory, articles).toLowerCase());
   const mobileSearchPillBadge: {
     label: string;
     tone: 'cat' | 'amber' | 'query';
   } | null = (() => {
     if (isHotFeed) return null;
-    if (isExactChipCategoryQuery || isCustomSelectedCategory) {
+    if (isExactChipCategoryQuery || isManualMatchingCategoryQuery) {
       return { label: `[${selectedCategory}]`, tone: 'cat' };
     }
-    if (trimmedActiveQuery && !isExactChipRecommendQuery) {
-      if (exactRecommendThreshold !== null) {
-        return { label: `${exactRecommendThreshold}推+`, tone: 'amber' };
-      }
-      if (isThreadSearchQuery(trimmedActiveQuery)) {
-        const subject = trimmedActiveQuery.slice('thread:'.length).trim();
-        return { label: subject ? `同標題：${subject}` : '同標題', tone: 'query' };
-      }
-      const stripped =
-        selectedCategory === '__boom__' || selectedCategory === '__hot30__'
-          ? withRecommendQuery(trimmedActiveQuery, null)?.trim() || trimmedActiveQuery
-          : trimmedActiveQuery;
-      return { label: stripped, tone: 'query' };
+    if (isCustomSelectedCategory) {
+      return strippedMobileQuery
+        ? { label: `[${selectedCategory}] ${strippedMobileQuery}`, tone: 'cat' }
+        : { label: `[${selectedCategory}]`, tone: 'cat' };
+    }
+    if (strippedMobileQuery) {
+      return {
+        label: strippedMobileQuery,
+        tone: exactRecommendThreshold !== null ? 'amber' : 'query',
+      };
     }
     return null;
   })();
@@ -2410,6 +2611,9 @@ export const ArticleList = React.memo(function ArticleList({
     if (mobileSearchPillBadge?.tone === 'cat') {
       if (isExactChipCategoryQuery || !trimmedActiveQuery) {
         handleSelectAllCategory();
+      } else if (isManualMatchingCategoryQuery) {
+        setSelectedCategory('__all__');
+        handleClearSearch();
       } else {
         setSelectedCategory('__all__');
       }
@@ -2419,6 +2623,7 @@ export const ArticleList = React.memo(function ArticleList({
   }, [
     mobileSearchPillBadge?.tone,
     isExactChipCategoryQuery,
+    isManualMatchingCategoryQuery,
     trimmedActiveQuery,
     handleSelectAllCategory,
     handleClearSearch,
@@ -2442,7 +2647,10 @@ export const ArticleList = React.memo(function ArticleList({
           ? { label: `${pushThreshold}推+`, tone: 'bg-amber-500/15 text-amber-400', isBoom: false }
           : isCustomSelectedCategory
             ? {
-                label: selectedCategory,
+                label:
+                  strippedMobileQuery && !isManualMatchingCategoryQuery
+                    ? `[${selectedCategory}] ${strippedMobileQuery}`
+                    : selectedCategory,
                 tone: 'bg-[var(--accent-soft)] text-[var(--accent-strong)]',
                 isBoom: false,
               }
@@ -2476,7 +2684,7 @@ export const ArticleList = React.memo(function ArticleList({
     >
       {/* Sticky Top Header */}
       <div
-        className={`pt-safe @container relative z-10 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 backdrop-blur-md ${
+        className={`pt-safe @container relative z-10 shrink-0 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 backdrop-blur-md ${
           showBoardCategoryStrip ? 'md:border-b-0' : ''
         }`}
       >
@@ -2748,11 +2956,13 @@ export const ArticleList = React.memo(function ArticleList({
                   }}
                   placeholder={
                     isHotFeed
-                      ? '篩選熱門文章，或貼上 #AID (看板) / 網址...'
+                      ? '篩選熱門文章、#AID 或網址...'
                       : '搜尋標題、author:ID、#AID 或網址...'
                   }
                   autoFocus={isVisible && !activeQuery}
-                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-app)] py-1.5 pr-9 pl-8 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none sm:text-xs"
+                  className={`w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-app)] py-1.5 pl-8 text-sm text-ellipsis text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none sm:text-xs ${
+                    (isHotFeed ? localHotFilter : searchInput) ? 'pr-9' : 'pr-3'
+                  }`}
                 />
                 {(isHotFeed ? localHotFilter : searchInput) && (
                   <button
@@ -2896,9 +3106,11 @@ export const ArticleList = React.memo(function ArticleList({
                     data-testid="board-mobile-search-clear"
                     aria-label="清除篩選"
                     onClick={handleClearMobileSearchPill}
-                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--bg-elevated)] text-[var(--text-secondary)] transition hover:text-[var(--text-primary)] active:scale-95"
+                    className="group -my-1 -mr-1 flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[var(--text-secondary)] transition hover:text-[var(--text-primary)]"
                   >
-                    <X className="h-3.5 w-3.5" />
+                    <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[var(--bg-elevated)] transition group-active:scale-95">
+                      <X className="h-3.5 w-3.5" />
+                    </span>
                   </button>
                 )}
               </div>
@@ -3031,13 +3243,20 @@ export const ArticleList = React.memo(function ArticleList({
               normalScrollStateRef.current?.scrollKey === scrollKey &&
               normalScrollStateRef.current.wasVisible &&
               !(loading && articles.length === 0);
+            const isReversedKeyboardClamping =
+              isReversedBoardList &&
+              (isKeyboardOpen || readKeyboardOpenState() || pendingReversedKeyboardRestoreRef.current);
             if (
               isVisible &&
+              !isReversedKeyboardClamping &&
               (isReversedBoardList
                 ? reversedInitialSettledKeyRef.current === scrollKey
                 : canPersistNormalScroll)
             ) {
               setScrollPos(scrollKey, st);
+              if (isReversedBoardList) {
+                recordRestingReversedScroll(el, scrollKey, selectedCategory);
+              }
             }
             if (isVisible && isReversedBoardList && reversedInitialSettledKeyRef.current === scrollKey) {
               // Capture the top-visible anchor near the top prepend zone or while a prepend is
@@ -3522,7 +3741,9 @@ export const ArticleList = React.memo(function ArticleList({
                         ? '爆文 (100+)'
                         : exactRecommendThreshold !== null && exactRecommendThreshold === pushThreshold
                           ? `${pushThreshold}推+`
-                          : activeQuery}
+                          : isExactChipCategoryQuery
+                            ? `[${selectedCategory}]`
+                            : activeQuery}
                       」的文章
                     </p>
                     <button
@@ -3706,7 +3927,11 @@ export const ArticleList = React.memo(function ArticleList({
       </div>
 
       {/* Standalone toast fallback when rendered outside app-level ToastProvider */}
-      <ToastHost standaloneScope={toastScope} extraBottomOffset={showBoardCategoryStrip} />
+      <ToastHost
+        standaloneScope={toastScope}
+        hasSideRail={!hasBottomNav}
+        extraBottomOffset={showBoardCategoryStrip}
+      />
 
       {/* Mobile Bottom Board Search & Category Sheet (< md) */}
       {isVisible && isMobileBoardSearch && searchOpen && (
@@ -3716,34 +3941,18 @@ export const ArticleList = React.memo(function ArticleList({
           value={searchInput}
           onChange={setSearchInput}
           onSubmit={handleSubmitSearch}
-          onClose={() => {
-            searchInputRef.current?.blur();
-            setSearchOpen(false);
-          }}
+          onClose={handleCloseMobileSearch}
           onClearDraft={handleClearMobileSearchDraft}
           onInsertPrefix={handleInsertMobileSearchPrefix}
           inputRef={searchInputRef}
           pushThreshold={pushThreshold}
           selectedCategory={selectedCategory}
-          activeRecommendThreshold={exactRecommendThreshold}
+          activeRecommendThreshold={inlineRecommendThreshold}
           categories={displayedCategories}
           onSelectRecommend={handleSelectMobileSearchRecommend}
           onSelectCategory={handleSelectMobileSearchCategory}
-          parsedJump={
-            parsedSearchJump && parsedSearchJump.board && onJumpToArticle
-              ? { board: parsedSearchJump.board, aid: parsedSearchJump.aid }
-              : null
-          }
-          onJumpSubmit={
-            parsedSearchJump && parsedSearchJump.board && onJumpToArticle
-              ? () => {
-                  searchInputRef.current?.blur();
-                  onJumpToArticle(parsedSearchJump.board!, parsedSearchJump.articleId);
-                  setSearchInput('');
-                  setSearchOpen(false);
-                }
-              : undefined
-          }
+          parsedJump={mobileParsedJump}
+          onJumpSubmit={mobileParsedJump ? handleJumpFromMobileSearch : undefined}
         />
       )}
 

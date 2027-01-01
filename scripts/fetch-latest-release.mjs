@@ -53,10 +53,47 @@ export function sanitizeReleaseNotes(markdown) {
   return cleaned.length > 1800 ? `${cleaned.slice(0, 1797).trimEnd()}...` : cleaned;
 }
 
+function normalizeRepoSlug(repo) {
+  const trimmed = String(repo ?? '').trim().replace(/^\/+|\/+$/g, '');
+  if (!/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(trimmed)) return null;
+  const [owner, name] = trimmed.split('/');
+  if (owner === '.' || owner === '..' || name === '.' || name === '..') return null;
+  return trimmed;
+}
+
+function isTrustedRepoUrl(url, repo) {
+  const normalizedRepo = normalizeRepoSlug(repo);
+  if (!normalizedRepo || typeof url !== 'string' || !url || url.includes('\\') || /["'<>\s]/.test(url)) {
+    return false;
+  }
+  try {
+    const parsed = new URL(url);
+    if (
+      parsed.protocol !== 'https:' ||
+      parsed.hostname.toLowerCase() !== 'github.com' ||
+      parsed.username ||
+      parsed.password ||
+      parsed.port
+    ) {
+      return false;
+    }
+    const segments = parsed.pathname.split('/');
+    for (const seg of segments) {
+      const decoded = decodeURIComponent(seg);
+      if (decoded === '.' || decoded === '..' || decoded.includes('/') || decoded.includes('\\')) {
+        return false;
+      }
+    }
+    return parsed.pathname.toLowerCase().startsWith(`/${normalizedRepo.toLowerCase()}/`);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Picks the `.ipa` asset from a GitHub Release's asset list.
  */
-export function findIpaAsset(assets) {
+export function findIpaAsset(assets, repo = DEFAULT_REPO) {
   if (!Array.isArray(assets)) return null;
   return (
     assets.find(
@@ -64,8 +101,7 @@ export function findIpaAsset(assets) {
         a &&
         typeof a.name === 'string' &&
         a.name.toLowerCase().endsWith('.ipa') &&
-        typeof a.browser_download_url === 'string' &&
-        a.browser_download_url.startsWith('https://github.com/'),
+        isTrustedRepoUrl(a.browser_download_url, repo),
     ) ?? null
   );
 }
@@ -73,7 +109,7 @@ export function findIpaAsset(assets) {
 /**
  * Picks the `.apk` asset from a GitHub Release's asset list.
  */
-export function findApkAsset(assets) {
+export function findApkAsset(assets, repo = DEFAULT_REPO) {
   if (!Array.isArray(assets)) return null;
   return (
     assets.find(
@@ -81,8 +117,7 @@ export function findApkAsset(assets) {
         a &&
         typeof a.name === 'string' &&
         a.name.toLowerCase().endsWith('.apk') &&
-        typeof a.browser_download_url === 'string' &&
-        a.browser_download_url.startsWith('https://github.com/'),
+        isTrustedRepoUrl(a.browser_download_url, repo),
     ) ?? null
   );
 }
@@ -108,6 +143,7 @@ function compareSemverDesc(aVer, bVer) {
  * from GitHub Releases (preferring stable releases over prereleases).
  */
 export function extractLatestReleaseMeta(releases, repo = DEFAULT_REPO) {
+  const safeRepo = normalizeRepoSlug(repo) ?? DEFAULT_REPO;
   const published = (Array.isArray(releases) ? releases : [])
     .filter((rel) => rel && !rel.draft)
     .map((rel) => {
@@ -115,17 +151,17 @@ export function extractLatestReleaseMeta(releases, repo = DEFAULT_REPO) {
       if (!version) return null;
       const rawDate = rel.published_at || rel.created_at || '';
       const date = rawDate ? formatIsoDate(rawDate) : '';
-      const apk = findApkAsset(rel.assets);
-      const ipa = findIpaAsset(rel.assets);
+      const tag = String(rel.tag_name || `v${version}`);
+      const apk = findApkAsset(rel.assets, safeRepo);
+      const ipa = findIpaAsset(rel.assets, safeRepo);
       return {
         prerelease: Boolean(rel.prerelease),
         version,
-        tag: String(rel.tag_name || `v${version}`),
+        tag,
         publishedAt: date,
-        releaseUrl:
-          typeof rel.html_url === 'string' && rel.html_url.startsWith('https://github.com/')
-            ? rel.html_url
-            : `https://github.com/${repo}/releases/tag/${rel.tag_name}`,
+        releaseUrl: isTrustedRepoUrl(rel.html_url, safeRepo)
+          ? rel.html_url
+          : `https://github.com/${safeRepo}/releases/tag/${encodeURIComponent(tag)}`,
         releaseNotes: sanitizeReleaseNotes(rel.body),
         apk,
         ipa,
@@ -149,7 +185,7 @@ export function extractLatestReleaseMeta(releases, repo = DEFAULT_REPO) {
     version: primary?.version ?? null,
     tag: primary?.tag ?? null,
     publishedAt: primary?.publishedAt ?? null,
-    releaseUrl: primary?.releaseUrl ?? `https://github.com/${repo}/releases/latest`,
+    releaseUrl: primary?.releaseUrl ?? `https://github.com/${safeRepo}/releases/latest`,
     releaseNotes: primary?.releaseNotes ?? '',
     apkUrl: latestApkRel?.apk?.browser_download_url ?? null,
     apkName: latestApkRel?.apk?.name ?? null,

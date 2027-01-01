@@ -351,9 +351,23 @@ function checkNoOverflow(label: string): string {
   const cw = document.documentElement.clientWidth;
   const bsw = document.body.scrollWidth;
   const bcw = document.body.clientWidth;
+  const clippedPanes: string[] = [];
+  for (const el of Array.from(
+    document.querySelectorAll('[data-testid$="-pane"], [data-testid="settings-panel-root"]'),
+  )) {
+    if (el.getAttribute('aria-hidden') === 'true') continue;
+    const cs = getComputedStyle(el);
+    if (cs.display === 'none' || cs.visibility === 'hidden' || cs.transform !== 'none') continue;
+    const r = el.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0 && (r.right > cw + 1 || r.left < -1)) {
+      clippedPanes.push(
+        `${el.getAttribute('data-testid')}:${Math.round(r.left)}..${Math.round(r.right)}/${cw}`,
+      );
+    }
+  }
   assert(
-    sw <= cw + 1 && bsw <= bcw + 1,
-    `[${label}] horizontal overflow: doc ${sw}/${cw}, body ${bsw}/${bcw}`,
+    sw <= cw + 1 && bsw <= bcw + 1 && clippedPanes.length === 0,
+    `[${label}] horizontal overflow: doc ${sw}/${cw}, body ${bsw}/${bcw}${clippedPanes.length ? `, clippedPanes=${clippedPanes.join(',')}` : ''}`,
   );
   return `${sw}/${cw}`;
 }
@@ -937,6 +951,65 @@ export async function runNativeSmokeSuite(): Promise<void> {
       const scaleBlurred = window.visualViewport?.scale ?? 1;
       assert(scaleBlurred <= 1.02, `Expected scale <= 1.02 after blur, got ${scaleBlurred}`);
       return `scale=${scaleFocused.toFixed(2)} scrollY=${scrollYFocused} ${overflowFocused}`;
+    });
+
+    await runCheck('ui-board-search-sheet', async () => {
+      if (window.matchMedia('(min-width: 768px)').matches) {
+        return 'skipped: >= 768px uses inline search bar';
+      }
+      if (isLiveHttp && pttHttpBlockedStatus !== null) {
+        throw new UpstreamBlockError(
+          'ptt_http',
+          `skipped live board search sheet check (www.ptt.cc returned HTTP ${pttHttpBlockedStatus})`,
+        );
+      }
+      window.location.hash = '#/C_Chat';
+      const trigger = await waitUntil(
+        () =>
+          document.querySelector(
+            '[data-testid="board-mobile-search-trigger"]',
+          ) as HTMLButtonElement | null,
+        isLiveHttp ? 15_000 : 10_000,
+        'board-mobile-search-trigger on C_Chat',
+      );
+      trigger.click();
+      const sheet = await waitUntil(
+        () =>
+          document.querySelector(
+            '[data-testid="board-search-sheet"]',
+          ) as HTMLElement | null,
+        5_000,
+        'board-search-sheet open',
+      );
+      await delay(300);
+      assert(sheet.parentElement === document.body, 'Expected board-search-sheet portaled to document.body');
+      const input = sheet.querySelector('input') as HTMLInputElement | null;
+      assert(input, 'Missing input inside board-search-sheet');
+      assert(
+        input.placeholder === '搜尋標題或 #AID',
+        `Unexpected board-search-sheet placeholder: "${input.placeholder}"`,
+      );
+      const scrollYOpen = window.scrollY;
+      const docScrollTopOpen = document.documentElement.scrollTop;
+      const vvOffsetTopOpen = window.visualViewport?.offsetTop ?? 0;
+      assert(
+        scrollYOpen === 0 && docScrollTopOpen === 0 && vvOffsetTopOpen <= 1,
+        `Expected locked outer scroll with BoardSearchSheet open (scrollY=${scrollYOpen}, docScrollTop=${docScrollTopOpen}, vvOffsetTop=${vvOffsetTopOpen})`,
+      );
+      const overflowOpen = checkNoOverflow('board-search-sheet');
+      await requestScreenshot('01b-board-search-sheet');
+      const cancelBtn = Array.from(sheet.querySelectorAll('button')).find(
+        (b) => (b.textContent || '').trim() === '取消',
+      );
+      assert(cancelBtn, 'Missing 取消 button inside board-search-sheet');
+      cancelBtn.click();
+      await waitUntil(
+        () => !document.querySelector('[data-testid="board-search-sheet"]'),
+        5_000,
+        'board-search-sheet closed',
+      );
+      await delay(200);
+      return `scrollY=${scrollYOpen} ${overflowOpen}`;
     });
 
     await runCheck('ui-nba-auto-board-mode', async () => {

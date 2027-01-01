@@ -4,7 +4,6 @@ export {
   GITHUB_RELEASES_URL,
   GITHUB_REPO_SLUG,
   LATEST_RELEASE_FEED_URL,
-  MINPTT_BUNDLE_ID,
   buildDefaultReleaseTagUrl,
   buildUpdateInfoFromRelease,
   createStaticFeedProvider,

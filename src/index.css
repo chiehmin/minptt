@@ -316,6 +316,9 @@
     background-color: #b45309;
     color: #ffffff;
   }
+  [data-theme="light"] :where(.border-amber-500):where(:not([data-surface="dark"], [data-surface="dark"] *)) {
+    border-color: #b45309;
+  }
   [data-theme="light"] :where(.bg-rose-500, .bg-rose-600):where(:not([data-surface="dark"], [data-surface="dark"] *)) {
     background-color: #be123c;
     color: #ffffff;
@@ -478,6 +481,12 @@
     margin-inline: -2px;
     padding-inline: 2px;
   }
+  /* Android WebView 124 still aliases shared compositor tiles across `contain: paint` sections
+     when outer shell wrappers use `overflow: clip`; promote each section on Android only (no
+     `position: fixed` descendants live inside `<section>`). */
+  html[data-platform="android"] [data-testid="settings-panel-scroll"] section {
+    transform: translateZ(0);
+  }
 }
 
 .font-mono-num {
@@ -519,7 +528,10 @@
 /* Prevent Chromium's ScrollFocusedEditableNodeIntoView from programmatically scrolling
    non-scrollable shell wrappers (`overflow: hidden` allows script/focus scroll, whereas
    `overflow: clip` cannot scroll). Scoped to `.overflow-hidden` so transient
-   `overflow-visible` swipe-back peeking states remain untouched. */
+   `overflow-visible` swipe-back peeking states remain untouched.
+   Note: `settings-pane` is intentionally omitted because Android WebView 124 (API 35)
+   aliases Skia raster tiles when `overflow: clip` wraps `settings-panel-scroll`'s
+   `contain: layout style paint` sections (its outer workspace ancestors still clip). */
 @layer utilities {
   :is(
     [data-app-shell],
@@ -536,6 +548,10 @@
     [data-testid="article-reader-pane"] > div
   ).overflow-hidden {
     overflow: clip;
+    /* Unlike `overflow: hidden`, `overflow: clip` does not create a scroll container, so flex
+       items keep `min-width/min-height: auto` (`min-content`) unless explicitly clamped to 0. */
+    min-width: 0;
+    min-height: 0;
   }
 }
 @utility pt-safe {
@@ -1219,8 +1235,9 @@ html[data-keyboard-open="true"] [data-testid="mobile-bottom-nav"] {
   position: relative;
   z-index: 1;
   display: flex;
+  flex-direction: column;
+  align-items: center;
   width: 100%;
-  justify-content: center;
 }
 
 .board-search-sheet-skirt {
@@ -1233,9 +1250,14 @@ html[data-native-keyboard="ios"] .board-search-sheet-overlay {
 }
 
 html[data-native-keyboard="ios"] .board-search-sheet-lift {
+  max-height: calc(100% - var(--keyboard-height, 0px) - 1.5rem);
   transform: translate3d(0, calc(-1 * var(--keyboard-height, 0px)), 0);
   will-change: transform;
   transition: transform 310ms cubic-bezier(0.28, 0.88, 0.32, 1);
+}
+
+html[data-native-keyboard="ios"] .board-search-sheet-panel {
+  overflow: visible;
 }
 
 html[data-native-keyboard="ios"] .board-search-sheet-skirt {

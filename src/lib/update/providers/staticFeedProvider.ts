@@ -12,7 +12,6 @@ import type {
 export const GITHUB_REPO_SLUG = 'chiehmin/minptt';
 export const GITHUB_RELEASES_URL = `https://github.com/${GITHUB_REPO_SLUG}/releases`;
 export const LATEST_RELEASE_FEED_URL = 'https://cmwang.dev/minptt/latest-release.json';
-export const MINPTT_BUNDLE_ID = 'dev.cmwang.minptt';
 
 export interface NormalizedReleaseMetadata {
   version: string;

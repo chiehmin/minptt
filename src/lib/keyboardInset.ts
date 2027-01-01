@@ -12,10 +12,14 @@ export function readKeyboardOpenState(): boolean {
  * driven by `html[data-keyboard-open="true"]` (updated by the native iOS
  * bridge or the web `visualViewport` fallback).
  */
-export function useKeyboardOpen(): boolean {
-  const [open, setOpen] = useState<boolean>(readKeyboardOpenState);
+export function useKeyboardOpen(enabled = true): boolean {
+  const [open, setOpen] = useState<boolean>(() => (enabled ? readKeyboardOpenState() : false));
 
   useEffect(() => {
+    if (!enabled) {
+      setOpen(false);
+      return;
+    }
     if (typeof document === 'undefined') return;
     const root = document.documentElement;
     const sync = () => {
@@ -30,7 +34,7 @@ export function useKeyboardOpen(): boolean {
       attributeFilter: ['data-keyboard-open'],
     });
     return () => observer.disconnect();
-  }, []);
+  }, [enabled]);
 
   return open;
 }
@@ -125,7 +129,9 @@ export function installKeyboardInsetSync(): () => void {
       baselineHeight = curHeight;
     }
 
-    const rawInset = vv ? Math.max(0, Math.round(curHeight - vv.height - vv.offsetTop)) : 0;
+    const isZoomed = (vv?.scale ?? 1) > 1.02;
+    const rawInset =
+      vv && !isZoomed ? Math.max(0, Math.round(curHeight - vv.height - vv.offsetTop)) : 0;
     const inset = rawInset >= KEYBOARD_INSET_MIN_PX ? rawInset : 0;
     const shrunkByViewport = inset === 0 && baselineHeight - curHeight >= KEYBOARD_INSET_MIN_PX;
     if (shrunkByViewport && editableFocused) {
@@ -153,6 +159,13 @@ export function installKeyboardInsetSync(): () => void {
   const onResize = () => sync(true);
   const onNonResize = () => sync(false);
   const onWindowScroll = () => resetViewportScroll();
+  const onPotentialUnmountBlur = () => {
+    // Removing a focused input from the DOM clears `document.activeElement` without firing
+    // `focusout`; re-sync lazily when returning or tapping so `data-keyboard-open` cannot stick.
+    if (wasResizedByKeyboard && !isEditableElementFocused()) {
+      sync(false);
+    }
+  };
   const onFocusChange = () => {
     if (focusOutTimer !== null) {
       clearTimeout(focusOutTimer);
@@ -171,6 +184,8 @@ export function installKeyboardInsetSync(): () => void {
   window.addEventListener('scroll', onWindowScroll, { passive: true });
   document.addEventListener('focusin', onNonResize);
   document.addEventListener('focusout', onFocusChange);
+  document.addEventListener('pointerdown', onPotentialUnmountBlur, { passive: true });
+  document.addEventListener('visibilitychange', onPotentialUnmountBlur);
 
   return () => {
     if (focusOutTimer !== null) {
@@ -188,5 +203,7 @@ export function installKeyboardInsetSync(): () => void {
     window.removeEventListener('scroll', onWindowScroll);
     document.removeEventListener('focusin', onNonResize);
     document.removeEventListener('focusout', onFocusChange);
+    document.removeEventListener('pointerdown', onPotentialUnmountBlur);
+    document.removeEventListener('visibilitychange', onPotentialUnmountBlur);
   };
 }

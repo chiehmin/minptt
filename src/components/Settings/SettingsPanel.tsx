@@ -428,7 +428,7 @@ export const SettingsPanel = React.memo(function SettingsPanel({
   const content = (
     <div
       data-testid="settings-panel-root"
-      className="flex min-h-0 flex-1 h-full flex-col bg-[var(--bg-surface)] text-[var(--text-primary)]"
+      className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-[var(--bg-surface)] text-[var(--text-primary)]"
     >
       <div className="pt-safe shrink-0 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 px-3 backdrop-blur-md sm:px-5">
         <div className="mx-auto flex w-full max-w-2xl items-center justify-between py-2.5">

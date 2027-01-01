@@ -1263,4 +1263,143 @@ describe('Reverse Article List (classic PTT bottom-newest order)', () => {
       vi.useRealTimers();
     }
   });
+
+  it('supports compact mobile bottom search dock and restores bottom-pinned scrollTop after keyboard clamp on reversed lists', async () => {
+    const origMatchMedia = window.matchMedia;
+    window.matchMedia = ((query: string) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    })) as typeof window.matchMedia;
+    vi.useFakeTimers();
+    seedPersistedState({
+      settings: {
+        theme: 'dark',
+        fontSize: 'md',
+        autoLoadImages: true,
+        reverseArticleList: true,
+        over18Confirmed: true,
+      },
+    });
+
+    try {
+      const onSearch = vi.fn();
+      const rows = Array.from({ length: 16 }, (_, idx) =>
+        makeArticle(16 - idx, { category: '問卦', title: `[問卦] 第 ${16 - idx} 篇` }),
+      );
+      const view = renderWithStore(
+        <ArticleList {...makeDefaultBoardProps({ board: 'Gossiping', articles: rows, onSearch })} />,
+      );
+      const scrollEl = view.container.querySelector<HTMLDivElement>(
+        '[data-testid="article-list-scroll"]',
+      )!;
+      let scrollHeight = 1600;
+      let clientHeight = 700;
+      let scrollTop = 900;
+      Object.defineProperty(scrollEl, 'scrollHeight', { get: () => scrollHeight, configurable: true });
+      Object.defineProperty(scrollEl, 'clientHeight', { get: () => clientHeight, configurable: true });
+      Object.defineProperty(scrollEl, 'scrollTop', {
+        get: () => scrollTop,
+        set: (v: number) => {
+          scrollTop = Math.max(0, Math.min(Math.max(0, scrollHeight - clientHeight), v));
+        },
+        configurable: true,
+      });
+
+      // Record resting bottom-pinned state (900 = 1600 - 700)
+      act(() => {
+        scrollEl.dispatchEvent(new Event('scroll'));
+      });
+      const dock = view.container.querySelector<HTMLElement>('[data-testid="board-category-dock"]')!;
+      expect(dock.getAttribute('data-dock-hidden')).toBe('false');
+
+      // 1. Open BoardSearchSheet -> keyboard opens -> mobile-bottom-nav hides -> clientHeight grows 700 -> 780
+      //    and browser clamps scrollTop 900 -> 820 (emitting scroll).
+      act(() => {
+        view.container.querySelector<HTMLButtonElement>('[data-testid="board-mobile-search-trigger"]')!.click();
+      });
+      const sheet = document.querySelector<HTMLElement>('[data-testid="board-search-sheet"]')!;
+      expect(sheet).not.toBeNull();
+      await act(async () => {
+        document.documentElement.setAttribute('data-keyboard-open', 'true');
+        clientHeight = 780;
+        scrollTop = 820;
+        scrollEl.dispatchEvent(new Event('scroll'));
+        await Promise.resolve();
+      });
+
+      // Empty Enter inside sheet dismisses without wiping query
+      const input = sheet.querySelector<HTMLInputElement>('input')!;
+      act(() => {
+        input.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      });
+      expect(document.querySelector('[data-testid="board-search-sheet"]')).toBeNull();
+      expect(onSearch).not.toHaveBeenCalled();
+
+      // 2. Keyboard closes -> mobile-bottom-nav returns (clientHeight 780 -> 700) -> scrollTop restores to 900!
+      await act(async () => {
+        document.documentElement.setAttribute('data-keyboard-open', 'false');
+        clientHeight = 700;
+        await Promise.resolve();
+      });
+      expect(scrollTop).toBe(900);
+      expect(dock.getAttribute('data-dock-hidden')).toBe('true');
+
+      // 2b. Genuine user scroll during the 220ms hold is NOT dropped or snapped back at 220ms
+      scrollTop = 420;
+      act(() => {
+        scrollEl.dispatchEvent(new Event('scroll'));
+      });
+      act(() => vi.advanceTimersByTime(220));
+      expect(scrollTop).toBe(420);
+      // Scroll back to bottom for next sub-step
+      scrollTop = 900;
+      act(() => {
+        scrollEl.dispatchEvent(new Event('scroll'));
+      });
+      expect(dock.getAttribute('data-dock-hidden')).toBe('false');
+
+      // 3. Submitting a query in reversed mode calls onSearch, closes sheet, and clearing restores ''
+      act(() => {
+        view.container.querySelector<HTMLButtonElement>('[data-testid="board-mobile-search-trigger"]')!.click();
+      });
+      const sheetInput2 = document.querySelector<HTMLInputElement>('[data-testid="board-search-sheet"] input')!;
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      act(() => {
+        setter.call(sheetInput2, '測試');
+        sheetInput2.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      act(() => {
+        sheetInput2.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      });
+      expect(onSearch).toHaveBeenLastCalledWith('測試');
+      expect(document.querySelector('[data-testid="board-search-sheet"]')).toBeNull();
+
+      view.rerender(
+        <ArticleList
+          {...makeDefaultBoardProps({
+            board: 'Gossiping',
+            articles: rows.slice(0, 3),
+            activeQuery: '測試',
+            onSearch,
+          })}
+        />,
+      );
+      act(() => {
+        view.container.querySelector<HTMLButtonElement>('[data-testid="board-mobile-search-clear"]')!.click();
+      });
+      expect(onSearch).toHaveBeenLastCalledWith('');
+
+      view.unmount();
+    } finally {
+      document.documentElement.removeAttribute('data-keyboard-open');
+      vi.useRealTimers();
+      window.matchMedia = origMatchMedia;
+    }
+  });
 });

@@ -273,4 +273,64 @@ describe('Shared UI primitives (ToggleSwitch & SavedAccountsRows)', () => {
     expect(SHEET_ACTION_ROW_DANGER_CLASS).toContain('text-rose-400');
     expect(SHEET_ACTION_DIVIDER_CLASS).toContain('border-t');
   });
+
+  it('BottomSheet supports portal and keyboardMode="lift" without conflicting sm: centered-modal classes', () => {
+    const swipe = {
+      sheetRef: vi.fn(),
+      sheetStyle: {},
+      backdropStyle: {},
+      handleProps: { 'data-sheet-handle': 'true' as const },
+    };
+
+    // Default inset mode keeps sm:items-center and sm:hidden on grabber
+    const insetView = mount(
+      <BottomSheet ariaLabel="預設選單" testId="bs-inset" swipe={swipe} onClose={vi.fn()}>
+        <div>預設</div>
+      </BottomSheet>,
+    );
+    const insetDialog = insetView.container.querySelector<HTMLDivElement>('[data-testid="bs-inset"]')!;
+    expect(insetDialog.className).toContain('sm:items-center');
+    expect(insetDialog.className).toContain('sm:pt-[');
+    expect(insetDialog.querySelector('[data-sheet-grabber="true"]')?.className).toContain('sm:hidden');
+    expect(insetDialog.querySelector('.board-search-sheet-lift')).toBeNull();
+    insetView.unmount();
+
+    // Portaled lift mode attaches to document.body, stays bottom-docked on sm:, keeps grabber & overflow-hidden base
+    const liftView = mount(
+      <BottomSheet
+        ariaLabel="搜尋面板"
+        testId="bs-lift"
+        swipe={swipe}
+        flush
+        portal
+        keyboardMode="lift"
+        onClose={vi.fn()}
+      >
+        <div>搜尋</div>
+      </BottomSheet>,
+    );
+    expect(liftView.container.querySelector('[data-testid="bs-lift"]')).toBeNull();
+    const liftDialog = document.body.querySelector<HTMLDivElement>('[data-testid="bs-lift"]')!;
+    expect(liftDialog.parentElement).toBe(document.body);
+    expect(liftDialog.className).toContain('board-search-sheet-overlay');
+    expect(liftDialog.className).not.toContain('sm:items-center');
+    expect(liftDialog.className).not.toContain('sm:pt-[');
+    expect(liftDialog.className).toContain('pt-safe');
+    expect(liftDialog.className).toContain('pl-safe');
+    expect(liftDialog.className).toContain('pr-safe');
+    const liftWrapper = liftDialog.querySelector<HTMLDivElement>('.board-search-sheet-lift')!;
+    expect(liftWrapper).not.toBeNull();
+    const panel = liftWrapper.querySelector<HTMLDivElement>('.board-search-sheet-panel')!;
+    expect(panel).not.toBeNull();
+    expect(panel.className).toContain('min-h-0');
+    expect(panel.className).toContain('overflow-hidden');
+    expect(panel.className).not.toContain('overflow-visible');
+    expect(panel.className).not.toContain('sm:pb-0');
+    expect(panel.querySelector('.board-search-sheet-skirt')).not.toBeNull();
+    expect(panel.querySelector('[data-sheet-grabber="true"]')?.className).not.toContain('sm:hidden');
+
+    liftView.unmount();
+    expect(document.body.querySelector('[data-testid="bs-lift"]')).toBeNull();
+    expect(document.documentElement.dataset.sheetOpen).toBeUndefined();
+  });
 });

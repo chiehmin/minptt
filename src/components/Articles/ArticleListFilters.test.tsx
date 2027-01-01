@@ -8,12 +8,15 @@ import {
   type HotArticleItem,
 } from '../../../shared/types';
 import {
+  buildCategorySearchQuery,
+  categoriesMatch,
   createFilterDockScrollState,
   getArticleThreadKey,
   getHorizontalFadeClass,
   normalizeThreadTitleText,
   stepFilterDockScrollVisibility,
 } from './articleListUtils';
+import { getBoardCategorySeed } from '../../data/pttBoardCategorySeeds';
 import { areHotGroupedSectionPropsEqual, type HotGroupedSectionProps } from './HotGroupedSection';
 import { articleIdToAid } from '../../../shared/aid';
 import { clearAllBackHandlers, dispatchBackButton } from '../../lib/backButton';
@@ -1817,7 +1820,9 @@ describe('ArticleList filters, search presets, #AID/URL jump, Escape, Over-18 & 
     const gView = renderWithStore(
       <ArticleList {...makeDefaultProps({ board: 'Gossiping', articles: gossipArticles, onSearch })} />,
     );
-    expect(getChipLabels(gView.container)).toEqual(['問卦', '新聞', '爆卦', '協尋']);
+    const gossipSeed = getBoardCategorySeed('Gossiping');
+    expect(gossipSeed).toEqual(['問卦', '新聞', '爆卦', '協尋']);
+    expect(getChipLabels(gView.container)).toEqual(gossipSeed);
 
     const findBtn = (label: string) =>
       Array.from(
@@ -2081,6 +2086,11 @@ describe('ArticleList filters, search presets, #AID/URL jump, Escape, Over-18 & 
     expect(nbaDock.getAttribute('data-dock-hidden')).toBe('false');
 
     // 4. Tapping NBA BOX sends prefix query `[BOX` (matching padded `[BOX ]`), and Live/LIVE matches case-insensitively
+    const liveBtn = Array.from(nbaDock.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Live')!;
+    const callsBeforeLive = onSearch.mock.calls.length;
+    act(() => liveBtn.click());
+    expect(onSearch.mock.calls.length).toBe(callsBeforeLive);
+    expect(view.container.querySelectorAll('[data-article-key]')).toHaveLength(1);
     const boxBtn = Array.from(nbaDock.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'BOX')!;
     act(() => boxBtn.click());
     expect(onSearch).toHaveBeenLastCalledWith('[BOX');
@@ -2144,5 +2154,444 @@ describe('ArticleList filters, search presets, #AID/URL jump, Escape, Over-18 & 
     });
     expect(revDock.getAttribute('data-dock-hidden')).toBe('true');
     revView.unmount();
+  });
+
+  it('matches categories case-insensitively and builds safe category search queries (incl. padded ASCII)', () => {
+    expect(categoriesMatch('Live', 'LIVE')).toBe(true);
+    expect(categoriesMatch(' 討論 ', '討論')).toBe(true);
+    expect(categoriesMatch(null, '討論')).toBe(false);
+    expect(categoriesMatch('討論', undefined)).toBe(false);
+
+    expect(buildCategorySearchQuery('')).toBe('');
+    expect(buildCategorySearchQuery('   ')).toBe('');
+    expect(buildCategorySearchQuery('BOX')).toBe('[BOX');
+    expect(buildCategorySearchQuery('協尋')).toBe('[協尋]');
+    expect(buildCategorySearchQuery('問')).toBe('[問]');
+    expect(buildCategorySearchQuery('Live')).toBe('[Live]');
+    expect(
+      buildCategorySearchQuery('Fw', [
+        { title: 'Re: [Fw ] 轉錄標題', isDeleted: false },
+      ]),
+    ).toBe('[Fw');
+    expect(
+      buildCategorySearchQuery('Fw', [
+        { title: '(本文已被刪除) [Fw ]', isDeleted: true },
+        { title: 'Re: [Fw ] 已被刪', isDeleted: true },
+      ]),
+    ).toBe('[Fw]');
+  });
+
+  it('protects BoardSearchSheet placeholder, empty submit, viewport transitions, presets, compound badges, and 220ms keyboard hold', async () => {
+    const origMatchMedia = window.matchMedia;
+    let isDesktop = false;
+    const listeners = new Set<(ev: MediaQueryListEvent) => void>();
+    window.matchMedia = ((query: string) => ({
+      get matches() {
+        return query === '(min-width: 768px)' ? isDesktop : false;
+      },
+      media: query,
+      onchange: null,
+      addListener: (fn: (ev: MediaQueryListEvent) => void) => listeners.add(fn),
+      removeListener: (fn: (ev: MediaQueryListEvent) => void) => listeners.delete(fn),
+      addEventListener: (_: string, fn: (ev: MediaQueryListEvent) => void) => listeners.add(fn),
+      removeEventListener: (_: string, fn: (ev: MediaQueryListEvent) => void) => listeners.delete(fn),
+      dispatchEvent: () => false,
+    })) as typeof window.matchMedia;
+    const setDesktop = (next: boolean) => {
+      isDesktop = next;
+      act(() => {
+        for (const fn of listeners) fn({ matches: next } as MediaQueryListEvent);
+      });
+    };
+
+    try {
+      const onSearch = vi.fn();
+      const onJumpToArticle = vi.fn();
+      const longBoard = 'NTU_Service';
+      const rows = [
+        makeArticle({ id: 'M.1798761800.A.001', board: longBoard, category: '新聞', title: '[新聞] 第一篇' }),
+      ];
+
+      // 1. Short constant placeholder (never embeds long board name), dynamic right padding, board label shown when unseeded
+      const view = renderWithStore(
+        <ArticleList
+          {...makeDefaultProps({
+            board: longBoard,
+            articles: rows,
+            onSearch,
+            onJumpToArticle,
+          })}
+        />,
+      );
+      act(() => {
+        view.container.querySelector<HTMLButtonElement>('[data-testid="board-mobile-search-trigger"]')!.click();
+      });
+      const sheet = document.querySelector<HTMLElement>('[data-testid="board-search-sheet"]')!;
+      const lift = sheet.querySelector<HTMLElement>('.board-search-sheet-lift')!;
+      expect(lift.className).toBe('board-search-sheet-lift max-h-[calc(100%-1.5rem)]');
+      expect(sheet.textContent).toContain(longBoard);
+      const input = sheet.querySelector<HTMLInputElement>('input')!;
+      expect(input.placeholder).toBe('搜尋標題或 #AID');
+      expect(input.className).toContain('text-ellipsis');
+      expect(input.className).toContain('pr-3.5');
+      expect(input.className).not.toContain('pr-10');
+
+      // Typing switches to pr-10; clear button prevents blur on mousedown and keeps input focused
+      act(() => setNativeInputValue(input, '台大'));
+      expect(input.className).toContain('pr-10');
+      const clearDraftBtn = sheet.querySelector<HTMLButtonElement>('button[aria-label="清空搜尋輸入"]')!;
+      const md = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+      act(() => {
+        clearDraftBtn.dispatchEvent(md);
+      });
+      expect(md.defaultPrevented).toBe(true);
+      act(() => clearDraftBtn.click());
+      expect(input.value).toBe('');
+      expect(document.activeElement).toBe(input);
+
+      // #AID jump banner invokes onJumpToArticle and closes sheet
+      const aid = articleIdToAid('M.1798761800.A.001')!;
+      act(() => setNativeInputValue(input, aid));
+      const jumpBtn = Array.from(sheet.querySelectorAll('button')).find((b) =>
+        b.textContent?.includes('直達文章'),
+      )!;
+      expect(jumpBtn).toBeTruthy();
+      act(() => jumpBtn.click());
+      expect(onJumpToArticle).toHaveBeenCalledWith(longBoard, 'M.1798761800.A.001');
+      expect(document.querySelector('[data-testid="board-search-sheet"]')).toBeNull();
+
+      // Escape ignores already-prevented events, then closes & preserves active filter
+      view.rerender(
+        <ArticleList
+          {...makeDefaultProps({
+            board: 'Stock',
+            articles: [
+              makeArticle({ id: 'M.1798761800.A.001', board: 'Stock', category: '新聞', title: '[新聞] 測試' }),
+            ],
+            activeQuery: 'recommend:100',
+            onSearch,
+          })}
+        />,
+      );
+      onSearch.mockClear();
+      act(() => {
+        view.container.querySelector<HTMLButtonElement>('[data-testid="board-mobile-search-trigger"]')!.click();
+      });
+      const preventedEsc = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true });
+      preventedEsc.preventDefault();
+      act(() => {
+        window.dispatchEvent(preventedEsc);
+      });
+      expect(document.querySelector('[data-testid="board-search-sheet"]')).not.toBeNull();
+
+      // 2. Empty Enter/submit inside BoardSearchSheet dismisses WITHOUT wiping active recommend:100
+      const openInput = document.querySelector<HTMLInputElement>('[data-testid="board-search-sheet"] input')!;
+      expect(openInput.value).toBe('');
+      act(() => {
+        openInput.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      });
+      expect(document.querySelector('[data-testid="board-search-sheet"]')).toBeNull();
+      expect(onSearch).not.toHaveBeenCalled();
+
+      // Re-open and dismiss with unprevented Escape & backdrop click & isVisible=false
+      act(() => {
+        view.container.querySelector<HTMLButtonElement>('[data-testid="board-mobile-search-trigger"]')!.click();
+      });
+      const esc = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true });
+      act(() => {
+        window.dispatchEvent(esc);
+      });
+      expect(esc.defaultPrevented).toBe(true);
+      expect(document.querySelector('[data-testid="board-search-sheet"]')).toBeNull();
+
+      act(() => {
+        view.container.querySelector<HTMLButtonElement>('[data-testid="board-mobile-search-trigger"]')!.click();
+      });
+      act(() => {
+        document.querySelector<HTMLElement>('[data-testid="board-search-sheet"]')!.click();
+      });
+      expect(document.querySelector('[data-testid="board-search-sheet"]')).toBeNull();
+
+      act(() => {
+        view.container.querySelector<HTMLButtonElement>('[data-testid="board-mobile-search-trigger"]')!.click();
+      });
+      view.rerender(
+        <ArticleList
+          {...makeDefaultProps({
+            board: 'Stock',
+            articles: [
+              makeArticle({ id: 'M.1798761800.A.001', board: 'Stock', category: '新聞', title: '[新聞] 測試' }),
+            ],
+            activeQuery: 'recommend:100',
+            isVisible: false,
+            onSearch,
+          })}
+        />,
+      );
+      expect(document.querySelector('[data-testid="board-search-sheet"]')).toBeNull();
+
+      // 3. 50推+ preserves author:foo, highlights via inlineRecommendThreshold, and toggles off cleanly
+      view.rerender(
+        <ArticleList
+          {...makeDefaultProps({
+            board: 'Stock',
+            articles: [
+              makeArticle({ id: 'M.1798761800.A.001', board: 'Stock', category: '新聞', title: '[新聞] 測試' }),
+            ],
+            activeQuery: 'author:alice',
+            isVisible: true,
+            onSearch,
+          })}
+        />,
+      );
+      act(() => {
+        view.container.querySelector<HTMLButtonElement>('[data-testid="board-mobile-search-trigger"]')!.click();
+      });
+      const findSheetBtn = (label: string) =>
+        Array.from(document.querySelectorAll<HTMLButtonElement>('[data-testid="board-search-sheet"] button')).find(
+          (b) => b.textContent?.trim() === label,
+        )!;
+      act(() => findSheetBtn('50推+').click());
+      expect(onSearch).toHaveBeenLastCalledWith('recommend:50 author:alice');
+
+      view.rerender(
+        <ArticleList
+          {...makeDefaultProps({
+            board: 'Stock',
+            articles: [
+              makeArticle({ id: 'M.1798761800.A.001', board: 'Stock', category: '新聞', title: '[新聞] 測試' }),
+            ],
+            activeQuery: 'recommend:50 author:alice',
+            onSearch,
+          })}
+        />,
+      );
+      act(() => {
+        view.container.querySelector<HTMLButtonElement>('[data-testid="board-mobile-search-trigger"]')!.click();
+      });
+      expect(findSheetBtn('50推+').getAttribute('aria-pressed')).toBe('true');
+      act(() => findSheetBtn('50推+').click());
+      expect(onSearch).toHaveBeenLastCalledWith('author:alice');
+
+      // 3b. Active 爆 100+ with compound query + local category strips recommend:100 while preserving both
+      view.rerender(
+        <ArticleList
+          {...makeDefaultProps({
+            board: 'Stock',
+            articles: [
+              makeArticle({ id: 'M.1798761800.A.001', board: 'Stock', category: '新聞', title: '[新聞] 測試' }),
+            ],
+            activeQuery: 'recommend:100 author:alice',
+            onSearch,
+          })}
+        />,
+      );
+      act(() => {
+        view.container.querySelector<HTMLButtonElement>('[data-testid="board-mobile-search-trigger"]')!.click();
+      });
+      act(() => findSheetBtn('新聞').click());
+      act(() => {
+        view.container.querySelector<HTMLButtonElement>('[data-testid="board-mobile-search-trigger"]')!.click();
+      });
+      expect(findSheetBtn('爆 100+').getAttribute('aria-pressed')).toBe('true');
+      act(() => findSheetBtn('爆 100+').click());
+      expect(onSearch).toHaveBeenLastCalledWith('author:alice');
+      // Clear local 新聞 before next sub-step
+      act(() => {
+        view.container.querySelector<HTMLButtonElement>('[data-testid="board-mobile-search-clear"]')!.click();
+      });
+
+      // 4. Compound badge displays both category & query; manual [新聞] + chip clears in one tap
+      view.rerender(
+        <ArticleList
+          {...makeDefaultProps({
+            board: 'Stock',
+            articles: [
+              makeArticle({ id: 'M.1798761800.A.001', board: 'Stock', category: '新聞', title: '[新聞] 台積電' }),
+            ],
+            activeQuery: '台積電',
+            onSearch,
+          })}
+        />,
+      );
+      act(() => {
+        view.container.querySelector<HTMLButtonElement>('[data-testid="board-mobile-search-trigger"]')!.click();
+      });
+      act(() => findSheetBtn('新聞').click());
+      expect(view.container.querySelector('[data-testid="board-mobile-search-trigger"]')?.textContent).toContain(
+        '[新聞] 台積電',
+      );
+      // Clear removes local category first, preserving query
+      onSearch.mockClear();
+      act(() => {
+        view.container.querySelector<HTMLButtonElement>('[data-testid="board-mobile-search-clear"]')!.click();
+      });
+      expect(onSearch).not.toHaveBeenCalled();
+
+      // Manual [新聞] + chip clears query in a single tap
+      view.rerender(
+        <ArticleList
+          {...makeDefaultProps({
+            board: 'Stock',
+            articles: [
+              makeArticle({ id: 'M.1798761800.A.001', board: 'Stock', category: '新聞', title: '[新聞] 測試' }),
+            ],
+            activeQuery: '[新聞]',
+            onSearch,
+          })}
+        />,
+      );
+      act(() => {
+        view.container.querySelector<HTMLButtonElement>('[data-testid="board-mobile-search-trigger"]')!.click();
+      });
+      act(() => findSheetBtn('新聞').click());
+      act(() => {
+        view.container.querySelector<HTMLButtonElement>('[data-testid="board-mobile-search-clear"]')!.click();
+      });
+      expect(onSearch).toHaveBeenLastCalledWith('');
+
+      // 5. Empty [BOX chip search prints closed [BOX] label instead of raw [BOX
+      view.rerender(
+        <ArticleList
+          {...makeDefaultProps({
+            board: 'NBA',
+            articles: [makeArticle({ id: 'M.1798761800.A.001', board: 'NBA', category: '情報', title: '[情報] 測試' })],
+            activeQuery: '',
+            onSearch,
+          })}
+        />,
+      );
+      act(() => {
+        view.container.querySelector<HTMLButtonElement>('[data-testid="board-mobile-search-trigger"]')!.click();
+      });
+      act(() => findSheetBtn('BOX').click());
+      expect(onSearch).toHaveBeenLastCalledWith('[BOX');
+      view.rerender(
+        <ArticleList
+          {...makeDefaultProps({
+            board: 'NBA',
+            articles: [],
+            loading: false,
+            activeQuery: '[BOX',
+            onSearch,
+          })}
+        />,
+      );
+      expect(view.container.textContent).toContain('找不到符合「[BOX]」的文章');
+
+      // 6. Crossing >= 768px -> < 768px with thread: query never auto-opens BoardSearchSheet
+      setDesktop(true);
+      view.rerender(
+        <ArticleList
+          {...makeDefaultProps({
+            board: 'NBA',
+            articles: [makeArticle({ id: 'M.1798761800.A.001', board: 'NBA', category: '情報', title: '[情報] 測試' })],
+            activeQuery: 'thread:測試串',
+            onSearch,
+          })}
+        />,
+      );
+      expect(view.container.querySelector('input[placeholder*="搜尋標題"]')).not.toBeNull();
+      setDesktop(false);
+      expect(document.querySelector('[data-testid="board-search-sheet"]')).toBeNull();
+
+      // Crossing < 768px -> >= 768px with empty sheet draft closes instead of leaving an empty inline bar open
+      view.rerender(
+        <ArticleList
+          {...makeDefaultProps({
+            board: 'NBA',
+            articles: [makeArticle({ id: 'M.1798761800.A.001', board: 'NBA', category: '情報', title: '[情報] 測試' })],
+            activeQuery: 'recommend:100',
+            onSearch,
+          })}
+        />,
+      );
+      act(() => {
+        view.container.querySelector<HTMLButtonElement>('[data-testid="board-mobile-search-trigger"]')!.click();
+      });
+      expect(document.querySelector('[data-testid="board-search-sheet"]')).not.toBeNull();
+      setDesktop(true);
+      expect(view.container.querySelector('input[placeholder*="搜尋標題"]')).toBeNull();
+      setDesktop(false);
+
+      // 6b. Hot Feed inline filter stays open across 768px resize in both directions
+      const hotView = renderWithStore(
+        <ArticleList
+          {...makeDefaultProps({
+            board: HOT_ARTICLES_BOARD,
+            isHotFeed: true,
+            articles: [makeArticle({ id: 'M.1798761800.A.001', board: 'NBA', category: '情報', title: '[情報] 熱' })],
+            onSearch,
+          })}
+        />,
+      );
+      act(() => {
+        hotView.container.querySelector<HTMLButtonElement>('button[aria-label="過濾熱門文章"]')!.click();
+      });
+      const hotInput = hotView.container.querySelector<HTMLInputElement>('input[placeholder*="篩選熱門"]')!;
+      act(() => setNativeInputValue(hotInput, 'NBA'));
+      setDesktop(true);
+      expect(hotView.container.querySelector('input[placeholder*="篩選熱門"]')).not.toBeNull();
+      setDesktop(false);
+      expect(hotView.container.querySelector('input[placeholder*="篩選熱門"]')).not.toBeNull();
+      hotView.unmount();
+
+      // 7. 220ms keyboard-dismiss hold keeps dock hidden until 220ms, cancels on reopen, and clears on desktop switch
+      vi.useFakeTimers();
+      try {
+        const dock = view.container.querySelector<HTMLElement>('[data-testid="board-category-dock"]')!;
+        expect(dock.getAttribute('data-dock-hidden')).toBe('false');
+        await act(async () => {
+          document.documentElement.setAttribute('data-keyboard-open', 'true');
+          await Promise.resolve();
+        });
+        expect(dock.getAttribute('data-dock-hidden')).toBe('true');
+
+        await act(async () => {
+          document.documentElement.setAttribute('data-keyboard-open', 'false');
+          await Promise.resolve();
+        });
+        act(() => vi.advanceTimersByTime(150));
+        expect(dock.getAttribute('data-dock-hidden')).toBe('true');
+
+        // Re-opening keyboard within 220ms cancels the hold timer
+        await act(async () => {
+          document.documentElement.setAttribute('data-keyboard-open', 'true');
+          await Promise.resolve();
+        });
+        act(() => vi.advanceTimersByTime(300));
+        expect(dock.getAttribute('data-dock-hidden')).toBe('true');
+
+        // Closing again restores at exactly 220ms
+        await act(async () => {
+          document.documentElement.setAttribute('data-keyboard-open', 'false');
+          await Promise.resolve();
+        });
+        act(() => vi.advanceTimersByTime(219));
+        expect(dock.getAttribute('data-dock-hidden')).toBe('true');
+        act(() => vi.advanceTimersByTime(1));
+        expect(dock.getAttribute('data-dock-hidden')).toBe('false');
+
+        // Switching to desktop mid-hold cancels the hold immediately
+        await act(async () => {
+          document.documentElement.setAttribute('data-keyboard-open', 'true');
+          await Promise.resolve();
+        });
+        await act(async () => {
+          document.documentElement.setAttribute('data-keyboard-open', 'false');
+          await Promise.resolve();
+        });
+        expect(dock.getAttribute('data-dock-hidden')).toBe('true');
+        setDesktop(true);
+        expect(dock.getAttribute('data-dock-hidden')).toBe('false');
+      } finally {
+        document.documentElement.removeAttribute('data-keyboard-open');
+        vi.useRealTimers();
+      }
+
+      view.unmount();
+    } finally {
+      window.matchMedia = origMatchMedia;
+    }
   });
 });

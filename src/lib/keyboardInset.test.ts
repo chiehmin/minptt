@@ -21,6 +21,7 @@ function createFakeVisualViewport(height: number, offsetTop = 0): FakeVisualView
 }
 
 describe('installKeyboardInsetSync', () => {
+  const originalInnerWidthDesc = Object.getOwnPropertyDescriptor(window, 'innerWidth');
   const originalInnerHeightDesc = Object.getOwnPropertyDescriptor(window, 'innerHeight');
   const originalVisualViewportDesc = Object.getOwnPropertyDescriptor(window, 'visualViewport');
   const originalScrollTo = window.scrollTo;
@@ -48,6 +49,9 @@ describe('installKeyboardInsetSync', () => {
     document.documentElement.removeAttribute('data-native-keyboard');
     document.documentElement.removeAttribute('data-keyboard-open');
     document.documentElement.style.removeProperty('--keyboard-height');
+    if (originalInnerWidthDesc) {
+      Object.defineProperty(window, 'innerWidth', originalInnerWidthDesc);
+    }
     if (originalInnerHeightDesc) {
       Object.defineProperty(window, 'innerHeight', originalInnerHeightDesc);
     }
@@ -288,5 +292,148 @@ describe('installKeyboardInsetSync', () => {
     window.dispatchEvent(new Event('scroll'));
     expect(scrollToSpy).not.toHaveBeenCalled();
     document.documentElement.scrollTop = 0;
+  });
+
+  it('ignores pinch-zoom visualViewport shrink so mobile-bottom-nav is not hidden while zoomed', () => {
+    const vv = createFakeVisualViewport(844, 0);
+    setViewport(844, vv);
+    const cleanup = installKeyboardInsetSync();
+    try {
+      vv.scale = 1.5;
+      vv.height = 562;
+      vv.dispatchEvent(new Event('resize'));
+      expect(document.documentElement.style.getPropertyValue('--keyboard-height')).toBe('0px');
+      expect(document.documentElement.getAttribute('data-keyboard-open')).toBe('false');
+
+      // Zooming back to 1.0 with the same shrunk height reflects a real keyboard
+      vv.scale = 1.0;
+      vv.dispatchEvent(new Event('resize'));
+      expect(document.documentElement.style.getPropertyValue('--keyboard-height')).toBe('282px');
+      expect(document.documentElement.getAttribute('data-keyboard-open')).toBe('true');
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('handles 600ms resizeSettleTimer fallback, refocus cancel, width-change reset, cleanup, and unmounted focused input', () => {
+    vi.useFakeTimers();
+    const vv = createFakeVisualViewport(844, 0);
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 390 });
+    setViewport(844, vv);
+    const cleanup = installKeyboardInsetSync();
+    try {
+      const input = document.createElement('input');
+      document.body.appendChild(input);
+      input.focus();
+
+      // Android adjustResize shrinks both innerHeight & vv.height
+      Object.defineProperty(window, 'innerHeight', { configurable: true, writable: true, value: 500 });
+      vv.height = 500;
+      window.dispatchEvent(new Event('resize'));
+      expect(document.documentElement.getAttribute('data-keyboard-open')).toBe('true');
+
+      // Blur while viewport stays shrunk (e.g. split-screen): stays true until 600ms
+      input.blur();
+      document.dispatchEvent(new Event('focusout'));
+      vi.advanceTimersByTime(0);
+      expect(document.documentElement.getAttribute('data-keyboard-open')).toBe('true');
+
+      vi.advanceTimersByTime(300);
+      expect(document.documentElement.getAttribute('data-keyboard-open')).toBe('true');
+
+      // Re-focusing before 600ms cancels the settle timer
+      input.focus();
+      document.dispatchEvent(new Event('focusin'));
+      vi.advanceTimersByTime(600);
+      expect(document.documentElement.getAttribute('data-keyboard-open')).toBe('true');
+
+      // Removing a focused input without focusout self-heals on pointerdown + 600ms settle
+      input.remove();
+      document.dispatchEvent(new Event('pointerdown'));
+      vi.advanceTimersByTime(599);
+      expect(document.documentElement.getAttribute('data-keyboard-open')).toBe('true');
+      vi.advanceTimersByTime(1);
+      expect(document.documentElement.getAttribute('data-keyboard-open')).toBe('false');
+
+      // Restoring height & changing width clears wasResizedByKeyboard immediately
+      Object.defineProperty(window, 'innerHeight', { configurable: true, writable: true, value: 844 });
+      vv.height = 844;
+      window.dispatchEvent(new Event('resize'));
+
+      const input2 = document.createElement('input');
+      document.body.appendChild(input2);
+      input2.focus();
+      Object.defineProperty(window, 'innerHeight', { configurable: true, writable: true, value: 500 });
+      vv.height = 500;
+      window.dispatchEvent(new Event('resize'));
+      expect(document.documentElement.getAttribute('data-keyboard-open')).toBe('true');
+
+      input2.blur();
+      Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 844 });
+      window.dispatchEvent(new Event('resize'));
+      expect(document.documentElement.getAttribute('data-keyboard-open')).toBe('false');
+
+      // Recovery within < 80px clears wasResizedByKeyboard immediately
+      Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 390 });
+      Object.defineProperty(window, 'innerHeight', { configurable: true, writable: true, value: 844 });
+      vv.height = 844;
+      window.dispatchEvent(new Event('resize'));
+      input2.focus();
+      Object.defineProperty(window, 'innerHeight', { configurable: true, writable: true, value: 500 });
+      vv.height = 500;
+      window.dispatchEvent(new Event('resize'));
+      input2.blur();
+      Object.defineProperty(window, 'innerHeight', { configurable: true, writable: true, value: 790 });
+      vv.height = 790;
+      window.dispatchEvent(new Event('resize'));
+      expect(document.documentElement.getAttribute('data-keyboard-open')).toBe('false');
+
+      // Cleanup cancels pending focusOutTimer & resizeSettleTimer without mutating DOM
+      Object.defineProperty(window, 'innerHeight', { configurable: true, writable: true, value: 844 });
+      vv.height = 844;
+      window.dispatchEvent(new Event('resize'));
+      input2.focus();
+      Object.defineProperty(window, 'innerHeight', { configurable: true, writable: true, value: 500 });
+      vv.height = 500;
+      window.dispatchEvent(new Event('resize'));
+      input2.blur();
+      document.dispatchEvent(new Event('focusout'));
+      vi.advanceTimersByTime(0);
+      cleanup();
+      vi.advanceTimersByTime(1000);
+      expect(document.documentElement.getAttribute('data-keyboard-open')).toBe('true');
+    } finally {
+      cleanup();
+      vi.useRealTimers();
+    }
+  });
+
+  it('useKeyboardOpen(false) does not observe mutations and resets to false when disabled', async () => {
+    document.documentElement.setAttribute('data-keyboard-open', 'true');
+    function Probe({ enabled }: { enabled: boolean }) {
+      const open = useKeyboardOpen(enabled);
+      return React.createElement('span', null, open ? 'open' : 'closed');
+    }
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root: Root = createRoot(container);
+    act(() => root.render(React.createElement(Probe, { enabled: false })));
+    expect(container.textContent).toBe('closed');
+
+    act(() => root.render(React.createElement(Probe, { enabled: true })));
+    expect(container.textContent).toBe('open');
+
+    act(() => root.render(React.createElement(Probe, { enabled: false })));
+    expect(container.textContent).toBe('closed');
+
+    await act(async () => {
+      document.documentElement.setAttribute('data-keyboard-open', 'false');
+      await Promise.resolve();
+      document.documentElement.setAttribute('data-keyboard-open', 'true');
+      await Promise.resolve();
+    });
+    expect(container.textContent).toBe('closed');
+
+    act(() => root.unmount());
   });
 });

@@ -51,7 +51,7 @@ export const EXCLUDED_SEED_BOARDS = new Set([
 ]);
 
 // Moderator/system and low-signal catch-all categories omitted from quick-filter seeds.
-export const EXCLUDED_SEED_CATEGORIES = new Set(['公告', '置底', '水桶', '其他']);
+export const EXCLUDED_SEED_CATEGORIES = new Set(['公告', '置底', '水桶', '其他', '其它']);
 
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
@@ -100,6 +100,7 @@ export function extractBoardCategorySeeds(articles, limit = MAX_CATEGORIES_PER_B
   for (const a of articles) {
     if (a?.isDeleted || typeof a?.category !== 'string') continue;
     const cat = a.category.trim();
+    const lower = cat.toLowerCase();
     if (
       !cat ||
       cat.length > MAX_CATEGORY_LENGTH ||
@@ -107,11 +108,10 @@ export function extractBoardCategorySeeds(articles, limit = MAX_CATEGORIES_PER_B
       cat.includes('[') ||
       cat.includes(']') ||
       EXCLUDED_SEED_CATEGORIES.has(cat) ||
-      FORBIDDEN_KEYS.has(cat)
+      FORBIDDEN_KEYS.has(lower)
     ) {
       continue;
     }
-    const lower = cat.toLowerCase();
     let bucket = countsByLower.get(lower);
     if (!bucket) {
       bucket = { total: 0, forms: new Map() };

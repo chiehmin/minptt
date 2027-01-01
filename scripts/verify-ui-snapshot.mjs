@@ -270,11 +270,30 @@ function assert(cond, message) {
 async function assertNoHorizontalOverflow(cdp, label) {
   const metrics = await evalJs(
     cdp,
-    `(() => ({ sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth, bsw: document.body.scrollWidth, bcw: document.body.clientWidth }))()`,
+    `(() => {
+      const cw = document.documentElement.clientWidth;
+      const clippedPanes = [];
+      for (const el of document.querySelectorAll('[data-testid$="-pane"], [data-testid="settings-panel-root"]')) {
+        if (el.getAttribute('aria-hidden') === 'true') continue;
+        const cs = getComputedStyle(el);
+        if (cs.display === 'none' || cs.visibility === 'hidden' || cs.transform !== 'none') continue;
+        const r = el.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0 && (r.right > cw + 1 || r.left < -1)) {
+          clippedPanes.push(el.getAttribute('data-testid') + ':' + Math.round(r.left) + '..' + Math.round(r.right) + '/' + cw);
+        }
+      }
+      return {
+        sw: document.documentElement.scrollWidth,
+        cw,
+        bsw: document.body.scrollWidth,
+        bcw: document.body.clientWidth,
+        clippedPanes,
+      };
+    })()`,
   );
   assert(
-    metrics.sw <= metrics.cw + 1 && metrics.bsw <= metrics.bcw + 1,
-    `[${label}] Horizontal overflow detected: doc ${metrics.sw}/${metrics.cw}, body ${metrics.bsw}/${metrics.bcw}`,
+    metrics.sw <= metrics.cw + 1 && metrics.bsw <= metrics.bcw + 1 && metrics.clippedPanes.length === 0,
+    `[${label}] Horizontal overflow detected: doc ${metrics.sw}/${metrics.cw}, body ${metrics.bsw}/${metrics.bcw}${metrics.clippedPanes.length ? `, clippedPanes=${metrics.clippedPanes.join(',')}` : ''}`,
   );
 }
 
@@ -2234,7 +2253,7 @@ async function main() {
       assert(!dockInfo.headerSearchVisible, 'Expected top-right board search icon hidden on mobile (< md)');
       await saveShot(cdp, opts.outDir, 'mobile-board-dock-visible-dark.png');
 
-      // Open & dismiss the mobile bottom search sheet (verifies static C_Chat categories & clean close)
+      // Open & dismiss the mobile bottom search sheet (verifies static C_Chat categories, CSS cascade, placeholder fit & clean close)
       await clickSelector(cdp, '[data-testid="board-mobile-search-trigger"]');
       await waitUntil(
         cdp,
@@ -2242,11 +2261,175 @@ async function main() {
         3_000,
         'board search sheet open',
       );
-      const sheetCats = await evalJs(
+      await assertNoHorizontalOverflow(cdp, 'mobile-board-search-sheet-dark');
+      const sheetAudit = await evalJs(
         cdp,
-        `Boolean(document.querySelector('[data-testid="board-search-sheet-categories"]'))`,
+        `(() => {
+          const sheet = document.querySelector('[data-testid="board-search-sheet"]');
+          const input = sheet?.querySelector('input');
+          const cats = sheet?.querySelector('[data-testid="board-search-sheet-categories"]');
+          if (!sheet || !input) return null;
+          const cs = getComputedStyle(input);
+          const canvas = document.createElement('canvas');
+          const ctx = canvas.getContext('2d');
+          ctx.font = cs.font || (cs.fontWeight + ' ' + cs.fontSize + ' ' + cs.fontFamily);
+          const placeholderW = ctx.measureText(input.placeholder).width;
+          const innerW = input.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+          return {
+            inBody: sheet.parentElement === document.body,
+            hasCats: Boolean(cats),
+            placeholder: input.placeholder,
+            placeholderW: Math.round(placeholderW),
+            innerW: Math.round(innerW),
+            inputFits: placeholderW <= innerW - 2,
+          };
+        })()`,
       );
-      assert(sheetCats, 'Expected C_Chat static categories inside mobile board-search-sheet');
+      assert(sheetAudit && sheetAudit.inBody, 'Expected board-search-sheet portaled directly under document.body');
+      assert(sheetAudit.hasCats, 'Expected C_Chat static categories inside mobile board-search-sheet');
+      assert(
+        sheetAudit.inputFits,
+        `Expected board-search-sheet placeholder "${sheetAudit.placeholder}" to fit without truncation (${sheetAudit.placeholderW}px vs ${sheetAudit.innerW}px)`,
+      );
+
+      // Verify placeholder fit at iOS 18.5px root font size + CSS cascade for PWA vs native iOS + 669px sm: viewport + Light theme
+      try {
+        const cascade = await evalJs(
+          cdp,
+          `(() => {
+            const root = document.documentElement;
+            const sheet = document.querySelector('[data-testid="board-search-sheet"]');
+            const lift = sheet.querySelector('.board-search-sheet-lift');
+            const panel = sheet.querySelector('.board-search-sheet-panel');
+            const skirt = sheet.querySelector('.board-search-sheet-skirt');
+            const input = sheet.querySelector('input');
+            const nav = document.querySelector('[data-testid="mobile-bottom-nav"]');
+
+            // 1. iOS 18.5px root font size placeholder check
+            root.setAttribute('data-platform', 'ios');
+            const csIos = getComputedStyle(input);
+            const canvas = document.createElement('canvas');
+            const ctx = canvas.getContext('2d');
+            ctx.font = csIos.font || (csIos.fontWeight + ' ' + csIos.fontSize + ' ' + csIos.fontFamily);
+            const iosPlaceholderW = ctx.measureText(input.placeholder).width;
+            const iosInnerW = input.clientWidth - parseFloat(csIos.paddingLeft) - parseFloat(csIos.paddingRight);
+            root.removeAttribute('data-platform');
+
+            // 2. Non-native (iOS Safari PWA / Android Chrome) with 336px keyboard: no transform, skirt hidden, panel overflow-hidden, NOT crushed!
+            root.style.setProperty('--keyboard-height', '336px');
+            root.setAttribute('data-keyboard-open', 'true');
+            const navDisplayOpen = nav ? getComputedStyle(nav).display : 'missing';
+            const pwaLiftCs = getComputedStyle(lift);
+            const pwaPanelCs = getComputedStyle(panel);
+            const pwaSkirtCs = getComputedStyle(skirt);
+            const pwaPanelRect = panel.getBoundingClientRect();
+            const pwaInputRect = input.getBoundingClientRect();
+
+            // 3. Native iOS with 336px keyboard: overlay bottom 0, lift translate -336px, skirt block, panel overflow visible
+            root.setAttribute('data-native-keyboard', 'ios');
+            lift.style.transition = 'none';
+            void lift.offsetHeight;
+            const iosOverlayBottom = getComputedStyle(sheet).bottom;
+            const iosLiftTransform = getComputedStyle(lift).transform;
+            const iosSkirtDisplay = getComputedStyle(skirt).display;
+            const iosPanelOverflow = getComputedStyle(panel).overflowY;
+            lift.style.transition = '';
+
+            // Cleanup keyboard attrs
+            root.removeAttribute('data-native-keyboard');
+            root.setAttribute('data-keyboard-open', 'false');
+            root.style.setProperty('--keyboard-height', '0px');
+            const navDisplayClosed = nav ? getComputedStyle(nav).display : 'missing';
+
+            return {
+              iosPlaceholderFits: iosPlaceholderW <= iosInnerW - 2,
+              iosPlaceholderW: Math.round(iosPlaceholderW),
+              iosInnerW: Math.round(iosInnerW),
+              navDisplayOpen,
+              navDisplayClosed,
+              pwaTransform: pwaLiftCs.transform,
+              pwaWillChange: pwaLiftCs.willChange,
+              pwaSkirtDisplay: pwaSkirtCs.display,
+              pwaPanelOverflow: pwaPanelCs.overflowY,
+              pwaPanelHeight: Math.round(pwaPanelRect.height),
+              pwaInputBottom: Math.round(pwaInputRect.bottom),
+              iosOverlayBottom,
+              iosLiftTransform,
+              iosSkirtDisplay,
+              iosPanelOverflow,
+            };
+          })()`,
+        );
+        assert(
+          cascade.iosPlaceholderFits,
+          `Expected iOS 18.5px placeholder fit (${cascade.iosPlaceholderW}px vs ${cascade.iosInnerW}px)`,
+        );
+        assert(cascade.navDisplayOpen === 'none', `Expected mobile-bottom-nav display:none when keyboard open, got ${cascade.navDisplayOpen}`);
+        assert(cascade.navDisplayClosed !== 'none', `Expected mobile-bottom-nav restored when keyboard closed, got ${cascade.navDisplayClosed}`);
+        assert(cascade.pwaTransform === 'none', `Expected no transform off native iOS, got ${cascade.pwaTransform}`);
+        assert(cascade.pwaWillChange === 'auto', `Expected will-change:auto off native iOS, got ${cascade.pwaWillChange}`);
+        assert(cascade.pwaSkirtDisplay === 'none', `Expected skirt hidden off native iOS, got ${cascade.pwaSkirtDisplay}`);
+        assert(cascade.pwaPanelOverflow === 'hidden', `Expected panel overflow:hidden off native iOS, got ${cascade.pwaPanelOverflow}`);
+        assert(cascade.pwaPanelHeight >= 150, `Expected non-native PWA sheet not crushed (got ${cascade.pwaPanelHeight}px)`);
+        assert(cascade.pwaInputBottom <= 510, `Expected non-native PWA input above 336px keyboard (bottom=${cascade.pwaInputBottom}px)`);
+        assert(cascade.iosOverlayBottom === '0px', `Expected native iOS overlay bottom:0px, got ${cascade.iosOverlayBottom}`);
+        assert(cascade.iosLiftTransform.includes('-336'), `Expected native iOS lift translate -336px, got ${cascade.iosLiftTransform}`);
+        assert(cascade.iosSkirtDisplay === 'block', `Expected native iOS skirt display:block, got ${cascade.iosSkirtDisplay}`);
+        assert(cascade.iosPanelOverflow === 'visible', `Expected native iOS panel overflow:visible, got ${cascade.iosPanelOverflow}`);
+
+        // 4. 669px (sm: 640-767px) stays bottom-docked flush with visible grabber
+        await setViewport(cdp, 669, 844, 2, true);
+        await delay(80);
+        const smCheck = await evalJs(
+          cdp,
+          `(() => {
+            const sheet = document.querySelector('[data-testid="board-search-sheet"]');
+            const panel = sheet?.querySelector('.board-search-sheet-panel');
+            const grabber = sheet?.querySelector('[data-sheet-grabber="true"]');
+            if (!sheet || !panel || !grabber) return null;
+            const scs = getComputedStyle(sheet);
+            const pr = panel.getBoundingClientRect();
+            return {
+              alignItems: scs.alignItems,
+              paddingBottom: scs.paddingBottom,
+              paddingLeft: scs.paddingLeft,
+              paddingRight: scs.paddingRight,
+              panelBottom: Math.round(pr.bottom),
+              panelWidth: Math.round(pr.width),
+              grabberDisplay: getComputedStyle(grabber).display,
+            };
+          })()`,
+        );
+        assert(
+          smCheck && (smCheck.alignItems === 'flex-end' || smCheck.alignItems === 'flow-end' || smCheck.alignItems === 'end'),
+          `Expected 669px sheet bottom-aligned, got ${JSON.stringify(smCheck)}`,
+        );
+        assert(
+          smCheck.paddingBottom === '0px' && smCheck.paddingLeft === '0px' && smCheck.paddingRight === '0px',
+          `Expected 669px sheet zero outer padding, got ${JSON.stringify(smCheck)}`,
+        );
+        assert(
+          Math.abs(smCheck.panelBottom - 844) <= 1 && Math.abs(smCheck.panelWidth - 669) <= 1,
+          `Expected 669px sheet flush edge-to-edge at bottom, got ${JSON.stringify(smCheck)}`,
+        );
+        assert(smCheck.grabberDisplay === 'flex', `Expected 669px sheet grabber display:flex, got ${JSON.stringify(smCheck)}`);
+        await saveShot(cdp, opts.outDir, 'mobile-board-search-sheet-sm-dark.png');
+        await setViewport(cdp, 390, 844, 2, true);
+        await delay(100);
+      } finally {
+        await evalJs(
+          cdp,
+          `(() => {
+            const root = document.documentElement;
+            root.removeAttribute('data-platform');
+            root.removeAttribute('data-native-keyboard');
+            root.setAttribute('data-keyboard-open', 'false');
+            root.style.setProperty('--keyboard-height', '0px');
+          })()`,
+        );
+        await setViewport(cdp, 390, 844, 2, true);
+      }
+
       await delay(180);
       await saveShot(cdp, opts.outDir, 'mobile-board-search-sheet-dark.png');
       await clickButtonByText(cdp, '[data-testid="board-search-sheet"]', '取消');
@@ -2257,6 +2440,24 @@ async function main() {
         'board search sheet closed',
       );
       await delay(150);
+
+      // Filter inside BoardSearchSheet via category chip, confirm active tag on trigger pill, clear via ×
+      await clickSelector(cdp, '[data-testid="board-mobile-search-trigger"]');
+      await waitUntil(cdp, `Boolean(document.querySelector('[data-testid="board-search-sheet"]'))`, 3_000, 'sheet reopen');
+      await clickButtonByText(cdp, '[data-testid="board-search-sheet-categories"]', '閒聊');
+      await waitUntil(
+        cdp,
+        `!document.querySelector('[data-testid="board-search-sheet"]') && (document.querySelector('[data-testid="board-mobile-search-trigger"]')?.textContent || '').includes('[閒聊]')`,
+        3_000,
+        'category tag reflected on trigger pill',
+      );
+      await clickSelector(cdp, '[data-testid="board-mobile-search-clear"]');
+      await waitUntil(
+        cdp,
+        `!document.querySelector('[data-testid="board-mobile-search-clear"]')`,
+        3_000,
+        'category tag cleared',
+      );
 
       if (dockInfo.overflowPx >= 80) {
         await clickButtonByText(cdp, '[data-testid="board-category-strip"]', '爆');
@@ -2403,6 +2604,62 @@ async function main() {
           `Expected reversed C_Chat pinned near bottom, got ${JSON.stringify(revMetrics)}`,
         );
       }
+      // Verify bottom search dock stays visible, clears newest bottom row, and survives keyboard clamp in reversed mode
+      const revDockHidden = await evalJs(
+        cdp,
+        `document.querySelector('[data-testid="board-category-dock"]')?.getAttribute('data-dock-hidden')`,
+      );
+      assert(revDockHidden === 'false', `Expected board dock visible at newest bottom in reversed mode, got ${revDockHidden}`);
+      await saveShot(cdp, opts.outDir, 'mobile-reversed-board-dark.png');
+      const revClearance = await evalJs(
+        cdp,
+        `(() => {
+          const rows = Array.from(document.querySelectorAll('[data-article-key^="C_Chat:"]'));
+          const newest = rows[rows.length - 1];
+          const trigger = document.querySelector('[data-testid="board-mobile-search-trigger"]');
+          if (!newest || !trigger) return null;
+          return {
+            newestBottom: Math.round(newest.getBoundingClientRect().bottom),
+            dockTop: Math.round(trigger.closest('[data-no-swipe="true"]')?.getBoundingClientRect().top ?? trigger.getBoundingClientRect().top),
+          };
+        })()`,
+      );
+      assert(
+        revClearance && revClearance.newestBottom <= revClearance.dockTop + 4,
+        `Expected newest reversed row to clear bottom search dock (${JSON.stringify(revClearance)})`,
+      );
+      await clickSelector(cdp, '[data-testid="board-mobile-search-trigger"]');
+      await waitUntil(cdp, `Boolean(document.querySelector('[data-testid="board-search-sheet"]'))`, 3_000, 'reversed sheet open');
+      // Simulate fixed-viewport keyboard open (hides mobile-bottom-nav, growing clientHeight & clamping scrollTop)
+      try {
+        await evalJs(cdp, `document.documentElement.setAttribute('data-keyboard-open', 'true')`);
+        await delay(100);
+        await clickButtonByText(cdp, '[data-testid="board-search-sheet"]', '取消');
+        await waitUntil(cdp, `!document.querySelector('[data-testid="board-search-sheet"]')`, 3_000, 'reversed sheet closed');
+      } finally {
+        await evalJs(cdp, `document.documentElement.setAttribute('data-keyboard-open', 'false')`);
+      }
+      await waitUntil(
+        cdp,
+        `document.querySelector('[data-testid="board-category-dock"]')?.getAttribute('data-dock-hidden') === 'false'`,
+        2_000,
+        'dock visible after 220ms hold in reversed mode',
+      );
+      const revAfterKb = await evalJs(
+        cdp,
+        `(() => {
+          const s = document.querySelector('[data-testid="article-list-scroll"]');
+          const d = document.querySelector('[data-testid="board-category-dock"]');
+          return s ? { top: Math.round(s.scrollTop), max: Math.round(Math.max(0, s.scrollHeight - s.clientHeight)), dockHidden: d?.getAttribute('data-dock-hidden') } : null;
+        })()`,
+      );
+      if (revMetrics.max >= 80) {
+        assert(
+          revAfterKb && revAfterKb.max - revAfterKb.top <= 4,
+          `Expected reversed C_Chat re-pinned at bottom after keyboard clamp, got ${JSON.stringify(revAfterKb)}`,
+        );
+      }
+      assert(revAfterKb?.dockHidden === 'false', `Expected dock visible after 220ms hold in reversed mode, got ${JSON.stringify(revAfterKb)}`);
 
       // Toggle reverseArticleList back off and confirm scrollTop resets to 0.
       await clickButtonByText(cdp, '[data-testid="mobile-bottom-nav"]', '設定');

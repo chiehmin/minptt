@@ -1049,6 +1049,7 @@ function MinPttAppShell() {
             applyRecentArticleOverrides(cachedPage.response.pinnedArticles, false),
           );
           setPrevPage(cachedPage.response.prevPage);
+          setLoadingBoard(false);
         } else {
           setArticles([]);
           setPinnedArticles([]);
@@ -4112,10 +4113,10 @@ function MinPttAppShell() {
       {/* Unified Shell (workspace + mobile bottom nav) so interactive reader swipe-back spans both */}
       <div
         data-app-workspace="true"
-        className="relative flex min-h-0 flex-1 flex-col overflow-hidden"
+        className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
       >
       {/* Main Unified Responsive Workspace */}
-      <div className="flex min-h-0 flex-1 overflow-hidden">
+      <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
         {/* Left Navigation Rail (Tablet / Desktop / Leading Split View) */}
         {isLeftRail && sideRailNode}
 
@@ -4136,9 +4137,9 @@ function MinPttAppShell() {
             aria-hidden={!showMailPane ? true : undefined}
             className={
               showMailPane
-                ? `${isTrailingRail ? 'pl-safe' : isLeftRail ? 'pr-safe' : 'pl-safe pr-safe'} flex min-h-0 flex-1 flex-col overflow-hidden`
+                ? `${isTrailingRail ? 'pl-safe' : isLeftRail ? 'pr-safe' : 'pl-safe pr-safe'} flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden`
                 : isPeekingMailFromReader
-                  ? `${isTrailingRail ? 'pl-safe' : isLeftRail ? 'pr-safe' : 'pl-safe pr-safe'} pointer-events-none relative z-0 flex min-h-0 w-full flex-1 flex-col overflow-hidden bg-[var(--bg-app)]${isReaderPushing ? ' minptt-underlay-push' : ''}`
+                  ? `${isTrailingRail ? 'pl-safe' : isLeftRail ? 'pr-safe' : 'pl-safe pr-safe'} pointer-events-none relative z-0 flex min-h-0 min-w-0 w-full flex-1 flex-col overflow-hidden bg-[var(--bg-app)]${isReaderPushing ? ' minptt-underlay-push' : ''}`
                   : 'hidden'
             }
           >
@@ -4171,7 +4172,8 @@ function MinPttAppShell() {
         {/* Single Inline Settings Workspace (shared across Phone, Foldable, Tablet & Desktop) */}
         {activeSection === 'settings' && (
           <div
-            className={`${isTrailingRail ? 'pl-safe' : isLeftRail ? 'pr-safe' : 'pl-safe pr-safe'} minptt-section-in flex min-h-0 flex-1 flex-col overflow-hidden`}
+            data-testid="settings-pane"
+            className={`${isTrailingRail ? 'pl-safe' : isLeftRail ? 'pr-safe' : 'pl-safe pr-safe'} minptt-section-in flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden`}
           >
             <ErrorBoundary variant="panel" title="設定畫面載入失敗" resetKey="settings-panel">
               <Suspense fallback={<LazyPanelFallback />}>
@@ -4205,7 +4207,7 @@ function MinPttAppShell() {
                         : isLeftRail
                           ? 'pr-safe '
                           : 'pl-safe pr-safe '
-                  }flex min-h-0 flex-col overflow-hidden border-[var(--border-subtle)] ${
+                  }flex min-h-0 min-w-0 flex-col overflow-hidden border-[var(--border-subtle)] ${
                     isDesktopViewport
                       ? `${masterPaneWidthClass} shrink-0 border-r`
                       : `w-full flex-1${isBoardPopping ? ' minptt-underlay-pop' : ''}`

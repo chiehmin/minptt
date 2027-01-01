@@ -40,6 +40,8 @@ describe('refresh-board-category-seeds', () => {
       ...Array.from({ length: 5 }, () => ({ category: '公告' })),
       ...Array.from({ length: 4 }, () => ({ category: '水桶' })),
       ...Array.from({ length: 4 }, () => ({ category: '其他' })),
+      ...Array.from({ length: 4 }, () => ({ category: '其它' })),
+      ...Array.from({ length: 3 }, () => ({ category: 'CONSTRUCTOR' })),
       { category: '一次性雜訊' },
       { category: '超長奇怪的分類標籤文字' },
       { category: '賣/台北' },

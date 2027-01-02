@@ -342,4 +342,18 @@ describe('SettingsPanel Chrome extension link-preview permission lifecycle', () 
     });
     expect(getToggleAndRow().toggle.getAttribute('aria-checked')).toBe('false');
   });
+
+  it('shows extension-specific no-password-persistence notice only in extension mode', async () => {
+    setExtensionModeOverrideForTests(true);
+    await renderShell(true);
+    expect(container!.textContent).toContain('不會永久儲存密碼');
+    expect(container!.textContent).toContain('關閉視窗／分頁即清除');
+    expect(container!.textContent).not.toContain('本機系統金鑰庫');
+
+    await renderShell(false);
+    setExtensionModeOverrideForTests(false);
+    await renderShell(true);
+    expect(container!.textContent).toContain('本機系統金鑰庫');
+    expect(container!.textContent).not.toContain('不會永久儲存密碼');
+  });
 });

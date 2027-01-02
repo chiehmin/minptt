@@ -55,7 +55,7 @@
               <code>AndroidKeyStore</code> AES-256-GCM，停用雲端備份 <code>allowBackup="false"</code> 並透過 <code>fullBackupContent</code> 與 <code>dataExtractionRules</code> 同時排除雲端備份與裝置對裝置（D2D）移轉），絕不寫入開發者伺服器或第三方雲端。
             </li>
             <li>
-              <strong>Chrome 擴充功能不永久儲存密碼</strong>：因瀏覽器擴充功能環境缺乏原生硬體金鑰庫，Chrome 擴充功能版本強制停用帳密保存功能（<code>saveCredentials</code> 拒絕寫入，不於 <code>localStorage</code> 或 <code>chrome.storage</code> 留存明文密碼）。您輸入的 PTT 帳號與密碼僅於本次工作階段暫存於記憶體並透過加密連線直連 <code>wss://ws.ptt.cc/bbs</code>，關閉分頁或瀏覽器後即清除，且絕不傳送至開發者伺服器。
+              <strong>Chrome 擴充功能不永久儲存密碼</strong>：因瀏覽器擴充功能環境缺乏原生硬體金鑰庫，Chrome 擴充功能版本強制停用帳密保存功能（<code>saveCredentials</code> 拒絕寫入，不於 <code>localStorage</code> 或 <code>chrome.storage</code> 留存明文密碼）。您輸入的 PTT 帳號與密碼僅於本次工作階段暫存於記憶體並透過加密連線直連 <code>wss://ws.ptt.cc/bbs</code>，關閉視窗、分頁或瀏覽器後即清除，且絕不傳送至開發者伺服器。
             </li>
             <li>
               <strong>本機偏好與個人資料管理</strong>：閱讀設定、最愛看板快取、書籤、瀏覽紀錄、已隱藏內容與黑名單（封鎖作者／關鍵字）皆僅儲存在您的裝置本機。您可隨時於 App「設定」中刪除個別或全部已存帳號、清除紀錄、還原隱藏項目，或直接解除安裝 App 即可完整移除所有本機資料。
@@ -165,7 +165,7 @@
               credential saving entirely (no plaintext passwords are ever written to
               <code>localStorage</code> or <code>chrome.storage</code>). Any PTT credentials you
               enter are used strictly for the active session in memory to authenticate directly with
-              <code>wss://ws.ptt.cc/bbs</code>, are cleared when the tab or browser closes, and are
+              <code>wss://ws.ptt.cc/bbs</code>, are cleared when the window, tab, or browser closes, and are
               never sent to any developer server.
             </li>
             <li>

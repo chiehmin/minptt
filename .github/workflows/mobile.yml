@@ -99,6 +99,22 @@ jobs:
           fi
           exit "$fail"
 
+      - name: Build & zip Chrome MV3 extension
+        run: npm run build:extension -- --zip
+
+      - name: Upload Chrome MV3 extension ZIP
+        if: >-
+          github.ref == 'refs/heads/main' &&
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+          inputs.playstore_release != true &&
+          inputs.appstore_release != true
+        uses: actions/upload-artifact@v7
+        with:
+          name: minptt-chrome-extension-zip
+          path: dist-extension.zip
+          if-no-files-found: error
+          retention-days: 7
+
   require-bbs-e2e:
     name: Require BBS & pttweb E2E Green
     if: >-
@@ -910,13 +926,21 @@ jobs:
           name: minptt-ios-ipa
           path: nightly-raw
 
+      - name: Download Chrome MV3 extension ZIP artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: minptt-chrome-extension-zip
+          path: nightly-raw
+
       - name: Stage nightly asset filenames
         run: |
           mkdir -p nightly-assets
           APK_SRC="$(ls nightly-raw/*.apk | head -n 1)"
           IPA_SRC="$(ls nightly-raw/*.ipa | head -n 1)"
+          EXT_SRC="nightly-raw/dist-extension.zip"
           cp "${APK_SRC}" "nightly-assets/minptt-nightly-android.apk"
           cp "${IPA_SRC}" "nightly-assets/minptt-nightly-ios-unsigned.ipa"
+          cp "${EXT_SRC}" "nightly-assets/minptt-nightly-chrome-extension.zip"
           ls -lh nightly-assets
 
       - name: Update rolling nightly tag & pre-release
@@ -945,6 +969,7 @@ jobs:
 
           - **Android APK:** \`minptt-nightly-android.apk\` (${SIGN_NOTE})
           - **iOS IPA (Unsigned):** \`minptt-nightly-ios-unsigned.ipa\` (cutting-edge latest; install manually via Sideloadly)
+          - **Chrome Extension ZIP (Sideload):** \`minptt-nightly-chrome-extension.zip\` (load unpacked via \`chrome://extensions\`)
           - **Workflow Run:** https://github.com/${REPO}/actions/runs/${RUN_ID}
           EOF
           )
@@ -952,7 +977,8 @@ jobs:
             gh api --method PATCH "repos/${REPO}/git/refs/tags/nightly" -f sha="${SHA}" -F force=true >/dev/null 2>&1 || true
             gh release upload nightly --repo "${REPO}" --clobber \
               nightly-assets/minptt-nightly-android.apk \
-              nightly-assets/minptt-nightly-ios-unsigned.ipa
+              nightly-assets/minptt-nightly-ios-unsigned.ipa \
+              nightly-assets/minptt-nightly-chrome-extension.zip
             gh release edit nightly --repo "${REPO}" \
               --title "${RELEASE_TITLE}" \
               --notes "${NOTES}" \
@@ -970,6 +996,7 @@ jobs:
               --notes "${NOTES}" \
               --prerelease \
               nightly-assets/minptt-nightly-android.apk \
-              nightly-assets/minptt-nightly-ios-unsigned.ipa
+              nightly-assets/minptt-nightly-ios-unsigned.ipa \
+              nightly-assets/minptt-nightly-chrome-extension.zip
             gh api --method PATCH "repos/${REPO}/git/refs/tags/nightly" -f sha="${SHA}" -F force=true >/dev/null 2>&1 || true
           fi

@@ -50,11 +50,11 @@ npm run build:extension -- --zip
 ### 繁體中文（`zh_TW`）詳細說明
 
 ```text
-MinPtt 是一款免費、完全無廣告且 MIT 授權開源的批踢踢實業坊（PTT）第三方閱讀與互動擴充功能，讓你在 Chrome 分頁中免架設伺服器、直接連線瀏覽與互動。
+MinPtt 是一款免費、完全無廣告且 MIT 授權開源的批踢踢實業坊（PTT）第三方閱讀與互動擴充功能，讓你在 Chrome 獨立視窗中直接連線瀏覽與互動。
 
 【核心特色】
-• 零伺服器直連：點擊工具列圖示即於專屬分頁開啟 MinPtt（再次點擊自動聚焦原分頁）。瀏覽看板與文章直連 https://www.ptt.cc，推文、發文、修文、刪文、站內信與我的最愛同步則在登入後隨需直連 wss://ws.ptt.cc/bbs，不經由任何開發者中繼伺服器。
-• 隱私優先、不存明文密碼：瀏覽器擴充功能不具備系統硬體金鑰庫，因此本擴充功能強制不儲存 PTT 密碼（僅本次工作階段於記憶體中直連驗證，關閉分頁即清除），且完全停用匿名使用統計與廣告追蹤。
+• 零伺服器直連：點擊工具列圖示即於獨立視窗開啟 MinPtt（不支援時退回一般分頁；再次點擊自動聚焦原視窗）。瀏覽看板與文章直連 https://www.ptt.cc，推文、發文、修文、刪文、站內信與我的最愛同步則在登入後隨需直連 wss://ws.ptt.cc/bbs，不經由任何開發者中繼伺服器。
+• 隱私優先、不存明文密碼：瀏覽器擴充功能不具備系統硬體金鑰庫，因此本擴充功能強制不儲存 PTT 密碼（僅本次工作階段於記憶體中直連驗證，關閉視窗或分頁即清除），且完全停用匿名使用統計與廣告追蹤。
 • 免登入即可閱讀：開啟就能瀏覽熱門文章、熱門看板、分類目錄、站內搜尋與即時推文。
 • 自動偵測 80 欄 ANSI 看板模式：看球賽 Boxscore、文字轉播與 ANSI 表格自動以原色零折行呈現。
 • 桌面雙欄工作區與護眼主題：左側精簡導覽列搭配文章列表與閱讀器雙欄，支援深邃暗黑、純黑 OLED、清爽淺色三種主題與字體縮放。
@@ -68,10 +68,10 @@ MinPtt 為獨立第三方開源專案，與國立臺灣大學及批踢踢實業�
 ### English（`en`，建議於後台新增第二語系）
 
 ```text
-MinPtt is a free, ad-free, MIT-licensed open-source third-party client for PTT (批踢踢實業坊) running directly inside a dedicated Chrome tab with zero relay servers.
+MinPtt is a free, ad-free, MIT-licensed open-source third-party client for PTT (批踢踢實業坊) running directly inside a standalone Chrome window (falling back to a tab when unsupported) with zero relay servers.
 
 Key Features:
-• Zero-Server Direct Connection: Click the toolbar icon to open or focus MinPtt in its own tab. Browsing connects directly to https://www.ptt.cc; interactive actions (pushing, posting, editing, deleting, mailbox, and two-way Favorites sync) connect on demand directly to wss://ws.ptt.cc/bbs with no developer-owned backend.
+• Zero-Server Direct Connection: Click the toolbar icon to open or focus MinPtt in its own standalone window (or a normal tab when unsupported). Browsing connects directly to https://www.ptt.cc; interactive actions (pushing, posting, editing, deleting, mailbox, and two-way Favorites sync) connect on demand directly to wss://ws.ptt.cc/bbs with no developer-owned backend.
 • Privacy-First, No Saved Passwords: Because browser extensions lack a native OS hardware keystore, MinPtt never saves PTT passwords to localStorage or chrome.storage (credentials are used strictly in memory for the active session). Analytics and tracking are completely compiled out.
 • Browse Without Login: Read hot articles, browse boards, search posts, and follow live comments immediately.
 • 80-Column ANSI Board Mode: Automatically detects ANSI art and boxscore tables for crisp, zero-wrap rendering.
@@ -91,7 +91,7 @@ Disclaimer: MinPtt is an independent open-source project unaffiliated with Natio
 ### 3.1 Single Purpose Description（單一用途說明）
 
 ```text
-Provide a self-contained, ad-free, zero-server desktop reader and interactive client for PTT (批踢踢實業坊) inside a dedicated extension tab, allowing users to browse boards/articles and perform authenticated PTT BBS actions directly against official PTT servers.
+Provide a self-contained, ad-free, zero-server desktop reader and interactive client for PTT (批踢踢實業坊) inside a standalone extension window (falling back to a tab when unsupported), allowing users to browse boards/articles and perform authenticated PTT BBS actions directly against official PTT servers.
 ```
 
 ### 3.2 Permission Justifications（各項權限理由）
@@ -100,7 +100,7 @@ Provide a self-contained, ad-free, zero-server desktop reader and interactive cl
 | :--- | :--- |
 | **`declarativeNetRequestWithHostAccess`** | `Used solely to register session-scoped header-modification rules restricted via initiatorDomains to this extension's own pages (never touching other browser tabs). Specifically: (1) sets the required "Origin: https://term.ptt.cc" header on the wss://ws.ptt.cc/bbs WebSocket handshake (official PTT rejects WebSocket upgrades without this origin); (2) strips Cookie and Set-Cookie headers on www.ptt.cc by default; and (3) temporarily attaches a per-tab, per-URL "Cookie: over18=1" header only after the user explicitly confirms viewing an 18+ board, removing the rule immediately once response headers arrive.` |
 | **Host permission (`https://www.ptt.cc/*`, `wss://ws.ptt.cc/*`, `https://freeimage.host/*`, `https://catbox.moe/*`, `https://is.gd/*`, `https://tinyurl.com/*`)** | `All six origins are strictly required for direct, zero-server operation without a developer proxy: (1) https://www.ptt.cc/* to read public PTT board lists, articles, and live comment polling and strip/scope over18 cookies; (2) wss://ws.ptt.cc/* for user-initiated authenticated BBS actions (commenting, posting, editing, deleting, mailbox, and favorites sync) with the required Origin header; (3) https://freeimage.host/* and https://catbox.moe/* (fallback) for user-initiated, EXIF-stripped image uploads when the user clicks "Insert Image"; (4) https://is.gd/* and https://tinyurl.com/* (fallback) for user-initiated URL shortening when the user clicks "Shorten URL".` |
-| **Optional host permission (`https://*/*`)** *(若後台出現欄位)* | `Requested at runtime only if the user explicitly turns on the "Show Link Preview Cards" toggle in Settings (OFF by default). Used exclusively to fetch cookieless, no-referrer, no-redirect, HTML-only (<128 KB) Open Graph title/thumbnail metadata for links appearing inside PTT articles and comments.` |
+| **Optional host permission (`https://*/*`)** *(若後台出現欄位)* | `Requested at runtime only if the user explicitly turns on the "Show Link Preview Cards" toggle in Settings (OFF by default). Used exclusively to fetch cookieless, no-referrer, no-redirect Open Graph title/thumbnail metadata (up to 96 KB, hard-capped at 128 KB; non-HTML image bodies canceled immediately) for links appearing inside PTT articles and comments.` |
 | **Are you using remote code?** | 選 **No, I am not using Remote code**（所有 JS/CSS 皆打包於 `dist-extension/` 內，且 `CSP` 為 `script-src 'self'; object-src 'none'`）。 |
 
 ### 3.3 Data Usage（資料使用聲明）
@@ -114,7 +114,7 @@ Chrome Web Store 要求即使資料僅在裝置端處理或直連第三方服務
 ### 3.4 給審核員的測試備註（Test instructions）
 
 ```text
-- Public browsing (Hot articles, Boards, Search, 80-col ANSI Board Mode, Dark/OLED/Light themes, and Settings) works immediately without signing in. Click the MinPtt toolbar icon to open the extension tab.
+- Public browsing (Hot articles, Boards, Search, 80-col ANSI Board Mode, Dark/OLED/Light themes, and Settings) works immediately without signing in. Click the MinPtt toolbar icon to open the standalone MinPtt window (or a normal tab when unsupported).
 - The extension uses zero remote code, zero ads, zero analytics/telemetry, and zero developer-owned servers. Full source code: https://github.com/chiehmin/minptt
 - Link preview cards are disabled by default; enabling "顯示網址預覽卡片" in Settings triggers Chrome's optional https://*/* permission prompt.
 - Interactive BBS features (pushing, posting, mailbox) require a PTT account and connect directly to wss://ws.ptt.cc/bbs; credentials are never persisted.

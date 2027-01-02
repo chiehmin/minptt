@@ -548,7 +548,7 @@ export function analyzeChangeImpact(rawFiles, options = {}) {
     `test -f ${dir}/index.html && (rc=0; grep -rqE "${pattern}" ${dir} || rc=$?; if [ "$rc" -eq 0 ]; then echo "${label} leaked into ${dir}/" >&2; exit 1; elif [ "$rc" -ne 1 ]; then echo "${label} scan failed (grep exit $rc)" >&2; exit "$rc"; fi)`;
   const checkDistBundle = (pattern, label) => checkBundleDir('dist', pattern, label);
   const extLeakPattern =
-    'minptt_ext_bbs_ws_lock|minptt_ext_dnr_over18_lock|ALREADY_CONNECTED_IN_OTHER_TAB|declarativeNetRequest|globalThis\\\\.chrome|\\\\.permissions|https://\\\\*/\\\\*|未授與網站存取權限|選用 HTTPS|擴充功能明文';
+    'minptt_ext_bbs_ws_lock|minptt_ext_dnr_over18_lock|ALREADY_CONNECTED_IN_OTHER_TAB|declarativeNetRequest|globalThis\\\\.chrome|\\\\.permissions|https://\\\\*/\\\\*|未授與網站存取權限|選用 HTTPS|擴充功能明文|不會永久儲存密碼';
 
   const checks = [];
   const addCheck = (c) => {

@@ -1178,35 +1178,46 @@ describe('chromeExtensionPttNative', () => {
     }
   });
 
-  it('background service worker opens a standalone popup app window, restores minimized windows, coalesces clicks, and falls back to a tab', async () => {
+  it('background service worker opens a standalone popup app window, restores minimized windows, deduplicates pendingUrl, handles vanished windows, and falls back to a tab', async () => {
     const bgSrc = readFileSync(resolve(process.cwd(), 'extension/background.js'), 'utf8');
     const appUrl = 'chrome-extension://testext123/index.html';
 
     let onClicked: (() => void) | null = null;
+    let onTabRemoved: ((tabId: number) => void) | null = null;
+    let onWindowRemoved: ((windowId: number) => void) | null = null;
     let existingTabs: Array<{ id: number; windowId: number }> = [];
-    let windowState: string = 'normal';
-    let createWindowGate: (() => void) | null = null;
+    let pendingTabById = new Map<number, { id: number; windowId: number; url?: string; pendingUrl?: string }>();
+    let windowState: string | null = 'normal';
+    let windowGetShouldReject = false;
+    let windowUpdateShouldReject = false;
+    let windowExistsAfterUpdateFailure = true;
     let shouldFailWindowCreate = false;
 
     const tabsUpdate = vi.fn(async () => ({}));
-    const tabsCreate = vi.fn(async () => ({ id: 99 }));
-    const windowsCreate = vi.fn(async () => {
-      if (createWindowGate) {
-        await new Promise<void>((r) => {
-          const prev = createWindowGate;
-          createWindowGate = () => {
-            prev?.();
-            r();
-          };
-        });
-      }
-      if (shouldFailWindowCreate) throw new Error('popup unsupported');
-      return { id: 77, type: 'popup' };
+    const tabsGet = vi.fn(async (id: number) => {
+      const found = pendingTabById.get(id);
+      if (!found) throw new Error('No tab');
+      return found;
     });
-    const windowsGet = vi.fn(async (id: number) => ({ id, state: windowState }));
-    const windowsUpdate = vi.fn(async () => ({}));
+    const tabsCreate = vi.fn(async () => ({ id: 99, windowId: 500 }));
+    const windowsCreate = vi.fn(async () => {
+      if (shouldFailWindowCreate) throw new Error('popup unsupported');
+      return { id: 77, type: 'popup', tabs: [{ id: 12, windowId: 77 }] };
+    });
+    const windowsGet = vi.fn(async (id: number) => {
+      if (windowGetShouldReject) throw new Error('window gone');
+      if (windowState === null) return null;
+      return { id, state: windowState };
+    });
+    const windowsUpdate = vi.fn(async () => {
+      if (windowUpdateShouldReject) {
+        if (!windowExistsAfterUpdateFailure) windowGetShouldReject = true;
+        throw new Error('update failed');
+      }
+      return {};
+    });
 
-    const mockChrome = {
+    const mockChrome: Record<string, unknown> = {
       runtime: {
         id: 'testext123',
         getURL: (p: string) => `chrome-extension://testext123/${p}`,
@@ -1219,14 +1230,24 @@ describe('chromeExtensionPttNative', () => {
       },
       tabs: {
         query: vi.fn(async () => existingTabs),
+        get: tabsGet,
         update: tabsUpdate,
         create: tabsCreate,
-        onRemoved: { addListener: vi.fn() },
+        onRemoved: {
+          addListener: vi.fn((fn: (tabId: number) => void) => {
+            onTabRemoved = fn;
+          }),
+        },
       },
       windows: {
         create: windowsCreate,
         get: windowsGet,
         update: windowsUpdate,
+        onRemoved: {
+          addListener: vi.fn((fn: (windowId: number) => void) => {
+            onWindowRemoved = fn;
+          }),
+        },
       },
       action: {
         onClicked: {
@@ -1243,11 +1264,10 @@ describe('chromeExtensionPttNative', () => {
 
     // 1. Concurrent clicks while no MinPtt tab exists coalesce into a single standalone popup window
     let releaseCreate!: () => void;
-    createWindowGate = () => {};
     windowsCreate.mockImplementationOnce(
       () =>
         new Promise((resolveWin) => {
-          releaseCreate = () => resolveWin({ id: 77, type: 'popup' });
+          releaseCreate = () => resolveWin({ id: 77, type: 'popup', tabs: [{ id: 12, windowId: 77 }] });
         }),
     );
     onClicked!();
@@ -1264,27 +1284,78 @@ describe('chromeExtensionPttNative', () => {
     });
     expect(tabsCreate).not.toHaveBeenCalled();
 
+    // 1b. Second click before index.html commits (`tabs.query` returns [], tab only has `pendingUrl`) focuses instead of duplicating
+    existingTabs = [];
+    pendingTabById.set(12, { id: 12, windowId: 77, url: '', pendingUrl: appUrl });
+    onClicked!();
+    await vi.waitFor(() => expect(tabsUpdate).toHaveBeenCalledWith(12, { active: true }));
+    expect(windowsCreate).toHaveBeenCalledTimes(1);
+
     // 2. Clicking when an existing window is minimized restores state: 'normal' and focuses it
+    pendingTabById.clear();
     existingTabs = [{ id: 12, windowId: 77 }];
     windowState = 'minimized';
     onClicked!();
-    await vi.waitFor(() => expect(windowsUpdate).toHaveBeenCalledTimes(1));
-    expect(tabsUpdate).toHaveBeenCalledWith(12, { active: true });
-    expect(windowsUpdate).toHaveBeenCalledWith(77, { focused: true, state: 'normal' });
+    await vi.waitFor(() => expect(windowsUpdate).toHaveBeenCalledTimes(2));
+    expect(windowsUpdate).toHaveBeenLastCalledWith(77, { focused: true, state: 'normal' });
     expect(windowsCreate).toHaveBeenCalledTimes(1);
 
     // 3. Clicking when maximized keeps maximized state (only passes focused: true)
     windowState = 'maximized';
     onClicked!();
-    await vi.waitFor(() => expect(windowsUpdate).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(windowsUpdate).toHaveBeenCalledTimes(3));
     expect(windowsUpdate).toHaveBeenLastCalledWith(77, { focused: true });
 
-    // 4. Falls back to chrome.tabs.create if chrome.windows.create rejects
+    // 3b. windows.get returning null or rejecting still focuses without throwing or duplicating
+    windowState = null;
+    onClicked!();
+    await vi.waitFor(() => expect(windowsUpdate).toHaveBeenCalledTimes(4));
+    expect(windowsCreate).toHaveBeenCalledTimes(1);
+
+    windowGetShouldReject = true;
+    onClicked!();
+    await vi.waitFor(() => expect(windowsUpdate).toHaveBeenCalledTimes(5));
+    expect(windowsCreate).toHaveBeenCalledTimes(1);
+    windowGetShouldReject = false;
+    windowState = 'normal';
+
+    // 3c. windows.update rejecting while window still exists does NOT spawn a duplicate
+    windowUpdateShouldReject = true;
+    windowExistsAfterUpdateFailure = true;
+    onClicked!();
+    await vi.waitFor(() => expect(windowsUpdate).toHaveBeenCalledTimes(6));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(windowsCreate).toHaveBeenCalledTimes(1);
+
+    // 3d. windows.update rejecting because window vanished falls through to creating a new popup
+    windowExistsAfterUpdateFailure = false;
+    onClicked!();
+    await vi.waitFor(() => expect(windowsCreate).toHaveBeenCalledTimes(2));
+    windowUpdateShouldReject = false;
+    windowGetShouldReject = false;
+    windowExistsAfterUpdateFailure = true;
+
+    // 3e. tabs.update rejecting (stale tab) falls through to creating a new popup
+    tabsUpdate.mockRejectedValueOnce(new Error('No tab'));
+    onClicked!();
+    await vi.waitFor(() => expect(windowsCreate).toHaveBeenCalledTimes(3));
+
+    // 4. Falls back to chrome.tabs.create if chrome.windows.create rejects (after clearing removed IDs)
+    expect(onTabRemoved).toBeTypeOf('function');
+    expect(onWindowRemoved).toBeTypeOf('function');
+    (onTabRemoved as unknown as (id: number) => void)(12);
+    (onWindowRemoved as unknown as (id: number) => void)(77);
     existingTabs = [];
-    createWindowGate = null;
     shouldFailWindowCreate = true;
     onClicked!();
     await vi.waitFor(() => expect(tabsCreate).toHaveBeenCalledTimes(1));
     expect(tabsCreate).toHaveBeenCalledWith({ url: appUrl });
+
+    // 5. Falls back to chrome.tabs.create when chrome.windows is completely unavailable
+    (onTabRemoved as unknown as (id: number) => void)(99);
+    (onWindowRemoved as unknown as (id: number) => void)(500);
+    mockChrome.windows = undefined;
+    onClicked!();
+    await vi.waitFor(() => expect(tabsCreate).toHaveBeenCalledTimes(2));
   });
 });

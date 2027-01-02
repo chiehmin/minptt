@@ -135,9 +135,22 @@ async function purgeOver18RulesForTab(tabId) {
 }
 
 let openWindowPromise = null;
+let lastOpenedTabId = null;
+let lastOpenedWindowId = null;
+
+function isValidTabId(id) {
+  return typeof id === 'number' && id >= 0;
+}
+
+function isAppTabUrl(rawUrl, appUrl) {
+  return (
+    typeof rawUrl === 'string' &&
+    (rawUrl === appUrl || rawUrl.startsWith(`${appUrl}?`) || rawUrl.startsWith(`${appUrl}#`))
+  );
+}
 
 async function focusExistingWindow(windowId) {
-  if (typeof windowId !== 'number' || typeof chrome.windows?.update !== 'function') return;
+  if (typeof windowId !== 'number' || typeof chrome.windows?.update !== 'function') return true;
   let updateInfo = { focused: true };
   if (typeof chrome.windows.get === 'function') {
     const win = await chrome.windows.get(windowId).catch(() => null);
@@ -145,37 +158,88 @@ async function focusExistingWindow(windowId) {
       updateInfo = { focused: true, state: 'normal' };
     }
   }
-  await chrome.windows.update(windowId, updateInfo).catch(() => {});
+  try {
+    await chrome.windows.update(windowId, updateInfo);
+    return true;
+  } catch {
+    if (typeof chrome.windows.get === 'function') {
+      const stillExists = await chrome.windows.get(windowId).catch(() => null);
+      if (!stillExists) return false;
+    }
+    return true;
+  }
+}
+
+async function findExistingMinPttTab(appUrl) {
+  const existingTabs = await chrome.tabs.query({ url: `${appUrl}*` });
+  const committed = existingTabs.find((tab) => isValidTabId(tab?.id));
+  if (committed) return committed;
+
+  // `chrome.tabs.query({ url })` ignores uncommitted `pendingUrl` right after creation resolves.
+  if (isValidTabId(lastOpenedTabId) && typeof chrome.tabs.get === 'function') {
+    const pendingTab = await chrome.tabs.get(lastOpenedTabId).catch(() => null);
+    if (
+      pendingTab &&
+      isValidTabId(pendingTab.id) &&
+      (isAppTabUrl(pendingTab.url, appUrl) || isAppTabUrl(pendingTab.pendingUrl, appUrl))
+    ) {
+      return pendingTab;
+    }
+  }
+  if (typeof lastOpenedWindowId === 'number' && typeof chrome.windows?.get === 'function') {
+    const win = await chrome.windows.get(lastOpenedWindowId, { populate: true }).catch(() => null);
+    const pendingTab = Array.isArray(win?.tabs)
+      ? win.tabs.find(
+          (tab) =>
+            isValidTabId(tab?.id) &&
+            (isAppTabUrl(tab.url, appUrl) || isAppTabUrl(tab.pendingUrl, appUrl)),
+        )
+      : null;
+    if (pendingTab) return pendingTab;
+  }
+  return null;
 }
 
 async function openOrFocusMinPttWindowImpl() {
   const appUrl = chrome.runtime.getURL('index.html');
   try {
-    const existingTabs = await chrome.tabs.query({ url: `${appUrl}*` });
-    const existing = existingTabs.find((tab) => typeof tab.id === 'number');
-    if (existing && typeof existing.id === 'number') {
+    const existing = await findExistingMinPttTab(appUrl);
+    if (existing && isValidTabId(existing.id)) {
       await chrome.tabs.update(existing.id, { active: true });
-      await focusExistingWindow(existing.windowId);
-      return;
+      const focused = await focusExistingWindow(existing.windowId);
+      if (focused) {
+        lastOpenedTabId = existing.id;
+        lastOpenedWindowId = typeof existing.windowId === 'number' ? existing.windowId : null;
+        return;
+      }
+      if (lastOpenedTabId === existing.id) lastOpenedTabId = null;
+      if (lastOpenedWindowId === existing.windowId) lastOpenedWindowId = null;
     }
   } catch {
     // Fall through to opening a new standalone app window
   }
   if (typeof chrome.windows?.create === 'function') {
     try {
-      await chrome.windows.create({
+      const created = await chrome.windows.create({
         url: appUrl,
         type: 'popup',
         width: APP_WINDOW_DEFAULT_WIDTH,
         height: APP_WINDOW_DEFAULT_HEIGHT,
         focused: true,
       });
-      return;
+      if (typeof created?.id === 'number') {
+        lastOpenedWindowId = created.id;
+        const firstTab = Array.isArray(created.tabs) ? created.tabs[0] : null;
+        lastOpenedTabId = isValidTabId(firstTab?.id) ? firstTab.id : null;
+        return;
+      }
     } catch {
       // Fall back to a normal tab if popup window creation is unsupported/rejected.
     }
   }
-  await chrome.tabs.create({ url: appUrl });
+  const createdTab = await chrome.tabs.create({ url: appUrl });
+  lastOpenedTabId = isValidTabId(createdTab?.id) ? createdTab.id : null;
+  lastOpenedWindowId = typeof createdTab?.windowId === 'number' ? createdTab.windowId : null;
 }
 
 function openOrFocusMinPttWindow() {
@@ -196,8 +260,19 @@ chrome.runtime.onStartup.addListener(() => {
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {
+  if (tabId === lastOpenedTabId) {
+    lastOpenedTabId = null;
+  }
   void purgeOver18RulesForTab(tabId).catch(() => {});
 });
+
+if (typeof chrome.windows?.onRemoved?.addListener === 'function') {
+  chrome.windows.onRemoved.addListener((windowId) => {
+    if (windowId === lastOpenedWindowId) {
+      lastOpenedWindowId = null;
+    }
+  });
+}
 
 chrome.action.onClicked.addListener(() => {
   void openOrFocusMinPttWindow().catch(() => {});

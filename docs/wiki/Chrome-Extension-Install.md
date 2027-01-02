@@ -3,7 +3,7 @@
 MinPtt Chrome 擴充功能（Manifest V3）目前正在 **Chrome Web Store 審核中**，通過後即可直接於商店安裝並自動更新。  
 審核通過前，你可以直接下載打包好的 `.zip` 手動載入（sideload），適用於 **Google Chrome**、**Microsoft Edge**、**Brave**、**Vivaldi**、**Arc** 等支援 Manifest V3 的桌面 Chromium 瀏覽器。
 
-> **免架設伺服器、不存明文密碼**：擴充功能直接從你的瀏覽器連線 `www.ptt.cc` 與 `wss://ws.ptt.cc/bbs`，不經由開發者中繼伺服器；為避免在瀏覽器明文保存密碼，帳號僅於本次工作階段暫存於記憶體（關閉分頁即清除），且完全停用廣告與匿名使用統計。
+> **不存明文密碼**：擴充功能直接從你的瀏覽器連線 `www.ptt.cc` 與 `wss://ws.ptt.cc/bbs`，不經由開發者中繼伺服器；為避免在瀏覽器明文保存密碼，帳號僅於本次工作階段暫存於記憶體（關閉視窗或分頁即清除），且完全停用廣告與匿名使用統計。
 
 ---
 
@@ -23,7 +23,7 @@ MinPtt Chrome 擴充功能（Manifest V3）目前正在 **Chrome Web Store 審�
 5. **載入未封裝項目（Load unpacked）**：  
    點擊左上角「**載入未封裝項目**」，選擇步驟 2 解壓縮出來的資料夾（含 `manifest.json` 的那一層）。
 6. **開始使用**：  
-   建議點瀏覽器工具列右上角的拼圖圖示，將 **MinPtt** 釘選到工具列；之後點擊圖示即可於專屬分頁開啟 MinPtt（再次點擊會自動聚焦既有分頁）。
+   建議點瀏覽器工具列右上角的拼圖圖示，將 **MinPtt** 釘選到工具列；之後點擊圖示即可於獨立視窗開啟 MinPtt（若環境不支援則退回一般分頁；再次點擊會自動聚焦並還原既有視窗）。
 
 ---
 
@@ -37,7 +37,7 @@ MinPtt Chrome 擴充功能（Manifest V3）目前正在 **Chrome Web Store 審�
 
 ## 方法二：從原始碼自行建置
 
-若希望自行檢查並從原始碼編譯（需 Node.js 20+）：
+若希望自行檢查並從原始碼編譯（需 Node.js 22+）：
 
 ```bash
 git clone https://github.com/chiehmin/minptt.git
@@ -53,7 +53,7 @@ npm run build:extension
 ## 權限與隱私摘要
 
 - **零追蹤、零統計、零遠端程式碼**：所有 JS/CSS 皆打包在本地套件內，並以嚴格 CSP（`script-src 'self'; object-src 'none'`）限制；統計與自我更新模組於編譯期完全移除。
-- **不儲存明文密碼**：因擴充功能缺少作業系統硬體金鑰庫，登入憑證僅於記憶體中使用，關閉分頁即清除。
+- **不儲存明文密碼**：因擴充功能缺少作業系統硬體金鑰庫，登入憑證僅於記憶體中使用，關閉視窗或分頁即清除。
 - **最小權限與分頁隔離**：
   - `declarativeNetRequestWithHostAccess`：所有規則皆透過 `initiatorDomains` 嚴格限定於 MinPtt 自身分頁，不會讀取或修改你在其他一般網頁分頁的流量（僅用於 `wss://ws.ptt.cc/bbs` 補上必要 `Origin` 標頭，以及 `www.ptt.cc` 預設去除 Cookie 並在你確認開啟 18+ 看板時於單一分頁、單一網址當次請求暫時附加 `over18=1`）。
   - 6 個固定網域：`www.ptt.cc`、`ws.ptt.cc`、`freeimage.host`、`catbox.moe`、`is.gd`、`tinyurl.com`（圖床與縮網址僅於編輯器主動點擊時使用）。
@@ -64,8 +64,8 @@ npm run build:extension
 
 ## 常見問題
 
-- **為什麼開兩個 MinPtt 分頁時，第二個分頁不能同時連線 BBS？**  
-  為避免同時開啟多條 WebSocket 觸發 PTT 連線保護，擴充功能以跨分頁鎖（Web Locks）限制同一時間僅一個分頁持有 BBS 連線；純瀏覽文章不受影響，關閉第一個分頁或切回原本分頁即可繼續推文。
+- **為什麼開兩個 MinPtt 視窗／分頁時，第二個不能同時連線 BBS？**<br />
+  為避免同時開啟多條 WebSocket 觸發 PTT 連線保護，擴充功能以跨分頁鎖（Web Locks）限制同一時間僅一個視窗／分頁持有 BBS 連線；純瀏覽文章不受影響，關閉第一個視窗／分頁或切回原本視窗即可繼續推文。
 - **為什麼 Chrome 密碼管理員沒有跳出儲存密碼？**  
   Chrome 的內建密碼管理員與多數第三方密碼管理員擴充功能不會在 `chrome-extension://` 頁面自動填入，請手動輸入或從密碼管理員複製貼上。
 - **想等商店自動更新？**  

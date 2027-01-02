@@ -57,6 +57,7 @@ const REVERSE_DCE_FORBIDDEN = [
   '未授與網站存取權限',
   '選用 HTTPS',
   '擴充功能明文',
+  '不會永久儲存密碼',
 ];
 
 function assert(cond, msg) {
@@ -376,7 +377,10 @@ async function verifyProductionExtension() {
     );
     assert(!probe.pwaPrompt, 'Extension page must not show PWA install banner');
 
-    const popupProbe = await cdp.evalValue(
+    const existingTargetIds = new Set(
+      ((await cdp.send('Target.getTargets')).targetInfos || []).map((t) => t.targetId),
+    );
+    const popupCreated = await cdp.evalValue(
       `(async () => {
         const win = await chrome.windows.create({
           url: 'about:blank',
@@ -385,20 +389,121 @@ async function verifyProductionExtension() {
           height: 840,
           focused: true,
         });
-        const winType = win?.type ?? null;
-        const winId = typeof win?.id === 'number' ? win.id : null;
-        const tabId = typeof win?.tabs?.[0]?.id === 'number' ? win.tabs[0].id : null;
-        if (winId !== null) {
-          await chrome.windows.remove(winId).catch(() => {});
-        }
-        return { winType, winId, tabId };
+        return {
+          winType: win?.type ?? null,
+          winId: typeof win?.id === 'number' ? win.id : null,
+          tabId: typeof win?.tabs?.[0]?.id === 'number' ? win.tabs[0].id : null,
+        };
       })()`,
       sessionId,
     );
     assert(
-      popupProbe?.winType === 'popup' && popupProbe?.winId !== null && popupProbe?.tabId !== null,
-      `Standalone popup app window creation failed: ${JSON.stringify(popupProbe)}`,
+      popupCreated?.winType === 'popup' && popupCreated?.winId !== null && popupCreated?.tabId !== null,
+      `Standalone popup app window creation failed: ${JSON.stringify(popupCreated)}`,
     );
+    let popupSessionId = null;
+    try {
+      const { targetInfos } = await cdp.send('Target.getTargets');
+      const popupTarget = (targetInfos || []).find(
+        (t) => t.type === 'page' && !existingTargetIds.has(t.targetId),
+      );
+      assert(popupTarget, 'Could not locate newly created popup window page target');
+      const attached = await cdp.send('Target.attachToTarget', {
+        targetId: popupTarget.targetId,
+        flatten: true,
+      });
+      popupSessionId = attached.sessionId;
+      await cdp.send('Page.enable', {}, popupSessionId);
+      await cdp.send('Runtime.enable', {}, popupSessionId);
+      await cdp.send(
+        'Fetch.enable',
+        { patterns: [{ urlPattern: 'https://*' }, { urlPattern: 'http://*' }] },
+        popupSessionId,
+      );
+      const onPopupFetch = (msg) => {
+        if (!popupSessionId || msg.sessionId !== popupSessionId) return;
+        if (msg.method === 'Fetch.requestPaused') {
+          void cdp
+            .send(
+              'Fetch.failRequest',
+              { requestId: msg.params.requestId, errorReason: 'BlockedByClient' },
+              popupSessionId,
+            )
+            .catch(() => {});
+        }
+      };
+      cdp.onEvent(onPopupFetch);
+      await cdp.send(
+        'Page.navigate',
+        { url: `chrome-extension://${extId}/index.html` },
+        popupSessionId,
+      );
+      const popupDeadline = Date.now() + 8_000;
+      let popupCurrentTabId = null;
+      while (Date.now() < popupDeadline) {
+        try {
+          const id = await cdp.evalValue(
+            `(async () => {
+              const t = await chrome.tabs.getCurrent();
+              return typeof t?.id === 'number' ? t.id : null;
+            })()`,
+            popupSessionId,
+          );
+          if (id !== null) {
+            popupCurrentTabId = id;
+            break;
+          }
+        } catch {
+          // retry while navigation commits
+        }
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      assert(
+        popupCurrentTabId === popupCreated.tabId,
+        `Popup chrome.tabs.getCurrent() mismatch: expected ${popupCreated.tabId}, got ${popupCurrentTabId}`,
+      );
+      const popupDiscovered = await cdp.evalValue(
+        `(async () => {
+          const ownTabs = await chrome.tabs.query({ url: chrome.runtime.getURL('index.html') + '*' });
+          const fetchedWin = await chrome.windows.get(${popupCreated.winId});
+          await chrome.windows.update(${popupCreated.winId}, { focused: true });
+          return {
+            foundInQuery: ownTabs.some((t) => t.id === ${popupCreated.tabId}),
+            fetchedType: fetchedWin?.type ?? null,
+          };
+        })()`,
+        sessionId,
+      );
+      assert(
+        popupDiscovered?.foundInQuery && popupDiscovered?.fetchedType === 'popup',
+        `Popup discovery/focus check failed: ${JSON.stringify(popupDiscovered)}`,
+      );
+      const swTarget = (targetInfos || []).find(
+        (t) => t.type === 'service_worker' && t.url === `chrome-extension://${extId}/background.js`,
+      );
+      if (swTarget) {
+        const swAttached = await cdp.send('Target.attachToTarget', {
+          targetId: swTarget.targetId,
+          flatten: true,
+        });
+        try {
+          const hasSwWindows = await cdp.evalValue(
+            `typeof chrome.windows?.create === 'function' && typeof chrome.windows?.get === 'function' && typeof chrome.windows?.update === 'function'`,
+            swAttached.sessionId,
+          );
+          assert(hasSwWindows === true, 'MV3 background service worker missing chrome.windows API');
+        } finally {
+          await cdp.send('Target.detachFromTarget', { sessionId: swAttached.sessionId }).catch(() => {});
+        }
+      }
+    } finally {
+      if (popupSessionId) {
+        await cdp.send('Target.detachFromTarget', { sessionId: popupSessionId }).catch(() => {});
+      }
+      await cdp
+        .evalValue(`chrome.windows.remove(${popupCreated.winId}).catch(() => {})`, sessionId)
+        .catch(() => {});
+    }
 
     await new Promise((r) => setTimeout(r, 500));
     const rules = (await cdp.evalValue(`chrome.declarativeNetRequest.getSessionRules()`, sessionId)) || [];

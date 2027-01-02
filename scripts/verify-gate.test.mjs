@@ -324,6 +324,15 @@ describe('verify-gate hygiene & receipt', () => {
       const header = mobileWf.slice(idx, idx + 300);
       expect(header, `${job} must depend on require-bbs-e2e`).toMatch(/needs:\s*\[[^\]]*\brequire-bbs-e2e\b[^\]]*\]/);
     }
+    const nightlyIdx = mobileWf.indexOf('\n  publish-nightly:');
+    expect(nightlyIdx, 'missing job publish-nightly in mobile.yml').toBeGreaterThan(-1);
+    const nightlyRunsOnIdx = mobileWf.indexOf('\n    runs-on:', nightlyIdx);
+    expect(nightlyRunsOnIdx).toBeGreaterThan(nightlyIdx);
+    const nightlyHeader = mobileWf.slice(nightlyIdx, nightlyRunsOnIdx);
+    expect(nightlyHeader).toContain('!cancelled()');
+    for (const dep of ['verify', 'android', 'ios']) {
+      expect(nightlyHeader).toContain(`needs.${dep}.result == 'success'`);
+    }
 
     const fullFailClosedScanRe =
       /test -f dist\/index\.html\n\s+rc=0; grep -rq([EF]) '([^']*MINPTT_NATIVE_SMOKE_[^']*)' dist \|\| rc=\$\?\n\s+if \[ "\$rc" -eq 0 \]; then\n[^\n]+\n\s+exit 1\n\s+elif \[ "\$rc" -ne 1 \]; then\n[^\n]+\n\s+exit "\$rc"\n\s+fi/g;

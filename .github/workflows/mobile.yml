@@ -905,7 +905,13 @@ jobs:
   publish-nightly:
     name: Publish Nightly Preview (APK & IPA)
     needs: [verify, android, ios]
+    # Explicit status check avoids implicit success() skipping this job when
+    # android's upstream require-bbs-e2e job is skipped on main pushes.
     if: >-
+      !cancelled() &&
+      needs.verify.result == 'success' &&
+      needs.android.result == 'success' &&
+      needs.ios.result == 'success' &&
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
       inputs.playstore_release != true &&

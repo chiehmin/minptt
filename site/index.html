@@ -1297,6 +1297,116 @@
         details.faq-item p { padding: 0 16px 16px; font-size: 14px; }
       }
 
+      /* Support / Coffee */
+      .coffee-section { padding-top: 28px; }
+      .coffee-panel {
+        border-radius: 16px;
+        padding: 18px 20px;
+        border: 1px solid color-mix(in srgb, var(--amber) 18%, var(--border));
+        background:
+          radial-gradient(320px 120px at 0% 0%, color-mix(in srgb, var(--amber) 7%, transparent), transparent 72%),
+          var(--card);
+      }
+      .coffee-head h2 {
+        margin: 0;
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 16px;
+        font-weight: 700;
+        line-height: 1.3;
+        letter-spacing: -0.01em;
+      }
+      .coffee-icon {
+        width: 24px;
+        height: 24px;
+        border-radius: 7px;
+        display: grid;
+        place-items: center;
+        flex: none;
+        background: color-mix(in srgb, var(--amber) 14%, transparent);
+        color: var(--amber);
+      }
+      .coffee-icon svg { width: 14px; height: 14px; }
+      .coffee-head p {
+        margin: 4px 0 0;
+        font-size: 13.5px;
+        line-height: 1.55;
+        color: var(--muted);
+      }
+      .coffee-grid {
+        margin-top: 12px;
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 10px;
+      }
+      @media (max-width: 820px) {
+        .coffee-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+      }
+      @media (max-width: 520px) {
+        .coffee-section { padding-top: 20px; }
+        .coffee-panel { padding: 14px; }
+        .coffee-tier { padding: 9px 10px; }
+        .coffee-tier-top { flex-wrap: wrap; gap: 2px 4px; }
+        .coffee-tier h3,
+        .coffee-price { font-size: 12.5px; }
+      }
+      .coffee-tier {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        padding: 10px 13px;
+        border-radius: 12px;
+        border: 1px solid var(--border);
+        background: color-mix(in srgb, var(--bg-soft) 72%, transparent);
+        min-width: 0;
+      }
+      .coffee-tier.is-featured {
+        border-color: color-mix(in srgb, var(--amber) 34%, var(--border));
+      }
+      .coffee-tier-top {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 6px;
+      }
+      .coffee-tier h3 {
+        margin: 0;
+        font-size: 13.5px;
+        font-weight: 700;
+        color: var(--text);
+        white-space: nowrap;
+      }
+      .coffee-price {
+        font-size: 13.5px;
+        font-weight: 700;
+        font-variant-numeric: tabular-nums;
+        color: var(--amber);
+        white-space: nowrap;
+      }
+      .coffee-tier p {
+        margin: 0;
+        font-size: 12px;
+        line-height: 1.4;
+        color: var(--muted);
+      }
+      .coffee-foot {
+        margin: 12px 0 0;
+        padding-top: 10px;
+        border-top: 1px solid var(--border);
+        font-size: 12px;
+        line-height: 1.55;
+        color: var(--faint);
+      }
+      .coffee-foot strong { color: var(--muted); font-weight: 600; }
+      .coffee-foot a {
+        color: var(--muted);
+        text-decoration: underline;
+        text-underline-offset: 3px;
+      }
+      .coffee-foot a:hover { color: var(--text); }
+      .coffee-contact { white-space: nowrap; }
+
       /* Footer */
       footer {
         margin-top: 84px;
@@ -1311,8 +1421,9 @@
         color: var(--faint);
       }
       .footer-links { display: flex; gap: 18px; flex-wrap: wrap; align-items: center; }
-      .footer-links a { display: inline-flex; align-items: center; }
+      footer > span a:hover,
       .footer-links a:hover { color: var(--text); }
+      .footer-links a { display: inline-flex; align-items: center; }
       @media (max-width: 760px) {
         footer { margin-top: 56px; padding: 24px 0 40px; }
         .footer-links { gap: 4px 16px; }
@@ -2076,13 +2187,86 @@
       </div>
     </section>
 
+    <!-- Support / Coffee -->
+    <section id="support-coffee" class="coffee-section" aria-labelledby="support-coffee-title">
+      <div class="wrap">
+        <div class="coffee-panel">
+          <div class="coffee-head">
+            <h2 id="support-coffee-title">
+              <span class="coffee-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2v2"/><path d="M14 2v2"/><path d="M16 8a1 1 0 0 1 1 1v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1h14a4 4 0 1 1 0 8h-1"/><path d="M6 2v2"/></svg>
+              </span>
+              <span lang="zh-TW">請作者喝杯咖啡</span>
+              <span lang="en">Buy the Author a Coffee</span>
+            </h2>
+            <p>
+              <span lang="zh-TW">MinPtt 完全免費、零廣告。用得順手的話，歡迎自願請我喝杯咖啡支持維護；不會解鎖額外功能。</span>
+              <span lang="en">MinPtt is free and ad&#8209;free. If you find it useful, feel free to buy me a coffee to support maintenance — entirely voluntary, with no locked features.</span>
+            </p>
+          </div>
+
+          <div class="coffee-grid">
+            <div class="coffee-tier">
+              <div class="coffee-tier-top">
+                <h3><span lang="zh-TW">一杯美式</span><span lang="en">Americano</span></h3>
+                <span class="coffee-price">NT$50</span>
+              </div>
+              <p>
+                <span lang="zh-TW">請作者提提神，修 Bug 寫功能</span>
+                <span lang="en">Quick boost for fixes</span>
+              </p>
+            </div>
+
+            <div class="coffee-tier is-featured">
+              <div class="coffee-tier-top">
+                <h3><span lang="zh-TW">一杯拿鐵</span><span lang="en">Latte</span></h3>
+                <span class="coffee-price">NT$100</span>
+              </div>
+              <p>
+                <span lang="zh-TW">分攤商店年費，補滿開發能量</span>
+                <span lang="en">Help cover store fees</span>
+              </p>
+            </div>
+
+            <div class="coffee-tier">
+              <div class="coffee-tier-top">
+                <h3><span lang="zh-TW">一杯手沖</span><span lang="en">Pour-Over</span></h3>
+                <span class="coffee-price">NT$150</span>
+              </div>
+              <p>
+                <span lang="zh-TW">細心打磨每一個閱讀細節</span>
+                <span lang="en">Polish reading details</span>
+              </p>
+            </div>
+
+            <div class="coffee-tier">
+              <div class="coffee-tier-top">
+                <h3><span lang="zh-TW">一杯單品</span><span lang="en">Specialty</span></h3>
+                <span class="coffee-price">NT$300</span>
+              </div>
+              <p>
+                <span lang="zh-TW">支持 MinPtt 持續免費無廣告</span>
+                <span lang="en">Keep it free &amp; ad&#8209;free</span>
+              </p>
+            </div>
+          </div>
+
+          <p class="coffee-foot">
+            <span lang="zh-TW">由 <strong>ChiehMin 開發實驗室</strong>（獨立開發）維護 · 新台幣（TWD）單次自願性贊助、不自動續訂 · 網頁付款審核開通後附上連結 · <span class="coffee-contact">聯絡信箱：<a href="mailto:chiehmin18@gmail.com">chiehmin18@gmail.com</a></span></span>
+            <span lang="en">Maintained by <strong>ChiehMin Dev Lab</strong> · One-time voluntary tips in TWD, no auto-renewal · Web checkout link pending review · <span class="coffee-contact">Contact: <a href="mailto:chiehmin18@gmail.com">chiehmin18@gmail.com</a></span></span>
+          </p>
+        </div>
+      </div>
+    </section>
+
     </main>
 
     <footer class="wrap">
-      <span>© 2026–<span data-copyright-end>2027</span> MinPtt · MIT License · <a href="https://cmwang.dev" target="_blank" rel="noopener">cmwang.dev</a></span>
+      <span>© 2026–<span data-copyright-end>2027</span> MinPtt · <span lang="zh-TW">ChiehMin 開發實驗室</span><span lang="en">ChiehMin Dev Lab</span> · MIT License · <a href="https://cmwang.dev" target="_blank" rel="noopener">cmwang.dev</a> · <a href="mailto:chiehmin18@gmail.com">chiehmin18@gmail.com</a></span>
       <div class="footer-links">
         <a href="./demo/" target="_blank" rel="noopener noreferrer"><span lang="zh-TW">線上試用 Demo</span><span lang="en">Live Demo</span></a>
         <a href="#download"><span lang="zh-TW">下載</span><span lang="en">Download</span></a>
+        <a href="#support-coffee"><span lang="zh-TW">請喝咖啡</span><span lang="en">Coffee</span></a>
         <a href="https://github.com/chiehmin/minptt/wiki" target="_blank" rel="noopener">Wiki</a>
         <a href="./privacy.html"><span lang="zh-TW">隱私權政策</span><span lang="en">Privacy</span></a>
         <a href="./terms.html"><span lang="zh-TW">使用條款</span><span lang="en">Terms</span></a>

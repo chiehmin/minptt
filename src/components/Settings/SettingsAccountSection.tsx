@@ -11,6 +11,7 @@ import {
   getDemoChannel,
   isDemoMode,
 } from '../../lib/demoMode';
+import { CAN_RUN_EXTENSION_BUILD, isExtensionApp } from '../../native/extensionEnv';
 import { isNativeApp } from '../../native/pttNative';
 import { SavedAccountsRows } from '../UI/SavedAccountsRows';
 import { ToggleSwitch } from '../UI/ToggleSwitch';
@@ -499,7 +500,9 @@ export function SettingsAccountSection({
 
                 {!demoMode && (
                   <p className="px-0.5 text-[0.6875rem] leading-relaxed text-[var(--text-muted)]">
-                    MinPtt 為第三方開源客戶端，不建立或代管 PTT 帳號；「移除」或「清除憑證」僅清除儲存於本機系統金鑰庫的登入憑證，不會刪除您的 PTT 站方帳號。
+                    {CAN_RUN_EXTENSION_BUILD && isExtensionApp()
+                      ? 'MinPtt 為第三方開源客戶端，不建立或代管 PTT 帳號；Chrome 擴充功能版本不會永久儲存密碼，憑證僅於本次工作階段直連 PTT 官方站台，登出或關閉分頁即清除，不會刪除您的 PTT 站方帳號。'
+                      : 'MinPtt 為第三方開源客戶端，不建立或代管 PTT 帳號；「移除」或「清除憑證」僅清除儲存於本機系統金鑰庫的登入憑證，不會刪除您的 PTT 站方帳號。'}
                   </p>
                 )}
               </div>

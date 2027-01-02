@@ -21,6 +21,7 @@ const VERSION_FILES = new Set([
 const EXTENSION_SEAM_FILES = new Set([
   'src/main.tsx',
   'src/components/Layout/PwaInstallPrompt.tsx',
+  'src/components/Settings/SettingsAccountSection.tsx',
   'src/components/Settings/SettingsPanel.tsx',
   'src/components/Terminal/LoginModal.tsx',
   'src/lib/analytics/config.ts',

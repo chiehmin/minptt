@@ -31,12 +31,12 @@
 
       <main>
         <h1>MinPtt 隱私權政策 / Privacy Policy</h1>
-        <p class="updated">最後更新日期 / Last Updated: 2026-12-31</p>
+        <p class="updated">最後更新日期 / Last Updated: 2027-01-02</p>
 
         <section id="zh-tw" class="card" lang="zh-Hant">
           <h2>1. 總覽與核心原則</h2>
           <p>
-            <strong>MinPtt</strong>（應用程式 ID：<code>dev.cmwang.minptt</code>）是一款由個人開發者維護、以
+            <strong>MinPtt</strong>（行動端應用程式 ID：<code>dev.cmwang.minptt</code>；涵蓋 iOS、Android、Web 與 Chrome 擴充功能版本）是一款由個人開發者維護、以
             MIT 授權開源且<strong>完全無廣告</strong>的批踢踢實業坊（PTT）第三方閱讀與互動應用程式。所有原始碼皆公開於
             <a href="https://github.com/chiehmin/minptt" target="_blank" rel="noopener">GitHub</a>。
             MinPtt 不設立自有商業帳號系統，也不販售或向第三方廣告商分享任何使用者資料。
@@ -55,6 +55,9 @@
               <code>AndroidKeyStore</code> AES-256-GCM，停用雲端備份 <code>allowBackup="false"</code> 並透過 <code>fullBackupContent</code> 與 <code>dataExtractionRules</code> 同時排除雲端備份與裝置對裝置（D2D）移轉），絕不寫入開發者伺服器或第三方雲端。
             </li>
             <li>
+              <strong>Chrome 擴充功能不永久儲存密碼</strong>：因瀏覽器擴充功能環境缺乏原生硬體金鑰庫，Chrome 擴充功能版本強制停用帳密保存功能（<code>saveCredentials</code> 拒絕寫入，不於 <code>localStorage</code> 或 <code>chrome.storage</code> 留存明文密碼）。您輸入的 PTT 帳號與密碼僅於本次工作階段暫存於記憶體並透過加密連線直連 <code>wss://ws.ptt.cc/bbs</code>，關閉分頁或瀏覽器後即清除，且絕不傳送至開發者伺服器。
+            </li>
+            <li>
               <strong>本機偏好與個人資料管理</strong>：閱讀設定、最愛看板快取、書籤、瀏覽紀錄、已隱藏內容與黑名單（封鎖作者／關鍵字）皆僅儲存在您的裝置本機。您可隨時於 App「設定」中刪除個別或全部已存帳號、清除紀錄、還原隱藏項目，或直接解除安裝 App 即可完整移除所有本機資料。
             </li>
           </ul>
@@ -62,7 +65,7 @@
           <h2>3. 外部網址預覽、圖片上傳與縮網址工具</h2>
           <ul>
             <li>
-              <strong>外部圖片與連結預覽</strong>：當您啟用「自動展開文章與推文圖片」或「顯示網址預覽卡片」（兩者為獨立開關，新安裝預設皆開啟）時，App 會於滑動至附近時，直接由您的裝置向文章內文或推文中的第三方網站（每篇最多 10 則內文與 30 則推文不重複連結）發送不含 Cookie 的精簡請求（僅讀取前 96 KB HTML
+              <strong>外部圖片與連結預覽</strong>：當您啟用「自動展開文章與推文圖片」或「顯示網址預覽卡片」（兩者為獨立開關；行動端／Web 新安裝預設皆開啟，<strong>Chrome 擴充功能版本之「顯示網址預覽卡片」預設為關閉</strong>，須由使用者手動開啟並授權瀏覽器選用權限 <code>https://*/*</code>，且僅允許 HTTPS、不跟隨重導向、拒絕非 HTML 內容類型）時，App 會於滑動至附近時，直接由您的裝置向文章內文或推文中的第三方網站（每篇最多 10 則內文與 30 則推文不重複連結）發送不含 Cookie 的精簡請求（僅讀取前 96 KB HTML
               <code>&lt;head&gt;</code> 摘要與縮圖），且一般外部圖片請求皆套用 <code>no-referrer</code>（僅少數因防盜鏈限制而要求來源網域的圖床，如 <code>i.verb.tw</code>／<code>img.verb.tw</code>，套用 <code>strict-origin-when-cross-origin</code>）。關閉「自動展開文章與推文圖片」後，內文、推文圖片與指向純圖片的短網址皆會收合並顯示來源網域／路徑，點擊後才載入；您亦可隨時於設定中獨立關閉「顯示網址預覽卡片」，停止對外發送網址預覽請求。
             </li>
             <li>
@@ -88,6 +91,9 @@
             <li>
               您可隨時在 App 內的<strong>「設定 → 匿名使用統計」</strong>一鍵關閉；關閉後會立即中止進行中的統計請求，並停止傳送所有後續統計訊號（首次安裝未關閉前可能已於啟動時送出當日第 1 次匿名統計）。
             </li>
+            <li>
+              <strong>Chrome 擴充功能版本零統計</strong>：Chrome 擴充功能版本於編譯期即完全移除匿名使用統計與內建自動更新檢查（<strong>0 次</strong>統計或更新連線），不傳送任何安裝識別碼或活躍訊號。
+            </li>
           </ul>
 
           <h2>5. 裝置權限說明</h2>
@@ -100,6 +106,9 @@
             </li>
             <li>
               <strong>自願性應用程式內購買（僅限 App Store／Google Play 版本）</strong>：設定頁提供一次性消耗型贊助項目（「請作者喝杯咖啡」，不解鎖任何額外功能），所有付款與交易驗證皆由 Apple App Store 或 Google Play 直接處理。MinPtt 不收集、不傳輸亦不在任何開發者伺服器儲存您的付款方式、收據或購買紀錄（Android 端僅於本機 <code>SharedPreferences</code> 暫存單一布林旗標，以便在交易待處理或中斷時自動完成核銷）。
+            </li>
+            <li>
+              <strong>Chrome 擴充功能版本（Manifest V3）</strong>：僅宣告 <code>declarativeNetRequestWithHostAccess</code> 與 6 個固定網域（<code>https://www.ptt.cc/*</code>、<code>wss://ws.ptt.cc/*</code>、<code>https://freeimage.host/*</code>、<code>https://catbox.moe/*</code>、<code>https://is.gd/*</code>、<code>https://tinyurl.com/*</code>），以及選用權限 <code>https://*/*</code>。規則僅套用於本擴充功能自身頁面發起之請求（<code>initiatorDomains</code>），不會讀取、攔截或修改您在其他一般網頁分頁的瀏覽資料：<code>wss://ws.ptt.cc/bbs</code> 僅補上官方必要之 <code>Origin: https://term.ptt.cc</code> 標頭；<code>www.ptt.cc</code> 預設移除 Cookie／<code>Set-Cookie</code>，僅在使用者確認開啟 18+ 看板時於單一分頁、單一網址的當次請求暫時附加 <code>over18=1</code> 並於取得回應標頭後立即移除；圖床與縮網址網域僅於使用者主動點擊上傳／縮網址時存取；選用 <code>https://*/*</code> 僅於使用者主動開啟「顯示網址預覽卡片」後抓取公開網頁標題與縮圖摘要。本擴充功能不使用遠端程式碼，且遵循 <a href="https://developer.chrome.com/docs/webstore/program-policies/limited-use/" target="_blank" rel="noopener">Chrome Web Store 使用者資料政策</a>（含「有限使用」要求）。
             </li>
           </ul>
 
@@ -120,7 +129,8 @@
         <section id="en" class="card" lang="en">
           <h2>1. Overview</h2>
           <p>
-            <strong>MinPtt</strong> (Bundle / Package ID: <code>dev.cmwang.minptt</code>) is a free,
+            <strong>MinPtt</strong> (mobile Bundle / Package ID: <code>dev.cmwang.minptt</code>;
+            covering iOS, Android, Web, and the Chrome extension) is a free,
             ad-free, MIT-licensed open-source third-party client for PTT (批踢踢實業坊). All source
             code is publicly auditable on
             <a href="https://github.com/chiehmin/minptt" target="_blank" rel="noopener">GitHub</a>.
@@ -150,6 +160,15 @@
               on Android. Credentials are never uploaded to any developer server.
             </li>
             <li>
+              <strong>No Password Persistence in the Chrome Extension</strong>: Because browser
+              extensions lack a native OS hardware keystore, the Chrome extension disables
+              credential saving entirely (no plaintext passwords are ever written to
+              <code>localStorage</code> or <code>chrome.storage</code>). Any PTT credentials you
+              enter are used strictly for the active session in memory to authenticate directly with
+              <code>wss://ws.ptt.cc/bbs</code>, are cleared when the tab or browser closes, and are
+              never sent to any developer server.
+            </li>
+            <li>
               <strong>Local Preferences &amp; Data Deletion</strong>: App settings, cached
               favorites, bookmarks, reading history, hidden items, and author/keyword blocklists
               remain strictly on your device. You can remove saved accounts, clear history, or
@@ -163,7 +182,10 @@
             <li>
               <strong>Link Previews &amp; External Media</strong>: Image auto-loading and link
               preview cards (Open Graph) are controlled by two separate settings (both default on
-              for fresh installs). When enabled, the app lazy-loads cookieless requests directly
+              for fresh mobile/web installs; in the <strong>Chrome extension, link preview cards
+              default to OFF</strong> and request the optional <code>https://*/*</code> host
+              permission only when enabled by the user, with HTTPS-only, no-redirect, cookieless,
+              no-referrer requests restricted to HTML content types). When enabled, the app lazy-loads cookieless requests directly
               from your device to linked third-party hosts in article bodies and pushes (up to 10
               body and 30 push distinct URLs per article, reading up to 96 KB of HTML metadata plus
               thumbnails). External image requests use <code>no-referrer</code> by default, except
@@ -220,6 +242,11 @@
               which immediately aborts any in-flight request and stops all subsequent pings (the
               initial launch ping may be sent before you disable the toggle on a fresh install).
             </li>
+            <li>
+              <strong>Zero Analytics in the Chrome Extension</strong>: Both anonymous analytics and
+              in-app self-update checks are compiled out of the Chrome extension build (<strong>zero</strong>
+              telemetry or update requests are ever sent).
+            </li>
           </ul>
 
           <h2>5. Device Permissions</h2>
@@ -251,6 +278,26 @@
               Android, only a single local boolean flag is stored in
               <code>SharedPreferences</code> while a purchase awaits consumption so interrupted tips
               can finish settling automatically).
+            </li>
+            <li>
+              <strong>Chrome Extension (Manifest V3)</strong>: Requests only
+              <code>declarativeNetRequestWithHostAccess</code>, six fixed hosts
+              (<code>https://www.ptt.cc/*</code>, <code>wss://ws.ptt.cc/*</code>,
+              <code>https://freeimage.host/*</code>, <code>https://catbox.moe/*</code>,
+              <code>https://is.gd/*</code>, <code>https://tinyurl.com/*</code>), and optional
+              <code>https://*/*</code>. All session rules are scoped via
+              <code>initiatorDomains</code> strictly to the extension&rsquo;s own pages and never
+              read, intercept, or modify traffic from other browser tabs:
+              <code>wss://ws.ptt.cc/bbs</code> sets the required
+              <code>Origin: https://term.ptt.cc</code> handshake header; <code>www.ptt.cc</code>
+              strips cookies and <code>Set-Cookie</code> by default, attaching a per-tab, per-URL
+              <code>over18=1</code> header only after explicit user confirmation and removing it as
+              soon as response headers arrive; image-host and URL-shortener permissions are used
+              only on explicit user action; and optional <code>https://*/*</code> is requested only
+              when enabling link preview cards. The extension executes no remotely hosted code and
+              adheres to the
+              <a href="https://developer.chrome.com/docs/webstore/program-policies/limited-use/" target="_blank" rel="noopener">Chrome Web Store User Data Policy</a>,
+              including the Limited Use requirements.
             </li>
           </ul>
 

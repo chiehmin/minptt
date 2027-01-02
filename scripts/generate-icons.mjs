@@ -112,10 +112,11 @@ try {
       : 'Generating MinPtt flat dark ribbon icons from public/favicon.svg...',
   );
 
-  // Chrome MV3 extension icons
+  // Chrome MV3 extension icons (128x128 uses 16px transparent margin around 96x96 artwork per CWS guideline)
   for (const size of [16, 32, 48, 128]) {
     await renderSvgToPng(cdp, svgSource, size, `extension/icons/icon-${size}.png`, {
       transparent: true,
+      paddingPct: size === 128 ? 12.5 : 0,
     });
   }
 

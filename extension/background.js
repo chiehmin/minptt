@@ -1,13 +1,16 @@
 // MinPtt Chrome MV3 background service worker.
 // Keeps DNR session rules scoped strictly to this extension's own origin (`initiatorDomains`)
 // and individual tabs (`tabIds`), cleans up orphaned `over18` rules on tab close/reload,
-// and focuses an existing MinPtt tab instead of opening duplicates (preventing extra BBS logins).
+// and opens/focuses a single standalone app window (`type: 'popup'`) instead of duplicates
+// (removing browser tab/bookmarks chrome and preventing extra BBS logins).
 
 const DNR_RULE_WS_ORIGIN_ID = 1;
 const DNR_RULE_PTT_NO_COOKIE_ID = 2;
 const DNR_RULE_OVER18_BASE_ID = 1000;
 const DNR_RULE_OVER18_MAX_ID = 29999;
 const EXTENSION_DNR_LOCK_NAME = 'minptt_ext_dnr_over18_lock';
+const APP_WINDOW_DEFAULT_WIDTH = 1280;
+const APP_WINDOW_DEFAULT_HEIGHT = 840;
 
 async function withCrossTabDnrLock(fn) {
   if (typeof navigator !== 'undefined' && typeof navigator.locks?.request === 'function') {
@@ -131,33 +134,57 @@ async function purgeOver18RulesForTab(tabId) {
   }
 }
 
-let openTabPromise = null;
+let openWindowPromise = null;
 
-async function openOrFocusMinPttTabImpl() {
+async function focusExistingWindow(windowId) {
+  if (typeof windowId !== 'number' || typeof chrome.windows?.update !== 'function') return;
+  let updateInfo = { focused: true };
+  if (typeof chrome.windows.get === 'function') {
+    const win = await chrome.windows.get(windowId).catch(() => null);
+    if (win?.state === 'minimized') {
+      updateInfo = { focused: true, state: 'normal' };
+    }
+  }
+  await chrome.windows.update(windowId, updateInfo).catch(() => {});
+}
+
+async function openOrFocusMinPttWindowImpl() {
   const appUrl = chrome.runtime.getURL('index.html');
   try {
     const existingTabs = await chrome.tabs.query({ url: `${appUrl}*` });
     const existing = existingTabs.find((tab) => typeof tab.id === 'number');
     if (existing && typeof existing.id === 'number') {
       await chrome.tabs.update(existing.id, { active: true });
-      if (typeof existing.windowId === 'number') {
-        await chrome.windows.update(existing.windowId, { focused: true }).catch(() => {});
-      }
+      await focusExistingWindow(existing.windowId);
       return;
     }
   } catch {
-    // Fall through to opening a new tab
+    // Fall through to opening a new standalone app window
+  }
+  if (typeof chrome.windows?.create === 'function') {
+    try {
+      await chrome.windows.create({
+        url: appUrl,
+        type: 'popup',
+        width: APP_WINDOW_DEFAULT_WIDTH,
+        height: APP_WINDOW_DEFAULT_HEIGHT,
+        focused: true,
+      });
+      return;
+    } catch {
+      // Fall back to a normal tab if popup window creation is unsupported/rejected.
+    }
   }
   await chrome.tabs.create({ url: appUrl });
 }
 
-function openOrFocusMinPttTab() {
-  if (!openTabPromise) {
-    openTabPromise = openOrFocusMinPttTabImpl().finally(() => {
-      openTabPromise = null;
+function openOrFocusMinPttWindow() {
+  if (!openWindowPromise) {
+    openWindowPromise = openOrFocusMinPttWindowImpl().finally(() => {
+      openWindowPromise = null;
     });
   }
-  return openTabPromise;
+  return openWindowPromise;
 }
 
 chrome.runtime.onInstalled.addListener(() => {
@@ -173,5 +200,5 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 });
 
 chrome.action.onClicked.addListener(() => {
-  void openOrFocusMinPttTab().catch(() => {});
+  void openOrFocusMinPttWindow().catch(() => {});
 });

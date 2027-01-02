@@ -376,6 +376,30 @@ async function verifyProductionExtension() {
     );
     assert(!probe.pwaPrompt, 'Extension page must not show PWA install banner');
 
+    const popupProbe = await cdp.evalValue(
+      `(async () => {
+        const win = await chrome.windows.create({
+          url: 'about:blank',
+          type: 'popup',
+          width: 1280,
+          height: 840,
+          focused: true,
+        });
+        const winType = win?.type ?? null;
+        const winId = typeof win?.id === 'number' ? win.id : null;
+        const tabId = typeof win?.tabs?.[0]?.id === 'number' ? win.tabs[0].id : null;
+        if (winId !== null) {
+          await chrome.windows.remove(winId).catch(() => {});
+        }
+        return { winType, winId, tabId };
+      })()`,
+      sessionId,
+    );
+    assert(
+      popupProbe?.winType === 'popup' && popupProbe?.winId !== null && popupProbe?.tabId !== null,
+      `Standalone popup app window creation failed: ${JSON.stringify(popupProbe)}`,
+    );
+
     await new Promise((r) => setTimeout(r, 500));
     const rules = (await cdp.evalValue(`chrome.declarativeNetRequest.getSessionRules()`, sessionId)) || [];
     const wsRule = rules.find((r) => r.id === 1);

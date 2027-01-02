@@ -12,9 +12,9 @@ import { setExtensionModeOverrideForTests } from './extensionEnv';
 import { loadState } from '../store/appStorePersistence';
 // @ts-expect-error -- untyped local ESM build script tested directly for manifest/CSP contracts
 import { buildChromeManifest, extractSingleInlineThemeScript, isValidChromeVersion, scanHtmlScripts, verifyExtensionOutput } from '../../scripts/build-extension.mjs';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 
 function createSharedChromeRegistry() {
   const activeRules = new Map<number, DnrRule>();
@@ -1176,5 +1176,115 @@ describe('chromeExtensionPttNative', () => {
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }
+  });
+
+  it('background service worker opens a standalone popup app window, restores minimized windows, coalesces clicks, and falls back to a tab', async () => {
+    const bgSrc = readFileSync(resolve(process.cwd(), 'extension/background.js'), 'utf8');
+    const appUrl = 'chrome-extension://testext123/index.html';
+
+    let onClicked: (() => void) | null = null;
+    let existingTabs: Array<{ id: number; windowId: number }> = [];
+    let windowState: string = 'normal';
+    let createWindowGate: (() => void) | null = null;
+    let shouldFailWindowCreate = false;
+
+    const tabsUpdate = vi.fn(async () => ({}));
+    const tabsCreate = vi.fn(async () => ({ id: 99 }));
+    const windowsCreate = vi.fn(async () => {
+      if (createWindowGate) {
+        await new Promise<void>((r) => {
+          const prev = createWindowGate;
+          createWindowGate = () => {
+            prev?.();
+            r();
+          };
+        });
+      }
+      if (shouldFailWindowCreate) throw new Error('popup unsupported');
+      return { id: 77, type: 'popup' };
+    });
+    const windowsGet = vi.fn(async (id: number) => ({ id, state: windowState }));
+    const windowsUpdate = vi.fn(async () => ({}));
+
+    const mockChrome = {
+      runtime: {
+        id: 'testext123',
+        getURL: (p: string) => `chrome-extension://testext123/${p}`,
+        onInstalled: { addListener: vi.fn() },
+        onStartup: { addListener: vi.fn() },
+      },
+      declarativeNetRequest: {
+        getSessionRules: vi.fn(async () => []),
+        updateSessionRules: vi.fn(async () => {}),
+      },
+      tabs: {
+        query: vi.fn(async () => existingTabs),
+        update: tabsUpdate,
+        create: tabsCreate,
+        onRemoved: { addListener: vi.fn() },
+      },
+      windows: {
+        create: windowsCreate,
+        get: windowsGet,
+        update: windowsUpdate,
+      },
+      action: {
+        onClicked: {
+          addListener: vi.fn((fn: () => void) => {
+            onClicked = fn;
+          }),
+        },
+      },
+    };
+
+    const runBg = new Function('chrome', 'navigator', bgSrc);
+    runBg(mockChrome, { locks: undefined });
+    expect(onClicked).toBeTypeOf('function');
+
+    // 1. Concurrent clicks while no MinPtt tab exists coalesce into a single standalone popup window
+    let releaseCreate!: () => void;
+    createWindowGate = () => {};
+    windowsCreate.mockImplementationOnce(
+      () =>
+        new Promise((resolveWin) => {
+          releaseCreate = () => resolveWin({ id: 77, type: 'popup' });
+        }),
+    );
+    onClicked!();
+    onClicked!();
+    await vi.waitFor(() => expect(windowsCreate).toHaveBeenCalledTimes(1));
+    releaseCreate();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(windowsCreate).toHaveBeenCalledWith({
+      url: appUrl,
+      type: 'popup',
+      width: 1280,
+      height: 840,
+      focused: true,
+    });
+    expect(tabsCreate).not.toHaveBeenCalled();
+
+    // 2. Clicking when an existing window is minimized restores state: 'normal' and focuses it
+    existingTabs = [{ id: 12, windowId: 77 }];
+    windowState = 'minimized';
+    onClicked!();
+    await vi.waitFor(() => expect(windowsUpdate).toHaveBeenCalledTimes(1));
+    expect(tabsUpdate).toHaveBeenCalledWith(12, { active: true });
+    expect(windowsUpdate).toHaveBeenCalledWith(77, { focused: true, state: 'normal' });
+    expect(windowsCreate).toHaveBeenCalledTimes(1);
+
+    // 3. Clicking when maximized keeps maximized state (only passes focused: true)
+    windowState = 'maximized';
+    onClicked!();
+    await vi.waitFor(() => expect(windowsUpdate).toHaveBeenCalledTimes(2));
+    expect(windowsUpdate).toHaveBeenLastCalledWith(77, { focused: true });
+
+    // 4. Falls back to chrome.tabs.create if chrome.windows.create rejects
+    existingTabs = [];
+    createWindowGate = null;
+    shouldFailWindowCreate = true;
+    onClicked!();
+    await vi.waitFor(() => expect(tabsCreate).toHaveBeenCalledTimes(1));
+    expect(tabsCreate).toHaveBeenCalledWith({ url: appUrl });
   });
 });

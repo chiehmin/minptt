@@ -41,6 +41,22 @@ static const seed_board_t kSeedBoards[] = {
         0,
     },
     {
+        "TestAlign",
+        "TEST",
+        "Non-IP Aligned Classic Board",
+        BRD_ALIGNEDCMT,
+        0,
+        0,
+    },
+    {
+        "TestIPRaw",
+        "TEST",
+        "IP-Logging Unaligned Board",
+        BRD_COMMENT_SHOWIP,
+        0,
+        0,
+    },
+    {
         "TestFast",
         "TEST",
         "Fast-Comment Cooldown 2s Board",

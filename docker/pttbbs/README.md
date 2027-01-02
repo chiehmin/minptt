@@ -65,6 +65,8 @@ npm run bbs:docker:down && npm run bbs:docker:up
 | User | `testertwo` / `ptt5678` | Approved secondary user for cross-account push & mail tests |
 | Board | `TestClassic` | Standard PTT1 board (post, `#AID`, title/body edit, reply, delete) |
 | Board | `TestIP` | `BRD_COMMENT_SHOWIP \| BRD_ALIGNEDCMT` (33-col classic push boundary) |
+| Board | `TestAlign` | `BRD_ALIGNEDCMT` (non-IP aligned board, 48-col classic push boundary) |
+| Board | `TestIPRaw` | `BRD_COMMENT_SHOWIP` (IP-logging unaligned board, `45 - len(ID)` classic push boundary) |
 | Board | `TestFast` | `TestIP` + `BRD_NO_FAST_COMMENT` (`fastcomment_pause = 2`s) |
 | Board | `TestNoBoo` | `BRD_NO_DOWNVOTE` (verifies boo-to-fallback choice) |
 | Board | `TestLock` | `post_limit_logins = 200` (verifies fast posting-restriction rejection, not timeout) |

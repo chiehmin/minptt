@@ -1,5 +1,6 @@
 import type {
   ArticleRatingInfo,
+  BoardPushAttrs,
   MyCommentEntry,
   PushType,
   VoteDetailItem,
@@ -681,7 +682,7 @@ export function hasBoardListChrome(lines: string[]): boolean {
   );
 }
 
-function hasBoardListFooter(lines: string[]): boolean {
+export function hasBoardListFooter(lines: string[]): boolean {
   const footer = lines[23] ?? '';
   if (
     footer.trimStart().startsWith('◆') ||
@@ -1211,6 +1212,178 @@ export function isVoteDetailsScreen(lines: string[]): boolean {
   return topHeader.includes('文章評分明細');
 }
 
+const BOARD_CONFIG_NAME_DELIMITED_RE = /名稱\s*[:：]\s*([A-Za-z0-9._-]+)[^\S\r\n]+\S/;
+const BOARD_CONFIG_SHOW_IP_RE =
+  /^\s*(?:\d{1,2}\.\s+)?(?:\([A-Za-z]\)\s*)?推文時記錄來源\s*IP\s+(不會記錄|自動記錄)(?:\s|$)/;
+const BOARD_CONFIG_ALIGN_RE =
+  /^\s*(?:\d{1,2}\.\s+)?(?:\([A-Za-z]\)\s*)?推文開頭自動對齊\s+(不用對齊|對齊)(?:\s|$)/;
+const BOARD_CONFIG_POST_COMMENT_RE =
+  /^\s*(?:\d{1,2}\.\s+)?(?:\([A-Za-z]\)\s*)?冷靜模式\s+(未設定|已設為冷靜模式)(?:\s|$)/;
+
+function hasBoardConfigHeader(lines: string[]): boolean {
+  if (
+    isMainMenuScreen(lines) ||
+    isBoardListScreen(lines) ||
+    isMailInboxScreen(lines) ||
+    hasBoardListChrome(lines) ||
+    hasBoardListFooter(lines) ||
+    hasMailListChrome(lines) ||
+    hasArticleReaderChrome(lines) ||
+    isPagerScreen(lines) ||
+    isEditorScreen(lines)
+  ) {
+    return false;
+  }
+  const topHeader = `${lines[0] ?? ''}\n${lines[1] ?? ''}\n${lines[2] ?? ''}`;
+  return (
+    (topHeader.includes('看板設定') || topHeader.includes('看板資訊')) &&
+    (topHeader.includes('名稱') || topHeader.includes('板主'))
+  );
+}
+
+/**
+ * Matches `ptt/pttbbs` `b_config` (`i` key in board list: `看板設定與管理` / `看板資訊`),
+ * readable by both moderators and regular users in read-only mode.
+ */
+export function isBoardConfigScreen(lines: string[], expectedBoard?: string): boolean {
+  if (!hasBoardConfigHeader(lines)) return false;
+  if ((lines[23] ?? '').trimStart().startsWith('◆')) return false;
+  const want = expectedBoard?.trim().toLowerCase();
+  if (want) {
+    // Require `名稱: <board>` followed by same-line trailing content (e.g. `板主:`) so
+    // a missing header or mid-token TCP split (`名稱: Test` before `Classic`) never matches.
+    let matchedBoard: string | null = null;
+    for (let r = 0; r <= 2; r++) {
+      const match = BOARD_CONFIG_NAME_DELIMITED_RE.exec(lines[r] ?? '');
+      if (match) {
+        matchedBoard = match[1].toLowerCase();
+        break;
+      }
+    }
+    if (matchedBoard !== want) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Parses `BRD_COMMENT_SHOWIP` (`推文時記錄來源 IP`) and `BRD_ALIGNEDCMT` (`推文開頭自動對齊`)
+ * from `b_config` (`mbbsd/board.c:1238-1239, 1607`). Uses start-anchored patterns so stale
+ * board-list article titles during differential redraws cannot spoof flags, and returns `null`
+ * until BOTH values appear so split TCP packets never cache partial flags.
+ */
+export function parseBoardPushAttrs(
+  lines: string[],
+  expectedBoard?: string,
+): BoardPushAttrs | null {
+  if (!isBoardConfigScreen(lines, expectedBoard)) return null;
+  let showIp: boolean | null = null;
+  let aligned: boolean | null = null;
+  for (let r = 2; r <= 22; r++) {
+    const row = lines[r] ?? '';
+    if (!row) continue;
+    if (showIp === null) {
+      const ipMatch = BOARD_CONFIG_SHOW_IP_RE.exec(row);
+      if (ipMatch) {
+        showIp = ipMatch[1] === '自動記錄';
+      }
+    }
+    if (aligned === null) {
+      const alignMatch = BOARD_CONFIG_ALIGN_RE.exec(row);
+      if (alignMatch) {
+        aligned = alignMatch[1] === '對齊';
+      }
+    }
+    if (showIp !== null && aligned !== null) {
+      return { showIp, aligned };
+    }
+  }
+  return null;
+}
+
+/**
+ * Returns true once `b_config` has rendered an item strictly after `BRD_COMMENT_SHOWIP` /
+ * `BRD_ALIGNEDCMT` (`mbbsd/board.c:1247`, e.g. `冷靜模式`), allowing `CONFIG_NEST` boards
+ * that omit the legacy push-width flags to exit the probe immediately without timing out.
+ */
+export function hasBoardConfigPostCommentMarker(lines: string[], expectedBoard?: string): boolean {
+  if (!isBoardConfigScreen(lines, expectedBoard)) return false;
+  for (let r = 2; r <= 22; r++) {
+    if (BOARD_CONFIG_POST_COMMENT_RE.test(lines[r] ?? '')) {
+      return true;
+    }
+  }
+  return false;
+}
+
+const CLASSIC_PUSH_CONFIRM_PREFIX_RE = /^\s*[推噓→]\s+[A-Za-z0-9_]+\s*[:：] /;
+const CLASSIC_PUSH_CONFIRM_TEXT_RE =
+  /^\s*[推噓→]\s+[A-Za-z0-9_]+\s*[:：] ([^\r\n]*)\s*確定\[[yY]\/[nN]\][:：?？]\s*$/;
+
+function getClassicPushConfirmTarget(lines: string[]): string {
+  const line23 = lines[23] ?? '';
+  return hasBoardListChrome(lines) || hasMailListChrome(lines) || line23.includes('確定')
+    ? line23
+    : (lines[22] ?? '');
+}
+
+/**
+ * Extracts the echoed classic push payload (with trailing `%-*s` reverse-video padding removed,
+ * leading payload spaces preserved) from `mbbsd/bbs.c:3202`'s confirmation row before sending `y`.
+ * Requires trailing prompt punctuation (`:` / `?`) at EOL so split-packet literal `確定[y/N]`
+ * inside user text cannot match prematurely. Returns `null` for non-classic/unrecognized prompts.
+ */
+export function extractClassicPushConfirmText(lines: string[]): string | null {
+  if (!isPushConfirmPrompt(lines) || isNewCommentSubmitConfirmPrompt(lines)) return null;
+  const target = getClassicPushConfirmTarget(lines);
+  const match = CLASSIC_PUSH_CONFIRM_TEXT_RE.exec(target);
+  if (!match) return null;
+  return match[1].trimEnd();
+}
+
+/**
+ * Returns true when `lines` looks like a classic push confirm row (`[推噓→] <id>: ...`) that
+ * matched `isPushConfirmPrompt` (e.g. split before trailing `:`/`?` or containing literal
+ * `確定[y/N]` inside user text) but has not yet received the EOL `確定[y/N]:`/`?` terminator
+ * required by `extractClassicPushConfirmText`. Shares the exact prefix and target-row contract
+ * with `extractClassicPushConfirmText` so complete non-matching rows never stall waiting.
+ */
+export function isIncompleteClassicPushConfirm(lines: string[]): boolean {
+  if (!isPushConfirmPrompt(lines) || isNewCommentSubmitConfirmPrompt(lines)) return false;
+  const target = getClassicPushConfirmTarget(lines);
+  if (!CLASSIC_PUSH_CONFIRM_PREFIX_RE.test(target)) return false;
+  return extractClassicPushConfirmText(lines) === null;
+}
+
+function clipLikeVgetstring(text: string, capCols: number): string {
+  let out = '';
+  let cols = 0;
+  for (const ch of text) {
+    const w = (ch.codePointAt(0) ?? 0) <= 0x7f ? 1 : 2;
+    if (cols + w > capCols) continue;
+    out += ch;
+    cols += w;
+  }
+  return out.trimEnd();
+}
+
+/**
+ * Detects whether `mbbsd` `getdata()` -> `vgetstring_sz()` truncated `expectedRaw` down to
+ * `echoed`. Handles both strict tail prefix truncation and `vgetstring_sz`'s `bell(); continue;`
+ * skip-wide-then-accept-ASCII behavior (e.g. 16 CJK + `中!x` at cap 33 echoes `<16 CJK>!`),
+ * without flagging unrelated early-column dropped characters.
+ */
+export function isClassicPushConfirmTruncated(expectedRaw: string, echoed: string): boolean {
+  const expected = expectedRaw.trimEnd();
+  if (!expected || echoed.length >= expected.length) return false;
+  const expectedCols = getBig5ByteLength(expected);
+  const echoedCols = getBig5ByteLength(echoed);
+  if (echoedCols >= expectedCols) return false;
+  if (expected.startsWith(echoed)) return true;
+  return clipLikeVgetstring(expected, echoedCols) === echoed;
+}
+
 export function isPushConfirmPrompt(lines: string[]): boolean {
   if (isMainMenuScreen(lines) || isBoardListScreen(lines)) return false;
   if (isNewCommentSubmitConfirmPrompt(lines)) return true;
@@ -1399,6 +1572,7 @@ export function detectBbsRestriction(lines: string[]): 'RATE_LIMIT' | string | n
     isNewCommentSingleLinePrompt(lines) || isNewCommentMultilinePrompt(lines);
   const isBoardOrReader =
     hasBoardListChrome(lines) ||
+    hasBoardConfigHeader(lines) ||
     hasMailListChrome(lines) ||
     hasArticleReaderChrome(lines) ||
     isPagerScreen(lines) ||

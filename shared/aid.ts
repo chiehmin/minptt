@@ -1,3 +1,5 @@
+import type { BoardPushAttrs } from './types.js';
+
 const AID_TABLE = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_';
 
 const ARTICLE_ID_REGEX = /^([MG])\.(\d+)\.A(?:\.([0-9A-Fa-f]{1,3}))?$/;
@@ -81,6 +83,47 @@ const PUSH_URL_TOKEN_RE =
  * fitting up to 16 full-width CJK chars (32 cols) or 33 ASCII/mixed cols without silent drops.
  */
 export const CLASSIC_PUSH_MAX_BYTES = 33;
+
+/** Maximum PTT user ID length (`IDLEN` in `ptt/pttbbs`), also used when `BRD_ALIGNEDCMT` is enabled. */
+export const CLASSIC_PUSH_ID_MAX_LEN = 12;
+
+/**
+ * Compute the exact usable classic PTT1 push line width (columns / Big5 bytes) for a board
+ * and user ID, matching `bof_bbs_comment_width(author_shown, show_from) - 1` (`getdata()`
+ * reserves 1 byte for NUL in `mbbsd/bbs.c`).
+ *
+ * Defaults conservatively to `{ showIp: true, aligned: true }` (33 cols) whenever attributes
+ * or an unaligned user ID are unknown so IP-logging boards never silently truncate text.
+ */
+export function calcClassicPushMaxBytes(
+  attrs: Partial<BoardPushAttrs> | null | undefined,
+  userId?: string | null,
+): number {
+  const showIp = attrs?.showIp ?? true;
+  const aligned = attrs?.aligned ?? true;
+  const cleanId = (userId ?? '').trim().replace(/,$/, '');
+  const measuredIdLen = cleanId.length > 0 ? getBig5ByteLength(cleanId) : CLASSIC_PUSH_ID_MAX_LEN;
+  const idLen = aligned
+    ? CLASSIC_PUSH_ID_MAX_LEN
+    : Math.max(1, Math.min(CLASSIC_PUSH_ID_MAX_LEN, measuredIdLen));
+  const base = showIp ? 46 : 61; // 78 - 3 (mark) - 6 (date) - 1 - 6 (time) - (showIp ? 15 : 0) - 1 (space)
+  return Math.max(CLASSIC_PUSH_MAX_BYTES, base - idLen - 1);
+}
+
+/**
+ * Returns true when at least one explicit line in `text` exceeds `maxBytes` display columns
+ * after trimming surrounding whitespace (matching `splitPushText` paragraph handling).
+ */
+export function hasPushLineExceeding(text: string, maxBytes: number): boolean {
+  if (!text) return false;
+  for (const rawLine of text.split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (trimmed && getBig5ByteLength(trimmed) > maxBytes) {
+      return true;
+    }
+  }
+  return false;
+}
 
 /**
  * Split a long comment cleanly into PTT-safe push lines within maxBytes per line.

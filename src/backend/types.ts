@@ -69,6 +69,7 @@ export interface ArticlePort {
 
 export type InteractionPort = Pick<
   PttBbsSession,
+  | 'getCachedBoardPushAttrs'
   | 'postArticle'
   | 'replyArticle'
   | 'editArticle'

@@ -2,9 +2,11 @@
 import { act, useEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { BoardPushAttrs } from '../../shared/types';
 import type { BbsSnapshot } from '../bbs/session';
 
 const listeners = new Set<() => void>();
+let cachedBoardPushAttrs: BoardPushAttrs | null = null;
 let currentSnap: BbsSnapshot = {
   status: 'logged_in',
   statusText: '已連線',
@@ -34,6 +36,7 @@ vi.mock('../backend/bbsSessionProxy', () => ({
       return () => listeners.delete(fn);
     },
     getSnapshot: () => currentSnap,
+    getCachedBoardPushAttrs: () => (cachedBoardPushAttrs ? { ...cachedBoardPushAttrs } : null),
   },
 }));
 
@@ -44,6 +47,7 @@ vi.mock('@capacitor/core', () => ({
   SystemBars: { setStyle: vi.fn(async () => {}) },
 }));
 
+import { pttBbsSession } from '../backend';
 import { useBbsSessionSelector } from './useBbsSession';
 import {
   trackedThreadsStore,
@@ -102,6 +106,7 @@ afterEach(() => {
   toastStore.dismissAll();
   trackedThreadsStore.resetForTests();
   listeners.clear();
+  cachedBoardPushAttrs = null;
   window.localStorage.clear();
   currentSnap = {
     ...currentSnap,
@@ -137,6 +142,48 @@ describe('Phase 3 performance selectors & ToastHost', () => {
     act(() => emitSnap({ username: 'bob' }));
     expect(renders).toBe(2);
     expect(latestUser).toBe('bob');
+    view.unmount();
+  });
+
+  it('useBbsSessionSelector re-renders without parent rerender when cachedBoardPushAttrs changes and emit fires', () => {
+    let renders = 0;
+    let latest = '';
+    function Probe() {
+      renders++;
+      const slice = useBbsSessionSelector(() => {
+        const attrs = pttBbsSession.getCachedBoardPushAttrs('MobileComm');
+        return {
+          showIp: attrs?.showIp ?? null,
+          aligned: attrs?.aligned ?? null,
+        };
+      });
+      latest = `${String(slice.showIp)}:${String(slice.aligned)}`;
+      return null;
+    }
+    const view = mount(<Probe />);
+    expect(renders).toBe(1);
+    expect(latest).toBe('null:null');
+
+    act(() => emitSnap({ status: 'busy' }));
+    expect(renders).toBe(1);
+
+    act(() => {
+      cachedBoardPushAttrs = { showIp: false, aligned: false };
+      emitSnap({});
+    });
+    expect(renders).toBe(2);
+    expect(latest).toBe('false:false');
+
+    // Unrelated emit while cached attrs are non-null (fresh defensive copy each call) must not re-render.
+    act(() => emitSnap({ status: 'busy' }));
+    expect(renders).toBe(2);
+
+    act(() => {
+      cachedBoardPushAttrs = null;
+      emitSnap({ status: 'disconnected' });
+    });
+    expect(renders).toBe(3);
+    expect(latest).toBe('null:null');
     view.unmount();
   });
 

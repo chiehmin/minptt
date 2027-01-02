@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest';
 import {
   aidToArticleId,
   articleIdToAid,
+  calcClassicPushMaxBytes,
   CLASSIC_PUSH_MAX_BYTES,
   extractTitleParts,
   getBig5ByteLength,
+  hasPushLineExceeding,
   isValidArticleId,
   isValidBoardName,
   parseArticleJumpTarget,
@@ -111,6 +113,34 @@ describe('Big5 push byte calculation and splitting', () => {
       34,
     );
     expect(chunks).toEqual(['https://iili.io/pUrR9R34.jpg', 'https://iili.io/abcd1234.jpg']);
+  });
+
+  it('computes exact pttbbs classic push widths for all showIp/aligned/userId combinations with 33-col fail-safe', () => {
+    expect(calcClassicPushMaxBytes(null)).toBe(33);
+    expect(calcClassicPushMaxBytes(undefined, 'craft')).toBe(33);
+    expect(calcClassicPushMaxBytes({})).toBe(33);
+    expect(calcClassicPushMaxBytes({ showIp: true, aligned: true }, 'craft')).toBe(33);
+    expect(calcClassicPushMaxBytes({ showIp: true, aligned: true }, 'tester12char')).toBe(33);
+    expect(calcClassicPushMaxBytes({ showIp: true, aligned: false }, 'craft')).toBe(40);
+    expect(calcClassicPushMaxBytes({ showIp: true, aligned: false }, 'craft,')).toBe(40);
+    expect(calcClassicPushMaxBytes({ showIp: true, aligned: false }, 'tester12char')).toBe(33);
+    expect(calcClassicPushMaxBytes({ showIp: true, aligned: false }, '')).toBe(33);
+    expect(calcClassicPushMaxBytes({ showIp: false, aligned: true }, 'craft')).toBe(48);
+    expect(calcClassicPushMaxBytes({ showIp: false, aligned: true }, 'tester12char')).toBe(48);
+    expect(calcClassicPushMaxBytes({ showIp: false, aligned: false }, 'craft')).toBe(55);
+    expect(calcClassicPushMaxBytes({ showIp: false, aligned: false }, 'testertwo')).toBe(51);
+    expect(calcClassicPushMaxBytes({ showIp: false, aligned: false }, 'tester12char')).toBe(48);
+    expect(calcClassicPushMaxBytes({ showIp: false, aligned: false }, 'a')).toBe(59);
+    expect(calcClassicPushMaxBytes({ showIp: false, aligned: false }, null)).toBe(48);
+  });
+
+  it('checks whether any trimmed explicit line exceeds maxBytes', () => {
+    expect(hasPushLineExceeding('', 33)).toBe(false);
+    expect(hasPushLineExceeding('   \n  ', 33)).toBe(false);
+    expect(hasPushLineExceeding('第一行\n第二行\n第三行', 33)).toBe(false);
+    expect(hasPushLineExceeding(`  ${'a'.repeat(33)}  `, 33)).toBe(false);
+    expect(hasPushLineExceeding(`  ${'a'.repeat(34)}  `, 33)).toBe(true);
+    expect(hasPushLineExceeding('短行\n這樣在看板就能看出哪些文章有新推文', 33)).toBe(true);
   });
 });
 

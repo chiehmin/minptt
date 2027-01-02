@@ -14,12 +14,14 @@ import {
   detectPushYesNoAbortPrompt,
   detectVeditBodyStartRow,
   extractBbsCooldownSeconds,
+  extractClassicPushConfirmText,
   extractUnexpectedRow23Vmsg,
   extractVeditOriginBoundariesInBody,
   findLatestRegularBoardArticle,
   findReplyDestPromptLine,
   formatSanitizedLoginSnippet,
   getTopBottomPromptText,
+  hasBoardConfigPostCommentMarker,
   hasBoardDirectoryListChrome,
   hasBoardListChrome,
   hasEmptyFavoritesMarker,
@@ -28,7 +30,9 @@ import {
   isAnonymousConfirmPrompt,
   isAnonymousIdPrompt,
   isArticleReaderScreen,
+  isBoardConfigScreen,
   isBoardListScreen,
+  isClassicPushConfirmTruncated,
   isDeleteConfirmPrompt,
   isDeleteMyCommentConfirmPrompt,
   isEditChoicePrompt,
@@ -38,6 +42,7 @@ import {
   isFavoriteDeleteConfirmPrompt,
   isFavoritesArticleCountMode,
   isFavoritesScreen,
+  isIncompleteClassicPushConfirm,
   isIndependentRatingPrompt,
   isLegacyCompatVotePrompt,
   isLegacyPushTypePrompt,
@@ -78,6 +83,7 @@ import {
   parseAddFavoriteEcho,
   parseArticleInfoFromScreen,
   parseArticleViewerPageInfo,
+  parseBoardPushAttrs,
   parseFavoritesScreen,
   parseMyCommentsScreen,
   parseMyCommentsScreenRows,
@@ -2843,5 +2849,239 @@ describe('BBS 24x80 bottom-line prompt detection', () => {
         }),
       ),
     ).toBeNull();
+  });
+
+  it('parses b_config (i screen) push width flags safely across split packets and extracts classic confirm text', () => {
+    const mobileCommConfig = makeScreen({
+      0: '看板設定與管理                                                [管理權限: 無]',
+      1: '名稱: MobileComm  板主: zzz / yyy',
+      12: '  12.    推文時記錄來源 IP          不會記錄',
+      13: '  13.    推文開頭自動對齊           對齊',
+      16: '  16.    冷靜模式                   未設定',
+    });
+    expect(isBoardConfigScreen(mobileCommConfig, 'mobilecomm')).toBe(true);
+    expect(isBoardConfigScreen(mobileCommConfig, 'Gossiping')).toBe(false);
+    expect(parseBoardPushAttrs(mobileCommConfig, 'MobileComm')).toEqual({
+      showIp: false,
+      aligned: true,
+    });
+
+    const gossipUnaligned = makeScreen({
+      0: '看板設定與管理                                                [管理權限: 無]',
+      1: '名稱: TestBoard  板主: (無)',
+      12: '  12.    推文時記錄來源 IP          自動記錄',
+      13: '  13.    推文開頭自動對齊           不用對齊',
+    });
+    expect(parseBoardPushAttrs(gossipUnaligned, 'TestBoard')).toEqual({
+      showIp: true,
+      aligned: false,
+    });
+
+    // Rejects board list screen spoofing config header/values in article titles (rows 3..21).
+    const spoofedBoard = makeScreen({
+      0: '【板主:mod】                 看板設定與管理                     看板《Gossiping》',
+      2: '   編號   日 期 作  者       文  章  標  題                           人氣:99',
+      4: '      1   1/02 alice        □ 名稱: Gossiping 推文時記錄來源 IP 不會記錄',
+      5: '      2   1/02 bob          □ 推文開頭自動對齊 不用對齊',
+      23: ' 文章選讀  (y)回應(X)推文(^X)轉錄 (=[]<>)相關主題(/?a)找標題/作者 (b)進板畫面 ',
+    });
+    expect(isBoardConfigScreen(spoofedBoard, 'Gossiping')).toBe(false);
+    expect(parseBoardPushAttrs(spoofedBoard, 'Gossiping')).toBeNull();
+
+    // Rejects differential-redraw spoof where rows 0..11 hold b_config header (no board chrome),
+    // rows 12..13 still hold stale board-list article titles, and row 23 still holds board footer.
+    const diffRedrawSpoof = makeScreen({
+      0: '看板設定與管理                                                [管理權限: 無]',
+      1: '名稱: Gossiping  板主: mod',
+      12: '      1   1/02 alice        □ 12. 推文時記錄來源 IP 不會記錄',
+      13: '      2   1/02 bob          □ 13. 推文開頭自動對齊 不用對齊',
+      16: '      3   1/02 carol        □ 冷靜模式 未設定',
+      23: ' 文章選讀  (y)回應(X)推文(^X)轉錄 (=[]<>)相關主題(/?a)找標題/作者 (b)進板畫面 ',
+    });
+    expect(isBoardConfigScreen(diffRedrawSpoof, 'Gossiping')).toBe(false);
+    expect(parseBoardPushAttrs(diffRedrawSpoof, 'Gossiping')).toBeNull();
+    // Even after row 23 footer is cleared, anchored regexes reject stale `<idx> <date> <author>` rows.
+    const diffRedrawNoFooter = [...diffRedrawSpoof];
+    diffRedrawNoFooter[23] = '';
+    expect(parseBoardPushAttrs(diffRedrawNoFooter, 'Gossiping')).toBeNull();
+    expect(hasBoardConfigPostCommentMarker(diffRedrawNoFooter, 'Gossiping')).toBe(false);
+
+    // Moderator edit mode prefixes `(i)` / `(a)` directly before the label (`mbbsd/board.c:1607`).
+    expect(
+      parseBoardPushAttrs(
+        makeScreen({
+          0: '看板設定與管理                                                [管理權限: 板主]',
+          1: '名稱: MobileComm  板主: mod',
+          12: '  12. (i)推文時記錄來源 IP          不會記錄',
+          13: '  13. (a)推文開頭自動對齊           對齊',
+        }),
+        'MobileComm',
+      ),
+    ).toEqual({ showIp: false, aligned: true });
+
+    // Rejects missing `名稱` when expectedBoard is required, and mid-token prefix splits (`Test` vs `TestClassic`).
+    expect(
+      isBoardConfigScreen(
+        makeScreen({
+          0: '看板設定與管理',
+          1: '板主: mod',
+        }),
+        'Test',
+      ),
+    ).toBe(false);
+    expect(
+      isBoardConfigScreen(
+        makeScreen({
+          0: '看板設定與管理',
+          1: '名稱: Test',
+        }),
+        'Test',
+      ),
+    ).toBe(false);
+
+    // `detectBbsRestriction` treats `b_config` as board/reader even while row 23 has an incomplete `◆` banner.
+    expect(
+      detectBbsRestriction(
+        makeScreen({
+          0: '看板設定與管理                                                [管理權限: 無]',
+          1: '名稱: Test  板主: (無)',
+          22: '  22.    看板唯讀                   禁止發表',
+        }),
+      ),
+    ).toBeNull();
+    expect(
+      detectBbsRestriction(
+        makeScreen({
+          0: '看板設定與管理                                                [管理權限: 無]',
+          1: '名稱: Test  板主: (無)',
+          22: '  22.    使用者不可發言',
+          23: ' ◆ 尚未送完',
+        }),
+      ),
+    ).toBeNull();
+    expect(
+      detectBbsRestriction(
+        makeScreen({
+          0: '看板設定與管理                                                [管理權限: 無]',
+          1: '名稱: Test  板主: (無)',
+          22: '  22.    看板唯讀                   禁止發表',
+          23: ' ◆ 自訂提示 [按任意鍵繼續]',
+        }),
+      ),
+    ).toBeNull();
+    expect(
+      detectBbsRestriction(
+        makeScreen({
+          0: '看板設定與管理                                                [管理權限: 無]',
+          1: '名稱: Test  板主: (無)',
+          22: '  22.    看板唯讀                   禁止發表',
+          23: ' ◆ 無法推文: 權限不足 [按任意鍵繼續]',
+        }),
+      ),
+    ).toBe('無法推文：權限不足');
+
+    // Multi-packet safety: returns null until BOTH values arrive, and does not mistake
+    // the `對齊` substring inside the label `推文開頭自動對齊` for the value `對齊`.
+    expect(
+      parseBoardPushAttrs(
+        makeScreen({
+          0: '看板設定與管理',
+          1: '名稱:   ',
+          12: '  12.    推文時記錄來源 IP          不會記錄',
+          13: '  13.    推文開頭自動對齊           不用對齊',
+        }),
+        'TestBoard',
+      ),
+    ).toBeNull();
+    expect(
+      parseBoardPushAttrs(
+        makeScreen({
+          0: '看板設定與管理',
+          1: '名稱: TestBoard  板主: (無)',
+          12: '  12.    推文時記錄來源 IP          不會記錄',
+          13: '  13.    推文開頭自動對齊           ',
+        }),
+        'TestBoard',
+      ),
+    ).toBeNull();
+
+    // CONFIG_NEST board config omits IP/align rows and exposes `冷靜模式` value marker.
+    const nestConfig = makeScreen({
+      0: '看板設定與管理                                                [管理權限: 無]',
+      1: '名稱: TestNest  板主: (無)',
+      12: '  12.    冷靜模式                   未設定',
+    });
+    expect(parseBoardPushAttrs(nestConfig, 'TestNest')).toBeNull();
+    expect(hasBoardConfigPostCommentMarker(nestConfig, 'TestNest')).toBe(true);
+    expect(
+      hasBoardConfigPostCommentMarker(
+        makeScreen({
+          0: '看板設定與管理',
+          1: '名稱: TestNest  板主: (無)',
+          12: '  12.    冷靜模式                   ',
+        }),
+        'TestNest',
+      ),
+    ).toBe(false);
+
+    // Classic confirm text extraction (trailing padding trimmed, leading payload space kept).
+    expect(
+      extractClassicPushConfirmText(makeScreen({ 23: '推 demo: hello world     確定[y/N]:' })),
+    ).toBe('hello world');
+    expect(
+      extractClassicPushConfirmText(makeScreen({ 23: '推 craft       : aligned msg   確定[y/N]:' })),
+    ).toBe('aligned msg');
+    expect(
+      extractClassicPushConfirmText(makeScreen({ 23: '→ demo:  leading   確定[y/N]:' })),
+    ).toBe(' leading');
+    expect(
+      extractClassicPushConfirmText(
+        makeScreen({ 23: '→ demo: literal 確定[y/N] ok   確定[y/N]:' }),
+      ),
+    ).toBe('literal 確定[y/N] ok');
+    expect(
+      extractClassicPushConfirmText(makeScreen({ 23: '→ demo: nospace確定[y/N]:' })),
+    ).toBe('nospace');
+    // Split-packet embedded `確定[y/N]` without trailing prompt punctuation must NOT match prematurely.
+    expect(
+      extractClassicPushConfirmText(
+        makeScreen({ 23: '→ demo: aaaaaaaaaaaaaaaaaaaaaaaaa 確定[y/N] ok' }),
+      ),
+    ).toBeNull();
+    expect(
+      extractClassicPushConfirmText(
+        makeScreen({ 22: '確定要送出嗎？[y/N]: ', 23: 'demo: nest comment' }),
+      ),
+    ).toBeNull();
+    // `isIncompleteClassicPushConfirm` shares the exact prefix/target contract with `extractClassicPushConfirmText`.
+    expect(
+      isIncompleteClassicPushConfirm(makeScreen({ 23: '推 a: truncated 確定[y/N]' })),
+    ).toBe(true);
+    expect(
+      isIncompleteClassicPushConfirm(makeScreen({ 23: '→ demo: literal 確定[y/N] ok' })),
+    ).toBe(true);
+    expect(
+      isIncompleteClassicPushConfirm(makeScreen({ 23: '推 a: ok 確定[y/N]:' })),
+    ).toBe(false);
+    // Complete Nest confirm or non-classic prefix must NOT stall `waitForLines`.
+    expect(
+      isIncompleteClassicPushConfirm(
+        makeScreen({ 22: '確定要送出嗎？[y/N]: ', 23: 'demo: nest comment' }),
+      ),
+    ).toBe(false);
+    expect(
+      isIncompleteClassicPushConfirm(makeScreen({ 23: '推demo: nospace 確定[y/N]:' })),
+    ).toBe(false);
+
+    // `isClassicPushConfirmTruncated` handles both prefix truncation and `vgetstring_sz` `bell(); continue;`
+    // skip-wide-then-accept-ASCII behavior (16 CJK + `中!x` -> `<16 CJK>!` at cap 33).
+    const cjk16 = '一二三四五六七八九十甲乙丙丁戊己';
+    expect(isClassicPushConfirmTruncated(`${cjk16}中!x`, `${cjk16}!`)).toBe(true);
+    expect(isClassicPushConfirmTruncated(`${cjk16}中!x`, cjk16)).toBe(true);
+    expect(isClassicPushConfirmTruncated(`${cjk16}中`, cjk16)).toBe(true);
+    expect(isClassicPushConfirmTruncated('a'.repeat(40), 'a'.repeat(33))).toBe(true);
+    expect(isClassicPushConfirmTruncated('hello', 'hello')).toBe(false);
+    // Does not falsely flag an unrelated early-column dropped character (e.g. col-0 emoji).
+    expect(isClassicPushConfirmTruncated('😀abcdefghij', 'abcdefghij')).toBe(false);
   });
 });

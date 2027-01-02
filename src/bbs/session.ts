@@ -3,6 +3,7 @@ import {
   flattenFavoriteBoards,
   type ArticleRatingInfo,
   type BbsAuthStatus,
+  type BoardPushAttrs,
   type FavoriteFolderItem,
   type FavoriteTreeNode,
   type MailDetail,
@@ -14,8 +15,10 @@ import {
 } from '../../shared/types';
 import {
   aidToArticleId,
+  calcClassicPushMaxBytes,
   CLASSIC_PUSH_MAX_BYTES,
   getBig5ByteLength,
+  hasPushLineExceeding,
   isValidBoardName,
   splitPushText,
 } from '../../shared/aid';
@@ -61,6 +64,7 @@ import {
   detectPushYesNoAbortPrompt,
   detectVeditBodyStartRow,
   extractBbsCooldownSeconds,
+  extractClassicPushConfirmText,
   extractUnexpectedRow23Vmsg,
   extractVeditOriginBoundariesInBody,
   findLatestRegularBoardArticle,
@@ -69,15 +73,19 @@ import {
   formatScreenDebugSnippet,
   getBottomPromptText,
   getTopBottomPromptText,
+  hasBoardConfigPostCommentMarker,
   hasBoardDirectoryListChrome,
   hasBoardListChrome,
+  hasBoardListFooter,
   hasEmptyFavoritesMarker,
   hasMailListChrome,
   isAddFavoritePrompt,
   isAnonymousConfirmPrompt,
   isAnonymousIdPrompt,
   isArticleReaderScreen,
+  isBoardConfigScreen,
   isBoardListScreen,
+  isClassicPushConfirmTruncated,
   isDeleteConfirmPrompt,
   isDeleteMyCommentConfirmPrompt,
   isEditChoicePrompt,
@@ -87,6 +95,7 @@ import {
   isFavoriteDeleteConfirmPrompt,
   isFavoritesArticleCountMode,
   isFavoritesScreen,
+  isIncompleteClassicPushConfirm,
   isIncompleteDiamondVmsg,
   isIndependentRatingPrompt,
   isLegacyCompatVotePrompt,
@@ -130,6 +139,7 @@ import {
   parseAddFavoriteEcho,
   parseArticleInfoFromScreen,
   parseArticleViewerPageInfo,
+  parseBoardPushAttrs,
   parseFavoritesScreen,
   parseMyCommentsScreen,
   parseMyCommentsScreenRows,
@@ -263,6 +273,8 @@ export interface PushProgressInfo {
   cooldownSeconds?: number;
   cooldownRemainingSec?: number;
   phase?: 'sending' | 'cooldown';
+  /** Active classic push chunk list (emitted when starting or re-splitting dynamically). */
+  chunks?: readonly string[];
 }
 
 export interface PushArticleResult {
@@ -295,6 +307,8 @@ export interface PushPartialErrorDetails {
   sentCount: number;
   totalCount: number;
   remainingText: string;
+  /** Exact classic lines already committed before the failure/cancellation. */
+  sentLines?: readonly string[];
   cooldownSeconds?: number;
   cancelled?: boolean;
 }
@@ -303,6 +317,7 @@ export class PushPartialError extends Error {
   readonly sentCount: number;
   readonly totalCount: number;
   readonly remainingText: string;
+  readonly sentLines?: readonly string[];
   readonly cooldownSeconds?: number;
   readonly cancelled?: boolean;
 
@@ -312,6 +327,9 @@ export class PushPartialError extends Error {
     this.sentCount = details.sentCount;
     this.totalCount = details.totalCount;
     this.remainingText = details.remainingText;
+    if (details.sentLines) {
+      this.sentLines = [...details.sentLines];
+    }
     this.cooldownSeconds = details.cooldownSeconds;
     this.cancelled = details.cancelled;
     Object.setPrototypeOf(this, new.target.prototype);
@@ -323,6 +341,9 @@ const DEFAULT_MAX_AUTO_COOLDOWN_SEC = 30;
 const CLASSIC_PUSH_INTER_LINE_PACING_MS = 350;
 const CLASSIC_PUSH_COOLDOWN_MARGIN_MS = 400;
 const NEST_VTEXTAREA_CHUNK_BYTES = 64;
+const BOARD_CONFIG_PROBE_TIMEOUT_MS = 1_200;
+const MAX_CACHED_BOARD_PUSH_ATTRS = 64;
+const BOARD_PUSH_ATTRS_CACHE_TTL_MS = 30 * 60 * 1_000;
 const NEST_VTEXTAREA_CHUNK_DELAY_MS = 30;
 const NEST_VTEXTAREA_PRE_SUBMIT_DELAY_MS = 40;
 const EDIT_COMMENT_CLEAR_WAIT_MS = 1_000;
@@ -766,6 +787,11 @@ export class PttBbsSession {
     defaultTtlMs: MAIL_DETAIL_CACHE_TTL_MS,
   });
   private cachedMailOwner: string | null = null;
+  // In-memory per-board classic push width flags (cleared on disconnect/transport reset/endpoint change)
+  private cachedBoardPushAttrs = new LruTtlCache<string, BoardPushAttrs | 'unsupported'>({
+    maxEntries: MAX_CACHED_BOARD_PUSH_ATTRS,
+    defaultTtlMs: BOARD_PUSH_ATTRS_CACHE_TTL_MS,
+  });
   private endpoint: BbsEndpointConfig = {
     wsUrl: PTT_DIRECT_WSS,
     origin: PTT_REQUIRED_ORIGIN,
@@ -1525,6 +1551,48 @@ export class PttBbsSession {
     this.inFlightMailLists.clear();
   }
 
+  private normalizeBoardCacheKey(board: string): string {
+    return board.trim().toLowerCase();
+  }
+
+  getCachedBoardPushAttrs(board: string): BoardPushAttrs | null {
+    const key = this.normalizeBoardCacheKey(board);
+    if (!key) return null;
+    const entry = this.cachedBoardPushAttrs.get(key);
+    return entry && entry !== 'unsupported' ? { ...entry } : null;
+  }
+
+  private clearBoardPushAttrsCache(): boolean {
+    let hadPublic = false;
+    this.cachedBoardPushAttrs.prune();
+    for (const key of Array.from(this.cachedBoardPushAttrs.keys())) {
+      const val = this.cachedBoardPushAttrs.get(key);
+      if (val && val !== 'unsupported') {
+        hadPublic = true;
+        break;
+      }
+    }
+    this.cachedBoardPushAttrs.clear();
+    return hadPublic;
+  }
+
+  private setCachedBoardPushAttrs(board: string, entry: BoardPushAttrs | 'unsupported'): void {
+    const key = this.normalizeBoardCacheKey(board);
+    if (!key) return;
+    const prev = this.cachedBoardPushAttrs.get(key);
+    this.cachedBoardPushAttrs.set(key, entry);
+    const prevPublic = prev && prev !== 'unsupported' ? prev : null;
+    const nextPublic = entry !== 'unsupported' ? entry : null;
+    const changed =
+      (prevPublic === null) !== (nextPublic === null) ||
+      (prevPublic !== null &&
+        nextPublic !== null &&
+        (prevPublic.showIp !== nextPublic.showIp || prevPublic.aligned !== nextPublic.aligned));
+    if (changed) {
+      this.emit();
+    }
+  }
+
   private isEpochActive(epoch: number): boolean {
     return (
       epoch === this.authEpoch &&
@@ -1731,16 +1799,20 @@ export class PttBbsSession {
   }
 
   setEndpoint(endpoint?: Partial<BbsEndpointConfig> | null): void {
+    const prevWsUrl = this.endpoint.wsUrl;
     if (!endpoint) {
       this.endpoint = { wsUrl: PTT_DIRECT_WSS, origin: PTT_REQUIRED_ORIGIN };
-      return;
+    } else {
+      const normalizedWsUrl = normalizeCustomWsUrl(endpoint.wsUrl);
+      const origin = endpoint.origin?.trim();
+      this.endpoint = {
+        wsUrl: normalizedWsUrl ?? PTT_DIRECT_WSS,
+        origin: origin && /^https?:\/\//i.test(origin) ? origin : PTT_REQUIRED_ORIGIN,
+      };
     }
-    const normalizedWsUrl = normalizeCustomWsUrl(endpoint.wsUrl);
-    const origin = endpoint.origin?.trim();
-    this.endpoint = {
-      wsUrl: normalizedWsUrl ?? PTT_DIRECT_WSS,
-      origin: origin && /^https?:\/\//i.test(origin) ? origin : PTT_REQUIRED_ORIGIN,
-    };
+    if (this.endpoint.wsUrl !== prevWsUrl && this.clearBoardPushAttrsCache()) {
+      this.emit();
+    }
   }
 
   private clearNativeListeners(): Promise<void> {
@@ -1847,15 +1919,19 @@ export class PttBbsSession {
     // until Keychain/Keystore returns valid credentials).
     this.savedCredsLoadEpoch++;
     if (!this.authenticated && (this.autoLoginPromise !== null || this.activeLoginPromise !== null)) {
+      const versionBefore = this.version;
       this.bumpAuthEpoch('切換帳號');
       this.autoLoginPromise = null;
       this.pendingRememberCreds = null;
       this.username = null;
-      this.teardownTransportOnly();
+      const clearedBoardAttrs = this.teardownTransportOnly();
       this.setStatus(
         'disconnected',
         this.hasSavedCredentials ? STANDBY_STATUS_MESSAGE : '尚未連線至 PTT',
       );
+      if (clearedBoardAttrs && this.version === versionBefore) {
+        this.emit();
+      }
     }
     // Expose the pending explicit login immediately before awaiting native Keychain/Keystore
     // IPC so concurrent tryAutoLogin() / reconnectNow() / queued ensureAuthenticated() calls
@@ -1900,6 +1976,8 @@ export class PttBbsSession {
     if (isSwitchingUser || !this.isSameUser(this.cachedFavoritesOwner, storedUser)) {
       this.clearFavoritesCache();
     }
+    const versionBefore = this.version;
+    let clearedBoardAttrs = false;
     if (
       this.authenticated ||
       this.isTransportOpen() ||
@@ -1907,16 +1985,29 @@ export class PttBbsSession {
       this.status === 'needs_kick_confirm'
     ) {
       this.bumpAuthEpoch(isSwitchingUser ? '切換帳號' : '重新連線');
-      this.teardownTransportOnly();
+      clearedBoardAttrs = this.teardownTransportOnly();
       this.authenticated = false;
       this.username = null;
     }
 
-    await this.login(storedUser, storedPass, {
-      remember: true,
-      autoKeepDuplicate: false,
-      fromSavedAccount: true,
-    });
+    try {
+      await this.login(storedUser, storedPass, {
+        remember: true,
+        autoKeepDuplicate: false,
+        fromSavedAccount: true,
+      });
+    } finally {
+      if (clearedBoardAttrs && this.version === versionBefore) {
+        if (!this.authenticated && (this.status === 'logged_in' || this.status === 'busy')) {
+          this.setStatus(
+            'disconnected',
+            this.hasSavedCredentials ? STANDBY_STATUS_MESSAGE : '尚未連線至 PTT',
+          );
+        } else {
+          this.emit();
+        }
+      }
+    }
   }
 
   /**
@@ -1993,6 +2084,7 @@ export class PttBbsSession {
       this.persistSavedUsername(null);
       this.clearMailCache();
       this.clearFavoritesCache();
+      this.clearBoardPushAttrsCache();
       this.setStatus('disconnected', '尚未連線至 PTT');
       if (this.version === versionBefore) {
         this.emit();
@@ -2282,12 +2374,12 @@ export class PttBbsSession {
     this.activeLoginUser = null;
     this.pendingRememberCreds = null;
     this.username = null;
-    this.teardownTransportOnly();
+    const clearedBoardAttrs = this.teardownTransportOnly();
     this.setStatus(
       'disconnected',
       this.hasSavedCredentials ? STANDBY_STATUS_MESSAGE : '尚未連線至 PTT',
     );
-    if (hadPending && this.version === versionBefore) {
+    if ((hadPending || clearedBoardAttrs) && this.version === versionBefore) {
       this.emit();
     }
   }
@@ -2409,11 +2501,15 @@ export class PttBbsSession {
     if (!opts.forceReconnect && this.ws && this.ws.readyState === WebSocket.OPEN) {
       return;
     }
-    this.teardownTransportOnly();
+    const versionBefore = this.version;
+    const clearedBoardAttrs = this.teardownTransportOnly();
     this.assertAuthEpoch(epoch);
     this.screen.reset();
     this.decoder.reset();
     this.setStatus('connecting', '正在連線至 PTT...');
+    if (clearedBoardAttrs && this.version === versionBefore) {
+      this.emit();
+    }
 
     const url = this.resolveWebWsUrl();
     await new Promise<void>((resolve, reject) => {
@@ -2511,8 +2607,10 @@ export class PttBbsSession {
         clearTimeout(timeout);
         const isCurrent = this.ws === ws;
         if (isCurrent) {
+          const versionBefore = this.version;
           this.ws = null;
           this.clearUnauthenticatedLoginState();
+          const clearedBoardAttrs = this.clearBoardPushAttrsCache();
           if (!settled) {
             settled = true;
             if (this.pendingConnectReject === cancelConnect) {
@@ -2521,9 +2619,17 @@ export class PttBbsSession {
             if (epoch === this.authEpoch && this.status !== 'error') {
               this.setStatus('error', '連線中斷', 'PTT 伺服器已關閉連線', errorOwner);
             }
+            if (clearedBoardAttrs && this.version === versionBefore) {
+              this.emit();
+            }
             reject(new Error('連線已關閉'));
-          } else if (this.status !== 'error') {
-            this.setStatus('disconnected', '已中斷與 PTT 的連線');
+          } else {
+            if (this.status !== 'error') {
+              this.setStatus('disconnected', '已中斷與 PTT 的連線');
+            }
+            if (clearedBoardAttrs && this.version === versionBefore) {
+              this.emit();
+            }
           }
           this.resetSessionAbortController('與 PTT 的連線已中斷');
           this.abortWaiters('與 PTT 的連線已中斷');
@@ -2540,12 +2646,17 @@ export class PttBbsSession {
 
   private async connectNative(epoch: number, errorOwner?: string | null): Promise<void> {
     this.assertAuthEpoch(epoch);
-    this.teardownTransportOnly();
+    const versionBefore = this.version;
+    const clearedBoardAttrs = this.teardownTransportOnly();
+    this.assertAuthEpoch(epoch);
     const connId = ++this.nativeConnId;
     this.setStatus(
       'connecting',
       this.autoLoginPromise ? '正在自動重連 PTT…' : '正在連線至 PTT...',
     );
+    if (clearedBoardAttrs && this.version === versionBefore) {
+      this.emit();
+    }
     await this.clearNativeListeners();
     await PttNative.wsClose().catch(() => {});
     this.assertAuthEpoch(epoch);
@@ -2637,9 +2748,11 @@ export class PttBbsSession {
             closed = true;
             pendingEvents = [];
             clearTimeout(timeout);
+            const versionBefore = this.version;
             const msg = ev?.message || '連線發生網路錯誤';
             this.nativeConnected = false;
             this.clearUnauthenticatedLoginState();
+            const clearedBoardAttrs = this.clearBoardPushAttrsCache();
             void this.clearNativeListeners();
             if (!settled) {
               settled = true;
@@ -2649,12 +2762,20 @@ export class PttBbsSession {
               if (this.status !== 'error') {
                 this.setStatus('error', '連線失敗', msg, errorOwner);
               }
+              if (clearedBoardAttrs && this.version === versionBefore) {
+                this.emit();
+              }
               reject(new Error(msg));
-            } else if (this.status !== 'error') {
-              this.setStatus(
-                'disconnected',
-                this.hasSavedCredentials ? STANDBY_STATUS_MESSAGE : '連線中斷，將於操作時自動重連',
-              );
+            } else {
+              if (this.status !== 'error') {
+                this.setStatus(
+                  'disconnected',
+                  this.hasSavedCredentials ? STANDBY_STATUS_MESSAGE : '連線中斷，將於操作時自動重連',
+                );
+              }
+              if (clearedBoardAttrs && this.version === versionBefore) {
+                this.emit();
+              }
             }
             this.resetSessionAbortController(msg);
             this.abortWaiters(msg);
@@ -2665,8 +2786,10 @@ export class PttBbsSession {
             closed = true;
             pendingEvents = [];
             clearTimeout(timeout);
+            const versionBefore = this.version;
             this.nativeConnected = false;
             this.clearUnauthenticatedLoginState();
+            const clearedBoardAttrs = this.clearBoardPushAttrsCache();
             void this.clearNativeListeners();
             if (!settled) {
               settled = true;
@@ -2676,12 +2799,20 @@ export class PttBbsSession {
               if (this.status !== 'error') {
                 this.setStatus('error', '連線中斷', 'PTT 伺服器已關閉連線', errorOwner);
               }
+              if (clearedBoardAttrs && this.version === versionBefore) {
+                this.emit();
+              }
               reject(new Error('連線已關閉'));
-            } else if (this.status !== 'error') {
-              this.setStatus(
-                'disconnected',
-                this.hasSavedCredentials ? STANDBY_STATUS_MESSAGE : '已中斷與 PTT 的連線',
-              );
+            } else {
+              if (this.status !== 'error') {
+                this.setStatus(
+                  'disconnected',
+                  this.hasSavedCredentials ? STANDBY_STATUS_MESSAGE : '已中斷與 PTT 的連線',
+                );
+              }
+              if (clearedBoardAttrs && this.version === versionBefore) {
+                this.emit();
+              }
             }
             this.resetSessionAbortController('與 PTT 的連線已中斷');
             this.abortWaiters('與 PTT 的連線已中斷');
@@ -2770,7 +2901,7 @@ export class PttBbsSession {
     }
   }
 
-  private teardownTransportOnly(): void {
+  private teardownTransportOnly(): boolean {
     this.stopKeepalive();
     const cancelConnect = this.pendingConnectReject;
     this.pendingConnectReject = null;
@@ -2791,22 +2922,31 @@ export class PttBbsSession {
     if (cancelConnect) {
       cancelConnect(new Error('連線已中斷'));
     }
+    // Never emit synchronously here: callers may still be mid-transition before updating
+    // `authenticated`/`username`/`status`. Return whether a public board entry was cleared
+    // so the caller emits (if `version` did not advance) after its state fields settle.
+    const clearedBoardAttrs = this.clearBoardPushAttrsCache();
     this.resetSessionAbortController('與 PTT 的連線已中斷');
     this.abortWaiters('與 PTT 的連線已中斷');
+    return clearedBoardAttrs;
   }
 
   private abortTrappedAnonymousSave(reason: string): void {
     // pttbbs mbbsd/edit.c:write_header() loops `do { getdata_str; getdata("確定[y/N]?"); } while (1)`
     // after `s` with no abort return path; closing the transport triggers `abort_bbs(0)` on EOF and
     // discards the temp file without publishing while preserving saved credentials (`offline_ready`).
+    const versionBefore = this.version;
     this.bumpAuthEpoch(reason);
     this.authenticated = false;
     this.username = null;
-    this.teardownTransportOnly();
+    const clearedBoardAttrs = this.teardownTransportOnly();
     this.setStatus(
       'disconnected',
       this.hasSavedCredentials ? STANDBY_STATUS_MESSAGE : '尚未連線至 PTT',
     );
+    if (clearedBoardAttrs && this.version === versionBefore) {
+      this.emit();
+    }
   }
 
   disconnect(clearSavedCredentials = false): void {
@@ -2830,6 +2970,7 @@ export class PttBbsSession {
     this.persistSavedUsername(null);
     this.clearMailCache();
     this.clearFavoritesCache();
+    const clearedBoardAttrs = this.clearBoardPushAttrsCache();
     if (clearSavedCredentials) {
       this.persistSavedAccounts([]);
       this.clearLoginCooldown();
@@ -2842,7 +2983,7 @@ export class PttBbsSession {
       PttNative.clearCredentials({ deactivateOnly: true }).catch(() => {});
     }
     this.setStatus('disconnected', '尚未連線至 PTT');
-    if (hadIdentityOrPending && this.version === versionBefore) {
+    if ((hadIdentityOrPending || clearedBoardAttrs) && this.version === versionBefore) {
       this.emit();
     }
     this.teardownTransportOnly();
@@ -2862,10 +3003,12 @@ export class PttBbsSession {
         }
         const detail = err instanceof Error && err.message ? err.message : '原生連線傳送失敗';
         const msg = `與 PTT 的連線中斷（${detail}）`;
+        const versionBefore = this.version;
         this.nativeConnected = false;
         this.nativeConnId++;
         this.stopKeepalive();
         this.clearUnauthenticatedLoginState();
+        const clearedBoardAttrs = this.clearBoardPushAttrsCache();
         PttNative.wsClose().catch(() => {});
         void this.clearNativeListeners();
         if (this.status !== 'error') {
@@ -2873,6 +3016,9 @@ export class PttBbsSession {
             'disconnected',
             this.hasSavedCredentials ? STANDBY_STATUS_MESSAGE : '連線中斷，將於操作時自動重連',
           );
+        }
+        if (clearedBoardAttrs && this.version === versionBefore) {
+          this.emit();
         }
         this.resetSessionAbortController(msg);
         this.abortWaiters(msg);
@@ -3515,13 +3661,15 @@ export class PttBbsSession {
     ) {
       return false;
     }
+    const versionBefore = this.version;
     if (!this.authenticated) {
       this.username = null;
     }
-    if (this.isTransportOpen()) {
-      this.teardownTransportOnly();
-    }
+    const clearedBoardAttrs = this.isTransportOpen() ? this.teardownTransportOnly() : false;
     this.setStatus('disconnected', STANDBY_STATUS_MESSAGE);
+    if (clearedBoardAttrs && this.version === versionBefore) {
+      this.emit();
+    }
     return true;
   }
 
@@ -3584,7 +3732,8 @@ export class PttBbsSession {
     if (block.kind === 'ddos_bot' || block.kind === 'rate_limit') {
       this.recordLoginBlockCooldown(block, owner);
     }
-    this.teardownTransportOnly();
+    const versionBefore = this.version;
+    const clearedBoardAttrs = this.teardownTransportOnly();
     if (!this.isolateForeignLoginFailure(owner ?? null)) {
       this.setStatus(
         'error',
@@ -3592,6 +3741,9 @@ export class PttBbsSession {
         block.message,
         owner,
       );
+    }
+    if (clearedBoardAttrs && this.version === versionBefore) {
+      this.emit();
     }
     return new Error(block.message);
   }
@@ -4552,6 +4704,7 @@ export class PttBbsSession {
         continue;
       } else if (
         isArticleReaderScreen(lines) ||
+        (i < 5 && isBoardConfigScreen(lines)) ||
         isPagerScreen(lines) ||
         isMailReaderScreen(lines)
       ) {
@@ -8347,10 +8500,134 @@ export class PttBbsSession {
   }
 
   /**
-   * Push comment(s) to an article. Supports BOTH classic PTT single-line push (safely
-   * auto-split at 33 Big5 bytes/cols so IP-recording boards never truncate) AND PTT's 2026
-   * multiline comment system, matching strictly on bottom prompt lines (22..23) so
-   * board article titles can never cause false confirmations.
+   * Probes `mbbsd` `b_config` (`i` key on the board list) once per board per session to read
+   * authoritative `BRD_COMMENT_SHOWIP` / `BRD_ALIGNEDCMT` flags. Always unwinds back to the
+   * board list (never sending `q` if the server never left the board list) and returns `null`
+   * on timeout, restriction, or unrecognized layout so callers safely fall back to 33 cols.
+   */
+  private async readBoardPushAttrs(
+    board: string,
+    opEpoch: number,
+    opWsUrl: string,
+    signal?: AbortSignal,
+  ): Promise<BoardPushAttrs | null> {
+    if (!this.isEpochActive(opEpoch)) {
+      throw new Error('與 PTT 的連線已中斷');
+    }
+    const initialLines = this.getScreenLines();
+    if (!isBoardListScreen(initialLines)) {
+      return null;
+    }
+    const detectRow23Restriction = (l: string[]): string | null => {
+      const row23 = l[23] ?? '';
+      if (!row23.trim()) return null;
+      const row23Only = Array.from({ length: 24 }, (_, idx) => (idx === 23 ? row23 : ''));
+      return detectBbsRestriction(row23Only) ?? extractUnexpectedRow23Vmsg(l);
+    };
+    const before = this.screen.getPlainText();
+    const beforeRev = this.screenRevision;
+    const beforeRow23 = initialLines[23] ?? '';
+    this.sendRaw('i', opEpoch);
+    let probeLines: string[];
+    try {
+      probeLines = await this.waitForLines(
+        (l) => {
+          if (this.screenRevision === beforeRev && this.screen.getPlainText() === before) {
+            return false;
+          }
+          if (parseBoardPushAttrs(l, board) !== null) return true;
+          if (
+            (l[23] ?? '') !== beforeRow23 &&
+            !hasBoardListFooter(l) &&
+            Boolean(detectRow23Restriction(l))
+          ) {
+            return true;
+          }
+          if (hasBoardConfigPostCommentMarker(l, board)) return true;
+          return false;
+        },
+        BOARD_CONFIG_PROBE_TIMEOUT_MS,
+      );
+    } catch (err) {
+      if (!this.isEpochActive(opEpoch)) throw err;
+      probeLines = this.getScreenLines();
+    }
+
+    if (!this.isEpochActive(opEpoch)) {
+      throw new Error('與 PTT 的連線已中斷');
+    }
+
+    const parsed = parseBoardPushAttrs(probeLines, board);
+    if (this.endpoint.wsUrl === opWsUrl) {
+      if (parsed) {
+        this.setCachedBoardPushAttrs(board, parsed);
+      } else if (hasBoardConfigPostCommentMarker(probeLines, board)) {
+        this.setCachedBoardPushAttrs(board, 'unsupported');
+      }
+    }
+
+    // Unified unwind back to the board list (never sending `q` if the server never left it).
+    let current = this.getScreenLines();
+    if (!isBoardListScreen(current) && Boolean(detectRow23Restriction(current))) {
+      await this.dismissVmsgAndWait(opEpoch);
+      if (!this.isEpochActive(opEpoch)) {
+        throw new Error('與 PTT 的連線已中斷');
+      }
+      current = this.getScreenLines();
+    }
+    if (isBoardConfigScreen(current)) {
+      this.sendRaw('q', opEpoch);
+      const afterQ = await this.waitForLines(
+        (l) => isBoardListScreen(l) || isMainMenuScreen(l),
+        1_200,
+      ).catch(this.catchWaitTimeoutLines(opEpoch));
+      if (isBoardConfigScreen(afterQ)) {
+        this.sendRaw(KEY_LEFT, opEpoch);
+        await this.waitForLines(
+          (l) => isBoardListScreen(l) || isMainMenuScreen(l),
+          1_000,
+        ).catch(this.catchWaitTimeoutLines(opEpoch));
+      }
+      if (!this.isEpochActive(opEpoch)) {
+        throw new Error('與 PTT 的連線已中斷');
+      }
+      current = this.getScreenLines();
+    }
+    if (!isBoardListScreen(current) && !isMainMenuScreen(current)) {
+      this.sendRaw(KEY_LEFT, opEpoch);
+      await this.waitForLines((l) => isBoardListScreen(l) || isMainMenuScreen(l), 800).catch(
+        this.catchWaitTimeoutLines(opEpoch),
+      );
+      if (!this.isEpochActive(opEpoch)) {
+        throw new Error('與 PTT 的連線已中斷');
+      }
+      current = this.getScreenLines();
+    }
+    if (signal?.aborted) {
+      return null;
+    }
+    if (isMainMenuScreen(current)) {
+      await this.enterBoard(board);
+      if (!this.isEpochActive(opEpoch)) {
+        throw new Error('與 PTT 的連線已中斷');
+      }
+      if (signal?.aborted) {
+        return null;
+      }
+      current = this.getScreenLines();
+    }
+    if (!isBoardListScreen(current)) {
+      throw new Error('無法返回看板列表，請稍候再試');
+    }
+
+    return parsed;
+  }
+
+  /**
+   * Push comment(s) to an article. Supports BOTH classic PTT single-line push (dynamically
+   * sized from `b_config` `BRD_COMMENT_SHOWIP` / `BRD_ALIGNEDCMT` with fail-safe 33-col fallback
+   * and pre-confirm truncation recovery) AND PTT's 2026 multiline comment system, matching strictly
+   * on bottom prompt lines (22..23) so board article titles can never cause false confirmations.
    */
   async pushArticle(
     board: string,
@@ -8367,9 +8644,9 @@ export class PttBbsSession {
     if (!rawTrimmed) {
       throw new Error('推文內容不可為空');
     }
-    // 33 Big5 bytes/cols stays safe on 2026 pttbbs IP-logging aligned boards (`max_col = 34 - 1 = 33`);
-    // preserve explicit newlines & intact URLs via splitPushText.
-    const classicChunks = splitPushText(rawTrimmed, CLASSIC_PUSH_MAX_BYTES);
+    let activeMaxBytes = CLASSIC_PUSH_MAX_BYTES;
+    let classicChunks = splitPushText(rawTrimmed, activeMaxBytes);
+    const boardKey = this.normalizeBoardCacheKey(board);
     const signal = options?.signal;
     const maxAutoCooldownSec = Math.max(
       0,
@@ -8380,25 +8657,58 @@ export class PttBbsSession {
       Math.floor(options?.maxLines ?? DEFAULT_CLASSIC_PUSH_MAX_LINES),
     );
 
+    const makePartialDetails = (
+      sentCount: number,
+      extra?: Pick<PushPartialErrorDetails, 'cooldownSeconds' | 'cancelled'>,
+    ): PushPartialErrorDetails => ({
+      sentCount,
+      totalCount: classicChunks.length,
+      remainingText: sentCount === 0 ? rawTrimmed : classicChunks.slice(sentCount).join('\n'),
+      ...(sentCount > 0 ? { sentLines: classicChunks.slice(0, sentCount) } : {}),
+      ...extra,
+    });
+
     const makeCancelledPartialError = (sentCount: number): PushPartialError =>
       new PushPartialError(
         sentCount > 0
           ? `已送出前 ${sentCount}/${classicChunks.length} 行，已取消剩餘推文並保留內容`
           : '已取消推文並保留內容',
-        {
-          sentCount,
-          totalCount: classicChunks.length,
-          remainingText: classicChunks.slice(sentCount).join('\n'),
-          cancelled: true,
-        },
+        makePartialDetails(sentCount, { cancelled: true }),
       );
 
     return this.runQueuedOp(`正在前往 ${board} 板推文...`, async (opEpoch) => {
       try {
+        const opWsUrl = this.endpoint.wsUrl;
         await this.enterBoard(board);
+        if (!this.isEpochActive(opEpoch)) {
+          throw new Error('與 PTT 的連線已中斷');
+        }
+        if (signal?.aborted) {
+          throw makeCancelledPartialError(0);
+        }
+
+        const cachedEntry = boardKey ? this.cachedBoardPushAttrs.get(boardKey) : undefined;
+        let resolvedAttrs: BoardPushAttrs | null =
+          cachedEntry && cachedEntry !== 'unsupported' ? cachedEntry : null;
+        if (cachedEntry === undefined && hasPushLineExceeding(rawTrimmed, CLASSIC_PUSH_MAX_BYTES)) {
+          resolvedAttrs = await this.readBoardPushAttrs(board, opEpoch, opWsUrl, signal);
+          if (!this.isEpochActive(opEpoch)) {
+            throw new Error('與 PTT 的連線已中斷');
+          }
+          if (signal?.aborted) {
+            throw makeCancelledPartialError(0);
+          }
+        }
+        if (resolvedAttrs) {
+          activeMaxBytes = calcClassicPushMaxBytes(resolvedAttrs, this.getEffectiveUser());
+          classicChunks = splitPushText(rawTrimmed, activeMaxBytes);
+        }
+
         await this.jumpToAid(board, aid);
 
         let sentLinesTotal = 0;
+        let didFallbackToSafeWidth = false;
+        let lastReportedChunks: string[] | null = null;
         let pushResult: PushArticleResult = {
           mode: 'legacy',
           sentLines: [...classicChunks],
@@ -8418,12 +8728,7 @@ export class PttBbsSession {
                 sec !== null
                   ? `已送出前 ${idx}/${classicChunks.length} 行，此板推文冷卻需 ${sec} 秒，剩餘內容已保留`
                   : `已送出前 ${idx}/${classicChunks.length} 行，後續推文觸發看板冷卻限制，剩餘內容已保留`,
-                {
-                  sentCount: idx,
-                  totalCount: classicChunks.length,
-                  remainingText: classicChunks.slice(idx).join('\n'),
-                  ...(sec !== null ? { cooldownSeconds: sec } : {}),
-                },
+                makePartialDetails(idx, sec !== null ? { cooldownSeconds: sec } : undefined),
               );
             }
             throw new Error(
@@ -8435,11 +8740,7 @@ export class PttBbsSession {
           if (idx > 0) {
             throw new PushPartialError(
               `已送出前 ${idx}/${classicChunks.length} 行，後續推文失敗（${restriction}），剩餘內容已保留`,
-              {
-                sentCount: idx,
-                totalCount: classicChunks.length,
-                remainingText: classicChunks.slice(idx).join('\n'),
-              },
+              makePartialDetails(idx),
             );
           }
           throw new Error(restriction);
@@ -8447,6 +8748,7 @@ export class PttBbsSession {
 
         for (let idx = 0; idx < classicChunks.length; idx++) {
           let handledAsNest = false;
+          let restartedForFallback = false;
           try {
           if (idx > 0) {
             if (signal?.aborted) {
@@ -8462,11 +8764,7 @@ export class PttBbsSession {
             if (!pacingDone) {
               throw new PushPartialError(
                 `已送出前 ${idx}/${classicChunks.length} 行，與 PTT 的連線已中斷，剩餘內容已保留`,
-                {
-                  sentCount: idx,
-                  totalCount: classicChunks.length,
-                  remainingText: classicChunks.slice(idx).join('\n'),
-                },
+                makePartialDetails(idx),
               );
             }
           } else if (signal?.aborted) {
@@ -8475,11 +8773,16 @@ export class PttBbsSession {
 
           const chunk = classicChunks[idx];
           const lineType: PushType = idx === 0 ? type : 'arrow';
+          const shouldEmitChunks = lastReportedChunks !== classicChunks;
+          if (shouldEmitChunks) {
+            lastReportedChunks = classicChunks;
+          }
           onProgress?.(idx + 1, classicChunks.length, {
             sent: idx,
             total: classicChunks.length,
             currentLine: idx + 1,
             phase: 'sending',
+            ...(shouldEmitChunks ? { chunks: [...classicChunks] } : {}),
           });
           if (signal?.aborted) {
             throw makeCancelledPartialError(idx);
@@ -8543,11 +8846,7 @@ export class PttBbsSession {
               if (idx > 0) {
                 throw new PushPartialError(
                   `已送出前 ${idx}/${classicChunks.length} 行，後續推文失敗（${yesNoAbort}），剩餘內容已保留`,
-                  {
-                    sentCount: idx,
-                    totalCount: classicChunks.length,
-                    remainingText: classicChunks.slice(idx).join('\n'),
-                  },
+                  makePartialDetails(idx),
                 );
               }
               throw new Error(yesNoAbort);
@@ -8569,12 +8868,7 @@ export class PttBbsSession {
               if (parsedSec > maxAutoCooldownSec) {
                 throw new PushPartialError(
                   `已送出前 ${idx}/${classicChunks.length} 行，此板推文冷卻需 ${parsedSec} 秒，剩餘內容已保留`,
-                  {
-                    sentCount: idx,
-                    totalCount: classicChunks.length,
-                    remainingText: classicChunks.slice(idx).join('\n'),
-                    cooldownSeconds: parsedSec,
-                  },
+                  makePartialDetails(idx, { cooldownSeconds: parsedSec }),
                 );
               }
               if (attempt < 2) {
@@ -8611,11 +8905,7 @@ export class PttBbsSession {
                   if (!ticked) {
                     throw new PushPartialError(
                       `已送出前 ${idx}/${classicChunks.length} 行，與 PTT 的連線已中斷，剩餘內容已保留`,
-                      {
-                        sentCount: idx,
-                        totalCount: classicChunks.length,
-                        remainingText: classicChunks.slice(idx).join('\n'),
-                      },
+                      makePartialDetails(idx),
                     );
                   }
                 }
@@ -8629,11 +8919,7 @@ export class PttBbsSession {
                 if (!marginDone) {
                   throw new PushPartialError(
                     `已送出前 ${idx}/${classicChunks.length} 行，與 PTT 的連線已中斷，剩餘內容已保留`,
-                    {
-                      sentCount: idx,
-                      totalCount: classicChunks.length,
-                      remainingText: classicChunks.slice(idx).join('\n'),
-                    },
+                    makePartialDetails(idx),
                   );
                 }
                 this.setStatus('busy', `正在送出第 ${idx + 1}/${classicChunks.length} 行推文...`);
@@ -8650,12 +8936,7 @@ export class PttBbsSession {
               }
               throw new PushPartialError(
                 `已送出前 ${idx}/${classicChunks.length} 行，後續推文觸發看板冷卻限制，剩餘內容已保留`,
-                {
-                  sentCount: idx,
-                  totalCount: classicChunks.length,
-                  remainingText: classicChunks.slice(idx).join('\n'),
-                  cooldownSeconds: parsedSec,
-                },
+                makePartialDetails(idx, { cooldownSeconds: parsedSec }),
               );
             }
             if (restriction) {
@@ -8663,11 +8944,7 @@ export class PttBbsSession {
               if (idx > 0) {
                 throw new PushPartialError(
                   `已送出前 ${idx}/${classicChunks.length} 行，後續推文失敗（${restriction}），剩餘內容已保留`,
-                  {
-                    sentCount: idx,
-                    totalCount: classicChunks.length,
-                    remainingText: classicChunks.slice(idx).join('\n'),
-                  },
+                  makePartialDetails(idx),
                 );
               }
               throw new Error(restriction);
@@ -8683,6 +8960,9 @@ export class PttBbsSession {
               isNewCommentSingleLinePrompt(promptLines) ||
               isNewCommentMultilinePrompt(promptLines)
             ) {
+              if (this.isEpochActive(opEpoch) && this.endpoint.wsUrl === opWsUrl) {
+                this.setCachedBoardPushAttrs(board, 'unsupported');
+              }
               let commentLines = promptLines;
               if (isLegacyCompatVotePrompt(commentLines)) {
                 const choice = choosePushOptionKey(lineType, getBottomPromptText(commentLines));
@@ -8920,11 +9200,25 @@ export class PttBbsSession {
             const beforeChunkRev = this.screenRevision;
             this.sendRaw(`${chunk}\r`, opEpoch);
             const confirmLines = await this.waitForLines(
-              (l) =>
-                isPushConfirmPrompt(l) ||
-                Boolean(detectBbsRestriction(l)) ||
-                (this.screenRevision !== beforeChunkRev &&
-                  Boolean(extractUnexpectedRow23Vmsg(l))),
+              (l) => {
+                if (isPushConfirmPrompt(l)) {
+                  // Wait for the trailing `確定[y/N]:` / `?` EOL punctuation so split packets
+                  // (before `:` or after literal `確定[y/N]` inside user text) never bypass Layer 3.
+                  if (
+                    !didFallbackToSafeWidth &&
+                    activeMaxBytes > CLASSIC_PUSH_MAX_BYTES &&
+                    isIncompleteClassicPushConfirm(l)
+                  ) {
+                    return false;
+                  }
+                  return true;
+                }
+                return (
+                  Boolean(detectBbsRestriction(l)) ||
+                  (this.screenRevision !== beforeChunkRev &&
+                    Boolean(extractUnexpectedRow23Vmsg(l)))
+                );
+              },
               5_000,
               '確認送出推文',
             );
@@ -8932,6 +9226,68 @@ export class PttBbsSession {
               detectBbsRestriction(confirmLines) ?? extractUnexpectedRow23Vmsg(confirmLines);
             if (confirmRestriction) {
               await throwClassicRestriction(confirmLines, confirmRestriction, idx);
+            }
+
+            // Safety net: if a board moderator enabled IP logging or alignment after our cache
+            // populated, `mbbsd` echoes a truncated prefix before `確定[y/N]:`. Abort this line
+            // with `n\r`, invalidate the board cache, and re-split the remaining text at 33 cols.
+            if (!didFallbackToSafeWidth && activeMaxBytes > CLASSIC_PUSH_MAX_BYTES) {
+              const echoed = extractClassicPushConfirmText(confirmLines);
+              if (echoed !== null && isClassicPushConfirmTruncated(chunk, echoed)) {
+                didFallbackToSafeWidth = true;
+                if (boardKey && this.isEpochActive(opEpoch) && this.endpoint.wsUrl === opWsUrl) {
+                  const prev = this.cachedBoardPushAttrs.get(boardKey);
+                  if (this.cachedBoardPushAttrs.delete(boardKey) && prev && prev !== 'unsupported') {
+                    this.emit();
+                  }
+                }
+                this.sendRaw('n\r', opEpoch);
+                const afterAbort = await this.waitForLines(
+                  (l) =>
+                    isBoardListScreen(l) ||
+                    Boolean(detectBbsRestriction(l)) ||
+                    Boolean(extractUnexpectedRow23Vmsg(l)),
+                  1_500,
+                ).catch(this.catchWaitTimeoutLines(opEpoch));
+                if (!this.isEpochActive(opEpoch)) {
+                  throw new Error('與 PTT 的連線已中斷');
+                }
+                if (signal?.aborted) {
+                  throw makeCancelledPartialError(idx);
+                }
+                const abortRestriction =
+                  detectBbsRestriction(afterAbort) ?? extractUnexpectedRow23Vmsg(afterAbort);
+                if (abortRestriction) {
+                  await throwClassicRestriction(afterAbort, abortRestriction, idx);
+                }
+                activeMaxBytes = CLASSIC_PUSH_MAX_BYTES;
+                const remainingRaw = idx === 0 ? rawTrimmed : classicChunks.slice(idx).join('\n');
+                const resplitRemaining = splitPushText(remainingRaw, CLASSIC_PUSH_MAX_BYTES);
+                if (resplitRemaining.length > 0) {
+                  classicChunks = [...classicChunks.slice(0, idx), ...resplitRemaining];
+                  pushResult.sentLines = [...classicChunks];
+                }
+                if (!isBoardListScreen(this.getScreenLines())) {
+                  if (idx > 0) {
+                    throw new PushPartialError(
+                      `已送出前 ${idx}/${classicChunks.length} 行，取消截斷推文後無法返回看板列表，剩餘內容已保留`,
+                      makePartialDetails(idx),
+                    );
+                  }
+                  throw new Error('取消截斷推文後無法返回看板列表，請稍候再試');
+                }
+                if (classicChunks.length > maxLines) {
+                  if (idx > 0) {
+                    throw new PushPartialError(
+                      `已送出前 ${idx} 行，看板寬度變更後總計 ${classicChunks.length} 行超過單次 ${maxLines} 行上限，剩餘內容已保留`,
+                      makePartialDetails(idx),
+                    );
+                  }
+                  throw new Error(`單次推文最多自動分段 ${maxLines} 行，請精簡內容或改用回文`);
+                }
+                restartedForFallback = true;
+                break;
+              }
             }
 
             const beforeCommitRev = this.screenRevision;
@@ -8978,16 +9334,16 @@ export class PttBbsSession {
               const detail = err instanceof Error && err.message ? err.message : '發生未知錯誤';
               throw new PushPartialError(
                 `已送出前 ${idx}/${classicChunks.length} 行，後續推文失敗（${detail}），剩餘內容已保留`,
-                {
-                  sentCount: idx,
-                  totalCount: classicChunks.length,
-                  remainingText: classicChunks.slice(idx).join('\n'),
-                },
+                makePartialDetails(idx),
               );
             }
             throw err;
           }
 
+          if (restartedForFallback) {
+            idx--;
+            continue;
+          }
           if (handledAsNest) break;
         }
 

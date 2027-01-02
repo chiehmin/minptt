@@ -146,6 +146,7 @@ import {
   computePushMergeLayout,
   extractCommentPlainText,
   formatOptimisticPushTime,
+  inferBoardPushShowIp,
   INITIAL_PUSH_BATCH,
   LIVE_PROGRAMMATIC_SCROLL_WINDOW_MS,
   LIVE_REFRESH_INTERVAL_MS,
@@ -2414,6 +2415,11 @@ export const ArticleReader = React.memo(function ArticleReader({
     if (!highlightSameIpPushes || mergedPushes.length < 2) return EMPTY_SAME_IP_GROUPS;
     return buildSameIpGroups(mergedPushes);
   }, [highlightSameIpPushes, mergedPushes]);
+
+  const inferredPushShowIp = useMemo(() => {
+    if (!article || article.commentMode === 'nest') return null;
+    return inferBoardPushShowIp(article.pushes);
+  }, [article?.commentMode, article?.pushes]);
 
   const sameIpGroupByFloor = useMemo(() => {
     if (sameIpGroups.size === 0) return null;
@@ -6314,6 +6320,7 @@ export const ArticleReader = React.memo(function ArticleReader({
             articleKey={articleKey}
             authorId={article.authorId}
             commentMode={article.commentMode}
+            inferredPushShowIp={inferredPushShowIp}
             pushColorStyle={pushColorStyle}
             readerDockSide={readerDockSide}
             readerWidthClass={readerWidthClass}

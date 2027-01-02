@@ -708,6 +708,10 @@ export const pttBbsSession: BbsSessionFacade = {
     return loadedSession ? loadedSession.getCachedMailDetail(index) : null;
   },
 
+  getCachedBoardPushAttrs(board) {
+    return loadedSession ? loadedSession.getCachedBoardPushAttrs(board) : null;
+  },
+
   markCachedMailRead(index) {
     loadedSession?.markCachedMailRead(index);
   },

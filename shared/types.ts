@@ -6,6 +6,17 @@ export interface BoardInfo {
   title: string;
 }
 
+/**
+ * Classic PTT1 per-board push layout flags reported by `mbbsd` `b_config` (`i` screen)
+ * (`BRD_COMMENT_SHOWIP` and `BRD_ALIGNEDCMT` in `ptt/pttbbs`).
+ */
+export interface BoardPushAttrs {
+  /** Whether the board appends the commenter's IPv4 (reserves 15 cols on the 80-col line). */
+  showIp: boolean;
+  /** Whether the board pads commenter IDs to `IDLEN` (12 cols). */
+  aligned: boolean;
+}
+
 export type BoardClassEntry =
   | {
       kind: 'class';

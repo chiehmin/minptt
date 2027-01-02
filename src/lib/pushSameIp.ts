@@ -21,7 +21,7 @@ export function splitPushIpAndTime(ipDatetime: string): { ip: string | null; tim
   return { ip: null, time: trimmed };
 }
 
-function isValidPushIp(raw: string): boolean {
+export function isValidPushIp(raw: string): boolean {
   if (!PUSH_IP_LITERAL_RE.test(raw)) return false;
   if (raw.includes(':')) return true;
   const parts = raw.split('.');

@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
           cooldownRemainingSec?: number;
           cooldownSeconds?: number;
           phase?: 'sending' | 'cooldown';
+          chunks?: readonly string[];
         },
       ) => void,
       options?: { signal?: AbortSignal; maxAutoCooldownSec?: number; maxLines?: number },
@@ -46,6 +47,9 @@ const mocks = vi.hoisted(() => ({
     shortenedCount: 0,
     failedCount: 0,
   })),
+  cachedBoardPushAttrs: vi.fn<
+    (board: string) => { showIp: boolean; aligned: boolean } | null
+  >(() => null),
   bbsSnapshot: {
     status: 'logged_in' as const,
     statusText: '已登入',
@@ -95,6 +99,7 @@ vi.mock('../../backend/bbsSessionProxy', async () => {
     PushPartialError: actual.PushPartialError,
     pttBbsSession: {
       getSnapshot: () => mocks.bbsSnapshot,
+      getCachedBoardPushAttrs: (board: string) => mocks.cachedBoardPushAttrs(board),
       pushArticle: (...args: Parameters<typeof mocks.pushArticle>) => mocks.pushArticle(...args),
       deleteArticle: vi.fn(async () => {}),
       rateArticle: vi.fn(async (_b: string, _a: string, vote: 1 | -1 | 0) => ({
@@ -133,7 +138,7 @@ import { PushPartialError } from '../../bbs/session';
 import { AppStoreProvider } from '../../store/useAppStore';
 import { ArticleReader } from './ArticleReader';
 import { QuickPushBar } from './QuickPushBar';
-import { makePushDraftKey, readPushDraft, writePushDraft } from './readerUtils';
+import { inferBoardPushShowIp, makePushDraftKey, readPushDraft, writePushDraft } from './readerUtils';
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -291,6 +296,7 @@ describe('QuickPushBar Media Tools (Image Upload & Contextual URL Shortener)', (
     mocks.bbsSnapshot.username = 'MyUser';
     mocks.bbsSnapshot.effectiveUsername = 'MyUser';
     mocks.pushArticle.mockReset().mockResolvedValue(1);
+    mocks.cachedBoardPushAttrs.mockReset().mockReturnValue(null);
     mocks.uploadImageFile.mockReset().mockResolvedValue({
       url: 'https://iili.io/abc1234.jpg',
       provider: 'freeimage',
@@ -1182,5 +1188,254 @@ describe('QuickPushBar Media Tools (Image Upload & Contextual URL Shortener)', (
       act(() => root.unmount());
       container.remove();
     }
+  });
+
+  it('infers preview IP logging from the latest parsed push and prefers cached BBS board push attrs', () => {
+    expect(inferBoardPushShowIp([])).toBeNull();
+    expect(inferBoardPushShowIp([{ ipDatetime: '114.32.100.200 01/02 20:13' }])).toBe(true);
+    expect(inferBoardPushShowIp([{ ipDatetime: '2001:db8::1 01/02 20:13' }])).toBe(true);
+    expect(
+      inferBoardPushShowIp([
+        { ipDatetime: '114.32.100.200 01/01 10:00' },
+        { ipDatetime: '01/02 20:13' },
+      ]),
+    ).toBe(false);
+    // Skips optimistic pushes (which omit IP) and deleted/removed tombstones.
+    expect(
+      inferBoardPushShowIp([
+        { ipDatetime: '114.32.100.200 01/02 20:10' },
+        { ipDatetime: '01/02 20:13', isDeleted: true },
+        { ipDatetime: '01/02 20:14', isRemoved: true },
+        { ipDatetime: '01/02 20:15', isOptimistic: true },
+      ]),
+    ).toBe(true);
+    expect(
+      inferBoardPushShowIp([{ ipDatetime: '01/02 20:15', isOptimistic: true }]),
+    ).toBeNull();
+    // Nest comments and non-classic timestamps stay conservative (`null` -> 33B).
+    expect(
+      inferBoardPushShowIp([
+        { ipDatetime: '01/02 20:10' },
+        { ipDatetime: '01/02 20:15', mode: 'nest' },
+      ]),
+    ).toBeNull();
+    expect(
+      inferBoardPushShowIp([
+        { ipDatetime: '01/02 20:10' },
+        { ipDatetime: '01/02 20:15', mode: 'nest', isDeleted: true },
+      ]),
+    ).toBeNull();
+    expect(inferBoardPushShowIp([{ ipDatetime: '01/02/2026 20:13' }])).toBeNull();
+    expect(inferBoardPushShowIp([{ ipDatetime: '20:13' }])).toBeNull();
+    expect(inferBoardPushShowIp([{ ipDatetime: 'invalid-prefix 01/02 20:13' }])).toBeNull();
+
+    const makePush = (floor: number, ipDatetime: string) => ({
+      floor,
+      tag: '推' as const,
+      userId: 'alice',
+      content: 'ok',
+      segments: [{ type: 'text' as const, text: 'ok' }],
+      ipDatetime,
+      isOp: false,
+      media: [],
+    });
+
+    // Non-IP latest push -> conservative aligned 48-col preview; 44-col text stays 1 line.
+    const view = renderArticle(
+      createLegacyArticle({
+        board: 'MobileComm',
+        pushes: [makePush(1, '01/02 20:13')],
+      }),
+    );
+    try {
+      const textarea = getLegacyPushInput(view.container);
+      act(() => textarea.focus());
+      expect(view.container.querySelector('[data-testid="quick-push-counter"]')?.textContent).toBe(
+        '0/48B',
+      );
+      act(() => {
+        setNativeControlValue(textarea, '綠色條未讀，灰色已讀，藍色新推文，紫色置底文');
+      });
+      expect(view.container.querySelector('[data-testid="quick-push-counter"]')?.textContent).toBe(
+        '44/48B',
+      );
+
+      // Cached BBS attrs override HTML hint (6-char `MyUser`, unaligned non-IP -> 60 - 6 = 54B).
+      mocks.cachedBoardPushAttrs.mockReturnValue({ showIp: false, aligned: false });
+      view.rerender(
+        createLegacyArticle({
+          board: 'MobileComm',
+          pushes: [makePush(1, '114.32.100.200 01/02 20:13')],
+        }),
+      );
+      expect(view.container.querySelector('[data-testid="quick-push-counter"]')?.textContent).toBe(
+        '44/54B',
+      );
+
+      // IP-logging HTML push with no cache -> conservative 33B (switching board remounts QuickPushBar).
+      mocks.cachedBoardPushAttrs.mockReturnValue(null);
+      view.rerender(
+        createLegacyArticle({
+          board: 'Gossiping',
+          pushes: [makePush(1, '114.32.100.200 01/02 20:13')],
+        }),
+      );
+      const gossipInput = getLegacyPushInput(view.container);
+      act(() => {
+        gossipInput.focus();
+        setNativeControlValue(gossipInput, '綠色條未讀，灰色已讀，藍色新推文，紫色置底文');
+      });
+      expect(view.container.querySelector('[data-testid="quick-push-counter"]')?.textContent).toBe(
+        '共 2 則 · 末行 12/33B',
+      );
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('syncs QuickPushBar partial-commit chunks with dynamic BBS onProgress/PushPartialError lines', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root: Root = createRoot(container);
+    const onPushCommitted = vi.fn();
+    let rejectPush!: (err: unknown) => void;
+    let capturedOnProgress: Parameters<typeof mocks.pushArticle>[4];
+    mocks.pushArticle.mockImplementationOnce(async (_b, _a, _t, _text, onProgress) => {
+      capturedOnProgress = onProgress;
+      return await new Promise<number>((_resolve, reject) => {
+        rejectPush = reject;
+      });
+    });
+
+    // 44 + 44 = 88 cols: preview at 33B thinks 3 lines, BBS resolves 48B -> 2 lines of 44 cols.
+    const first44 = '綠色條未讀，灰色已讀，藍色新推文，紫色置底文';
+    const second44 = '上面提到的功能幾乎都補上囉大家可以去下載新版';
+
+    try {
+      act(() => {
+        root.render(
+          <QuickPushBar
+            board="MobileComm"
+            articleId="M.1798372886.A.AA1"
+            aid="#1eLegacy1"
+            articleKey="MobileComm:M.1798372886.A.AA1"
+            authorId="opAuthor"
+            inferredPushShowIp={null}
+            onOpenLogin={() => {}}
+            onScrollTop={() => {}}
+            onScrollToPushes={() => {}}
+            onScrollToLatest={() => {}}
+            onPushCommitted={onPushCommitted}
+          />,
+        );
+      });
+
+      const textarea = getLegacyPushInput(container);
+      act(() => {
+        textarea.focus();
+        setNativeControlValue(textarea, `${first44}${second44}`);
+      });
+      const submitBtn = container.querySelector<HTMLButtonElement>('[data-testid="quick-push-submit"]')!;
+      act(() => {
+        submitBtn.form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      });
+      act(() => {
+        capturedOnProgress?.(1, 2, {
+          sent: 0,
+          total: 2,
+          currentLine: 1,
+          phase: 'sending',
+          chunks: [first44, second44],
+        });
+      });
+
+      // Omit `sentLines` to verify `submitCtx.chunks` itself was updated by `onProgress`.
+      await act(async () => {
+        rejectPush(
+          new PushPartialError('已送出前 1/2 行', {
+            sentCount: 1,
+            totalCount: 2,
+            remainingText: second44,
+            cancelled: true,
+          }),
+        );
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(onPushCommitted).toHaveBeenCalledWith(
+        expect.objectContaining({ chunks: [first44] }),
+      );
+      expect(textarea.value).toBe(second44);
+
+      // When BBS dynamically shrinks 2 previewed lines down to 1 (`total: 1`), cancel button clears.
+      onPushCommitted.mockClear();
+      let resolveSingle!: (n: number) => void;
+      mocks.pushArticle.mockImplementationOnce(async (_b, _a, _t, _text, onProgress) => {
+        capturedOnProgress = onProgress;
+        return await new Promise<number>((resolve) => {
+          resolveSingle = resolve;
+        });
+      });
+      act(() => {
+        setNativeControlValue(textarea, first44);
+      });
+      act(() => {
+        submitBtn.form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      });
+      expect(container.querySelector('[data-testid="quick-push-cancel-remaining-btn"]')).not.toBeNull();
+      act(() => {
+        capturedOnProgress?.(1, 1, {
+          sent: 0,
+          total: 1,
+          currentLine: 1,
+          phase: 'sending',
+          chunks: [first44],
+        });
+      });
+      expect(container.querySelector('[data-testid="quick-push-progress"]')?.textContent).toContain(
+        '送出推文中',
+      );
+      expect(container.querySelector('[data-testid="quick-push-cancel-remaining-btn"]')).toBeNull();
+      await act(async () => {
+        resolveSingle(1);
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(onPushCommitted).toHaveBeenCalledWith(
+        expect.objectContaining({ chunks: [first44] }),
+      );
+
+      // Unmount flush mid-push after dynamic `onProgress` commits dynamic chunk & persists dynamic remainder.
+      onPushCommitted.mockClear();
+      mocks.pushArticle.mockImplementationOnce(async (_b, _a, _t, _text, onProgress) => {
+        capturedOnProgress = onProgress;
+        return await new Promise<number>(() => {});
+      });
+      act(() => {
+        setNativeControlValue(textarea, `${first44}${second44}`);
+      });
+      act(() => {
+        submitBtn.form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      });
+      act(() => {
+        capturedOnProgress?.(2, 2, {
+          sent: 1,
+          total: 2,
+          currentLine: 2,
+          phase: 'sending',
+          chunks: [first44, second44],
+        });
+      });
+    } finally {
+      act(() => root.unmount());
+      container.remove();
+    }
+    expect(onPushCommitted).toHaveBeenCalledWith(
+      expect.objectContaining({ chunks: [first44] }),
+    );
+    expect(readPushDraft(makePushDraftKey('MyUser', 'MobileComm:M.1798372886.A.AA1'))).toBe(
+      second44,
+    );
   });
 });

@@ -56,6 +56,7 @@ import { mergeBbsTailPushes } from '../../shared/bbsTailPushes';
 import {
   PttBbsSession,
   PushPartialError,
+  type PushArticleResult,
   type PushProgressInfo,
 } from './session';
 import { resolveBbsAccountState } from '../hooks/useBbsSession';
@@ -2179,6 +2180,485 @@ describe('PttBbsSession protocol state machine (comments & favorites)', () => {
       } finally {
         vi.useRealTimers();
         session.disconnect(false);
+      }
+    });
+
+    it('probes b_config via i only when a classic line exceeds 33 cols, handles split packets, caches per session, and clears on endpoint change/disconnect', async () => {
+      let stage:
+        | 'login_user'
+        | 'login_pass'
+        | 'main'
+        | 'select_board'
+        | 'board'
+        | 'board_config'
+        | 'board_config_vmsg'
+        | 'push_type'
+        | 'push_input'
+        | 'push_confirm' = 'login_user';
+      let iPressCount = 0;
+      let qPressOnBoardCount = 0;
+      let aidSentOutsideBoard = 0;
+      let currentDraft = '';
+      let configMode: 'aligned_no_ip' | 'unaligned_no_ip' | 'nest_only' | 'ignore' | 'vmsg_in_config' =
+        'aligned_no_ip';
+      let serverMaxCols = 48;
+      let splitConfirmMode: 'none' | 'before_colon' | 'embedded_literal' = 'none';
+      let confirmPacket2Sent = true;
+      let prematureConfirmReply = false;
+      let nAbortCount = 0;
+      const committed: string[] = [];
+
+      const clipCols = (input: string, maxCols: number): string => {
+        let out = '';
+        let cols = 0;
+        for (const ch of input) {
+          const w = (ch.codePointAt(0) ?? 0) <= 0x7f ? 1 : 2;
+          // Mirror pttbbs `vgetstring_sz` `bell(); continue;` (drops wide char at odd 1-col gap, keeps later ASCII).
+          if (cols + w > maxCols) continue;
+          out += ch;
+          cols += w;
+        }
+        return out;
+      };
+
+      const env = installMockWs((text, ws) => {
+        if (stage === 'login_user' && text.includes(',')) {
+          stage = 'login_pass';
+          ws.emitScreen({ 20: '請輸入您的密碼：' });
+          return;
+        }
+        if (stage === 'login_pass') {
+          stage = 'main';
+          ws.emitScreen(MAIN_MENU_SCREEN);
+          return;
+        }
+        if (stage === 'main' && text === 's') {
+          stage = 'select_board';
+          ws.emitScreen({ 0: '【 選擇看板 】', 1: '請輸入看板名稱(按空白鍵自動搜尋):' });
+          return;
+        }
+        if (stage === 'select_board' && text === 'Test\r') {
+          stage = 'board';
+          ws.emitScreen(BOARD_LIST_SCREEN);
+          return;
+        }
+        if (stage !== 'board' && text.startsWith('#')) {
+          aidSentOutsideBoard++;
+        }
+        if (stage === 'board') {
+          if (text === 'i') {
+            iPressCount++;
+            if (configMode === 'ignore') return;
+            if (configMode === 'vmsg_in_config') {
+              stage = 'board_config_vmsg';
+              ws.emitScreen({
+                0: '看板設定與管理                                                [管理權限: 無]',
+                1: '名稱: Test  板主: (無)',
+                23: ' ◆ 測試提示訊息 [按任意鍵繼續]',
+              });
+              return;
+            }
+            stage = 'board_config';
+            if (configMode === 'nest_only') {
+              ws.emitScreen({
+                0: '看板設定與管理                                                [管理權限: 無]',
+                1: '名稱: Test  板主: (無)',
+                12: '  12.    冷靜模式                   未設定',
+              });
+              return;
+            }
+            // Packet 1 omits the alignment value to stress multi-packet parsing
+            ws.emitScreen({
+              0: '看板設定與管理                                                [管理權限: 無]',
+              1: '名稱: Test  板主: (無)',
+              12: '  12.    推文時記錄來源 IP          不會記錄',
+              13: '  13.    推文開頭自動對齊           ',
+            });
+            setTimeout(() => {
+              if (stage !== 'board_config') return;
+              ws.emitScreen({
+                0: '看板設定與管理                                                [管理權限: 無]',
+                1: '名稱: Test  板主: (無)',
+                12: '  12.    推文時記錄來源 IP          不會記錄',
+                13:
+                  configMode === 'aligned_no_ip'
+                    ? '  13.    推文開頭自動對齊           對齊'
+                    : '  13.    推文開頭自動對齊           不用對齊',
+              });
+            }, 20);
+          } else if (text === 'q') {
+            qPressOnBoardCount++;
+            stage = 'main';
+            ws.emitScreen(MAIN_MENU_SCREEN);
+          } else if (text.startsWith('#')) {
+            ws.emitScreen({ ...BOARD_LIST_SCREEN, 23: '搜尋文章代碼(AID): #1Kd-77xF' });
+            setTimeout(() => ws.emitScreen(BOARD_LIST_SCREEN), 10);
+          } else if (text === 'X') {
+            stage = 'push_type';
+            ws.emitScreen({
+              ...BOARD_LIST_SCREEN,
+              23: '您覺得這篇文章 1.值得推薦 2.給它噓聲 3.只加→註解 [1]? ',
+            });
+          } else if (text.includes('\x1b[D')) {
+            stage = 'main';
+            ws.emitScreen(MAIN_MENU_SCREEN);
+          }
+          return;
+        }
+        if (stage === 'board_config_vmsg' && text === ' ') {
+          stage = 'board_config';
+          ws.emitScreen({
+            0: '看板設定與管理                                                [管理權限: 無]',
+            1: '名稱: Test  板主: (無)',
+          });
+          return;
+        }
+        if (stage === 'board_config' && (text === 'q' || text === '\x1b[D')) {
+          stage = 'board';
+          ws.emitScreen(BOARD_LIST_SCREEN);
+          return;
+        }
+        if (stage === 'push_type' && (text === '1' || text === '2' || text === '3')) {
+          stage = 'push_input';
+          const shownId = configMode === 'unaligned_no_ip' ? 'demo' : 'demo        ';
+          ws.emitScreen({ ...BOARD_LIST_SCREEN, 23: `推 ${shownId}: ` });
+          return;
+        }
+        if (stage === 'push_input' && text.endsWith('\r')) {
+          currentDraft = clipCols(text.slice(0, -1), serverMaxCols);
+          stage = 'push_confirm';
+          const shownId = configMode === 'unaligned_no_ip' ? 'demo' : 'demo        ';
+          if (splitConfirmMode === 'before_colon') {
+            // Packet 1 omits trailing `:`, Packet 2 completes `確定[y/N]:`
+            confirmPacket2Sent = false;
+            ws.emitScreen({
+              ...BOARD_LIST_SCREEN,
+              23: `推 ${shownId}: ${currentDraft} 確定[y/N]`,
+            });
+            setTimeout(() => {
+              if (stage !== 'push_confirm') return;
+              confirmPacket2Sent = true;
+              ws.emitScreen({
+                ...BOARD_LIST_SCREEN,
+                23: `推 ${shownId}: ${currentDraft} 確定[y/N]:`,
+              });
+            }, 20);
+            return;
+          }
+          if (splitConfirmMode === 'embedded_literal') {
+            // Packet 1 cuts off after embedded literal `確定[y/N]` inside user payload
+            confirmPacket2Sent = false;
+            ws.emitScreen({
+              ...BOARD_LIST_SCREEN,
+              23: `推 ${shownId}: ${currentDraft}`,
+            });
+            setTimeout(() => {
+              if (stage !== 'push_confirm') return;
+              confirmPacket2Sent = true;
+              ws.emitScreen({
+                ...BOARD_LIST_SCREEN,
+                23: `推 ${shownId}: ${currentDraft} 確定[y/N]:`,
+              });
+            }, 20);
+            return;
+          }
+          confirmPacket2Sent = true;
+          ws.emitScreen({
+            ...BOARD_LIST_SCREEN,
+            23: `推 ${shownId}: ${currentDraft} 確定[y/N]:`,
+          });
+          return;
+        }
+        if (stage === 'push_confirm') {
+          if (!confirmPacket2Sent && (text === 'y\r' || text === 'n\r')) {
+            prematureConfirmReply = true;
+          }
+          if (text === 'y\r') {
+            committed.push(currentDraft);
+          } else if (text === 'n\r') {
+            nAbortCount++;
+            splitConfirmMode = 'none';
+          }
+          stage = 'board';
+          ws.emitScreen(BOARD_LIST_SCREEN);
+        }
+      });
+      cleanup = env.restore;
+
+      const session = new PttBbsSession();
+      const loginPromise = session.login('demo', 'secret', { remember: false });
+      await new Promise((r) => setTimeout(r, 15));
+      env.getWs().emitScreen({ 20: '請輸入代號，或以 guest 參觀：' });
+      await loginPromise;
+
+      vi.useFakeTimers();
+      try {
+        // 1. Short push (<= 33 cols) skips probing `i`.
+        const pShort = session.pushArticle('Test', '#1Kd-77xF', 'push', '短推文測試');
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(await pShort).toBe(1);
+        expect(iPressCount).toBe(0);
+
+        // 2. 44-col push on aligned non-IP board probes once, sends as 1 line, and caches attrs.
+        const line44 = '綠色條未讀，灰色已讀，藍色新推文，紫色置底文';
+        let result1: PushArticleResult | null = null;
+        const pLong1 = session.pushArticle('Test', '#1Kd-77xF', 'push', line44, undefined, {
+          onResult: (r) => {
+            result1 = r;
+          },
+        });
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(await pLong1).toBe(1);
+        expect(iPressCount).toBe(1);
+        expect(session.getCachedBoardPushAttrs('test')).toEqual({ showIp: false, aligned: true });
+        expect(result1).toEqual({ mode: 'legacy', sentLines: [line44], truncated: false });
+
+        // 3. Second long push hits cache (no extra `i` probe).
+        const pLong2 = session.pushArticle('Test', '#1Kd-77xF', 'push', line44);
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(await pLong2).toBe(1);
+        expect(iPressCount).toBe(1);
+
+        // 4. Layer 3 safety net: board mod enables IP logging (33 cols) while cache still says 48.
+        // Confirm prompt echoes truncated 32-col prefix -> aborts with n\r, clears cache, re-splits at 33.
+        serverMaxCols = 33;
+        committed.length = 0;
+        const emittedChunkLists: Array<readonly string[]> = [];
+        const pFallback = session.pushArticle('Test', '#1Kd-77xF', 'push', line44, (_s, _t, info) => {
+          if (info?.chunks) emittedChunkLists.push(info.chunks);
+        });
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(await pFallback).toBe(2);
+        expect(nAbortCount).toBe(1);
+        expect(session.getCachedBoardPushAttrs('Test')).toBeNull();
+        expect(committed).toEqual([
+          '綠色條未讀，灰色已讀，藍色新推文',
+          '，紫色置底文',
+        ]);
+        expect(emittedChunkLists).toEqual([
+          [line44],
+          ['綠色條未讀，灰色已讀，藍色新推文', '，紫色置底文'],
+        ]);
+
+        // 5. Unaligned non-IP board for 4-char ID `demo` gets `60 - 4 = 56` cols in 1 line.
+        configMode = 'unaligned_no_ip';
+        serverMaxCols = 56;
+        committed.length = 0;
+        const line56 = 'a'.repeat(56);
+        const pUnaligned = session.pushArticle('Test', '#1Kd-77xF', 'push', line56);
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(await pUnaligned).toBe(1);
+        expect(committed).toEqual([line56]);
+        expect(session.getCachedBoardPushAttrs('Test')).toEqual({ showIp: false, aligned: false });
+
+        // 6. Endpoint change clears cached board attrs; `nest_only` config exits immediately without waiting for timeout.
+        session.setEndpoint({ wsUrl: 'wss://ws.ptt2.cc/bbs' });
+        expect(session.getCachedBoardPushAttrs('Test')).toBeNull();
+        configMode = 'nest_only';
+        serverMaxCols = 33;
+        committed.length = 0;
+        const iBeforeNest = iPressCount;
+        const pNestMarker = session.pushArticle('Test', '#1Kd-77xF', 'push', line44);
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(await pNestMarker).toBe(2);
+        expect(iPressCount).toBe(iBeforeNest + 1);
+        expect(session.getCachedBoardPushAttrs('Test')).toBeNull();
+        // Second push skips probing `i` because 'unsupported' is cached.
+        const pNestMarker2 = session.pushArticle('Test', '#1Kd-77xF', 'push', line44);
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(await pNestMarker2).toBe(2);
+        expect(iPressCount).toBe(iBeforeNest + 1);
+
+        // 7. `vmsg` inside `b_config` is dismissed AND `b_config` is exited back to board list before `jumpToAid`.
+        session.setEndpoint({ wsUrl: 'wss://ws.ptt.cc/bbs' });
+        configMode = 'vmsg_in_config';
+        committed.length = 0;
+        const pVmsg = session.pushArticle('Test', '#1Kd-77xF', 'push', line44);
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(await pVmsg).toBe(2);
+        expect(aidSentOutsideBoard).toBe(0);
+
+        // 8. Server ignoring `i` times out without pressing `q` on the board list.
+        configMode = 'ignore';
+        committed.length = 0;
+        const pIgnore = session.pushArticle('Test', '#1Kd-77xF', 'push', line44);
+        await vi.advanceTimersByTimeAsync(3_000);
+        expect(await pIgnore).toBe(2);
+        expect(qPressOnBoardCount).toBe(0);
+        expect(committed).toEqual(['綠色條未讀，灰色已讀，藍色新推文', '，紫色置底文']);
+
+        // 9. Mixed CJK+ASCII `vgetstring_sz` `continue` truncation (`<16 CJK>中!x` -> `<16 CJK>!` at cap 33).
+        configMode = 'aligned_no_ip';
+        serverMaxCols = 48;
+        const pWarm = session.pushArticle('Test', '#1Kd-77xF', 'push', line44);
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(await pWarm).toBe(1);
+        expect(session.getCachedBoardPushAttrs('Test')).toEqual({ showIp: false, aligned: true });
+        serverMaxCols = 33;
+        committed.length = 0;
+        const mixed36 = '一二三四五六七八九十甲乙丙丁戊己中!x';
+        const nBeforeMixed = nAbortCount;
+        const pMixed = session.pushArticle('Test', '#1Kd-77xF', 'push', mixed36);
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(await pMixed).toBe(2);
+        expect(nAbortCount).toBe(nBeforeMixed + 1);
+        expect(committed).toEqual(['一二三四五六七八九十甲乙丙丁戊己', '中!x']);
+        expect(session.getCachedBoardPushAttrs('Test')).toBeNull();
+
+        // 10. `idx > 0` fallback enforces `maxLines` with PushPartialError preserving committed line & remainder.
+        configMode = 'aligned_no_ip';
+        serverMaxCols = 48;
+        const pWarm2 = session.pushArticle('Test', '#1Kd-77xF', 'push', line44);
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(await pWarm2).toBe(1);
+        serverMaxCols = 33;
+        committed.length = 0;
+        const pCap = session
+          .pushArticle('Test', '#1Kd-77xF', 'push', `hi\n${line44}`, undefined, { maxLines: 2 })
+          .catch((e) => e);
+        await vi.advanceTimersByTimeAsync(2_000);
+        const capErr = await pCap;
+        expect(capErr).toBeInstanceOf(PushPartialError);
+        const capPartial = capErr as PushPartialError;
+        expect(capPartial.sentCount).toBe(1);
+        expect(capPartial.sentLines).toEqual(['hi']);
+        expect(capPartial.totalCount).toBe(3);
+        expect(capPartial.remainingText).toBe('綠色條未讀，灰色已讀，藍色新推文\n，紫色置底文');
+
+        // 11. `disconnect(false)` clears a populated cache BEFORE notifying subscribers.
+        configMode = 'aligned_no_ip';
+        serverMaxCols = 48;
+        const pWarm3 = session.pushArticle('Test', '#1Kd-77xF', 'push', line44);
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(await pWarm3).toBe(1);
+        expect(session.getCachedBoardPushAttrs('Test')).toEqual({ showIp: false, aligned: true });
+        // Defensive copy: mutating returned object must not corrupt the cached entry.
+        const copy = session.getCachedBoardPushAttrs('Test')!;
+        copy.showIp = true;
+        expect(session.getCachedBoardPushAttrs('Test')?.showIp).toBe(false);
+        const observedOnDisconnect: Array<unknown> = [];
+        const unsub = session.subscribe(() => {
+          observedOnDisconnect.push(session.getCachedBoardPushAttrs('Test'));
+        });
+        session.disconnect(false);
+        unsub();
+        expect(observedOnDisconnect.length).toBeGreaterThan(0);
+        expect(observedOnDisconnect.every((v) => v === null)).toBe(true);
+        expect(session.getCachedBoardPushAttrs('Test')).toBeNull();
+      } finally {
+        vi.useRealTimers();
+        session.disconnect(false);
+      }
+
+      // 12. Passive `ws.onclose` clears populated cache before notifying subscribers.
+      const session2 = new PttBbsSession();
+      stage = 'login_user';
+      configMode = 'aligned_no_ip';
+      serverMaxCols = 48;
+      const login2 = session2.login('demo', 'secret', { remember: false });
+      await new Promise((r) => setTimeout(r, 15));
+      env.getWs().emitScreen({ 20: '請輸入代號，或以 guest 參觀：' });
+      await login2;
+      vi.useFakeTimers();
+      try {
+        const pWarm4 = session2.pushArticle('Test', '#1Kd-77xF', 'push', '綠色條未讀，灰色已讀，藍色新推文，紫色置底文');
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(await pWarm4).toBe(1);
+        expect(session2.getCachedBoardPushAttrs('Test')).toEqual({ showIp: false, aligned: true });
+        const seenOnClose: Array<unknown> = [];
+        const unsub2 = session2.subscribe(() => {
+          seenOnClose.push(session2.getCachedBoardPushAttrs('Test'));
+        });
+        env.getWs().onclose?.({} as CloseEvent);
+        unsub2();
+        expect(seenOnClose.length).toBeGreaterThan(0);
+        expect(seenOnClose.every((v) => v === null)).toBe(true);
+        expect(session2.getCachedBoardPushAttrs('Test')).toBeNull();
+      } finally {
+        vi.useRealTimers();
+        session2.disconnect(false);
+      }
+
+      // 13. Split-packet confirm before `:` and after embedded literal `確定[y/N]` still wait for EOL `:` and run Layer 3.
+      const session3 = new PttBbsSession();
+      stage = 'login_user';
+      configMode = 'aligned_no_ip';
+      serverMaxCols = 48;
+      splitConfirmMode = 'none';
+      const login3 = session3.login('demo', 'secret', { remember: false });
+      await new Promise((r) => setTimeout(r, 15));
+      env.getWs().emitScreen({ 20: '請輸入代號，或以 guest 參觀：' });
+      await login3;
+      vi.useFakeTimers();
+      try {
+        const line44 = '綠色條未讀，灰色已讀，藍色新推文，紫色置底文';
+        const pWarm5 = session3.pushArticle('Test', '#1Kd-77xF', 'push', line44);
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(await pWarm5).toBe(1);
+
+        // (a) Truncated confirm split before `:` must still trigger Layer 3 fallback (not commit truncated text).
+        serverMaxCols = 33;
+        splitConfirmMode = 'before_colon';
+        prematureConfirmReply = false;
+        committed.length = 0;
+        const nBeforeSplit = nAbortCount;
+        const pSplit = session3.pushArticle('Test', '#1Kd-77xF', 'push', line44);
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(await pSplit).toBe(2);
+        expect(prematureConfirmReply).toBe(false);
+        expect(nAbortCount).toBe(nBeforeSplit + 1);
+        expect(committed).toEqual(['綠色條未讀，灰色已讀，藍色新推文', '，紫色置底文']);
+
+        // (b) Embedded literal `確定[y/N]` split before trailing `確定[y/N]:` must wait and NOT falsely abort.
+        serverMaxCols = 48;
+        splitConfirmMode = 'none';
+        const pWarm6 = session3.pushArticle('Test', '#1Kd-77xF', 'push', line44);
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(await pWarm6).toBe(1);
+        splitConfirmMode = 'embedded_literal';
+        prematureConfirmReply = false;
+        committed.length = 0;
+        const nBeforeEmbed = nAbortCount;
+        const literal40 = 'aaaaaaaaaaaaaaaaaaaaaaaaa 確定[y/N] ok12';
+        const pEmbed = session3.pushArticle('Test', '#1Kd-77xF', 'push', literal40);
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(await pEmbed).toBe(1);
+        expect(prematureConfirmReply).toBe(false);
+        expect(nAbortCount).toBe(nBeforeEmbed);
+        expect(committed).toEqual([literal40]);
+
+        // 14. Re-login as another user with populated cache emits ZERO torn snapshots and notifies after clear.
+        expect(session3.getCachedBoardPushAttrs('Test')).toEqual({ showIp: false, aligned: true });
+        const tornSnapshots: Array<{ status: string; isAuthenticated: boolean; username: string | null }> = [];
+        let postClearEmitCount = 0;
+        const unsub3 = session3.subscribe((snap) => {
+          if (session3.getCachedBoardPushAttrs('Test') === null) {
+            postClearEmitCount++;
+          }
+          if (
+            (snap.isAuthenticated && !snap.username) ||
+            (!snap.isAuthenticated && snap.status === 'logged_in') ||
+            (snap.status === 'busy' && !snap.isAuthenticated)
+          ) {
+            tornSnapshots.push({
+              status: snap.status,
+              isAuthenticated: snap.isAuthenticated,
+              username: snap.username,
+            });
+          }
+        });
+        stage = 'login_user';
+        const relogin = session3.login('otheruser', 'secret', { remember: false }).catch(() => {});
+        await vi.advanceTimersByTimeAsync(50);
+        unsub3();
+        expect(tornSnapshots).toEqual([]);
+        expect(postClearEmitCount).toBeGreaterThan(0);
+        expect(session3.getCachedBoardPushAttrs('Test')).toBeNull();
+        session3.disconnect(false);
+        await relogin;
+      } finally {
+        vi.useRealTimers();
+        session3.disconnect(false);
       }
     });
   });

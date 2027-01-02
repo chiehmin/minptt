@@ -48,6 +48,7 @@ const sessionLoadMocks = vi.hoisted(() => {
     getCachedFavoriteTree: vi.fn(() => []),
     getCachedMailList: vi.fn(() => ({ mails: [], updatedAt: 42 })),
     getCachedMailDetail: vi.fn(() => null),
+    getCachedBoardPushAttrs: vi.fn(() => ({ showIp: false, aligned: true })),
     markCachedMailRead: vi.fn(),
     fetchMailList: vi.fn(async () => []),
     fetchFavoriteTree: vi.fn(async () => []),
@@ -142,6 +143,7 @@ describe('src/backend/bbsSessionProxy & bbsErrors (F1)', () => {
     expect(pttBbsSession.getCachedFavoriteTree()).toBeNull();
     expect(pttBbsSession.getCachedMailList()).toEqual({ mails: [], updatedAt: 0 });
     expect(pttBbsSession.getCachedMailDetail(1)).toBeNull();
+    expect(pttBbsSession.getCachedBoardPushAttrs('MobileComm')).toBeNull();
     pttBbsSession.markCachedMailRead(1);
     pttBbsSession.setAllowOver18(false);
     await pttBbsSession.handleAppResume();
@@ -260,6 +262,11 @@ describe('src/backend/bbsSessionProxy & bbsErrors (F1)', () => {
     expect(sessionLoadMocks.session.subscribe).toHaveBeenCalledTimes(1);
     expect(received.at(-1)?.accountState).toBe('connected');
     expect(pttBbsSession.getCachedMailList()).toEqual({ mails: [], updatedAt: 42 });
+    expect(pttBbsSession.getCachedBoardPushAttrs('MobileComm')).toEqual({
+      showIp: false,
+      aligned: true,
+    });
+    expect(sessionLoadMocks.session.getCachedBoardPushAttrs).toHaveBeenCalledWith('MobileComm');
 
     await pttBbsSession.handleAppResume();
     expect(sessionLoadMocks.session.handleAppResume).toHaveBeenCalledTimes(1);

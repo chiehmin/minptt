@@ -21,7 +21,12 @@ import {
   X,
 } from 'lucide-react';
 import type { PushTag, PushType } from '../../../shared/types';
-import { CLASSIC_PUSH_MAX_BYTES, getBig5ByteLength, splitPushText } from '../../../shared/aid';
+import {
+  calcClassicPushMaxBytes,
+  CLASSIC_PUSH_MAX_BYTES,
+  getBig5ByteLength,
+  splitPushText,
+} from '../../../shared/aid';
 import { extractShortenableUrls } from '../../../shared/mediaTools';
 import {
   getUtf8ByteLength,
@@ -63,6 +68,8 @@ export interface QuickPushBarProps {
   articleKey: string;
   authorId: string;
   commentMode?: 'legacy' | 'nest';
+  /** Conservative preview hint inferred from the article's latest parsed push (`true` = IP logged, `false` = no IP, `null` = unknown). */
+  inferredPushShowIp?: boolean | null;
   pushColorStyle?: PushColorStyle;
   readerDockSide?: ReaderDockSide;
   readerWidthClass?: string;
@@ -117,6 +124,7 @@ export const QuickPushBar = React.memo(
       articleKey,
       authorId,
       commentMode,
+      inferredPushShowIp = null,
       pushColorStyle = 'modern',
       readerDockSide = 'right',
       readerWidthClass = 'max-w-3xl',
@@ -136,13 +144,19 @@ export const QuickPushBar = React.memo(
     },
     ref,
   ) {
-    const bbs = useBbsSessionSelector((s) => ({
-      accountState: resolveBbsAccountState(s),
-      isAuthenticated: s.isAuthenticated,
-      username: s.username,
-      savedUsername: s.savedUsername,
-      effectiveUsername: s.effectiveUsername,
-    }));
+    const bbs = useBbsSessionSelector((s) => {
+      const cachedAttrs =
+        commentMode === 'nest' ? null : (pttBbsSession.getCachedBoardPushAttrs?.(board) ?? null);
+      return {
+        accountState: resolveBbsAccountState(s),
+        isAuthenticated: s.isAuthenticated,
+        username: s.username,
+        savedUsername: s.savedUsername,
+        effectiveUsername: s.effectiveUsername,
+        cachedPushShowIp: cachedAttrs?.showIp ?? null,
+        cachedPushAligned: cachedAttrs?.aligned ?? null,
+      };
+    });
     const draftOwner = (bbs.effectiveUsername || bbs.username || bbs.savedUsername || '').trim().toLowerCase() || '_anon';
     const draftKey = makePushDraftKey(draftOwner, articleKey);
     const activeDraftKeyRef = useRef(draftKey);
@@ -425,8 +439,20 @@ export const QuickPushBar = React.memo(
 
     const accountState = bbs.accountState;
     const isSignedIn = accountState !== 'logged_out';
-    const displayUser = bbs.effectiveUsername || bbs.username;
-    const byteLimit = CLASSIC_PUSH_MAX_BYTES;
+    const displayUser = bbs.effectiveUsername || bbs.username || bbs.savedUsername;
+    const byteLimit = useMemo(() => {
+      if (isNestMode) return CLASSIC_PUSH_MAX_BYTES;
+      if (bbs.cachedPushShowIp !== null && bbs.cachedPushAligned !== null) {
+        return calcClassicPushMaxBytes(
+          { showIp: bbs.cachedPushShowIp, aligned: bbs.cachedPushAligned },
+          displayUser,
+        );
+      }
+      if (inferredPushShowIp !== null) {
+        return calcClassicPushMaxBytes({ showIp: inferredPushShowIp, aligned: true }, displayUser);
+      }
+      return CLASSIC_PUSH_MAX_BYTES;
+    }, [isNestMode, bbs.cachedPushShowIp, bbs.cachedPushAligned, inferredPushShowIp, displayUser]);
     const splitLines = useMemo(
       () => (!isNestMode && pushText.trim() ? splitPushText(pushText, byteLimit) : []),
       [isNestMode, pushText, byteLimit],
@@ -791,6 +817,9 @@ export const QuickPushBar = React.memo(
       try {
         const onProgress = (curOrSent: number, total: number, info?: PushProgressInfo) => {
           if (!isNestMode) {
+            if (Array.isArray(info?.chunks) && info.chunks.length > 0) {
+              submitCtx.chunks = [...info.chunks];
+            }
             const observedSent =
               info?.phase === 'cooldown'
                 ? info.sent
@@ -816,6 +845,8 @@ export const QuickPushBar = React.memo(
               total,
               phase: 'sending',
             });
+          } else {
+            setPushProgress(null);
           }
         };
         let reportedPushResult: PushArticleResult | null = null;
@@ -858,14 +889,14 @@ export const QuickPushBar = React.memo(
               ? rawRes
               : resolvedIsNest
                 ? 1
-                : classicChunks.length;
+                : submitCtx.chunks.length;
         const actualChunks =
           structured && Array.isArray(structured.sentLines) && structured.sentLines.length > 0
             ? structured.sentLines
             : resolvedIsNest
               ? [content]
-              : sentCountNum === classicChunks.length
-                ? classicChunks
+              : sentCountNum === submitCtx.chunks.length
+                ? submitCtx.chunks
                 : wrapCommentForNest(content, NEST_COMMENT_LINE_COLS).rows.slice(
                     0,
                     Math.max(1, sentCountNum),
@@ -933,7 +964,11 @@ export const QuickPushBar = React.memo(
           if (err.sentCount > submitCtx.committedCount) {
             const { resolvedUser, primaryTag } = resolveCommitMeta();
             const isFirstChunk = submitCtx.committedCount === 0;
-            const sentChunks = classicChunks.slice(submitCtx.committedCount, err.sentCount);
+            const sentSource =
+              Array.isArray(err.sentLines) && err.sentLines.length >= err.sentCount
+                ? err.sentLines
+                : submitCtx.chunks;
+            const sentChunks = sentSource.slice(submitCtx.committedCount, err.sentCount);
             submitCtx.committedCount = err.sentCount;
             if (sentChunks.length > 0) {
               onPushCommittedRef.current({
@@ -976,7 +1011,7 @@ export const QuickPushBar = React.memo(
             if (!isNestMode && submitCtx.sentCount > submitCtx.committedCount) {
               const { resolvedUser, primaryTag } = resolveCommitMeta();
               const isFirstChunk = submitCtx.committedCount === 0;
-              const sentChunks = classicChunks.slice(
+              const sentChunks = submitCtx.chunks.slice(
                 submitCtx.committedCount,
                 submitCtx.sentCount,
               );
@@ -995,7 +1030,7 @@ export const QuickPushBar = React.memo(
             }
             const remaining =
               !isNestMode && submitCtx.sentCount > 0
-                ? classicChunks.slice(submitCtx.sentCount).join('\n')
+                ? submitCtx.chunks.slice(submitCtx.sentCount).join('\n')
                 : content;
             const expected = submitCtx.flushedDraft ?? content;
             const currentStored = readPushDraft(submitDraftKey).trim();

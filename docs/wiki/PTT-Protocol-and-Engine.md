@@ -74,7 +74,7 @@ bits 11..0  (12 bits) : 16 進位亂數後綴 (0x000..0xFFF)
 
 ### 4.2 主要 BBS 操作規格與位元組限制
 - **雙模式推文／新式留言（`X`，`shared/nestComments.ts`）**：以 `#<AID>\r` 精準跳至目標文章（不受新文章推移影響），動態偵測畫面狀態並無縫相容兩種模式：
-  - **傳統 PTT1 推文模式**：維持單行推文分段（安全上限 **33 Big5 bytes**／顯示欄，對應 2026 `pttbbs` `bof_bbs_comment_width(12, 1) - 1`，最多 16 個全形中文字，對齊含 IP 紀錄的看板）與 `推 / 噓 / →` 選項。
+  - **傳統 PTT1 推文模式**：依 `pttbbs` `bof_bbs_comment_width(author_shown, show_from) - 1` 動態計算單行寬度（初次推文超過 33 欄時透過看板 `i` 資訊畫面讀取 `BRD_COMMENT_SHOWIP` 與 `BRD_ALIGNEDCMT` 並快取於該次連線，最多 30 分鐘、64 板 LRU；對齊板不記 IP 為 **48 欄**、記 IP 為 **33 欄**，未對齊板依 ID 長度計算為 `60 - len(ID)` 或 `45 - len(ID)`；未知一律退回 **33 Big5 bytes** 安全下限，送出 `y` 前並比對確認列防止截斷）與 `推 / 噓 / →` 選項。
   - **新式留言模式（`pttbbs` `CONFIG_NEST`）**：依上游 `WrapComment` 規則（每列 **60 顯示欄**、最多 **15 列**、**1000 bytes** 安全上限）自動區分單行送出（`vta_line` → `y\r`）與多行模式（`Tab` 進入 `vtextarea` → 以 `\r` 分段 → `Ctrl-X` → `y`），亦相容舊版偏好 `UF_LEGACY_RECOMMEND`（`3.只留言`）；閱讀器雙引擎解析器同時支援 `>>N` 樓層引用跳轉、純文字 `\x1e`（RS）格式與前瞻 `.comment`／`[data-comment-floor]` HTML 結構。
 - **獨立文章評分（`%`）與評分明細（`Q → V`）**：在啟用 `BRD_SCORE` 的看板支援獨立按讚／噓文／取消評分（`1` / `2` / `0`）與 `文章評分明細` 分頁讀取；未開放評分看板會立即以 `Ctrl-C` 乾淨退出不誤發留言，且針對 `UF_LEGACY_RECOMMEND` 偏好帳號自動改走 `Q → V → %` 路徑完成評分或取消評分。
 - **發文 / 回文（`Ctrl-P` / `y`）**：標題嚴格限制 **44 Big5 bytes**（保留 `DISP_TTLEN=46` 安全餘量避免 `vkey_purge`），使用 one-shot 存檔提示旗標避免回顯誤觸，支援選配裝置型號簽名檔，發佈完成後自動擷取新文章 `{ aid, articleId }` 並即時樂觀呈現於文章列表。

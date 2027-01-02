@@ -1074,6 +1074,173 @@ describe.skipIf(!RUN_DOCKER_BBS)('Real Docker pttbbs E2E integration', () => {
   );
 
   it(
+    'probes all 4 IP/align board flag combinations on real mbbsd (TestIP, TestIPRaw, TestAlign, TestClassic) and enforces exact single-line and split boundaries',
+    async () => {
+      expect(USER1.length).toBe(12);
+      expect(USER2.length).toBeLessThanOrEqual(10);
+      shim.clearStorage();
+      const author = createSession();
+      await withScreenDump(author, 'author login matrix', () =>
+        author.login(USER1, PASS1, { remember: false, autoKeepDuplicate: true }),
+      );
+      const s2 = createSession();
+      await withScreenDump(s2, 's2 login matrix', () =>
+        s2.login(USER2, PASS2, { remember: false, autoKeepDuplicate: true }),
+      );
+
+      const created: Array<{ board: string; aid: string; articleId: string }> = [];
+      const makeAsciiCols = (n: number, prefix: string, suffix = ''): string =>
+        `${prefix}${'x'.repeat(Math.max(0, n - prefix.length - suffix.length))}${suffix}`;
+      const stripAnsi = (s: string): string => s.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '');
+      const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const expectIpLine = (raw: string | null, token: string, shouldHaveIp: boolean) => {
+        if (raw === null) return;
+        const line = raw
+          .split(/\r?\n/)
+          .map(stripAnsi)
+          .find((l) => l.includes(token));
+        expect(line, `missing pushed line containing "${token}"`).toBeTruthy();
+        const hasIpv4 = /\b(?:\d{1,3}\.){3}\d{1,3}\b/.test(line!);
+        expect(hasIpv4, `unexpected IP flag for "${token}" in "${line}"`).toBe(shouldHaveIp);
+      };
+      const expectSplitLines = (
+        raw: string | null,
+        firstChunk: string,
+        secondSentinel: string,
+        userId: string,
+        shouldHaveIp: boolean,
+      ) => {
+        if (raw === null) return;
+        const lines = raw.split(/\r?\n/).map(stripAnsi);
+        const idx = lines.findIndex((l) => l.includes(firstChunk));
+        expect(idx, `missing first split line containing "${firstChunk}"`).toBeGreaterThanOrEqual(0);
+        expect(lines[idx]).not.toContain(`${firstChunk}${secondSentinel}`);
+        expect(/\b(?:\d{1,3}\.){3}\d{1,3}\b/.test(lines[idx])).toBe(shouldHaveIp);
+        const nextLine = lines[idx + 1] ?? '';
+        expect(nextLine, `missing overflow continuation line after "${firstChunk}"`).toContain(userId);
+        expect(nextLine).toMatch(new RegExp(`:\\s*${escapeRe(secondSentinel)}(?:\\s|$)`));
+        expect(/\b(?:\d{1,3}\.){3}\d{1,3}\b/.test(nextLine)).toBe(shouldHaveIp);
+      };
+
+      try {
+        const makePost = async (board: string) => {
+          const post = await withScreenDump(author, `postArticle ${board}`, () =>
+            author.postArticle({
+              board,
+              title: `${board} 動態寬度矩陣`,
+              body: `驗證 ${board} 推文寬度`,
+            }),
+          );
+          expect(post.aid).toBeTruthy();
+          expect(post.articleId).toBeTruthy();
+          const entry = { board, aid: post.aid!, articleId: post.articleId! };
+          created.push(entry);
+          return entry;
+        };
+
+        // 1. TestClassic (`0`: no IP, unaligned) -> USER2 (`60 - len(USER2)`), USER1 (`60 - len(USER1)`).
+        const classicPost = await makePost('TestClassic');
+        expect(s2.getCachedBoardPushAttrs('TestClassic')).toBeNull();
+        const classicMax2 = 60 - USER2.length; // 51 for `testertwo`
+        const classicExact = makeAsciiCols(classicMax2, 'C51-');
+        expect(getBig5ByteLength(classicExact)).toBe(classicMax2);
+        expect(
+          await withScreenDump(s2, 'push TestClassic exact', () =>
+            s2.pushArticle('TestClassic', classicPost.aid, 'push', classicExact),
+          ),
+        ).toBe(1);
+        expect(s2.getCachedBoardPushAttrs('TestClassic')).toEqual({
+          showIp: false,
+          aligned: false,
+        });
+        const classicOver = makeAsciiCols(classicMax2 + 1, 'C52-', 'YZ');
+        expect(
+          await withScreenDump(s2, 'push TestClassic over', () =>
+            s2.pushArticle('TestClassic', classicPost.aid, 'arrow', classicOver),
+          ),
+        ).toBe(2);
+        const classicMax1 = 60 - USER1.length; // 48 for `tester12char`
+        const classicCjk48 = '一二三四五六七八九十甲乙丙丁戊己庚辛壬癸子丑寅卯';
+        expect(getBig5ByteLength(classicCjk48)).toBe(classicMax1);
+        expect(
+          await withScreenDump(author, 'push TestClassic USER1 48', () =>
+            author.pushArticle('TestClassic', classicPost.aid, 'arrow', classicCjk48),
+          ),
+        ).toBe(1);
+        const classicRaw = readArticleFileFromContainer('TestClassic', classicPost.articleId);
+        expectIpLine(classicRaw, classicExact, false);
+        expectSplitLines(classicRaw, classicOver.slice(0, classicMax2), 'Z', USER2, false);
+        expectIpLine(classicRaw, classicCjk48, false);
+
+        // 2. TestAlign (`BRD_ALIGNEDCMT`: no IP, aligned 12) -> 48 cols even for short USER2 (NOT 51!).
+        const alignPost = await makePost('TestAlign');
+        const alignExact = makeAsciiCols(48, 'A48-');
+        expect(
+          await withScreenDump(s2, 'push TestAlign 48', () =>
+            s2.pushArticle('TestAlign', alignPost.aid, 'push', alignExact),
+          ),
+        ).toBe(1);
+        expect(s2.getCachedBoardPushAttrs('TestAlign')).toEqual({ showIp: false, aligned: true });
+        const alignOver = makeAsciiCols(49, 'A49-', 'YZ');
+        expect(
+          await withScreenDump(s2, 'push TestAlign 49', () =>
+            s2.pushArticle('TestAlign', alignPost.aid, 'arrow', alignOver),
+          ),
+        ).toBe(2);
+        const alignRaw = readArticleFileFromContainer('TestAlign', alignPost.articleId);
+        expectIpLine(alignRaw, alignExact, false);
+        expectSplitLines(alignRaw, alignOver.slice(0, 48), 'Z', USER2, false);
+
+        // 3. TestIPRaw (`BRD_COMMENT_SHOWIP`: IP logged, unaligned) -> `45 - len(USER2)` (36 for `testertwo`).
+        const ipRawPost = await makePost('TestIPRaw');
+        const ipRawMax2 = 45 - USER2.length;
+        const ipRawExact = makeAsciiCols(ipRawMax2, 'R36-');
+        expect(getBig5ByteLength(ipRawExact)).toBe(ipRawMax2);
+        expect(
+          await withScreenDump(s2, 'push TestIPRaw exact', () =>
+            s2.pushArticle('TestIPRaw', ipRawPost.aid, 'push', ipRawExact),
+          ),
+        ).toBe(1);
+        expect(s2.getCachedBoardPushAttrs('TestIPRaw')).toEqual({ showIp: true, aligned: false });
+        const ipRawOver = makeAsciiCols(ipRawMax2 + 1, 'R37-', 'YZ');
+        expect(
+          await withScreenDump(s2, 'push TestIPRaw over', () =>
+            s2.pushArticle('TestIPRaw', ipRawPost.aid, 'arrow', ipRawOver),
+          ),
+        ).toBe(2);
+        const ipRawFile = readArticleFileFromContainer('TestIPRaw', ipRawPost.articleId);
+        expectIpLine(ipRawFile, ipRawExact, true);
+        expectSplitLines(ipRawFile, ipRawOver.slice(0, ipRawMax2), 'Z', USER2, true);
+
+        // 4. TestIP (`BRD_COMMENT_SHOWIP | BRD_ALIGNEDCMT`: IP logged, aligned 12) -> 33 cols even for short USER2.
+        const ipPost = await makePost('TestIP');
+        const ipOver = makeAsciiCols(34, 'I34-', 'YZ');
+        expect(
+          await withScreenDump(s2, 'push TestIP 34', () =>
+            s2.pushArticle('TestIP', ipPost.aid, 'push', ipOver),
+          ),
+        ).toBe(2);
+        expect(s2.getCachedBoardPushAttrs('TestIP')).toEqual({ showIp: true, aligned: true });
+        const ipFile = readArticleFileFromContainer('TestIP', ipPost.articleId);
+        expectSplitLines(ipFile, ipOver.slice(0, 33), 'Z', USER2, true);
+
+        closeSession(s2);
+        expect(s2.getCachedBoardPushAttrs('TestClassic')).toBeNull();
+        expect(s2.getCachedBoardPushAttrs('TestAlign')).toBeNull();
+        expect(s2.getCachedBoardPushAttrs('TestIPRaw')).toBeNull();
+        expect(s2.getCachedBoardPushAttrs('TestIP')).toBeNull();
+      } finally {
+        closeSession(s2);
+        for (const item of created) {
+          await author.deleteArticle(item.board, item.aid).catch(() => {});
+        }
+        closeSession(author);
+      }
+    },
+    180_000,
+  );
+
+  it(
     'handles TestNoBoo downvote fallback and TestFast 2s fast-comment cooldown auto-wait',
     async () => {
       shim.clearStorage();

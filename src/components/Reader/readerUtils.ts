@@ -4,7 +4,7 @@ import { isPreviewableUrl } from '../../../shared/linkPreview';
 import { formatUtc8PushTime } from '../../../shared/polling';
 import type { PushPartialError } from '../../bbs/session';
 import { prefersReducedMotion } from '../../lib/motion';
-import { splitPushIpAndTime } from '../../lib/pushSameIp';
+import { isValidPushIp, splitPushIpAndTime } from '../../lib/pushSameIp';
 import { safeHttpUrl } from '../../lib/safeUrl';
 
 export type PushFilter = 'all' | 'op' | 'push' | 'boo' | 'media';
@@ -109,6 +109,36 @@ export function isPushPartialError(err: unknown): err is PushPartialError {
 }
 
 const PTT_ARTICLE_PATH_RE = /^\/bbs\/([^/]+)\/([MG]\.\d+\.[A-Z]\.[0-9A-F]{3})\.html$/i;
+const CLASSIC_PUSH_BARE_TIME_RE = /^\d{1,2}\/\d{1,2}\s+\d{1,2}:\d{2}$/;
+
+/**
+ * Infers whether a classic PTT board records commenter IP from the latest real parsed push's
+ * `ipDatetime`. Skips client-synthesized optimistic pushes (which omit IP) and deleted/removed
+ * tombstones, and returns `null` if a Nest comment is encountered. Used strictly as a conservative
+ * composer preview hint when authoritative BBS board attributes are not yet cached.
+ */
+export function inferBoardPushShowIp(
+  pushes:
+    | ReadonlyArray<Pick<PushItem, 'ipDatetime' | 'isOptimistic' | 'isDeleted' | 'isRemoved' | 'mode'>>
+    | null
+    | undefined,
+): boolean | null {
+  if (!pushes || pushes.length === 0) return null;
+  for (let i = pushes.length - 1; i >= 0; i--) {
+    const push = pushes[i];
+    if (!push || push.isOptimistic) continue;
+    if (push.mode === 'nest') return null;
+    if (push.isDeleted || push.isRemoved) continue;
+    const raw = push.ipDatetime?.trim();
+    if (!raw) continue;
+    const { ip, time } = splitPushIpAndTime(raw);
+    if (ip !== null) {
+      return isValidPushIp(ip) ? true : null;
+    }
+    return CLASSIC_PUSH_BARE_TIME_RE.test(time) ? false : null;
+  }
+  return null;
+}
 
 function normalizePreviewDedupKey(safeUrl: string): string {
   const hashIdx = safeUrl.indexOf('#');

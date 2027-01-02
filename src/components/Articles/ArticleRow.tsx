@@ -5,7 +5,11 @@ import { formatRelativeAge } from '../../../shared/hotRank';
 import { getImageReferrerPolicy } from '../../../shared/pttParserCore';
 import { useNearViewportForCorsBlob, useResolvedImageSrc } from '../../lib/corsImageBlob';
 import type { FontSizeScale } from '../../store/useAppStore';
-import { ARTICLE_RE_BADGE_CLASS, LIST_TITLE_FONT_CLASS } from '../../lib/pushColorClasses';
+import {
+  ARTICLE_NEW_PUSH_BADGE_CLASS,
+  ARTICLE_RE_BADGE_CLASS,
+  LIST_TITLE_FONT_CLASS,
+} from '../../lib/pushColorClasses';
 import {
   canStackCategoryInGutter,
   getArticleFontScale,
@@ -19,6 +23,7 @@ export interface ArticleRowProps {
   selected: boolean;
   lastVisited?: boolean;
   read: boolean;
+  newPushBadge?: string;
   sameThreadRole?: SameThreadRole | null;
   bookmarked?: boolean;
   isHotFeed: boolean;
@@ -39,6 +44,7 @@ export const ArticleRow = React.memo(function ArticleRow({
   selected,
   lastVisited = false,
   read,
+  newPushBadge,
   sameThreadRole = null,
   bookmarked = false,
   isHotFeed,
@@ -90,6 +96,7 @@ export const ArticleRow = React.memo(function ArticleRow({
   }, [thumbUrl, displayThumbSrc]);
 
   const showLastVisited = lastVisited && !selected && !art.isDeleted;
+  const visibleNewPushBadge = read && !selected && !art.isDeleted && newPushBadge ? newPushBadge : undefined;
 
   return (
     <button
@@ -97,6 +104,7 @@ export const ArticleRow = React.memo(function ArticleRow({
       disabled={art.isDeleted}
       data-article-key={`${art.board}:${art.id}`}
       data-read={read ? 'true' : 'false'}
+      data-new-push={visibleNewPushBadge}
       data-same-thread={sameThreadRole ?? undefined}
       data-last-visited={showLastVisited ? 'true' : undefined}
       {...pressHandlers}
@@ -129,7 +137,11 @@ export const ArticleRow = React.memo(function ArticleRow({
     >
       {!art.isDeleted && (
         <span className="sr-only" data-testid="article-row-read-status">
-          {read ? '已讀，' : '未讀，'}
+          {read
+            ? visibleNewPushBadge
+              ? `已讀，有新推文 ${visibleNewPushBadge}，`
+              : '已讀，'
+            : '未讀，'}
         </span>
       )}
       {showLastVisited && (
@@ -226,14 +238,23 @@ export const ArticleRow = React.memo(function ArticleRow({
                       className="h-3 w-3 shrink-0 fill-current text-amber-400"
                     />
                   )}
-                  {(showAid || dateLabel) && (
+                  {(showAid || visibleNewPushBadge || dateLabel) && (
                     <span
                       data-testid="article-row-meta-trail"
-                      className="ml-auto inline-flex shrink-0 items-center gap-2"
+                      className="ml-auto inline-flex shrink-0 items-center gap-1.5 sm:gap-2"
                     >
                       {showAid && (
                         <span className="font-mono-num hidden text-[var(--text-muted)] group-hover:inline sm:inline">
                           {art.aid}
+                        </span>
+                      )}
+                      {visibleNewPushBadge && (
+                        <span
+                          aria-hidden="true"
+                          data-testid="article-row-new-push"
+                          className={ARTICLE_NEW_PUSH_BADGE_CLASS}
+                        >
+                          {visibleNewPushBadge}
                         </span>
                       )}
                       {dateLabel && (
@@ -257,6 +278,15 @@ export const ArticleRow = React.memo(function ArticleRow({
                 <span data-testid="article-row-date" className="font-mono-num shrink-0">
                   {dateLabel}
                 </span>
+                {visibleNewPushBadge && (
+                  <span
+                    aria-hidden="true"
+                    data-testid="article-row-new-push"
+                    className={ARTICLE_NEW_PUSH_BADGE_CLASS}
+                  >
+                    {visibleNewPushBadge}
+                  </span>
+                )}
                 {bookmarked && (
                   <Bookmark
                     aria-label="已收藏"

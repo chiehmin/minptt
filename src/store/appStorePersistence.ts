@@ -1,4 +1,4 @@
-import { flattenFavoriteBoards, HOT_ARTICLES_BOARD } from '../../shared/types';
+import { flattenFavoriteBoards, HOT_ARTICLES_BOARD, type ArticleDetail } from '../../shared/types';
 import { isValidBoardName, parseArticleTimestamp } from '../../shared/aid';
 import {
   clampFontScale,
@@ -35,8 +35,110 @@ export const LAST_READ_FLOORS_STORAGE_KEY = 'minptt_read_floors_v1';
 export const MAX_BLOCKED_AUTHORS = 500;
 export const MAX_BLOCKED_KEYWORDS = 200;
 export const MAX_BLOCKED_BOARDS = 200;
+export const MAX_READ_PUSH_SCORES = 600;
+export const TRIMMED_READ_PUSH_SCORES = 400;
 
 export const FORBIDDEN_MAP_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+/**
+ * Normalizes a numeric score onto `www.ptt.cc`'s `.nrec` display bucket scale
+ * (matching `parsePushScore` in `shared/pttParserCore.ts`):
+ * `>= 100` -> `100` (`爆`), `1..99` -> exact, `-9..0` -> `0` (blank),
+ * `-99..-10` -> `-10..-90` (`X1..X9`), `<= -100` -> `-100` (`XX`).
+ */
+export function normalizePushScoreBucket(score: number): number {
+  if (!Number.isFinite(score)) return 0;
+  const n = Math.trunc(score);
+  if (n >= 100) return 100;
+  if (n > 0) return n;
+  if (n <= -100) return -100;
+  if (n <= -10) return -Math.floor(Math.abs(n) / 10) * 10;
+  return 0;
+}
+
+/**
+ * Extracts the `.nrec`-comparable push-score bucket from a parsed `ArticleDetail`.
+ * Uses `rating.score` on `CONFIG_NEST` articles (mirroring `isArticleLikelyStale`).
+ */
+export function getDetailPushScoreBucket(
+  detail: Pick<ArticleDetail, 'commentMode' | 'rating' | 'stats'>,
+): number {
+  if (detail.commentMode === 'nest') {
+    return normalizePushScoreBucket(detail.rating?.score ?? 0);
+  }
+  return normalizePushScoreBucket(detail.stats.score);
+}
+
+/**
+ * Sanitizes and normalizes a persisted `readPushScores` map (`0` and negative buckets are valid).
+ */
+export function normalizeReadPushScoresMap(raw: unknown): Record<string, number> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const into = Object.create(null) as Record<string, number>;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof v !== 'number' || !Number.isFinite(v)) continue;
+    const sep = k.indexOf(':');
+    const key = sep > 0 ? `${k.slice(0, sep).toLowerCase()}:${k.slice(sep + 1)}` : k;
+    if (!key || FORBIDDEN_MAP_KEYS.has(key)) continue;
+    const bucket = normalizePushScoreBucket(v);
+    if (Object.hasOwn(into, key)) {
+      into[key] = Math.max(into[key], bucket);
+    } else {
+      into[key] = bucket;
+    }
+  }
+  const entries = Object.entries(into);
+  return Object.fromEntries(
+    entries.length > MAX_READ_PUSH_SCORES ? entries.slice(-TRIMMED_READ_PUSH_SCORES) : entries,
+  );
+}
+
+/**
+ * Computes the compact new-push badge text (`+3`, `+99+`, or `新推`) for an already-read article row
+ * using zero-request `.nrec` bucket growth and any already-fetched tracked-thread unread count.
+ * Returns `undefined` when unread, selected, deleted, unchanged, or when booed deeper without
+ * tracked unread pushes.
+ */
+export function formatArticleNewPushBadge(opts: {
+  read: boolean;
+  isDeleted?: boolean;
+  selected?: boolean;
+  currentPushScore: number;
+  seenPushScore?: number;
+  trackedUnreadCount?: number;
+}): string | undefined {
+  const { read, isDeleted = false, selected = false, currentPushScore, seenPushScore, trackedUnreadCount } = opts;
+  if (!read || isDeleted || selected) return undefined;
+
+  const tracked =
+    typeof trackedUnreadCount === 'number' && Number.isFinite(trackedUnreadCount) && trackedUnreadCount > 0
+      ? Math.floor(trackedUnreadCount)
+      : 0;
+
+  let nrecDelta = 0;
+  let nrecOverflow = false;
+  if (typeof seenPushScore === 'number' && Number.isFinite(seenPushScore)) {
+    const cur = normalizePushScoreBucket(currentPushScore);
+    const seen = normalizePushScoreBucket(seenPushScore);
+    if (cur > seen) {
+      if (seen >= 0 && cur < 100) {
+        nrecDelta = cur - seen;
+      } else {
+        // Climbed into `爆` (>=100) or out of a coarse 10-wide `X1..XX` bucket.
+        nrecOverflow = true;
+      }
+    }
+  }
+
+  const exactCount = Math.max(tracked, nrecDelta);
+  if (exactCount > 0) {
+    return exactCount > 99 ? '+99+' : `+${exactCount}`;
+  }
+  if (nrecOverflow) {
+    return '新推';
+  }
+  return undefined;
+}
 
 export function normalizeFloorMap(raw: unknown, into: Record<string, number>): void {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
@@ -112,6 +214,7 @@ export const DEFAULT_STATE: PersistedState = {
   bookmarks: [],
   history: [],
   readIds: {},
+  readPushScores: {},
   boardReadWatermarks: {},
   boardLatestRead: {},
   lastReadFloors: {},
@@ -132,6 +235,7 @@ export const DEFAULT_STATE: PersistedState = {
     readTitleStyle: 'distinct',
     hideHotThumbnails: false,
     showBoardUnreadIndicator: false,
+    showArticleNewPushIndicator: true,
     autoLoadImages: true,
     showLinkPreviews: true,
     mergeConsecutivePushes: true,
@@ -430,6 +534,7 @@ export function persistStateToStorage(stateToSave: PersistedState): boolean {
           ...stateToSave,
           history: stateToSave.history.slice(0, 30),
           readIds: Object.fromEntries(Object.entries(stateToSave.readIds).slice(-120)),
+          readPushScores: Object.fromEntries(Object.entries(stateToSave.readPushScores).slice(-120)),
           lastReadFloors: Object.fromEntries(
             Object.entries(stateToSave.lastReadFloors).slice(-80),
           ),
@@ -585,6 +690,7 @@ export function loadState(): PersistedState {
       bookmarks: sanitizeBookmarks(parsed.bookmarks),
       history: sanitizedHistory,
       readIds: cappedReadIds,
+      readPushScores: normalizeReadPushScoresMap(parsed.readPushScores),
       boardReadWatermarks: sanitizedWatermarks,
       boardLatestRead: seededBoardLatestRead,
       lastReadFloors: cappedFloors,
@@ -614,6 +720,10 @@ export function loadState(): PersistedState {
           typeof rawSettings.showBoardUnreadIndicator === 'boolean'
             ? rawSettings.showBoardUnreadIndicator
             : DEFAULT_STATE.settings.showBoardUnreadIndicator,
+        showArticleNewPushIndicator:
+          typeof rawSettings.showArticleNewPushIndicator === 'boolean'
+            ? rawSettings.showArticleNewPushIndicator
+            : DEFAULT_STATE.settings.showArticleNewPushIndicator,
         autoLoadImages:
           typeof rawSettings.autoLoadImages === 'boolean'
             ? rawSettings.autoLoadImages

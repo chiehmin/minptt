@@ -31,6 +31,10 @@ export const PUSH_SELF_BADGE_CLASS =
 export const ARTICLE_RE_BADGE_CLASS =
   'inline-block rounded border border-sky-500/35 bg-sky-500/15 align-middle font-bold leading-tight text-sky-300';
 
+/** Soft emerald micro-pill showing new pushes (`+N` / `新推`) on already-read article rows. */
+export const ARTICLE_NEW_PUSH_BADGE_CLASS =
+  'font-mono-num inline-flex shrink-0 items-center justify-center rounded-full border border-[var(--new-push-border)] bg-[var(--new-push-bg)] px-[0.34375rem] py-[0.15625rem] text-[length:calc(0.65625rem*var(--list-font-scale,1))] font-semibold leading-none tracking-tight text-[var(--new-push-fg)]';
+
 const SAME_IP_BADGE_TONES = [
   'bg-amber-500/15 text-amber-300',
   'bg-fuchsia-500/15 text-fuchsia-300',

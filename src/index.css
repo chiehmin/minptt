@@ -41,6 +41,9 @@
   --accent-fg: #020617;
   --unread-dot: rgba(52, 211, 153, 0.85);
   --unread-check: rgba(235, 108, 122, 0.82);
+  --new-push-bg: rgba(16, 185, 129, 0.15);
+  --new-push-border: rgba(52, 211, 153, 0.28);
+  --new-push-fg: #34d399;
   --switch-off: rgba(100, 116, 139, 0.55);
   --swipe-edge-shadow: -1px 0 0 rgba(148, 163, 184, 0.14), -12px 0 28px rgba(0, 0, 0, 0.45);
   --skeleton-base: #151d2b;
@@ -111,6 +114,9 @@
   --accent-fg: #020617;
   --unread-dot: rgba(52, 211, 153, 0.88);
   --unread-check: rgba(235, 108, 122, 0.84);
+  --new-push-bg: rgba(16, 185, 129, 0.17);
+  --new-push-border: rgba(52, 211, 153, 0.3);
+  --new-push-fg: #34d399;
   --switch-off: rgba(107, 114, 128, 0.55);
   --swipe-edge-shadow: -1px 0 0 rgba(255, 255, 255, 0.14), -12px 0 28px rgba(0, 0, 0, 0.72);
   --skeleton-base: #111318;
@@ -181,6 +187,9 @@
   --accent-fg: #ffffff;
   --unread-dot: rgba(5, 150, 105, 0.84);
   --unread-check: rgba(190, 62, 79, 0.78);
+  --new-push-bg: #e1f3ec;
+  --new-push-border: rgba(4, 120, 87, 0.25);
+  --new-push-fg: #065f46;
   --switch-off: #cbd5e1;
   --swipe-edge-shadow: -1px 0 0 rgba(15, 23, 42, 0.08), -10px 0 24px rgba(15, 23, 42, 0.16);
   --skeleton-base: #e5eaf1;

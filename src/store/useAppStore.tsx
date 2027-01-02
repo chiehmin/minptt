@@ -94,11 +94,14 @@ import {
   MAX_BLOCKED_KEYWORDS,
   MAX_BOARD_READ_WATERMARKS,
   MAX_HIDDEN_CONTENT_KEYS,
+  MAX_READ_PUSH_SCORES,
   normalizeArticleId,
+  normalizePushScoreBucket,
   persistStateToStorage,
   readLastVisitedBoard,
   sanitizeBoardPushThresholds,
   THEME_STORAGE_KEY,
+  TRIMMED_READ_PUSH_SCORES,
   VALID_FONT_SIZES,
   VALID_LAYOUT_MODES,
   VALID_PUSH_COLOR_STYLES,
@@ -174,7 +177,7 @@ interface AppStoreValue extends PersistedState {
   toggleBookmark: (item: Omit<BookmarkedArticle, 'savedAt'>) => void;
   removeBookmarks: (keys: readonly string[]) => void;
   isBookmarked: (board: string, id: string) => boolean;
-  recordArticleVisit: (item: Omit<ReadingHistoryEntry, 'visitedAt'>) => void;
+  recordArticleVisit: (item: Omit<ReadingHistoryEntry, 'visitedAt'> & { pushScore?: number }) => void;
   removeHistoryItem: (board: string, id: string) => void;
   removeHistoryItems: (keys: readonly string[]) => void;
   clearHistory: () => void;
@@ -184,6 +187,7 @@ interface AppStoreValue extends PersistedState {
   restoreBoardReadSnapshot: (snapshot: BoardReadUndoSnapshot) => void;
   getLastReadFloor: (board: string, id: string) => number;
   setLastReadFloor: (board: string, id: string, floor: number) => void;
+  setLastReadPushScore: (board: string, id: string, pushScore: number) => void;
   addBlockedAuthor: (author: string) => void;
   removeBlockedAuthor: (author: string) => void;
   isBlockedAuthor: (author: string) => boolean;
@@ -221,6 +225,7 @@ export interface AppReadingStateSlice {
   bookmarks: BookmarkedArticle[];
   history: ReadingHistoryEntry[];
   readIds: Record<string, number>;
+  readPushScores: Record<string, number>;
   boardReadWatermarks: Record<string, BoardReadWatermark>;
   boardLatestRead: Record<string, BoardReadWatermark>;
   lastReadFloors: Record<string, number>;
@@ -260,6 +265,7 @@ export type AppStoreActionsSlice = Pick<
   | 'restoreBoardReadSnapshot'
   | 'getLastReadFloor'
   | 'setLastReadFloor'
+  | 'setLastReadPushScore'
   | 'addBlockedAuthor'
   | 'removeBlockedAuthor'
   | 'addBlockedKeyword'
@@ -276,6 +282,25 @@ export type AppStoreActionsSlice = Pick<
 >;
 
 type StoreReactState = Omit<PersistedState, 'lastReadFloors'>;
+
+function mergeReadPushScore(
+  prev: Record<string, number>,
+  key: string,
+  pushScore: number,
+): Record<string, number> {
+  if (!key || FORBIDDEN_MAP_KEYS.has(key)) return prev;
+  const bucket = normalizePushScoreBucket(pushScore);
+  if (Object.hasOwn(prev, key) && bucket <= prev[key]) return prev;
+  // Delete before re-inserting so revisited articles move to the end (true MRU)
+  const base = { ...prev };
+  delete base[key];
+  const entries = Object.entries(base);
+  const trimmed =
+    entries.length >= MAX_READ_PUSH_SCORES
+      ? Object.fromEntries(entries.slice(-TRIMMED_READ_PUSH_SCORES))
+      : base;
+  return { ...trimmed, [key]: bucket };
+}
 
 const AppStoreContext = createContext<AppStoreValue | null>(null);
 const AppSettingsContext = createContext<AppSettings | null>(null);
@@ -1753,37 +1778,46 @@ export function AppStoreProvider({
     [bookmarkKeySet],
   );
 
-  const recordArticleVisit = useCallback((item: Omit<ReadingHistoryEntry, 'visitedAt'>) => {
-    const key = makeArticleKey(item.board, item.id);
-    setState((prev) => {
-      const now = Date.now();
-      const rest = prev.history.filter((h) => makeArticleKey(h.board, h.id) !== key);
-      const nextEntry: ReadingHistoryEntry = {
-        ...item,
-        visitedAt: now,
-      };
-      let nextReadIds = prev.readIds;
-      if (!isCoveredByReadWatermark(prev.boardReadWatermarks, item.board, item.id)) {
-        // Delete before re-inserting so revisited articles move to the end (true MRU)
-        const baseReadIds = { ...prev.readIds };
-        delete baseReadIds[key];
-        const entries = Object.entries(baseReadIds);
-        const trimmed = entries.length > 600 ? Object.fromEntries(entries.slice(-400)) : baseReadIds;
-        nextReadIds = { ...trimmed, [key]: now };
-      }
-      const nextBoardLatestRead = advanceBoardLatestReadMap(
-        prev.boardLatestRead,
-        item.board,
-        item.id,
-      );
-      return {
-        ...prev,
-        readIds: nextReadIds,
-        boardLatestRead: nextBoardLatestRead,
-        history: [nextEntry, ...rest].slice(0, 100),
-      };
-    });
-  }, []);
+  const recordArticleVisit = useCallback(
+    (item: Omit<ReadingHistoryEntry, 'visitedAt'> & { pushScore?: number }) => {
+      const { pushScore, ...historyMeta } = item;
+      const key = makeArticleKey(historyMeta.board, historyMeta.id);
+      setState((prev) => {
+        const now = Date.now();
+        const rest = prev.history.filter((h) => makeArticleKey(h.board, h.id) !== key);
+        const nextEntry: ReadingHistoryEntry = {
+          ...historyMeta,
+          visitedAt: now,
+        };
+        let nextReadIds = prev.readIds;
+        if (!isCoveredByReadWatermark(prev.boardReadWatermarks, historyMeta.board, historyMeta.id)) {
+          // Delete before re-inserting so revisited articles move to the end (true MRU)
+          const baseReadIds = { ...prev.readIds };
+          delete baseReadIds[key];
+          const entries = Object.entries(baseReadIds);
+          const trimmed = entries.length > 600 ? Object.fromEntries(entries.slice(-400)) : baseReadIds;
+          nextReadIds = { ...trimmed, [key]: now };
+        }
+        const nextReadPushScores =
+          typeof pushScore === 'number' && Number.isFinite(pushScore)
+            ? mergeReadPushScore(prev.readPushScores, key, pushScore)
+            : prev.readPushScores;
+        const nextBoardLatestRead = advanceBoardLatestReadMap(
+          prev.boardLatestRead,
+          historyMeta.board,
+          historyMeta.id,
+        );
+        return {
+          ...prev,
+          readIds: nextReadIds,
+          readPushScores: nextReadPushScores,
+          boardLatestRead: nextBoardLatestRead,
+          history: [nextEntry, ...rest].slice(0, 100),
+        };
+      });
+    },
+    [],
+  );
 
   const removeHistoryItem = useCallback((board: string, id: string) => {
     const key = makeArticleKey(board, id);
@@ -1808,6 +1842,8 @@ export function AppStoreProvider({
 
   const readIdsRef = useRef(state.readIds);
   readIdsRef.current = state.readIds;
+  const readPushScoresRef = useRef(state.readPushScores);
+  readPushScoresRef.current = state.readPushScores;
   const boardReadWatermarksRef = useRef(state.boardReadWatermarks);
   boardReadWatermarksRef.current = state.boardReadWatermarks;
   const boardLatestReadRef = useRef(state.boardLatestRead);
@@ -1840,10 +1876,17 @@ export function AppStoreProvider({
       if (!boardLower || FORBIDDEN_MAP_KEYS.has(boardLower) || !cleanId || ts === null) return null;
 
       const prefix = `${boardLower}:`;
+      const nextWatermark: BoardReadWatermark = { ts, id: cleanId };
       const removedReadIds: Record<string, number> = {};
       for (const [k, v] of Object.entries(readIdsRef.current)) {
         if (k.startsWith(prefix)) {
           removedReadIds[k] = v;
+        }
+      }
+      const removedReadPushScores: Record<string, number> = {};
+      for (const [k, v] of Object.entries(readPushScoresRef.current)) {
+        if (k.startsWith(prefix)) {
+          removedReadPushScores[k] = v;
         }
       }
       const snapshot: BoardReadUndoSnapshot = {
@@ -1855,8 +1898,8 @@ export function AppStoreProvider({
           ? boardLatestReadRef.current[boardLower]
           : null,
         removedReadIds,
+        ...(Object.keys(removedReadPushScores).length > 0 ? { removedReadPushScores } : {}),
       };
-      const nextWatermark: BoardReadWatermark = { ts, id: cleanId };
 
       setState((prev) => {
         const nextReadIds: Record<string, number> = {};
@@ -1864,6 +1907,23 @@ export function AppStoreProvider({
           if (!k.startsWith(prefix)) {
             nextReadIds[k] = v;
           }
+        }
+        let nextReadPushScores = prev.readPushScores;
+        let hasBoardPushScore = false;
+        for (const k of Object.keys(prev.readPushScores)) {
+          if (k.startsWith(prefix)) {
+            hasBoardPushScore = true;
+            break;
+          }
+        }
+        if (hasBoardPushScore) {
+          const filtered: Record<string, number> = {};
+          for (const [k, v] of Object.entries(prev.readPushScores)) {
+            if (!k.startsWith(prefix)) {
+              filtered[k] = v;
+            }
+          }
+          nextReadPushScores = filtered;
         }
         const nextWatermarks = { ...prev.boardReadWatermarks };
         delete nextWatermarks[boardLower];
@@ -1884,6 +1944,7 @@ export function AppStoreProvider({
         return {
           ...prev,
           readIds: nextReadIds,
+          readPushScores: nextReadPushScores,
           boardReadWatermarks: finalWatermarks,
           boardLatestRead: nextLatestRead,
         };
@@ -1931,6 +1992,10 @@ export function AppStoreProvider({
       return {
         ...prev,
         readIds: nextReadIds,
+        readPushScores:
+          snapshot.removedReadPushScores && Object.keys(snapshot.removedReadPushScores).length > 0
+            ? { ...prev.readPushScores, ...snapshot.removedReadPushScores }
+            : prev.readPushScores,
         boardReadWatermarks: nextWatermarks,
         boardLatestRead: nextLatestRead,
       };
@@ -1960,6 +2025,16 @@ export function AppStoreProvider({
     },
     [scheduleFloorPersist],
   );
+
+  const setLastReadPushScore = useCallback((board: string, id: string, pushScore: number) => {
+    if (!Number.isFinite(pushScore)) return;
+    const key = makeArticleKey(board, id);
+    if (!key || FORBIDDEN_MAP_KEYS.has(key)) return;
+    setState((prev) => {
+      const next = mergeReadPushScore(prev.readPushScores, key, pushScore);
+      return next === prev.readPushScores ? prev : { ...prev, readPushScores: next };
+    });
+  }, []);
 
   const addBlockedAuthor = useCallback((author: string) => {
     const clean = author.trim();
@@ -2185,6 +2260,9 @@ export function AppStoreProvider({
       if (patch.showBoardUnreadIndicator !== undefined) {
         next.showBoardUnreadIndicator = Boolean(patch.showBoardUnreadIndicator);
       }
+      if (patch.showArticleNewPushIndicator !== undefined) {
+        next.showArticleNewPushIndicator = Boolean(patch.showArticleNewPushIndicator);
+      }
       return { ...prev, settings: next };
     });
   }, []);
@@ -2200,6 +2278,7 @@ export function AppStoreProvider({
     setState((prev) => ({
       ...prev,
       readIds: {},
+      readPushScores: {},
       boardReadWatermarks: {},
       boardLatestRead: {},
       history: [],
@@ -2254,6 +2333,7 @@ export function AppStoreProvider({
       bookmarks: state.bookmarks,
       history: state.history,
       readIds: state.readIds,
+      readPushScores: state.readPushScores,
       boardReadWatermarks: state.boardReadWatermarks,
       boardLatestRead: state.boardLatestRead,
       get lastReadFloors() {
@@ -2267,6 +2347,7 @@ export function AppStoreProvider({
       state.bookmarks,
       state.history,
       state.readIds,
+      state.readPushScores,
       state.boardReadWatermarks,
       state.boardLatestRead,
       isBookmarked,
@@ -2318,6 +2399,7 @@ export function AppStoreProvider({
       restoreBoardReadSnapshot,
       getLastReadFloor,
       setLastReadFloor,
+      setLastReadPushScore,
       addBlockedAuthor,
       removeBlockedAuthor,
       addBlockedKeyword,
@@ -2351,6 +2433,7 @@ export function AppStoreProvider({
       restoreBoardReadSnapshot,
       getLastReadFloor,
       setLastReadFloor,
+      setLastReadPushScore,
       addBlockedAuthor,
       removeBlockedAuthor,
       addBlockedKeyword,

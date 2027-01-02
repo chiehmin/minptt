@@ -101,6 +101,7 @@ export interface BoardReadUndoSnapshot {
   prevWatermark: BoardReadWatermark | null;
   prevLatestRead?: BoardReadWatermark | null;
   removedReadIds: Record<string, number>;
+  removedReadPushScores?: Record<string, number>;
 }
 
 export interface BoardLatestArticleRef {
@@ -120,6 +121,8 @@ export interface AppSettings {
   readTitleStyle: ReadTitleStyle;
   hideHotThumbnails: boolean;
   showBoardUnreadIndicator: boolean;
+  /** Internal toggle (not exposed in Settings UI yet) for showing `+N` / `新推` on read article rows. */
+  showArticleNewPushIndicator: boolean;
   autoLoadImages: boolean;
   showLinkPreviews: boolean;
   mergeConsecutivePushes: boolean;
@@ -152,6 +155,8 @@ export interface PersistedState {
   bookmarks: BookmarkedArticle[];
   history: ReadingHistoryEntry[];
   readIds: Record<string, number>;
+  /** Last seen PTT `.nrec` push-score bucket (`-100..100`) per actually-opened `board:id`. */
+  readPushScores: Record<string, number>;
   boardReadWatermarks: Record<string, BoardReadWatermark>;
   boardLatestRead: Record<string, BoardReadWatermark>;
   lastReadFloors: Record<string, number>;

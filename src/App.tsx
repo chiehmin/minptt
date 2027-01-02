@@ -45,6 +45,10 @@ import { isAbortError } from './api/http';
 import { getCachedBoardPage } from './lib/boardPageCache';
 import { mergeBbsTailPushes } from '../shared/bbsTailPushes';
 import {
+  getDetailPushScoreBucket,
+  normalizePushScoreBucket,
+} from './store/appStorePersistence';
+import {
   AppStoreProvider,
   readLastVisitedBoard,
   useAppFavorites,
@@ -2250,12 +2254,18 @@ function MinPttAppShell() {
           return applyRecentlyPushedArticle(preserved.detail, freshPushed).detail;
         });
         setArticleError(null);
+        const detailPushBucket = getDetailPushScoreBucket(reconciledSnapshot.detail);
+        const seenPushScore =
+          summaryHint && Number.isFinite(summaryHint.pushScore)
+            ? Math.max(normalizePushScoreBucket(summaryHint.pushScore), detailPushBucket)
+            : detailPushBucket;
         recordArticleVisit({
           id: merged.id,
           board: merged.board,
           title: merged.title || '(無標題)',
           author: merged.authorId || merged.author,
           date: merged.date,
+          pushScore: seenPushScore,
         });
 
         // On initial open (`refresh: false`), immediately run a non-blocking delta poll

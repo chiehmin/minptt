@@ -45,7 +45,14 @@ import {
 } from '../../lib/motion';
 import { scheduleScrollRestore } from '../../lib/scrollRestore';
 import { getBoardCategorySeed } from '../../data/pttBoardCategorySeeds';
-import { makeArticleKey, normalizeArticleKey } from '../../store/appStorePersistence';
+import {
+  formatArticleNewPushBadge,
+  makeArticleKey,
+  normalizeArticleKey,
+} from '../../store/appStorePersistence';
+import { getTrackedThreadKey, resolveTrackedOwnerKey } from '../../lib/trackedThreads';
+import { useTrackedUnreadCounts } from '../../lib/trackedThreadsStore';
+import { useBbsSessionSelector } from '../../hooks/useBbsSession';
 import {
   DEFAULT_BOARD_PUSH_THRESHOLD,
   MAX_BOARD_PUSH_THRESHOLD,
@@ -228,10 +235,33 @@ export const ArticleList = React.memo(function ArticleList({
   onNotify,
 }: ArticleListProps) {
   const { favorites, isFavorite } = useAppFavorites();
-  const { isBookmarked, isRead } = useAppReadingState();
+  const { isBookmarked, isRead, readPushScores } = useAppReadingState();
   const { blockedAuthors, blockedKeywords, blockedBoards, hiddenArticleKeys, isBlockedAuthor, isBlockedBoard } =
     useAppModeration();
   const settings = useAppSettings();
+  const showNewPushIndicator = settings.showArticleNewPushIndicator !== false;
+  const trackedOwnerKey = useBbsSessionSelector(resolveTrackedOwnerKey);
+  const trackedUnreadCounts = useTrackedUnreadCounts(showNewPushIndicator ? trackedOwnerKey : null);
+  const getNewPushBadge = useCallback(
+    (art: ArticleSummary, read: boolean, selected: boolean): string | undefined => {
+      if (!showNewPushIndicator || !read || selected || art.isDeleted) return undefined;
+      const key = makeArticleKey(art.board, art.id);
+      const seenPushScore = Object.hasOwn(readPushScores, key) ? readPushScores[key] : undefined;
+      const trackedKey = getTrackedThreadKey(art.board, art.id);
+      const trackedUnreadCount = Object.hasOwn(trackedUnreadCounts, trackedKey)
+        ? trackedUnreadCounts[trackedKey]
+        : undefined;
+      return formatArticleNewPushBadge({
+        read,
+        isDeleted: art.isDeleted,
+        selected,
+        currentPushScore: art.pushScore,
+        seenPushScore,
+        trackedUnreadCount,
+      });
+    },
+    [showNewPushIndicator, readPushScores, trackedUnreadCounts],
+  );
   const {
     toggleFavorite,
     toggleBookmark,
@@ -3760,13 +3790,15 @@ export const ArticleList = React.memo(function ArticleList({
                   const canonicalKey = makeArticleKey(art.board, art.id);
                   const selected =
                     normalizedSelectedKey !== null && canonicalKey === normalizedSelectedKey;
+                  const read = isRead(art.board, art.id);
                   return (
                     <PinnedArticleRow
                       key={`${art.board}:${art.id}`}
                       article={art}
                       selected={selected}
                       lastVisited={!selected && canonicalKey === activeLastVisitedKey}
-                      read={isRead(art.board, art.id)}
+                      read={read}
+                      newPushBadge={getNewPushBadge(art, read, selected)}
                       fontSize={settings.fontSize}
                       onSelect={handleSelectRow}
                       onOpenActions={handleOpenActions}
@@ -3856,6 +3888,7 @@ export const ArticleList = React.memo(function ArticleList({
                   }
                   isRead={isRead}
                   isBookmarked={isBookmarked}
+                  getNewPushBadge={showNewPushIndicator ? getNewPushBadge : undefined}
                   fontSize={settings.fontSize}
                   autoLoadImages={showHotThumbnails}
                   hotThumbs={hotThumbs}
@@ -3896,6 +3929,7 @@ export const ArticleList = React.memo(function ArticleList({
                     lastVisited={!selected && canonicalKey === activeLastVisitedKey}
                     sameThreadRole={sameThreadRole}
                     read={read}
+                    newPushBadge={getNewPushBadge(art, read, selected)}
                     bookmarked={bookmarked}
                     isHotFeed={isHotFeed}
                     disableContentVisibility={isReversedBoardList}
@@ -4027,13 +4061,15 @@ export const ArticleList = React.memo(function ArticleList({
                   const canonicalKey = makeArticleKey(art.board, art.id);
                   const selected =
                     normalizedSelectedKey !== null && canonicalKey === normalizedSelectedKey;
+                  const read = isRead(art.board, art.id);
                   return (
                     <PinnedArticleRow
                       key={`${art.board}:${art.id}`}
                       article={art}
                       selected={selected}
                       lastVisited={!selected && canonicalKey === activeLastVisitedKey}
-                      read={isRead(art.board, art.id)}
+                      read={read}
+                      newPushBadge={getNewPushBadge(art, read, selected)}
                       fontSize={settings.fontSize}
                       onSelect={handleSelectRow}
                       onOpenActions={handleOpenActions}

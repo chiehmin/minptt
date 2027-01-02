@@ -47,8 +47,10 @@ import type {
   PushTag,
   VoteDetailItem,
 } from '../../../shared/types';
+import { isValidArticleId } from '../../../shared/aid';
 import { getImageFallbackCandidates, isSameUserId } from '../../../shared/pttParserCore';
 import { invalidateArticleCache } from '../../api/pttApi';
+import { getDetailPushScoreBucket } from '../../store/appStorePersistence';
 import {
   useAppModeration,
   useAppReadingState,
@@ -1185,6 +1187,7 @@ export const ArticleReader = React.memo(function ArticleReader({
     hidePush,
     getLastReadFloor,
     setLastReadFloor,
+    setLastReadPushScore,
   } = useAppStoreActions();
   const pushColorStyle: PushColorStyle = settings.pushColorStyle ?? 'modern';
   const readerDockSide: ReaderDockSide = settings.readerDockSide ?? 'right';
@@ -2194,9 +2197,12 @@ export const ArticleReader = React.memo(function ArticleReader({
       setLastReadFloor(article.board, article.id, maxFloor);
     }
     if (!article.requiresOver18) {
+      if (!(article.id.startsWith('optimistic-') && !isValidArticleId(article.id))) {
+        setLastReadPushScore(article.board, article.id, getDetailPushScoreBucket(article));
+      }
       trackedThreadsStore.syncOpenedArticle(trackedOwnerKey, article);
     }
-  }, [article, isVisible, trackedOwnerKey, setLastReadFloor]);
+  }, [article, isVisible, trackedOwnerKey, setLastReadFloor, setLastReadPushScore]);
 
   const readerEffectiveUser = bbs.effectiveUsername || bbs.username || '';
   const signedInUserLower =

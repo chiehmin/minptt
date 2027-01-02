@@ -187,6 +187,8 @@ export function formatTrackedManualCheckNotice(
 }
 
 const EMPTY_THREADS: readonly TrackedThread[] = Object.freeze([]);
+const EMPTY_UNREAD_COUNTS: Readonly<Record<string, number>> = Object.freeze({});
+const NOOP_SUBSCRIBE = (): (() => void) => () => {};
 const EMPTY_BADGE: TrackedThreadsBadgeSummary = Object.freeze({
   totalUnreadPushes: 0,
   unreadThreadCount: 0,
@@ -260,6 +262,10 @@ class TrackedThreadsStore {
   private inFlightByOwner = new Map<string, InFlightCheckEntry>();
   private snapshotCache = new Map<string, TrackedThreadsSnapshot>();
   private badgeCache = new Map<string, TrackedThreadsBadgeSummary>();
+  private unreadCountsCache = new Map<
+    string,
+    { threads: readonly TrackedThread[]; map: Readonly<Record<string, number>>; size: number }
+  >();
   private listeners = new Set<() => void>();
 
   private isEphemeralDemoMode(): boolean {
@@ -370,6 +376,48 @@ class TrackedThreadsStore {
     };
     this.snapshotCache.set(ownerKey, snap);
     return snap;
+  }
+
+  getUnreadCounts(ownerKey: string): Readonly<Record<string, number>> {
+    this.ensureHydrated();
+    const threads = this.byOwner[ownerKey] ?? EMPTY_THREADS;
+    const prev = this.unreadCountsCache.get(ownerKey);
+    if (prev && prev.threads === threads) {
+      return prev.map;
+    }
+    if (threads.length === 0) {
+      if (prev) this.unreadCountsCache.delete(ownerKey);
+      return EMPTY_UNREAD_COUNTS;
+    }
+    let next: Record<string, number> | null = null;
+    let size = 0;
+    for (let i = 0; i < threads.length; i++) {
+      const t = threads[i];
+      if (t.muted || t.deleted || t.unreadCount <= 0) continue;
+      if (!next) next = Object.create(null) as Record<string, number>;
+      next[getTrackedThreadKey(t.board, t.articleId)] = t.unreadCount;
+      size++;
+    }
+    if (!next || size === 0) {
+      if (prev) this.unreadCountsCache.delete(ownerKey);
+      return EMPTY_UNREAD_COUNTS;
+    }
+    if (prev && prev.size === size) {
+      let same = true;
+      for (const k in next) {
+        if (prev.map[k] !== next[k]) {
+          same = false;
+          break;
+        }
+      }
+      if (same) {
+        this.unreadCountsCache.set(ownerKey, { threads, map: prev.map, size });
+        return prev.map;
+      }
+    }
+    const frozen = Object.freeze(next);
+    this.unreadCountsCache.set(ownerKey, { threads, map: frozen, size });
+    return frozen;
   }
 
   getThread(ownerKey: string, board: string, articleId: string): TrackedThread | undefined {
@@ -1407,6 +1455,7 @@ class TrackedThreadsStore {
     this.inFlightByOwner.clear();
     this.snapshotCache.clear();
     this.badgeCache.clear();
+    this.unreadCountsCache.clear();
     this.emit();
   }
 }
@@ -1436,6 +1485,18 @@ export function useTrackedUnreadCount(ownerKey: string): number {
     trackedThreadsStore.subscribe,
     () => trackedThreadsStore.getSnapshot(ownerKey).badge.unreadThreadCount,
     () => trackedThreadsStore.getSnapshot(ownerKey).badge.unreadThreadCount,
+  );
+}
+
+/**
+ * Subscribes to a structurally-stable map of `getTrackedThreadKey(board, id) -> unreadCount`
+ * for unmuted, non-deleted tracked threads with unread pushes. Pass `null` to skip subscribing.
+ */
+export function useTrackedUnreadCounts(ownerKey: string | null): Readonly<Record<string, number>> {
+  return useSyncExternalStore(
+    ownerKey ? trackedThreadsStore.subscribe : NOOP_SUBSCRIBE,
+    () => (ownerKey ? trackedThreadsStore.getUnreadCounts(ownerKey) : EMPTY_UNREAD_COUNTS),
+    () => (ownerKey ? trackedThreadsStore.getUnreadCounts(ownerKey) : EMPTY_UNREAD_COUNTS),
   );
 }
 

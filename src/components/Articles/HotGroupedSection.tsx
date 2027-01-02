@@ -3,6 +3,7 @@ import { ChevronDown } from 'lucide-react';
 import type { ArticleSummary } from '../../../shared/types';
 import { getThumbCacheKey } from '../../lib/hotThumbnailHydrator';
 import { EASE_OUT_EXPO, prefersReducedMotion } from '../../lib/motion';
+import { ARTICLE_NEW_PUSH_BADGE_CLASS } from '../../lib/pushColorClasses';
 import { makeArticleKey, normalizeArticleKey } from '../../store/appStorePersistence';
 import type { FontSizeScale } from '../../store/useAppStore';
 import { ArticleRow } from './ArticleRow';
@@ -29,6 +30,7 @@ export interface HotGroupedSectionProps {
   activeThreadKey?: string | null;
   isRead: (board: string, id: string) => boolean;
   isBookmarked: (board: string, id: string) => boolean;
+  getNewPushBadge?: (article: ArticleSummary, read: boolean, selected: boolean) => string | undefined;
   fontSize: FontSizeScale;
   autoLoadImages: boolean;
   hotThumbs: Record<string, string>;
@@ -62,12 +64,26 @@ export function areHotGroupedSectionPropsEqual(
   ) {
     return false;
   }
-  if (prev.isRead !== next.isRead || prev.isBookmarked !== next.isBookmarked) {
+  if (
+    prev.isRead !== next.isRead ||
+    prev.isBookmarked !== next.isBookmarked ||
+    prev.getNewPushBadge !== next.getNewPushBadge
+  ) {
+    const normalizedSelectedKey = next.selectedArticleKey
+      ? normalizeArticleKey(next.selectedArticleKey)
+      : null;
     for (let i = 0; i < next.group.articles.length; i++) {
       const art = next.group.articles[i];
+      const prevRead = prev.isRead(art.board, art.id);
+      const nextRead = next.isRead(art.board, art.id);
+      const selected =
+        normalizedSelectedKey !== null &&
+        makeArticleKey(art.board, art.id) === normalizedSelectedKey;
       if (
-        prev.isRead(art.board, art.id) !== next.isRead(art.board, art.id) ||
-        prev.isBookmarked(art.board, art.id) !== next.isBookmarked(art.board, art.id)
+        prevRead !== nextRead ||
+        prev.isBookmarked(art.board, art.id) !== next.isBookmarked(art.board, art.id) ||
+        prev.getNewPushBadge?.(art, prevRead, selected) !==
+          next.getNewPushBadge?.(art, nextRead, selected)
       ) {
         return false;
       }
@@ -99,6 +115,7 @@ export const HotGroupedSection = React.memo(function HotGroupedSection({
   activeThreadKey = null,
   isRead,
   isBookmarked,
+  getNewPushBadge,
   fontSize,
   autoLoadImages,
   hotThumbs,
@@ -202,6 +219,7 @@ export const HotGroupedSection = React.memo(function HotGroupedSection({
         lastVisited={lastVisited}
         sameThreadRole={sameThreadRole}
         read={read}
+        newPushBadge={getNewPushBadge?.(art, read, selected)}
         bookmarked={bookmarked}
         isHotFeed={true}
         showBoardBadge={false}
@@ -285,6 +303,7 @@ export const PinnedArticleRow = React.memo(function PinnedArticleRow({
   selected,
   lastVisited = false,
   read,
+  newPushBadge,
   fontSize,
   onSelect,
   onOpenActions,
@@ -294,6 +313,7 @@ export const PinnedArticleRow = React.memo(function PinnedArticleRow({
   selected: boolean;
   lastVisited?: boolean;
   read: boolean;
+  newPushBadge?: string;
   fontSize: FontSizeScale;
   onSelect: (article: ArticleSummary) => void;
   onOpenActions: (article: ArticleSummary, source: 'touch' | 'contextmenu') => void;
@@ -302,12 +322,14 @@ export const PinnedArticleRow = React.memo(function PinnedArticleRow({
   const fontScale = getArticleFontScale(fontSize);
   const pressHandlers = useRowLongPress(art, onSelect, onOpenActions, onLongPressTouchEnd);
   const showLastVisited = lastVisited && !selected && !art.isDeleted;
+  const visibleNewPushBadge = read && !selected && !art.isDeleted && newPushBadge ? newPushBadge : undefined;
 
   return (
     <button
       type="button"
       disabled={art.isDeleted}
       data-read={read ? 'true' : 'false'}
+      data-new-push={visibleNewPushBadge}
       data-last-visited={showLastVisited ? 'true' : undefined}
       {...pressHandlers}
       style={{
@@ -321,7 +343,11 @@ export const PinnedArticleRow = React.memo(function PinnedArticleRow({
     >
       {!art.isDeleted && (
         <span className="sr-only" data-testid="article-row-read-status">
-          {read ? '已讀，' : '未讀，'}
+          {read
+            ? visibleNewPushBadge
+              ? `已讀，有新推文 ${visibleNewPushBadge}，`
+              : '已讀，'
+            : '未讀，'}
         </span>
       )}
       {showLastVisited && (
@@ -345,8 +371,19 @@ export const PinnedArticleRow = React.memo(function PinnedArticleRow({
       >
         {art.title}
       </span>
-      <span className={`ml-auto shrink-0 text-[var(--text-muted)] ${fontScale.pinnedMeta}`}>
-        {art.author}
+      <span className="ml-auto inline-flex shrink-0 items-center gap-1.5">
+        {visibleNewPushBadge && (
+          <span
+            aria-hidden="true"
+            data-testid="article-row-new-push"
+            className={ARTICLE_NEW_PUSH_BADGE_CLASS}
+          >
+            {visibleNewPushBadge}
+          </span>
+        )}
+        <span className={`shrink-0 text-[var(--text-muted)] ${fontScale.pinnedMeta}`}>
+          {art.author}
+        </span>
       </span>
     </button>
   );

@@ -1,12 +1,13 @@
 # MinPtt Wiki
 
-歡迎來到 **MinPtt** 官方文件庫。MinPtt 是一款開源、無廣告的跨平台 PTT 客戶端，支援 **Android APK**、**iOS / iPadOS IPA** 與選配 **Web PWA**，專為純淨流暢的日常閱讀與不斷線體驗打造。最新版本請參閱 **[GitHub Releases](https://github.com/chiehmin/minptt/releases/latest)**。
+歡迎來到 **MinPtt** 官方文件庫。MinPtt 是一款開源、無廣告的跨平台 PTT 客戶端，支援 **Android APK**、**iOS / iPadOS IPA**、**Chrome 擴充功能**與選配 **Web PWA**，專為純淨流暢的日常閱讀與不斷線體驗打造。最新版本請參閱 **[GitHub Releases](https://github.com/chiehmin/minptt/releases/latest)**。
 
 ## 文件導覽
 
 | 主題 | 說明 | 連結 |
 | --- | --- | --- |
 | **Android & iOS 安裝指南** | Android APK 與 iOS IPA（Sideloadly）手動安裝、線上靜態 Demo 與可插拔更新通道 | **[Android & iOS Install](Android-and-iOS-Install)** |
+| **Chrome 擴充功能安裝指南** | Chrome / Edge 等桌面瀏覽器零伺服器 MV3 擴充功能手動載入、更新與權限說明 | **[Chrome Extension Install](Chrome-Extension-Install)** |
 | **系統架構與自架部署** | 無狀態 HTTPS＋隨需連線（On-Demand）BBS 不斷線架構、統一四分頁響應式介面、iOS 鍵盤視窗鎖定、原生橋接與 Docker / Node.js 選配自架 | **[Architecture & Self-Hosting](Architecture-and-Self-Hosting)** |
 | **本機熱門文章排行演算法** | 零雲端、100% 裝置端計算全站與個人最愛熱門文章：選板策略、自適應推文門檻、時間衰減公式、多樣性降權與 48 KB 縮圖預載 | **[On-Device Hot Ranking](On-Device-Hot-Ranking)** |
 | **PTT 協議與核心引擎** | 自動 80 欄 `2ch` SVG 看板模式、即時推文輪詢、文章編修（`T` / `E`）、最愛拖曳排序（`M`）與分隔線同步（`L`）、Anti-DDoS 防護與 `#AID` 演算法 | **[PTT Protocol & Engine](PTT-Protocol-and-Engine)** |

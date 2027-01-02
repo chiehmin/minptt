@@ -2,6 +2,7 @@
 
 - [Home](Home)
 - [Android & iOS 安裝指南](Android-and-iOS-Install)
+- [Chrome 擴充功能安裝指南](Chrome-Extension-Install)
 - [系統架構與自架部署](Architecture-and-Self-Hosting)
 - [本機熱門文章排行演算法](On-Device-Hot-Ranking)
 - [PTT 協議與核心引擎](PTT-Protocol-and-Engine)

@@ -124,9 +124,9 @@ Chrome Web Store 要求即使資料僅在裝置端處理或直連第三方服務
 
 ## 4. 首次上架後：自動化更新（Chrome Web Store API v2）
 
-首次審核建立完成後，從後台取得：
-1. **Item ID**（網址 `/item/<32-char-id>`）
-2. **Publisher ID**（Account 頁面）
-3. Google Cloud OAuth 2.0 `client_id`、`client_secret`、`refresh_token`（僅授權 `https://www.googleapis.com/auth/chromewebstore` scope）
+目前已在 Developer Dashboard 建立項目（待審核通過後將自動發布）：
+1. **Item ID**：`ecmijkfnaplochmjopjeajkelfojfigm`（審核通過後公開網址：`https://chromewebstore.google.com/detail/ecmijkfnaplochmjopjeajkelfojfigm`）
+2. **Publisher ID**：`ff15b0d1-9a1f-4fa8-b35b-2335a999ce9d`
+3. Google Cloud Service Account 或 OAuth 2.0 憑證（僅授權 `https://www.googleapis.com/auth/chromewebstore` scope）
 
 之後即可在 GitHub Repository Secrets 新增 `CWS_PUBLISHER_ID`、`CWS_ITEM_ID`、`CWS_CLIENT_ID`、`CWS_CLIENT_SECRET`、`CWS_REFRESH_TOKEN`，並補上獨立 GitHub Actions workflow（於穩定 `v*` Tag 自動建置 `dist-extension.zip` 並呼叫 Chrome Web Store API v2 上傳草稿或送審）。

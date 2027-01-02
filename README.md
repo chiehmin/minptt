@@ -21,10 +21,10 @@
 
 ---
 
-MinPtt 是一款免費、無廣告且採 MIT 授權的現代化批踢踢實業坊（PTT）第三方客戶端，支援 **Android**、**iOS / iPadOS**、摺疊機與選配自架 **Web PWA**。沒有開發者中繼伺服器、免登入即可純瀏覽，進電梯或切換 Wi-Fi / 5G 也不會動不動彈出斷線視窗。
+MinPtt 是一款免費、無廣告且採 MIT 授權的現代化批踢踢實業坊（PTT）第三方客戶端，支援 **Android**、**iOS / iPadOS**、摺疊機、**Chrome 擴充功能**與選配自架 **Web PWA**。沒有開發者中繼伺服器、免登入即可純瀏覽，進電梯或切換 Wi-Fi / 5G 也不會動不動彈出斷線視窗。
 
 > [!NOTE]
-> **Google Play 與 App Store 目前審核中，即將上架。** 正式上架前可直接從 [GitHub Releases](https://github.com/chiehmin/minptt/releases/latest) 下載 APK / IPA，或開啟免安裝的 **[線上試用版（Live Demo）](https://cmwang.dev/minptt/demo/)** 搶先體驗。覺得不錯的話，歡迎先點右上角 **★ Star** 收藏追蹤。
+> **Google Play、App Store 與 Chrome Web Store 目前審核中，即將上架。** 正式上架前可直接從 [GitHub Releases](https://github.com/chiehmin/minptt/releases/latest) 下載 APK / IPA（桌面瀏覽器可先下載 [Chrome 擴充功能 ZIP](#chrome-extension)），或開啟免安裝的 **[線上試用版（Live Demo）](https://cmwang.dev/minptt/demo/)** 搶先體驗。覺得不錯的話，歡迎先點右上角 **★ Star** 收藏追蹤。
 
 ## 核心亮點
 
@@ -109,6 +109,7 @@ MinPtt 是一款免費、無廣告且採 MIT 授權的現代化批踢踢實業�
 | **Web 線上試用** | 免安裝立即可用（定期更新快照） | [正式版 Demo](https://cmwang.dev/minptt/demo/) · [Nightly Demo](https://cmwang.dev/minptt/demo/nightly/) |
 | **Android** | 🟡 **Google Play 審核中** | [下載 APK](#android) |
 | **iOS / iPadOS** | 🟡 **App Store 審核中** | [下載 IPA（Sideloadly）](#ios) |
+| **Chrome 擴充功能** | 🟡 **Chrome Web Store 審核中** | [下載 ZIP](#chrome-extension) · [安裝教學 (Wiki)](https://github.com/chiehmin/minptt/wiki/Chrome-Extension-Install) |
 | **桌面端 / NAS** | 選配自架 Web PWA | [自架部署指南 (Wiki)](https://github.com/chiehmin/minptt/wiki/Architecture-and-Self-Hosting) |
 
 ### 加入測試志工（Android / iOS 統一申請）
@@ -127,9 +128,15 @@ Google Play 審核通過前，可前往 **[GitHub Releases](https://github.com/c
 
 App Store 審核通過前，可前往 **[GitHub Releases](https://github.com/chiehmin/minptt/releases/latest)** 下載未簽章的 `minptt-*-ios-unsigned.ipa`（支援 iOS 15.0+），並自行使用 **[Sideloadly](https://sideloadly.io/)** 安裝。詳細注意事項請見 **[Wiki 安裝指南](https://github.com/chiehmin/minptt/wiki/Android-and-iOS-Install)**。
 
+<a id="chrome-extension"></a>
+
+### Chrome 擴充功能（Chrome / Edge / Brave）
+
+Chrome Web Store 審核通過前，可直接下載 **[minptt-nightly-chrome-extension.zip](https://github.com/chiehmin/minptt/releases/download/nightly/minptt-nightly-chrome-extension.zip)**（零伺服器直連、不儲存明文密碼、零統計），解壓縮至固定資料夾後於 `chrome://extensions` 開啟開發人員模式並「載入未封裝項目」。詳細步驟、更新方式與權限說明請見 **[Chrome 擴充功能安裝指南 (Wiki)](https://github.com/chiehmin/minptt/wiki/Chrome-Extension-Install)**。
+
 ### 桌面端 / NAS
 
-目前尚未推出獨立打包的 Windows / macOS / Linux 桌面安裝檔。若想在電腦瀏覽器或 NAS 使用雙欄介面，可部署專案內建的輕量 Hono + WebSocket 服務（亦附 `Dockerfile`），步驟見 **[系統架構與自架部署指南](https://github.com/chiehmin/minptt/wiki/Architecture-and-Self-Hosting)**。
+若想在非 Chromium 瀏覽器或 NAS 使用雙欄介面，可部署專案內建的輕量 Hono + WebSocket 服務（亦附 `Dockerfile`），步驟見 **[系統架構與自架部署指南](https://github.com/chiehmin/minptt/wiki/Architecture-and-Self-Hosting)**。
 
 <details>
 <summary><b>Nightly 預覽測試版</b>（搶先體驗 <code>main</code> 最新改動）</summary>
@@ -142,6 +149,7 @@ App Store 審核通過前，可前往 **[GitHub Releases](https://github.com/chi
 - **GitHub Nightly Release：** https://github.com/chiehmin/minptt/releases/tag/nightly
 - **Android Nightly APK：** [minptt-nightly-android.apk](https://github.com/chiehmin/minptt/releases/download/nightly/minptt-nightly-android.apk)
 - **iOS Nightly IPA（未簽章，可自行以 Sideloadly 安裝）：** [minptt-nightly-ios-unsigned.ipa](https://github.com/chiehmin/minptt/releases/download/nightly/minptt-nightly-ios-unsigned.ipa)
+- **Chrome 擴充功能 ZIP（手動載入）：** [minptt-nightly-chrome-extension.zip](https://github.com/chiehmin/minptt/releases/download/nightly/minptt-nightly-chrome-extension.zip)
 
 </details>
 
@@ -170,8 +178,9 @@ npm install
 npm run dev           # 啟動本機 Hono 代理與 Vite 開發伺服器
 npm run typecheck     # 前後端嚴格 TypeScript 檢查
 npm run test          # 執行完整離線單元與契約測試（預設）
-npm run build:mobile  # 建置獨立行動版 Web 套件（VITE_MOBILE_BUILD=1）
-npm run build         # 建置 Web PWA 與 Node 伺服器
+npm run build:mobile     # 建置獨立行動版 Web 套件（VITE_MOBILE_BUILD=1）
+npm run build:extension  # 建置 Chrome MV3 擴充功能（dist-extension/；加 -- --zip 打包）
+npm run build            # 建置 Web PWA 與 Node 伺服器
 ```
 
 > [!IMPORTANT]

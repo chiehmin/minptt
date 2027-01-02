@@ -32,6 +32,7 @@ import {
   type PollArticlePushesResult,
 } from '../../shared/pttPollingClient';
 import { cancelNativeHttpRequest, isNativeApp, PttNative } from '../native/pttNative';
+import { CAN_RUN_EXTENSION_BUILD, isExtensionApp } from '../native/extensionEnv';
 import { CAN_USE_DEMO_SNAPSHOT, shouldUseDemoSnapshot } from '../lib/demoMode';
 import {
   getDemoArticleDetail,
@@ -74,6 +75,10 @@ function swrRead<T>(key: string): T | null {
 
 function swrWrite<T>(key: string, data: T): void {
   writeSwrCache(key, data);
+}
+
+function isDirectTransport(): boolean {
+  return isNativeApp() || (CAN_RUN_EXTENSION_BUILD && isExtensionApp());
 }
 
 export function getStaleHotBoards(): BoardInfo[] {
@@ -151,7 +156,7 @@ export function hasNativePollingSession(
   articleId: string,
   over18?: boolean,
 ): boolean {
-  if (!isNativeApp()) return false;
+  if (!isDirectTransport()) return false;
   const cleanId = articleId.replace(/\.html$/i, '').trim();
   if (!isValidBoardName(board) || !isValidArticleId(cleanId)) return false;
   if (over18 !== undefined) {
@@ -172,7 +177,7 @@ export function getNativePollingHtmlStamp(
   articleId: string,
   over18?: boolean,
 ): { offset: number; offsetSig: string } | null {
-  if (!isNativeApp()) return null;
+  if (!isDirectTransport()) return null;
   const cleanId = articleId.replace(/\.html$/i, '').trim();
   if (!isValidBoardName(board) || !isValidArticleId(cleanId)) return null;
   const session =
@@ -494,7 +499,7 @@ export async function fetchHotBoards(refresh = false, signal?: AbortSignal): Pro
     return getDemoHotBoards();
   }
 
-  if (isNativeApp()) {
+  if (isDirectTransport()) {
     const key = 'native:hotboards';
     if (!refresh) {
       const cached = cacheGet<BoardInfo[]>(key);
@@ -552,7 +557,7 @@ export async function fetchBoardClass(
     return getDemoBoardClass(classId);
   }
 
-  const nativeMode = isNativeApp();
+  const nativeMode = isDirectTransport();
   const cacheKey = `${nativeMode ? 'native' : 'web'}:cls:${classId}`;
   if (!refresh) {
     const cached = cacheGet<BoardClassResponse>(cacheKey);
@@ -631,7 +636,7 @@ export async function fetchBoardPage(params: {
 
   const trimmedQuery = query?.trim() || null;
   const isFirstIndexPage = !trimmedQuery && !(page && page > 0);
-  const nativeMode = isNativeApp();
+  const nativeMode = isDirectTransport();
 
   if (isFirstIndexPage && !refresh) {
     const cachedPage = getCachedBoardPage(board, over18);
@@ -784,7 +789,7 @@ export async function fetchArticleDetail(params: {
     return getDemoArticleDetail({ board, articleId: cleanId });
   }
 
-  if (isNativeApp()) {
+  if (isDirectTransport()) {
     if (!isValidBoardName(board)) throw new Error('無效的看板名稱');
     const cleanId = articleId.replace(/\.html$/i, '').trim();
     if (!isValidArticleId(cleanId)) throw new Error('無效的文章編號');
@@ -1040,7 +1045,7 @@ export async function fetchTrackedArticleHtml(params: {
     return detail.requiresOver18 ? { status: 'over18' } : { status: 'detail', detail };
   }
 
-  if (!isNativeApp()) {
+  if (!isDirectTransport()) {
     const detail = await fetchArticleDetail({
       board,
       articleId,
@@ -1161,7 +1166,7 @@ export async function probeArticleLongPollOnce(params: {
 }): Promise<ProbeArticleLongPollResult> {
   const { longPollUrl, offset, over18 = true, timeoutMs = 1_000, signal } = params;
   throwIfAborted(signal);
-  if (!isNativeApp() || !isSafePttRelativePath(longPollUrl)) {
+  if (!isDirectTransport() || !isSafePttRelativePath(longPollUrl)) {
     return { status: 'idle' };
   }
   const safeTimeout = Number.isFinite(timeoutMs) ? timeoutMs : 1_000;
@@ -1253,7 +1258,7 @@ export async function pollArticlePushesOnce(params: {
   const clampedTimeoutMs = Number.isFinite(timeoutMs)
     ? Math.max(1_000, Math.min(timeoutMs, 28_000))
     : 20_000;
-  if (isNativeApp()) {
+  if (isDirectTransport()) {
     return nativePolling.pollSession({
       board,
       cleanId,
@@ -1316,7 +1321,7 @@ export async function fetchArticlePreviewDetail(params: {
   const cleanId = articleId.replace(/\.html$/i, '').trim();
   if (!isValidArticleId(cleanId)) throw new Error('無效的文章編號');
 
-  if (isNativeApp()) {
+  if (isDirectTransport()) {
     const path = `/bbs/${encodeURIComponent(board)}/${encodeURIComponent(cleanId)}.html`;
     const fullCached = cacheGet<ArticleDetail>(getNativeArticleCacheKey(board, cleanId, over18));
     if (fullCached) return fullCached;

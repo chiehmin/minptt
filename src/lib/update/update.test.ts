@@ -3,6 +3,7 @@ import { StrictMode, act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setDemoModeOverrideForTests } from '../demoMode';
+import { setExtensionModeOverrideForTests } from '../../native/extensionEnv';
 
 const openExternalUrlMock = vi.fn<(url: string) => Promise<void>>(async () => {});
 
@@ -248,6 +249,7 @@ describe('semver utilities', () => {
 describe('channel gating & pluggable provider registry', () => {
   beforeEach(() => {
     setDemoModeOverrideForTests(null);
+    setExtensionModeOverrideForTests(null);
     setUpdateConfigOverrideForTests(null);
     resetUpdateProvidersForTests();
     resetGitHubProviderStateForTests();
@@ -255,6 +257,7 @@ describe('channel gating & pluggable provider registry', () => {
 
   afterEach(() => {
     setDemoModeOverrideForTests(null);
+    setExtensionModeOverrideForTests(null);
     setUpdateConfigOverrideForTests(null);
     resetUpdateProvidersForTests();
     resetGitHubProviderStateForTests();
@@ -307,6 +310,28 @@ describe('channel gating & pluggable provider registry', () => {
     expect(getUpdateConfig({ channel: 'web' }).enabled).toBe(false);
     expect(resolveUpdateProvider({ channel: 'web', envFlag: 'true' })).toBe(noopUpdateProvider);
     expect(resolveUpdateProvider({ channel: 'sideload' })).toBe(noopUpdateProvider);
+  });
+
+  it('short-circuits self-update to false in extension mode regardless of channel or env flag', () => {
+    setExtensionModeOverrideForTests(true);
+    expect(isSelfUpdateEnabled('sideload')).toBe(false);
+    expect(isSelfUpdateEnabled('web')).toBe(false);
+    expect(isSelfUpdateEnabled('sideload', true)).toBe(false);
+    expect(isSelfUpdateEnabled('web', 'true')).toBe(false);
+    expect(getUpdateConfig({ channel: 'web' }).enabled).toBe(false);
+    expect(getUpdateConfig({ channel: 'sideload' }).enabled).toBe(false);
+    expect(resolveUpdateProvider({ channel: 'web', envFlag: 'true' })).toBe(noopUpdateProvider);
+    expect(resolveUpdateProvider({ channel: 'sideload', envFlag: true })).toBe(noopUpdateProvider);
+
+    const customStoreProvider: UpdateProvider = {
+      id: 'ext-custom-play',
+      supportsAutoCheck: true,
+      checkForUpdate: async () => null,
+    };
+    registerUpdateProvider(customStoreProvider, { channels: ['playstore'] });
+    expect(resolveUpdateProvider({ channel: 'playstore' })).toBe(noopUpdateProvider);
+    expect(resolveUpdateProvider({ channel: 'playstore', envFlag: 'true' })).toBe(noopUpdateProvider);
+    unregisterUpdateProvider('ext-custom-play');
   });
 
   it('resolves store channels and disabled builds to noopUpdateProvider with zero network calls', async () => {

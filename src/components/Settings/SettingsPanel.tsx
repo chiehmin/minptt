@@ -51,6 +51,14 @@ import {
   type AppLinkStatus,
 } from '../../native/pttNative';
 import {
+  CAN_RUN_EXTENSION_BUILD,
+  hasExtensionLinkPreviewPermission,
+  IS_EXTENSION_BUILD,
+  isExtensionApp,
+  requestExtensionLinkPreviewPermission,
+} from '../../native/extensionEnv';
+import { toastStore } from '../UI/ToastHost';
+import {
   CAN_USE_DEMO_SNAPSHOT,
   DEMO_SITE_URL,
   formatSnapshotTimestamp,
@@ -85,6 +93,21 @@ import { SettingsBugReportSheet } from './SettingsBugReportSheet';
 import { SettingsTipJarSection } from './SettingsTipJarSection';
 
 const APP_VERSION = import.meta.env.VITE_APP_VERSION || '0.6.2';
+
+// Module-level coordination for the Chrome extension optional HTTPS host permission prompt so
+// remounting `SettingsPanel` while a prompt is open stays disabled and stale settlements never
+// emit denial toasts on unrelated tabs or clobber a newer toggle. Kept strictly behind
+// `CAN_RUN_EXTENSION_BUILD` so Vite/Rollup eliminates it from non-extension bundles.
+let linkPreviewPermPendingPromise: Promise<boolean> | null = null;
+let linkPreviewPermEpoch = 0;
+let linkPreviewPermListeners: Set<(pending: boolean) => void> | null = null;
+
+function notifyLinkPreviewPermPending(pending: boolean): void {
+  if (!linkPreviewPermListeners) return;
+  for (const listener of [...linkPreviewPermListeners]) {
+    listener(pending);
+  }
+}
 
 export interface SettingsAppUpdateOption {
   enabled: boolean;
@@ -217,6 +240,102 @@ export const SettingsPanel = React.memo(function SettingsPanel({
       if (copiedDiagnosticsTimerRef.current) clearTimeout(copiedDiagnosticsTimerRef.current);
     };
   }, []);
+
+  const [linkPreviewPermPending, setLinkPreviewPermPending] = useState(
+    () => CAN_RUN_EXTENSION_BUILD && linkPreviewPermPendingPromise !== null,
+  );
+
+  useEffect(() => {
+    if (!CAN_RUN_EXTENSION_BUILD) return;
+    const listener = (pending: boolean) => setLinkPreviewPermPending(pending);
+    if (!linkPreviewPermListeners) linkPreviewPermListeners = new Set();
+    linkPreviewPermListeners.add(listener);
+    // Sync immediately in case a pending prompt settled between render and effect mount.
+    setLinkPreviewPermPending(linkPreviewPermPendingPromise !== null);
+    return () => {
+      linkPreviewPermListeners?.delete(listener);
+    };
+  }, []);
+
+  const handleToggleLinkPreviews = useCallback(
+    async (next: boolean) => {
+      if (CAN_RUN_EXTENSION_BUILD) {
+        if (linkPreviewPermPendingPromise !== null) return;
+        linkPreviewPermEpoch += 1;
+      }
+      if (CAN_RUN_EXTENSION_BUILD && next && isExtensionApp()) {
+        const myEpoch = linkPreviewPermEpoch;
+        const reqPromise = requestExtensionLinkPreviewPermission();
+        linkPreviewPermPendingPromise = reqPromise;
+        notifyLinkPreviewPermPending(true);
+        let granted = false;
+        let isLatest = false;
+        try {
+          granted = await reqPromise;
+        } catch {
+          granted = false;
+        } finally {
+          if (linkPreviewPermPendingPromise === reqPromise) {
+            linkPreviewPermPendingPromise = null;
+            notifyLinkPreviewPermPending(false);
+          }
+          if (myEpoch === linkPreviewPermEpoch) {
+            linkPreviewPermEpoch += 1;
+            isLatest = true;
+          }
+        }
+        if (!isLatest) return;
+        if (!granted) {
+          if ((linkPreviewPermListeners?.size ?? 0) > 0) {
+            toastStore.show({
+              kind: 'info',
+              text: '未授與網站存取權限，已維持關閉網址預覽卡片',
+            });
+          }
+          return;
+        }
+      }
+      updateSettings({ showLinkPreviews: next });
+    },
+    [updateSettings],
+  );
+
+  // Reconcile `showLinkPreviews` in Chrome extension mode if the user revoked optional
+  // site access in `chrome://extensions` outside Settings.
+  useEffect(() => {
+    if (!CAN_RUN_EXTENSION_BUILD || !isExtensionApp() || !settings.showLinkPreviews) return;
+    let active = true;
+    let seq = 0;
+    const syncPermission = async () => {
+      if (linkPreviewPermPendingPromise !== null) return;
+      const mySeq = ++seq;
+      const myEpoch = linkPreviewPermEpoch;
+      const granted = await hasExtensionLinkPreviewPermission();
+      if (
+        !active ||
+        mySeq !== seq ||
+        myEpoch !== linkPreviewPermEpoch ||
+        linkPreviewPermPendingPromise !== null
+      ) {
+        return;
+      }
+      if (!granted) {
+        updateSettings({ showLinkPreviews: false });
+      }
+    };
+    void syncPermission();
+    const onFocus = () => void syncPermission();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') void syncPermission();
+    };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      active = false;
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [settings.showLinkPreviews, updateSettings]);
 
   const closeBugReport = useCallback(() => {
     setBugReportOpen(false);
@@ -636,22 +755,30 @@ export const SettingsPanel = React.memo(function SettingsPanel({
             </div>
 
             <div
-              onClick={() => updateSettings({ showLinkPreviews: !settings.showLinkPreviews })}
-              className="flex cursor-pointer items-center justify-between gap-3 px-3 py-2.5 transition-[background-color] active:bg-[var(--bg-hover)]"
+              aria-busy={linkPreviewPermPending || undefined}
+              onClick={() => void handleToggleLinkPreviews(!settings.showLinkPreviews)}
+              className={`flex items-center justify-between gap-3 px-3 py-2.5 transition-[background-color] ${
+                linkPreviewPermPending
+                  ? 'cursor-not-allowed opacity-70'
+                  : 'cursor-pointer active:bg-[var(--bg-hover)]'
+              }`}
             >
               <div className="min-w-0 flex-1">
                 <div className="text-[0.8125rem] font-semibold leading-snug">
                   顯示網址預覽卡片
                 </div>
                 <div className="mt-0.5 text-[0.6875rem] leading-snug text-[var(--text-muted)]">
-                  自動載入文章與推文網址的標題與縮圖預覽；關閉後不對外發送預覽請求
+                  {CAN_RUN_EXTENSION_BUILD && isExtensionApp()
+                    ? '開啟時會向瀏覽器請求選用 HTTPS 網站存取權限（不含 HTTP 或重導向連結）；關閉後不對外發送預覽請求'
+                    : '自動載入文章與推文網址的標題與縮圖預覽；關閉後不對外發送預覽請求'}
                 </div>
               </div>
               <ToggleSwitch
                 checked={settings.showLinkPreviews}
+                disabled={linkPreviewPermPending}
                 ariaLabel="顯示網址預覽卡片"
                 testId="settings-show-link-previews"
-                onChange={(next) => updateSettings({ showLinkPreviews: next })}
+                onChange={(next) => void handleToggleLinkPreviews(next)}
               />
             </div>
 
@@ -1408,8 +1535,8 @@ export const SettingsPanel = React.memo(function SettingsPanel({
           </div>
         </section>
 
-        {/* Self-Hosted Relay Configuration (Web/PWA only, hidden in static Demo mode) */}
-        {!isNativeApp() && !isDemoMode() && (
+        {/* Self-Hosted Relay Configuration (Web/PWA only, hidden in native, extension, and static Demo mode) */}
+        {!IS_EXTENSION_BUILD && !isNativeApp() && !isExtensionApp() && !isDemoMode() && (
           <section>
             <h3 className="mb-1.5 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">
               <Server className="h-3.5 w-3.5" />

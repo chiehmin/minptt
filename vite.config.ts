@@ -9,6 +9,7 @@ import { VitePWA } from 'vite-plugin-pwa';
 import { resolveNightlyBaseVersion } from './scripts/resolve-nightly-version.mjs';
 
 const isMobileBuild = process.env.VITE_MOBILE_BUILD === '1';
+const isExtensionBuild = process.env.VITE_EXTENSION_BUILD === '1';
 const isDemoBuild =
   process.env.VITE_DEMO_MODE === 'true' || process.env.VITE_DEMO_MODE === '1';
 const pkgJson = JSON.parse(
@@ -78,7 +79,7 @@ export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
-    ...(!isMobileBuild && !isDemoBuild
+    ...(!isMobileBuild && !isDemoBuild && !isExtensionBuild
       ? [
           VitePWA({
             registerType: 'autoUpdate',

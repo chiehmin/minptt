@@ -1,5 +1,6 @@
 import { flattenFavoriteBoards, HOT_ARTICLES_BOARD, type ArticleDetail } from '../../shared/types';
 import { isValidBoardName, parseArticleTimestamp } from '../../shared/aid';
+import { CAN_RUN_EXTENSION_BUILD, IS_EXTENSION_BUILD, isExtensionApp } from '../native/extensionEnv';
 import {
   clampFontScale,
   DEFAULT_BOARD_PUSH_THRESHOLD,
@@ -268,7 +269,7 @@ export const DEFAULT_STATE: PersistedState = {
     showBoardUnreadIndicator: false,
     showArticleNewPushIndicator: true,
     autoLoadImages: true,
-    showLinkPreviews: true,
+    showLinkPreviews: import.meta.env.VITE_EXTENSION_BUILD !== '1',
     mergeConsecutivePushes: true,
     highlightSameIpPushes: false,
     autoTrackPosts: true,
@@ -579,7 +580,18 @@ export function persistStateToStorage(stateToSave: PersistedState): boolean {
   }
 }
 
+function getDefaultState(): PersistedState {
+  if (!CAN_RUN_EXTENSION_BUILD || IS_EXTENSION_BUILD || !isExtensionApp()) {
+    return DEFAULT_STATE;
+  }
+  return {
+    ...DEFAULT_STATE,
+    settings: { ...DEFAULT_STATE.settings, showLinkPreviews: false },
+  };
+}
+
 export function loadState(): PersistedState {
+  const defaultState = getDefaultState();
   try {
     let sidecarFloors: unknown = null;
     try {
@@ -591,17 +603,17 @@ export function loadState(): PersistedState {
     }
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) {
-      if (!sidecarFloors) return DEFAULT_STATE;
+      if (!sidecarFloors) return defaultState;
       const onlyFloors = Object.create(null) as Record<string, number>;
       normalizeFloorMap(sidecarFloors, onlyFloors);
       const entries = Object.entries(onlyFloors);
       return {
-        ...DEFAULT_STATE,
+        ...defaultState,
         lastReadFloors: Object.fromEntries(entries.length > 350 ? entries.slice(-240) : entries),
       };
     }
     const parsed = JSON.parse(raw) as Partial<PersistedState> | null;
-    if (!parsed || typeof parsed !== 'object') return DEFAULT_STATE;
+    if (!parsed || typeof parsed !== 'object') return defaultState;
 
     // Normalize legacy mixed-case readIds keys to lowercase board keys
     const normalizedReadIds = Object.create(null) as Record<string, number>;
@@ -762,9 +774,12 @@ export function loadState(): PersistedState {
         showLinkPreviews:
           typeof rawSettings.showLinkPreviews === 'boolean'
             ? rawSettings.showLinkPreviews
-            : typeof rawSettings.autoLoadImages === 'boolean'
+            : !IS_EXTENSION_BUILD &&
+                !(CAN_RUN_EXTENSION_BUILD && isExtensionApp()) &&
+                typeof rawSettings.autoLoadImages === 'boolean'
               ? rawSettings.autoLoadImages
-              : DEFAULT_STATE.settings.showLinkPreviews,
+              : DEFAULT_STATE.settings.showLinkPreviews &&
+                !(CAN_RUN_EXTENSION_BUILD && isExtensionApp()),
         mergeConsecutivePushes:
           typeof rawSettings.mergeConsecutivePushes === 'boolean'
             ? rawSettings.mergeConsecutivePushes
@@ -818,6 +833,6 @@ export function loadState(): PersistedState {
       },
     };
   } catch {
-    return DEFAULT_STATE;
+    return defaultState;
   }
 }

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Download, Share, X } from 'lucide-react';
 import { useAppSettings, useAppStoreActions } from '../../store/useAppStore';
 import { isNativeApp } from '../../native/pttNative';
+import { IS_EXTENSION_BUILD, isExtensionApp } from '../../native/extensionEnv';
 import { isDemoMode } from '../../lib/demoMode';
 
 interface BeforeInstallPromptEvent extends Event {
@@ -17,7 +18,7 @@ export function PwaInstallPrompt() {
   const [isStandalone, setIsStandalone] = useState(false);
 
   useEffect(() => {
-    if (isNativeApp()) return;
+    if (IS_EXTENSION_BUILD || isNativeApp() || isExtensionApp()) return;
     const standalone =
       window.matchMedia('(display-mode: standalone)').matches ||
       (window.navigator as Navigator & { standalone?: boolean }).standalone === true;
@@ -38,7 +39,7 @@ export function PwaInstallPrompt() {
     return () => window.removeEventListener('beforeinstallprompt', handler);
   }, []);
 
-  if (isNativeApp() || isDemoMode() || isStandalone || settings.pwaBannerDismissed) return null;
+  if (IS_EXTENSION_BUILD || isNativeApp() || isExtensionApp() || isDemoMode() || isStandalone || settings.pwaBannerDismissed) return null;
   if (!deferredPrompt && !isIosSafari) return null;
 
   const handleInstall = async () => {

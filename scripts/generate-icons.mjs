@@ -104,20 +104,34 @@ try {
   await cdp.connect();
   await cdp.send('Page.enable');
 
-  console.log('Generating MinPtt flat dark ribbon icons from public/favicon.svg...');
+  const extensionOnly = process.argv.includes('--extension-only');
 
-  // Keep landing site favicon.svg synced with master SVG
-  writeFileSync(join(ROOT, 'site/favicon.svg'), svgSource, 'utf8');
-  console.log('  ✓ site/favicon.svg (synced from public/favicon.svg)');
+  console.log(
+    extensionOnly
+      ? 'Generating Chrome extension icons from public/favicon.svg...'
+      : 'Generating MinPtt flat dark ribbon icons from public/favicon.svg...',
+  );
 
-  // Web / PWA / Landing Site icons
-  await renderSvgToPng(cdp, svgSource, 512, 'public/icons/icon-512.png', { transparent: true });
-  await renderSvgToPng(cdp, svgSource, 192, 'public/icons/icon-192.png', { transparent: true });
-  await renderSvgToPng(cdp, fullBleedSvg, 180, 'public/icons/apple-touch-icon.png', { transparent: false });
-  await renderSvgToPng(cdp, fullBleedSvg, 512, 'public/icons/icon-maskable-512.png', {
-    transparent: false,
-    paddingPct: 8,
-  });
+  // Chrome MV3 extension icons
+  for (const size of [16, 32, 48, 128]) {
+    await renderSvgToPng(cdp, svgSource, size, `extension/icons/icon-${size}.png`, {
+      transparent: true,
+    });
+  }
+
+  if (!extensionOnly) {
+    // Keep landing site favicon.svg synced with master SVG
+    writeFileSync(join(ROOT, 'site/favicon.svg'), svgSource, 'utf8');
+    console.log('  ✓ site/favicon.svg (synced from public/favicon.svg)');
+
+    // Web / PWA / Landing Site icons
+    await renderSvgToPng(cdp, svgSource, 512, 'public/icons/icon-512.png', { transparent: true });
+    await renderSvgToPng(cdp, svgSource, 192, 'public/icons/icon-192.png', { transparent: true });
+    await renderSvgToPng(cdp, fullBleedSvg, 180, 'public/icons/apple-touch-icon.png', { transparent: false });
+    await renderSvgToPng(cdp, fullBleedSvg, 512, 'public/icons/icon-maskable-512.png', {
+      transparent: false,
+      paddingPct: 8,
+    });
 
   // iOS AppIcon (1024x1024 opaque full-bleed)
   await renderSvgToPng(
@@ -183,6 +197,8 @@ try {
   ];
   for (const [relPath, w, h] of androidSplashes) {
     await renderSplashToPng(cdp, foregroundSvg, w, h, relPath);
+  }
+
   }
 
   console.log('Done!');

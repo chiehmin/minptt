@@ -39,6 +39,7 @@ import {
   isNativeApp,
   PttNative,
 } from '../native/pttNative';
+import { CAN_RUN_EXTENSION_BUILD, isExtensionApp } from '../native/extensionEnv';
 import {
   mergePagerPageEntries,
   parseMailContent,
@@ -1693,7 +1694,7 @@ export class PttBbsSession {
   }
 
   private isTransportOpen(): boolean {
-    if (isNativeApp()) return this.nativeConnected;
+    if (isNativeApp() || (CAN_RUN_EXTENSION_BUILD && isExtensionApp())) return this.nativeConnected;
     return Boolean(this.ws && this.ws.readyState === WebSocket.OPEN);
   }
 
@@ -2399,7 +2400,7 @@ export class PttBbsSession {
   ): Promise<void> {
     const epoch = opts.expectedEpoch ?? this.authEpoch;
     const errorOwner = opts.targetUsername;
-    if (isNativeApp()) {
+    if (isNativeApp() || (CAN_RUN_EXTENSION_BUILD && isExtensionApp())) {
       if (!opts.forceReconnect && this.nativeConnected) return;
       await this.connectNative(epoch, errorOwner);
       return;
@@ -2773,7 +2774,7 @@ export class PttBbsSession {
     this.stopKeepalive();
     const cancelConnect = this.pendingConnectReject;
     this.pendingConnectReject = null;
-    if (isNativeApp()) {
+    if (isNativeApp() || (CAN_RUN_EXTENSION_BUILD && isExtensionApp())) {
       this.nativeConnected = false;
       this.nativeConnId++;
       PttNative.wsClose().catch(() => {});
@@ -2851,7 +2852,7 @@ export class PttBbsSession {
     if (expectedEpoch !== undefined && expectedEpoch !== this.authEpoch) {
       return;
     }
-    if (isNativeApp()) {
+    if (isNativeApp() || (CAN_RUN_EXTENSION_BUILD && isExtensionApp())) {
       if (!this.nativeConnected) return;
       const connId = this.nativeConnId;
       const epoch = this.authEpoch;

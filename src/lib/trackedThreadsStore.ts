@@ -17,6 +17,7 @@ import { isAbortError } from '../api/http';
 import { isRateLimitOrOverloadError } from './boardUnreadPrefetch';
 import { isDemoMode } from './demoMode';
 import { isNativeApp } from '../native/pttNative';
+import { CAN_RUN_EXTENSION_BUILD, isExtensionApp } from '../native/extensionEnv';
 import {
   applyDeltaToTrackedThread,
   applyDetailToTrackedThread,
@@ -585,7 +586,7 @@ class TrackedThreadsStore {
       now,
     });
     const htmlStamp =
-      !detail.requiresOver18 && isNativeApp()
+      !detail.requiresOver18 && (isNativeApp() || (CAN_RUN_EXTENSION_BUILD && isExtensionApp()))
         ? getNativePollingHtmlStamp(detail.board, detail.id)
         : null;
     const next: TrackedThread = htmlStamp
@@ -726,7 +727,7 @@ class TrackedThreadsStore {
       checkHtml: fetchTrackedArticleHtml,
       probeLongPoll: probeArticleLongPollOnce,
       getHtmlStamp: getNativePollingHtmlStamp,
-      isNative: isNativeApp,
+      isNative: () => isNativeApp() || (CAN_RUN_EXTENSION_BUILD && isExtensionApp()),
       isDemo: isDemoMode,
     };
     if (!deps.isNative() && deps.isDemo()) {

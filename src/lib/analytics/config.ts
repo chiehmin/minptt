@@ -1,4 +1,5 @@
 import { getNativePlatform } from '../../native/pttNative';
+import { CAN_RUN_EXTENSION_BUILD, isExtensionApp } from '../../native/extensionEnv';
 import { isDemoMode } from '../demoMode';
 import { safeStorageGet, safeStorageRemove, safeStorageSet } from '../safeStorage';
 
@@ -32,8 +33,10 @@ export function setBuildDisabledOverrideForTests(value: boolean | null): void {
 }
 
 export function isAnalyticsDisabledByBuild(): boolean {
-  if (buildDisabledOverride !== null) return buildDisabledOverride;
-  if (isDemoMode()) return true;
+  if (isDemoMode() || (CAN_RUN_EXTENSION_BUILD && isExtensionApp())) return true;
+  if (import.meta.env.MODE === 'test' && buildDisabledOverride !== null) {
+    return buildDisabledOverride;
+  }
   // Read `import.meta.env.VITE_*` directly so Vite can constant-fold in prod builds.
   const raw: unknown = import.meta.env.VITE_DISABLE_ANALYTICS;
   return raw === true || raw === 'true' || raw === '1';
@@ -69,7 +72,12 @@ export function isAnalyticsOptedOut(): boolean {
 }
 
 export function isAnalyticsEnabled(): boolean {
-  return !isDemoMode() && !isAnalyticsDisabledByBuild() && !isAnalyticsOptedOut();
+  return (
+    !isDemoMode() &&
+    !(CAN_RUN_EXTENSION_BUILD && isExtensionApp()) &&
+    !isAnalyticsDisabledByBuild() &&
+    !isAnalyticsOptedOut()
+  );
 }
 
 function generateRandomUuid(): string {

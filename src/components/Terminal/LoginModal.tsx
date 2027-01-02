@@ -29,6 +29,7 @@ import { resolveBbsAccountState } from '../../lib/bbsAccountState';
 import { useSheetSwipeDismiss } from '../../hooks/useSheetSwipeDismiss';
 import { BACK_LAYER, useBackHandler } from '../../lib/backButton';
 import { getNativePlatform, isNativeApp, openExternalUrl } from '../../native/pttNative';
+import { CAN_RUN_EXTENSION_BUILD, isExtensionApp } from '../../native/extensionEnv';
 import { PRIVACY_POLICY_URL, TERMS_OF_USE_URL } from '../../lib/legalLinks';
 import { safeStorageGet, safeStorageSet } from '../../lib/safeStorage';
 import {
@@ -976,7 +977,9 @@ export function LoginModal({ open, onClose, initialMode = 'default' }: LoginModa
                       ? getNativePlatform() === 'ios'
                         ? '直連 PTT 官方伺服器，密碼僅以系統 Apple Keychain 加密存於本機。'
                         : '直連 PTT 官方伺服器，密碼僅以系統 Android Keystore 加密存於本機。'
-                      : '密碼僅用於即時登入 PTT，不會儲存在伺服器或瀏覽器明文中。'}
+                      : CAN_RUN_EXTENSION_BUILD && isExtensionApp()
+                        ? '直連 PTT 官方伺服器，密碼不會儲存在伺服器或擴充功能明文中（僅限本次分頁連線，可手動從密碼管理員貼上）。'
+                        : '密碼僅用於即時登入 PTT，不會儲存在伺服器或瀏覽器明文中。'}
                   </span>
                 </div>
 

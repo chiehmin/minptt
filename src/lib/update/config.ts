@@ -1,4 +1,5 @@
 import { getNativePlatform, isNativeApp } from '../../native/pttNative';
+import { CAN_RUN_EXTENSION_BUILD, isExtensionApp } from '../../native/extensionEnv';
 import { isDemoMode } from '../demoMode';
 import type { DistributionChannel, UpdateConfig, UpdatePlatform } from './types';
 
@@ -153,7 +154,7 @@ export function isSelfUpdateEnabled(
   channel?: DistributionChannel,
   envFlag?: string | boolean,
 ): boolean {
-  if (isDemoMode()) {
+  if (isDemoMode() || (CAN_RUN_EXTENSION_BUILD && isExtensionApp())) {
     return false;
   }
 

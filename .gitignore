@@ -2,6 +2,8 @@ node_modules/
 dist/
 dist-demo/
 dist-demo-nightly/
+dist-extension/
+dist-extension.zip
 dist-server/
 _site/
 artifacts/

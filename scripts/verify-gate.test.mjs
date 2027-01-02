@@ -392,4 +392,97 @@ describe('verify-gate hygiene & receipt', () => {
     expect(md).toContain('docs/bbs-verification-checklist.md');
     expect(md).toContain('T0-3');
   });
+
+  it('routes verify-extension before build-mobile, checks extLeakPattern literally, and scans dist-extension hygiene', () => {
+    const extPlan = analyzeChangeImpact(['extension/background.js'], { tier: 'pr' });
+    const extIds = extPlan.checks.map((c) => c.id);
+    expect(extIds).toContain('build-web-server');
+    expect(extIds).toContain('verify-extension');
+    expect(extIds.indexOf('perf')).toBeGreaterThanOrEqual(0);
+    expect(extIds.indexOf('perf')).toBeLessThan(extIds.indexOf('verify-extension'));
+    expect(extIds.indexOf('verify-extension')).toBeLessThan(extIds.indexOf('build-mobile'));
+    expect(extPlan.checks.find((c) => c.id === 'verify-extension').cmd).toContain(
+      '--require-dist --dist-only',
+    );
+
+    // Non-adapter extension-gated seam files trigger verify-extension in PR tier; UI changes also scan dist-demo/
+    for (const seamFile of [
+      'src/main.tsx',
+      'src/components/Layout/PwaInstallPrompt.tsx',
+      'src/components/Settings/SettingsPanel.tsx',
+      'src/components/Terminal/LoginModal.tsx',
+      'src/lib/analytics/config.ts',
+      'src/lib/update/providers/registry.ts',
+      'src/store/appStorePersistence.ts',
+    ]) {
+      const plan = analyzeChangeImpact([seamFile], { tier: 'pr' });
+      expect(plan.checks.map((c) => c.id), seamFile).toContain('verify-extension');
+    }
+    const settingsPlan = analyzeChangeImpact(['src/components/Settings/SettingsPanel.tsx'], {
+      tier: 'pr',
+    });
+    expect(settingsPlan.checks.find((c) => c.id === 'verify-ui').cmd).toContain(
+      'Demo extension leaked into dist-demo/',
+    );
+    expect(
+      analyzeChangeImpact(['src/native/extensionEnv.ts'], { tier: 'pr' }).checks.map((c) => c.id),
+    ).toContain('store-dce');
+
+    const releasePlan = analyzeChangeImpact([], { tier: 'release' });
+    const relIds = releasePlan.checks.map((c) => c.id);
+    expect(relIds).toContain('verify-extension');
+    expect(relIds.indexOf('verify-extension')).toBeLessThan(relIds.indexOf('build-mobile'));
+    expect(releasePlan.checks.find((c) => c.id === 'verify-ui').cmd).toContain(
+      'Demo extension leaked into dist-demo/',
+    );
+
+    // verify-extension is skipped unless build-web-server actually passed
+    const verifyExtCheck = extPlan.checks.find((c) => c.id === 'verify-extension');
+    expect(
+      resolveSequentialCheck(verifyExtCheck, new Map([['build-web-server', 'FAIL']]), new Set()),
+    ).toMatchObject({ skip: true, status: 'SKIPPED_UNAVAILABLE' });
+    expect(
+      resolveSequentialCheck(
+        verifyExtCheck,
+        new Map([['build-web-server', 'SKIPPED_UNAVAILABLE']]),
+        new Set(),
+      ),
+    ).toMatchObject({ skip: true, status: 'SKIPPED_UNAVAILABLE' });
+    expect(
+      resolveSequentialCheck(verifyExtCheck, new Map([['build-web-server', 'PASS']]), new Set()),
+    ).toMatchObject({ skip: false });
+
+    // Verify extLeakPattern fragment in store-dce uses surviving tokens with literal dot/wildcard escaping
+    const storeCmd = releasePlan.checks.find((c) => c.id === 'store-dce').cmd;
+    const extFragment = storeCmd.split(' && ').slice(3, 5).join(' && ');
+    const tmp = mkdtempSync(join(tmpdir(), 'minptt-ext-dce-test-'));
+    tempDirs.push(tmp);
+    mkdirSync(join(tmp, 'dist'), { recursive: true });
+    writeFileSync(join(tmp, 'dist/index.html'), '<html></html>');
+    writeFileSync(
+      join(tmp, 'dist/app.js'),
+      'const a = "globalThisXchrome"; const b = "https://foo/bar"; const c = "Xpermissions";',
+    );
+    expect(spawnSync('/bin/sh', ['-c', extFragment], { cwd: tmp }).status).toBe(0);
+    for (const bad of [
+      'globalThis.chrome',
+      '.permissions',
+      'https://*/*',
+      'declarativeNetRequest',
+      '未授與網站存取權限',
+      '擴充功能明文',
+    ]) {
+      writeFileSync(join(tmp, 'dist/app.js'), `const x = ${JSON.stringify(bad)};`);
+      const res = spawnSync('/bin/sh', ['-c', extFragment], { cwd: tmp, encoding: 'utf8' });
+      expect(res.status, bad).toBe(1);
+      expect(res.stderr, bad).toContain('Play Store extension leaked into dist/');
+      expect(res.stderr, bad).not.toContain('leak leaked');
+    }
+
+    // dist-extension smoke-leak check in runHygieneChecks
+    const repo = makeGitRepo();
+    mkdirSync(join(repo, 'dist-extension'), { recursive: true });
+    writeFileSync(join(repo, 'dist-extension/app.js'), 'MINPTT_NATIVE_SMOKE_TEST');
+    expect(runHygieneChecks(repo).issues.some((i) => i.includes('dist-extension'))).toBe(true);
+  });
 });

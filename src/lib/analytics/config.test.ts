@@ -5,6 +5,7 @@ const platformMock = vi.hoisted(() => vi.fn<() => 'ios' | 'android' | 'web'>(() 
 vi.mock('../../native/pttNative', () => ({ getNativePlatform: () => platformMock() }));
 
 import { setDemoModeOverrideForTests } from '../demoMode';
+import { setExtensionModeOverrideForTests } from '../../native/extensionEnv';
 import {
   ANALYTICS_INSTALL_ID_KEY,
   ANALYTICS_OPT_OUT_KEY,
@@ -39,6 +40,7 @@ describe('analytics config helpers', () => {
     Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: mockStorage });
     Object.defineProperty(window, 'localStorage', { configurable: true, value: mockStorage });
     setDemoModeOverrideForTests({ demoMode: false });
+    setExtensionModeOverrideForTests(null);
     setBuildDisabledOverrideForTests(false);
     setMemoryAnalyticsOptOut(null);
     platformMock.mockReset().mockReturnValue('web');
@@ -46,6 +48,7 @@ describe('analytics config helpers', () => {
 
   afterEach(() => {
     setDemoModeOverrideForTests(null);
+    setExtensionModeOverrideForTests(null);
     setBuildDisabledOverrideForTests(null);
     setMemoryAnalyticsOptOut(null);
     vi.restoreAllMocks();
@@ -87,6 +90,16 @@ describe('analytics config helpers', () => {
 
     expect(getCoarseScreenSize()).toMatch(/^\d+x\d+$/);
     expect(getBrowserLanguage().length).toBeGreaterThan(0);
+  });
+
+  it('fails closed in Chrome extension mode', () => {
+    setExtensionModeOverrideForTests(true);
+    // Even while `buildDisabledOverride === false`, extension mode forces build-disabled & disabled.
+    expect(isAnalyticsDisabledByBuild()).toBe(true);
+    expect(isAnalyticsEnabled()).toBe(false);
+    setBuildDisabledOverrideForTests(null);
+    expect(isAnalyticsDisabledByBuild()).toBe(true);
+    expect(isAnalyticsEnabled()).toBe(false);
   });
 
   it('persists random install UUID and handles missing randomUUID via getRandomValues fallback', () => {

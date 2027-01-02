@@ -18,6 +18,25 @@ const VERSION_FILES = new Set([
   'scripts/build-site.mjs',
 ]);
 
+const EXTENSION_SEAM_FILES = new Set([
+  'src/main.tsx',
+  'src/components/Layout/PwaInstallPrompt.tsx',
+  'src/components/Settings/SettingsPanel.tsx',
+  'src/components/Terminal/LoginModal.tsx',
+  'src/lib/analytics/config.ts',
+  'src/lib/analytics/events.ts',
+  'src/lib/update/config.ts',
+  'src/lib/update/enabled.ts',
+  'src/lib/update/providers/registry.ts',
+  'src/store/appStorePersistence.ts',
+  'src/api/pttApi.ts',
+  'src/api/hotFeed.ts',
+  'src/api/linkPreview.ts',
+  'src/api/mediaTools.ts',
+  'src/lib/trackedThreadsStore.ts',
+  'src/bbs/session.ts',
+]);
+
 function normalizePath(p) {
   return String(p || '')
     .trim()
@@ -52,6 +71,7 @@ export function analyzeChangeImpact(rawFiles, options = {}) {
   let nativeIosChanged = false;
   let nativeAndroidChanged = false;
   let nativeSharedChanged = false;
+  let extensionChanged = false;
   let dockerBbsChanged = false;
   let dockerWebChanged = false;
   let dockerFilesChanged = false;
@@ -115,6 +135,13 @@ export function analyzeChangeImpact(rawFiles, options = {}) {
       continue;
     }
 
+    if (file.startsWith('extension/')) {
+      extensionChanged = true;
+      clientChanged = true;
+      categories.add('extension');
+      continue;
+    }
+
     if (file.startsWith('docker/pttbbs/')) {
       dockerBbsChanged = true;
       dockerWebChanged = true;
@@ -151,6 +178,11 @@ export function analyzeChangeImpact(rawFiles, options = {}) {
           dockerWebChanged = true;
           nestRelevantChanged = true;
         }
+      }
+      if (!testOnlyScript && file.includes('extension')) {
+        extensionChanged = true;
+        clientChanged = true;
+        categories.add('extension');
       }
       if (!testOnlyScript && file.includes('verify-android-emu')) {
         nativeAndroidChanged = true;
@@ -212,6 +244,9 @@ export function analyzeChangeImpact(rawFiles, options = {}) {
         nativeSharedChanged = true;
         uiChanged = true;
         allScreenshots = true;
+      }
+      if (file === 'vite.config.ts' || file === 'index.html') {
+        extensionChanged = true;
       }
       if (file === 'vite.config.ts') {
         storeDceRequired = true;
@@ -283,6 +318,11 @@ export function analyzeChangeImpact(rawFiles, options = {}) {
         nestRelevantChanged = true;
       }
 
+      if (!testOnly && EXTENSION_SEAM_FILES.has(file)) {
+        extensionChanged = true;
+        categories.add('extension');
+      }
+
       if (file.startsWith('src/bbs/')) {
         categories.add('bbs');
         if (!testOnly) {
@@ -299,6 +339,11 @@ export function analyzeChangeImpact(rawFiles, options = {}) {
       if (file.startsWith('src/native/')) {
         nativeSharedChanged = true;
         categories.add('native_bridge');
+        if (!testOnly && (/extension/i.test(file) || file === 'src/native/pttNative.ts')) {
+          extensionChanged = true;
+          storeDceRequired = true;
+          categories.add('extension');
+        }
         if (!testOnly) {
           bbsChecklistRequired = true;
           nativeHttpsOrSaveImageChanged = true;
@@ -486,6 +531,7 @@ export function analyzeChangeImpact(rawFiles, options = {}) {
     dockerBbsChanged = true;
     dockerWebChanged = true;
     nativeTestSiteChanged = true;
+    extensionChanged = true;
     storeDceRequired = true;
     perfChanged = true;
     allScreenshots = true;
@@ -497,8 +543,11 @@ export function analyzeChangeImpact(rawFiles, options = {}) {
     const base = dockerFilesChanged ? `npm run bbs:docker:build${suffix}` : `npm run bbs:docker:up${suffix}`;
     return profile === 'nest' ? base : `PTTBBS_PROFILE=classic ${base}`;
   };
-  const checkDistBundle = (pattern, label) =>
-    `test -f dist/index.html && (rc=0; grep -rqE "${pattern}" dist || rc=$?; if [ "$rc" -eq 0 ]; then echo "${label} leaked into dist/" >&2; exit 1; elif [ "$rc" -ne 1 ]; then echo "${label} scan failed (grep exit $rc)" >&2; exit "$rc"; fi)`;
+  const checkBundleDir = (dir, pattern, label) =>
+    `test -f ${dir}/index.html && (rc=0; grep -rqE "${pattern}" ${dir} || rc=$?; if [ "$rc" -eq 0 ]; then echo "${label} leaked into ${dir}/" >&2; exit 1; elif [ "$rc" -ne 1 ]; then echo "${label} scan failed (grep exit $rc)" >&2; exit "$rc"; fi)`;
+  const checkDistBundle = (pattern, label) => checkBundleDir('dist', pattern, label);
+  const extLeakPattern =
+    'minptt_ext_bbs_ws_lock|minptt_ext_dnr_over18_lock|ALREADY_CONNECTED_IN_OTHER_TAB|declarativeNetRequest|globalThis\\\\.chrome|\\\\.permissions|https://\\\\*/\\\\*|未授與網站存取權限|選用 HTTPS|擴充功能明文';
 
   const checks = [];
   const addCheck = (c) => {
@@ -550,7 +599,8 @@ export function analyzeChangeImpact(rawFiles, options = {}) {
     });
   }
 
-  const hasWebBuild = tier !== 'quick' && (clientChanged || serverChanged || workflowChanged || versionChanged);
+  const hasWebBuild =
+    tier !== 'quick' && (clientChanged || serverChanged || workflowChanged || versionChanged || extensionChanged);
   if (hasWebBuild) {
     addCheck({
       id: 'build-web-server',
@@ -569,6 +619,20 @@ export function analyzeChangeImpact(rawFiles, options = {}) {
       label: 'Offline search/CPU/bundle perf check',
       cmd: hasWebBuild ? 'npm run perf -- --skip-build' : 'npm run perf -- --build',
       reason: 'search/ranking/bundle/client path modified',
+      tier: 'pr',
+    });
+  }
+
+  // Run `verify-extension --require-dist --dist-only` before `build-mobile` overwrites `dist/` so
+  // reverse DCE inspects only the fresh Web PWA bundle (`store-dce` checks Play Store / App Store /
+  // Mobile, and `verify-ui` scans fresh `dist-demo/` right after building it).
+  if (tier !== 'quick' && extensionChanged) {
+    addCheck({
+      id: 'verify-extension',
+      label: 'Build & offline Chrome MV3 extension verification',
+      cmd: 'MINPTT_SKIP_TSC=1 npm run build:extension && node scripts/verify-extension.mjs --require-dist --dist-only',
+      reason: 'extension/adapter/seam/vite/index.html modified or release tier',
+      requires: 'chrome',
       tier: 'pr',
     });
   }
@@ -614,17 +678,21 @@ export function analyzeChangeImpact(rawFiles, options = {}) {
     addCheck({
       id: 'store-dce',
       label: 'Play Store & App Store self-update DCE & smoke-leak check',
-      cmd: `MINPTT_SKIP_TSC=1 npm run build:mobile:playstore && ${checkDistBundle(storePattern, 'Play Store self-update/smoke')} && MINPTT_SKIP_TSC=1 npm run build:mobile:appstore && ${checkDistBundle(storePattern, 'App Store self-update/smoke')} && MINPTT_SKIP_TSC=1 npm run build:mobile && ${checkDistBundle('MINPTT_NATIVE_SMOKE_', 'Mobile smoke harness')}`,
+      cmd: `MINPTT_SKIP_TSC=1 npm run build:mobile:playstore && ${checkDistBundle(storePattern, 'Play Store self-update/smoke')} && ${checkDistBundle(extLeakPattern, 'Play Store extension')} && MINPTT_SKIP_TSC=1 npm run build:mobile:appstore && ${checkDistBundle(storePattern, 'App Store self-update/smoke')} && ${checkDistBundle(extLeakPattern, 'App Store extension')} && MINPTT_SKIP_TSC=1 npm run build:mobile && ${checkDistBundle('MINPTT_NATIVE_SMOKE_', 'Mobile smoke harness')} && ${checkDistBundle(extLeakPattern, 'Mobile extension')}`,
       reason: 'update/store/vite/App/workflow modified',
       tier: 'pr',
     });
   }
 
   if (tier !== 'quick' && uiChanged) {
+    const demoDceSuffix =
+      extensionChanged || storeDceRequired
+        ? ` && ${checkBundleDir('dist-demo', extLeakPattern, 'Demo extension')}`
+        : '';
     addCheck({
       id: 'verify-ui',
       label: 'Offline Chrome CDP UI snapshot & Tier 0 telemetry',
-      cmd: 'MINPTT_SKIP_TSC=1 npm run verify:ui',
+      cmd: `MINPTT_SKIP_TSC=1 npm run verify:ui${demoDceSuffix}`,
       reason: 'UI/CSS/parser/fixture modified',
       requires: 'chrome',
       tier: 'pr',

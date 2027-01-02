@@ -249,7 +249,12 @@ export function runHygieneChecks(repoRoot = REPO_ROOT) {
       issues.push(`Sensitive/secret file is staged: ${f}`);
     }
   }
-  for (const relBundleDir of ['dist', 'ios/App/App/public', 'android/app/src/main/assets/public']) {
+  for (const relBundleDir of [
+    'dist',
+    'dist-extension',
+    'ios/App/App/public',
+    'android/app/src/main/assets/public',
+  ]) {
     const absBundleDir = join(repoRoot, relBundleDir);
     if (existsSync(absBundleDir) && hasStringInDir(absBundleDir, 'MINPTT_NATIVE_SMOKE_')) {
       issues.push(`${relBundleDir}/ contains nativeSmoke harness — rebuild clean bundle before shipping`);
@@ -441,8 +446,12 @@ export function resolveSequentialCheck(check, statusById, builtDockerProfiles = 
   if (check.id === 'ui-triage' && statusById.get('verify-ui') !== 'PASS') {
     return { skip: true, status: 'SKIPPED_UNAVAILABLE', note: 'verify-ui did not pass' };
   }
+  if (check.id === 'verify-extension' && statusById.get('build-web-server') !== 'PASS') {
+    return { skip: true, status: 'SKIPPED_UNAVAILABLE', note: 'build-web-server did not pass' };
+  }
   if (
-    (check.id === 'perf' || (check.id.startsWith('bbs-docker-fullstack-') && check.cmd.includes('--skip-build'))) &&
+    (check.id === 'perf' ||
+      (check.id.startsWith('bbs-docker-fullstack-') && check.cmd.includes('--skip-build'))) &&
     statusById.get('build-web-server') === 'FAIL'
   ) {
     return { skip: true, status: 'SKIPPED_UNAVAILABLE', note: 'build-web-server failed' };

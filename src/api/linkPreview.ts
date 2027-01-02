@@ -10,6 +10,7 @@ import { RefCountedInFlight } from '../../shared/inFlight';
 import { LruTtlCache } from '../../shared/ttlCache';
 import { isDemoMode } from '../lib/demoMode';
 import { isNativeApp, PttNative } from '../native/pttNative';
+import { CAN_RUN_EXTENSION_BUILD, isExtensionApp } from '../native/extensionEnv';
 import { createAbortError, isAbortError } from './http';
 
 const MAX_CACHE_ENTRIES = 200;
@@ -155,7 +156,7 @@ async function performPreviewRequest(
     if (signal.aborted) {
       throw createAbortError();
     }
-    if (isNativeApp()) {
+    if (isNativeApp() || (CAN_RUN_EXTENSION_BUILD && isExtensionApp())) {
       const nativePromise = PttNative.fetchLinkPreview({
         url: normalizedUrl,
         timeoutMs: FETCH_TIMEOUT_MS,

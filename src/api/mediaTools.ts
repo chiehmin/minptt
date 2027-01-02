@@ -15,6 +15,7 @@ import { LruTtlCache } from '../../shared/ttlCache';
 import { isDemoMode } from '../lib/demoMode';
 import { stripGifMetadata, stripImageMetadata } from '../lib/imageMetadataStrip';
 import { bytesToBase64, isNativeApp, PttNative } from '../native/pttNative';
+import { CAN_RUN_EXTENSION_BUILD, isExtensionApp } from '../native/extensionEnv';
 
 const MAX_RAW_IMAGE_BYTES = 25 * 1024 * 1024;
 const MAX_GIF_BYTES = 8 * 1024 * 1024;
@@ -501,7 +502,7 @@ async function performShortenUrl(
 ): Promise<ShortenUrlResult> {
   throwIfAborted(signal, SHORTEN_ABORTED_MESSAGE);
 
-  if (isNativeApp()) {
+  if (isNativeApp() || (CAN_RUN_EXTENSION_BUILD && isExtensionApp())) {
     const res = await raceWithSignalAndTimeout(
       PttNative.shortenUrl({ url: normalizedUrl }),
       signal,
@@ -730,7 +731,7 @@ export async function uploadImageFile(
   const prepared = await prepareImageForUpload(file, { signal });
   throwIfAborted(signal, UPLOAD_ABORTED_MESSAGE);
 
-  if (isNativeApp()) {
+  if (isNativeApp() || (CAN_RUN_EXTENSION_BUILD && isExtensionApp())) {
     const requestId = createUploadRequestId();
     let cancelSent = false;
     const cancelNativeUpload = () => {

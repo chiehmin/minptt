@@ -2,6 +2,7 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { SplashScreen } from '@capacitor/splash-screen';
 import { isNativeApp } from './native/pttNative';
+import { IS_EXTENSION_BUILD, isExtensionApp } from './native/extensionEnv';
 import { isDemoMode } from './lib/demoMode';
 import { installKeyboardInsetSync } from './lib/keyboardInset';
 import App from './App';
@@ -10,8 +11,15 @@ import './index.css';
 
 installKeyboardInsetSync();
 
-// Register PWA Service Worker only on Web (not inside Capacitor native WebView or Demo builds)
-if (import.meta.env.PROD && !isNativeApp() && !isDemoMode() && 'serviceWorker' in navigator) {
+// Register PWA Service Worker only on Web (not inside Capacitor native WebView, Chrome extension, or Demo builds)
+if (
+  import.meta.env.PROD &&
+  !IS_EXTENSION_BUILD &&
+  !isNativeApp() &&
+  !isExtensionApp() &&
+  !isDemoMode() &&
+  'serviceWorker' in navigator
+) {
   const SW_RELOAD_GUARD_KEY = 'minptt_sw_chunk_reload_ts';
   let hadController = Boolean(navigator.serviceWorker.controller);
   let reloading = false;

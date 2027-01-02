@@ -1,6 +1,8 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import { isAbortError } from '../../shared/abort';
 import { getImageReferrerPolicy } from '../../shared/pttParserCore';
+import { createChromeExtensionPttNative } from './chromeExtensionPttNative';
+import { CAN_RUN_EXTENSION_BUILD, isExtensionApp } from './extensionEnv';
 
 export interface PttHttpGetOptions {
   url: string;
@@ -167,7 +169,12 @@ export interface PttNativePluginInterface {
   removeAllListeners(): Promise<void>;
 }
 
-export const PttNative = registerPlugin<PttNativePluginInterface>('PttNative');
+// Read `import.meta.env.VITE_EXTENSION_BUILD` directly so Vite/Rollup dead-code-eliminates
+// `chromeExtensionPttNative.ts` from all Web, Demo, iOS, Android, and store builds.
+export const PttNative: PttNativePluginInterface =
+  import.meta.env.VITE_EXTENSION_BUILD === '1'
+    ? createChromeExtensionPttNative()
+    : registerPlugin<PttNativePluginInterface>('PttNative');
 
 export function isNativeApp(): boolean {
   return Capacitor.isNativePlatform();
@@ -185,7 +192,11 @@ export function getNativePlatform(): 'ios' | 'android' | 'web' {
  */
 export function cancelNativeHttpRequest(requestId: string): void {
   const trimmed = typeof requestId === 'string' ? requestId.trim() : '';
-  if (!trimmed || !isNativeApp() || typeof PttNative.cancelHttpRequest !== 'function') {
+  if (
+    !trimmed ||
+    (!isNativeApp() && !(CAN_RUN_EXTENSION_BUILD && isExtensionApp())) ||
+    typeof PttNative.cancelHttpRequest !== 'function'
+  ) {
     return;
   }
   try {

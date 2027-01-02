@@ -11,6 +11,7 @@ export const CAN_USE_SELF_UPDATE: boolean =
     import.meta.env.VITE_ENABLE_SELF_UPDATE !== '0' &&
     import.meta.env.VITE_DISTRIBUTION_CHANNEL !== 'appstore' &&
     import.meta.env.VITE_DISTRIBUTION_CHANNEL !== 'playstore' &&
+    import.meta.env.VITE_EXTENSION_BUILD !== '1' &&
     import.meta.env.VITE_DEMO_MODE !== 'true' &&
     import.meta.env.VITE_DEMO_MODE !== '1');
 

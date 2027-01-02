@@ -100,11 +100,19 @@ export function resetAnalyticsStateForTests(): void {
   resetTransportStateForTests();
 }
 
+const CAN_RUN_ANALYTICS_BUILD: boolean =
+  import.meta.env.MODE === 'test' ||
+  (import.meta.env.VITE_DISABLE_ANALYTICS !== 'true' &&
+    import.meta.env.VITE_DISABLE_ANALYTICS !== '1' &&
+    import.meta.env.VITE_EXTENSION_BUILD !== '1' &&
+    import.meta.env.VITE_DEMO_MODE !== 'true' &&
+    import.meta.env.VITE_DEMO_MODE !== '1');
+
 async function runHeartbeat(options?: HeartbeatOptions): Promise<HeartbeatResult> {
   if (isDemoMode()) {
     return { sent: false, usedProxy: false, skippedReason: 'demo_mode' };
   }
-  if (isAnalyticsDisabledByBuild()) {
+  if (!CAN_RUN_ANALYTICS_BUILD || isAnalyticsDisabledByBuild()) {
     return { sent: false, usedProxy: false, skippedReason: 'disabled_by_build' };
   }
   if (isAnalyticsOptedOut()) {

@@ -11,6 +11,7 @@ import {
   selectUnifiedHotScanBoards,
 } from '../../shared/hotRank';
 import { isNativeApp } from '../native/pttNative';
+import { CAN_RUN_EXTENSION_BUILD, isExtensionApp } from '../native/extensionEnv';
 import { CAN_USE_DEMO_SNAPSHOT, shouldUseDemoSnapshot } from '../lib/demoMode';
 import { getDemoHotArticles } from '../lib/demoSnapshot';
 import {
@@ -122,7 +123,7 @@ export async function fetchHotArticles(
     return getDemoHotArticles();
   }
 
-  const isNative = isNativeApp();
+  const isNative = isNativeApp() || (CAN_RUN_EXTENSION_BUILD && isExtensionApp());
   let hotBoards = inputHotBoards;
 
   // Always ensure live `hotBoards` online counts are available BEFORE selecting favorites,
@@ -409,7 +410,7 @@ export async function fetchMissingFavoriteHotBoards(
 
   if (missingBoards.length === 0) return null;
 
-  const isNative = isNativeApp();
+  const isNative = isNativeApp() || (CAN_RUN_EXTENSION_BUILD && isExtensionApp());
   const boardNuserMap = buildBoardNuserMap(hotBoards);
 
   const newlyCollected: ArticleSummary[] = [];

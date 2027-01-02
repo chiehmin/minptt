@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   clearCssAnimation,
+  getScrollBehavior,
   prefersReducedMotion,
   replayCssAnimation,
   triggerIconPop,
@@ -25,6 +26,17 @@ describe('motion helpers', () => {
     expect(prefersReducedMotion()).toBe(false);
     mockReducedMotion(true);
     expect(prefersReducedMotion()).toBe(true);
+  });
+
+  it('returns auto from getScrollBehavior when instant or reduced motion is requested', () => {
+    mockReducedMotion(false);
+    expect(getScrollBehavior()).toBe('smooth');
+    expect(getScrollBehavior(true)).toBe('auto');
+
+    mockReducedMotion(true);
+    expect(getScrollBehavior()).toBe('auto');
+    expect(getScrollBehavior(false)).toBe('auto');
+    expect(getScrollBehavior(true)).toBe('auto');
   });
 
   it('adds animation class, ignores bubbling child animationend, and strips on self animationend/cancel', () => {

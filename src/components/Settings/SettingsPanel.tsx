@@ -1028,6 +1028,7 @@ export const SettingsPanel = React.memo(function SettingsPanel({
           >
             <input
               type="text"
+              aria-label="新增封鎖 PTT ID"
               value={authorInput}
               onChange={(e) => setAuthorInput(e.target.value)}
               placeholder="新增封鎖 PTT ID..."
@@ -1074,6 +1075,7 @@ export const SettingsPanel = React.memo(function SettingsPanel({
           >
             <input
               type="text"
+              aria-label="新增隱藏標題關鍵字"
               value={kwInput}
               onChange={(e) => setKwInput(e.target.value)}
               placeholder="新增隱藏標題關鍵字..."
@@ -1128,6 +1130,7 @@ export const SettingsPanel = React.memo(function SettingsPanel({
             <input
               type="text"
               data-testid="settings-blocked-board-input"
+              aria-label="新增隱藏看板英文名"
               autoComplete="off"
               autoCorrect="off"
               autoCapitalize="none"
@@ -1415,6 +1418,7 @@ export const SettingsPanel = React.memo(function SettingsPanel({
             <form onSubmit={handleSaveWs} className="flex gap-2">
               <input
                 type="text"
+                aria-label="自訂 BBS WebSocket 中繼網址"
                 value={wsUrl}
                 onChange={(e) => {
                   setWsUrl(e.target.value);

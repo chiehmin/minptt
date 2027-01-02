@@ -1,6 +1,7 @@
-import { useLayoutEffect, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { resolveTargetElement } from '../../hooks/gestureTargets';
+import { useFocusTrap } from '../../hooks/useFocusTrap';
 import { clearWindowSelection } from '../../hooks/useGhostClickGuard';
 import type { UseSheetSwipeDismissResult } from '../../hooks/useSheetSwipeDismiss';
 
@@ -126,6 +127,9 @@ export function BottomSheet({
   keyboardMode = 'inset',
   onContextMenu,
 }: BottomSheetProps) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useFocusTrap(dialogRef, true);
+
   useLayoutEffect(() => {
     if (typeof document === 'undefined') return;
     openSheetCount++;
@@ -197,13 +201,15 @@ export function BottomSheet({
 
   const overlayNode = (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       role="dialog"
       aria-modal="true"
       aria-label={ariaLabel}
       data-testid={testId}
       data-no-swipe="true"
       style={NO_CALLOUT_INLINE_STYLE}
-      className={`no-touch-callout fixed inset-x-0 top-0 keyboard-inset-overlay ${
+      className={`no-touch-callout fixed inset-x-0 top-0 keyboard-inset-overlay focus:outline-none ${
         isLift
           ? 'board-search-sheet-overlay'
           : 'sm:items-center sm:pt-[max(1rem,env(safe-area-inset-top,0px))] sm:pr-[max(1rem,env(safe-area-inset-right,0px))] sm:pl-[max(1rem,env(safe-area-inset-left,0px))] sm:pb-[max(1rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))]'

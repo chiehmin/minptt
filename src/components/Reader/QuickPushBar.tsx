@@ -1407,6 +1407,7 @@ export const QuickPushBar = React.memo(
                 <textarea
                   ref={pushInputRef}
                   data-testid={isNestMode ? 'nest-comment-input' : 'quick-push-input'}
+                  aria-label={isNestMode ? '輸入留言內容' : '輸入推文內容'}
                   rows={1}
                   readOnly={pushing}
                   value={pushText}

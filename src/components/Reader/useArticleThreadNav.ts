@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { extractTitleParts } from '../../../shared/aid';
 import type { ArticleDetail, ArticleSummary } from '../../../shared/types';
 import { isAbortError } from '../../api/http';
+import { blurActiveEditableOnCoarsePointer } from '../../hooks/useFocusTrap';
 import {
   HORIZONTAL_SWIPE_TRIGGER_DISTANCE,
   useHorizontalSwipe,
@@ -609,9 +610,7 @@ export function useArticleThreadNav({
     ) {
       return;
     }
-    if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
-      document.activeElement.blur();
-    }
+    blurActiveEditableOnCoarsePointer();
     onCloseOtherSheetsRef.current();
     setShowThreadSheet(true);
     setThreadError(null);

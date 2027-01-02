@@ -25,7 +25,8 @@ import { ToggleSwitch } from '../UI/ToggleSwitch';
 import { resolveBbsAccountState } from '../../lib/bbsAccountState';
 import { useSheetSwipeDismiss } from '../../hooks/useSheetSwipeDismiss';
 import { extractEditableBody } from '../../lib/articleEditUtils';
-import { useBackHandler } from '../../lib/backButton';
+import { BACK_LAYER, useBackHandler } from '../../lib/backButton';
+import { useFocusTrap } from '../../hooks/useFocusTrap';
 import { mergeShortenedUrlsIntoLiveText } from '../../lib/urlReplacements';
 import { useKeyboardOpen } from '../../lib/keyboardInset';
 import {
@@ -116,6 +117,8 @@ export function PostComposerModal({
   onPublished,
   onEdited,
 }: PostComposerModalProps) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useFocusTrap(dialogRef, Boolean(target));
   const bbs = useBbsSessionSelector((s) => ({
     accountState: resolveBbsAccountState(s),
     isAuthenticated: s.isAuthenticated,
@@ -640,14 +643,18 @@ export function PostComposerModal({
   });
 
   // Android Back & Escape close
-  useBackHandler(Boolean(target), () => {
-    if (submitting) return;
-    if (confirmCloseDraft) {
-      setConfirmCloseDraft(false);
-    } else {
-      handleCloseKeepingDraft();
-    }
-  });
+  useBackHandler(
+    Boolean(target),
+    () => {
+      if (submitting) return;
+      if (confirmCloseDraft) {
+        setConfirmCloseDraft(false);
+      } else {
+        handleCloseKeepingDraft();
+      }
+    },
+    BACK_LAYER.MODAL,
+  );
 
   useEffect(() => {
     if (!target) return;
@@ -1071,6 +1078,8 @@ export function PostComposerModal({
 
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       role="dialog"
       aria-modal="true"
       aria-label={
@@ -1080,7 +1089,7 @@ export function PostComposerModal({
             ? `回覆文章 · ${target.board}`
             : `發表文章 · ${target.board}`
       }
-      className="fixed inset-x-0 top-0 keyboard-inset-overlay pl-safe pr-safe z-50 flex items-end justify-center sm:items-center sm:pt-[max(1rem,env(safe-area-inset-top,0px))] sm:pb-[max(1rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))] sm:pl-[max(1rem,env(safe-area-inset-left,0px))] sm:pr-[max(1rem,env(safe-area-inset-right,0px))]"
+      className="fixed inset-x-0 top-0 keyboard-inset-overlay pl-safe pr-safe z-50 flex items-end justify-center focus:outline-none sm:items-center sm:pt-[max(1rem,env(safe-area-inset-top,0px))] sm:pb-[max(1rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))] sm:pl-[max(1rem,env(safe-area-inset-left,0px))] sm:pr-[max(1rem,env(safe-area-inset-right,0px))]"
       onClick={() => {
         if (submitting) return;
         if (hasDraftContent) {
@@ -1407,6 +1416,7 @@ export function PostComposerModal({
             )}
             <input
               type="text"
+              aria-label="文章標題"
               value={title}
               onChange={(e) => {
                 skipFlushOnUnmountRef.current = false;
@@ -1488,6 +1498,7 @@ export function PostComposerModal({
           <div className="relative flex min-h-[8rem] flex-1 flex-col">
             <textarea
               ref={bodyTextareaRef}
+              aria-label="文章內文"
               value={body}
               onChange={(e) => {
                 skipFlushOnUnmountRef.current = false;

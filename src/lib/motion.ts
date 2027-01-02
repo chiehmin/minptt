@@ -10,6 +10,11 @@ export function prefersReducedMotion(): boolean {
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
+/** Returns `'auto'` when instant scrolling or OS-level reduced motion is requested, else `'smooth'`. */
+export function getScrollBehavior(instant = false): ScrollBehavior {
+  return instant || prefersReducedMotion() ? 'auto' : 'smooth';
+}
+
 /** Removes a replayed animation class and detaches any pending completion listeners. */
 export function clearCssAnimation(el: HTMLElement | SVGElement | null, className: string): void {
   if (!el) return;

@@ -32,7 +32,8 @@ import {
 } from '../../../shared/pttParserCore';
 import { fetchLinkPreview, getCachedLinkPreview } from '../../api/linkPreview';
 import { isNativeApp, openExternalUrl, saveImageNative } from '../../native/pttNative';
-import { prefersReducedMotion } from '../../lib/motion';
+import { getScrollBehavior, prefersReducedMotion } from '../../lib/motion';
+import { useFocusTrap } from '../../hooks/useFocusTrap';
 import { useLongPress } from '../../hooks/useLongPress';
 import {
   SHEET_DISMISS_OUT_MS,
@@ -1122,6 +1123,8 @@ export function ImageLightbox({
   onClose,
   onJumpToFloor,
 }: ImageLightboxProps) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useFocusTrap(dialogRef, media.length > 0);
   const [index, setIndex] = useState(Math.max(0, Math.min(initialIndex, media.length - 1)));
   const [zoomScale, setZoomScale] = useState(LIGHTBOX_MIN_SCALE);
   const [zoomWidth, setZoomWidth] = useState<number | null>(null);
@@ -1378,7 +1381,7 @@ export function ImageLightbox({
     }
     const activeThumb = thumbRefs.current[safeIndex];
     if (activeThumb && typeof activeThumb.scrollIntoView === 'function') {
-      activeThumb.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' });
+      activeThumb.scrollIntoView({ inline: 'center', block: 'nearest', behavior: getScrollBehavior() });
     }
   }, [slideKey, safeIndex, resetZoom]);
 
@@ -2273,8 +2276,10 @@ export function ImageLightbox({
 
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       data-surface="dark"
-      className="fixed inset-0 z-50 flex flex-col text-white"
+      className="fixed inset-0 z-50 flex flex-col text-white focus:outline-none"
       role="dialog"
       aria-modal="true"
       aria-label="圖片檢視器"

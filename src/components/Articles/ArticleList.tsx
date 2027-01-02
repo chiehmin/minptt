@@ -34,11 +34,12 @@ import {
 } from '../../../shared/aid';
 import { formatRelativeAge } from '../../../shared/hotRank';
 import { getThumbCacheKey, hydrateHotThumbnails } from '../../lib/hotThumbnailHydrator';
-import { useBackHandler } from '../../lib/backButton';
+import { BACK_LAYER, useBackHandler } from '../../lib/backButton';
 import { readKeyboardOpenState, useKeyboardOpen } from '../../lib/keyboardInset';
 import {
   clearCssAnimation,
   EASE_OUT_EXPO,
+  getScrollBehavior,
   prefersReducedMotion,
   replayCssAnimation,
   triggerIconPop,
@@ -899,22 +900,26 @@ export const ArticleList = React.memo(function ArticleList({
 
   // Android back closes open inline search bar & clears active search query instead of leaving the board.
   // (Mobile board search uses `BoardSearchSheet`, which registers its own back/Escape dismiss handler.)
-  useBackHandler(isVisible && searchOpen && !isMobileBoardSearch, () => {
-    setSearchOpen(false);
-    if (isHotFeed) {
-      setLocalHotFilter('');
-    } else {
-      const hadChipCat = chipCategoryQueryRef.current !== null;
-      chipRecommendQueryRef.current = null;
-      chipCategoryQueryRef.current = null;
-      suppressAutoOpenSearchForQueryRef.current = null;
-      setSearchInput('');
-      setSelectedCategory((prev) =>
-        hadChipCat || prev === '__boom__' || prev === '__hot30__' ? '__all__' : prev,
-      );
-      if (activeQuery) onSearch('');
-    }
-  });
+  useBackHandler(
+    isVisible && searchOpen && !isMobileBoardSearch,
+    () => {
+      setSearchOpen(false);
+      if (isHotFeed) {
+        setLocalHotFilter('');
+      } else {
+        const hadChipCat = chipCategoryQueryRef.current !== null;
+        chipRecommendQueryRef.current = null;
+        chipCategoryQueryRef.current = null;
+        suppressAutoOpenSearchForQueryRef.current = null;
+        setSearchInput('');
+        setSelectedCategory((prev) =>
+          hadChipCat || prev === '__boom__' || prev === '__hot30__' ? '__all__' : prev,
+        );
+        if (activeQuery) onSearch('');
+      }
+    },
+    BACK_LAYER.MODE,
+  );
 
   // Release hidden search input focus and dismiss transient sheets when navigating away from the list
   useEffect(() => {
@@ -1093,7 +1098,7 @@ export const ArticleList = React.memo(function ArticleList({
       setScrollPos(scrollKeyRef.current, targetTop);
       onScrollTopChange?.(targetTop);
       if (typeof feedScrollEl.scrollTo === 'function') {
-        feedScrollEl.scrollTo({ top: targetTop, behavior: 'smooth' });
+        feedScrollEl.scrollTo({ top: targetTop, behavior: getScrollBehavior() });
       } else {
         feedScrollEl.scrollTop = targetTop;
       }
@@ -2114,7 +2119,7 @@ export const ArticleList = React.memo(function ArticleList({
     if (isReversedBoardList && showPinned && !wasShown) {
       const el = pinnedBottomSectionRef.current;
       if (el && typeof el.scrollIntoView === 'function') {
-        el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        el.scrollIntoView({ behavior: getScrollBehavior(), block: 'nearest' });
       }
     }
   }, [isReversedBoardList, showPinned]);
@@ -2904,7 +2909,7 @@ export const ArticleList = React.memo(function ArticleList({
                       if (!feedScrollEl) return;
                       const targetTop = isReversedBoardList ? feedScrollEl.scrollHeight : 0;
                       if (typeof feedScrollEl.scrollTo === 'function') {
-                        feedScrollEl.scrollTo({ top: targetTop, behavior: 'smooth' });
+                        feedScrollEl.scrollTo({ top: targetTop, behavior: getScrollBehavior() });
                       } else {
                         feedScrollEl.scrollTop = targetTop;
                       }
@@ -3143,6 +3148,7 @@ export const ArticleList = React.memo(function ArticleList({
                 <input
                   ref={searchInputRef}
                   type="text"
+                  aria-label={isHotFeed ? '篩選熱門文章' : '搜尋看板文章'}
                   value={isHotFeed ? localHotFilter : searchInput}
                   onChange={(e) =>
                     isHotFeed ? setLocalHotFilter(e.target.value) : setSearchInput(e.target.value)

@@ -32,7 +32,7 @@ import {
   createDemoTrackedThreads,
   DEMO_MAIL_SAMPLE_COUNT,
 } from '../../lib/demoMailSamples';
-import { useBackHandler } from '../../lib/backButton';
+import { BACK_LAYER, useBackHandler } from '../../lib/backButton';
 import { formatCooldownRemaining, useCooldownNow } from '../../lib/bbsCooldown';
 import { clearCssAnimation, prefersReducedMotion, replayCssAnimation } from '../../lib/motion';
 import { scheduleScrollRestore } from '../../lib/scrollRestore';
@@ -1010,22 +1010,30 @@ export const MailPanel = React.memo(function MailPanel({
   });
 
   // Android back-button sub-views in priority order (compose > delete confirm > selection > mail detail)
-  useBackHandler(isVisible && Boolean(selectedMail), () => {
-    if (deleting) return;
-    handleCloseReader();
-  });
-  useBackHandler(isVisible && selectionMode && !selectedMail && !composeOpen, () => {
-    if (batchDeletingRef.current) {
-      batchDeleteCancelledRef.current = true;
-      setBatchDeleteStopping(true);
-      return;
-    }
-    if (confirmBatchDelete) {
-      setConfirmBatchDelete(false);
-    } else {
-      clearSelectionState();
-    }
-  });
+  useBackHandler(
+    isVisible && Boolean(selectedMail),
+    () => {
+      if (deleting) return;
+      handleCloseReader();
+    },
+    BACK_LAYER.VIEW,
+  );
+  useBackHandler(
+    isVisible && selectionMode && !selectedMail && !composeOpen,
+    () => {
+      if (batchDeletingRef.current) {
+        batchDeleteCancelledRef.current = true;
+        setBatchDeleteStopping(true);
+        return;
+      }
+      if (confirmBatchDelete) {
+        setConfirmBatchDelete(false);
+      } else {
+        clearSelectionState();
+      }
+    },
+    BACK_LAYER.MODE,
+  );
   useBackHandler(isVisible && confirmDelete, () => {
     if (deleting) return;
     setConfirmDelete(false);
@@ -2192,7 +2200,7 @@ export const MailPanel = React.memo(function MailPanel({
 
       {/* Mail Report / Hide Modal */}
       <ReportContentModal
-        target={reportMailTarget}
+        target={isVisible ? reportMailTarget : null}
         canBlockAuthor
         authorAlreadyBlocked={Boolean(
           reportMailTarget?.authorId && isBlockedAuthor(reportMailTarget.authorId),
@@ -2209,7 +2217,7 @@ export const MailPanel = React.memo(function MailPanel({
       />
 
       {/* Compose / Reply Modal */}
-      {composeOpen && (
+      {isVisible && composeOpen && (
         <MailComposeSheet
           composeSwipe={composeSwipe}
           isSignedIn={isSignedIn}

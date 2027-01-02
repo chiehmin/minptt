@@ -1,6 +1,7 @@
 import React from 'react';
 import { AlertTriangle, ArrowLeft, Bug, RotateCcw, RefreshCw, X } from 'lucide-react';
-import { registerBackHandler } from '../../lib/backButton';
+import { attachFocusTrap } from '../../hooks/useFocusTrap';
+import { BACK_LAYER, registerBackHandler } from '../../lib/backButton';
 import { buildFeedbackFormUrl, collectBugReportDiagnostics } from '../../lib/bugReport';
 import { openExternalUrl } from '../../native/pttNative';
 
@@ -28,6 +29,10 @@ const CHUNK_LOAD_ERROR_RE =
 
 export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoundaryState> {
   private unregisterBackHandler: (() => void) | null = null;
+  private detachFocusTrap: (() => void) | null = null;
+  private trappedDialogEl: HTMLDivElement | null = null;
+  private keydownBound = false;
+  private modalDialogRef = React.createRef<HTMLDivElement>();
 
   constructor(props: ErrorBoundaryProps) {
     super(props);
@@ -64,48 +69,75 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
       return;
     }
     if (
-      prevState.hasError !== this.state.hasError ||
-      prevProps.variant !== this.props.variant ||
-      prevProps.onClose !== this.props.onClose ||
-      (prevProps.fallback !== undefined) !== (this.props.fallback !== undefined)
+      (prevState.hasError || this.state.hasError) &&
+      (prevState.hasError !== this.state.hasError ||
+        prevProps.variant !== this.props.variant ||
+        Boolean(prevProps.onClose) !== Boolean(this.props.onClose) ||
+        (prevProps.fallback !== undefined) !== (this.props.fallback !== undefined))
     ) {
       this.syncEscapeListener();
     }
   }
 
   override componentWillUnmount(): void {
-    if (typeof window !== 'undefined') {
+    if (this.keydownBound && typeof window !== 'undefined') {
       window.removeEventListener('keydown', this.handleKeyDown, true);
+      this.keydownBound = false;
     }
     if (this.unregisterBackHandler) {
       this.unregisterBackHandler();
       this.unregisterBackHandler = null;
+    }
+    if (this.detachFocusTrap) {
+      this.detachFocusTrap();
+      this.detachFocusTrap = null;
+      this.trappedDialogEl = null;
     }
   }
 
   private syncEscapeListener(): void {
-    const shouldBindModalDismiss =
+    const isModalFallback =
       this.state.hasError &&
       this.props.variant === 'modal' &&
-      Boolean(this.props.onClose) &&
       this.props.fallback === undefined;
+    const shouldBindModalDismiss = isModalFallback && Boolean(this.props.onClose);
 
     if (typeof window !== 'undefined') {
-      window.removeEventListener('keydown', this.handleKeyDown, true);
-      if (shouldBindModalDismiss) {
+      if (shouldBindModalDismiss && !this.keydownBound) {
         window.addEventListener('keydown', this.handleKeyDown, true);
+        this.keydownBound = true;
+      } else if (!shouldBindModalDismiss && this.keydownBound) {
+        window.removeEventListener('keydown', this.handleKeyDown, true);
+        this.keydownBound = false;
       }
     }
 
-    if (this.unregisterBackHandler) {
+    // Keep the existing back-handler registration intact when only the `onClose` callback identity
+    // changes (e.g. inline arrow functions on parent re-render) so we never bump `seq` above a
+    // newer same-layer modal. `this.handleClose()` always reads the latest `this.props.onClose`.
+    if (shouldBindModalDismiss) {
+      if (!this.unregisterBackHandler) {
+        this.unregisterBackHandler = registerBackHandler(() => {
+          this.handleClose();
+          return true;
+        }, BACK_LAYER.MODAL);
+      }
+    } else if (this.unregisterBackHandler) {
       this.unregisterBackHandler();
       this.unregisterBackHandler = null;
     }
-    if (shouldBindModalDismiss) {
-      this.unregisterBackHandler = registerBackHandler(() => {
-        this.handleClose();
-        return true;
-      });
+
+    const dialogEl = isModalFallback ? this.modalDialogRef.current : null;
+    if (dialogEl) {
+      if (this.trappedDialogEl !== dialogEl) {
+        this.detachFocusTrap?.();
+        this.detachFocusTrap = attachFocusTrap(dialogEl);
+        this.trappedDialogEl = dialogEl;
+      }
+    } else if (this.detachFocusTrap) {
+      this.detachFocusTrap();
+      this.detachFocusTrap = null;
+      this.trappedDialogEl = null;
     }
   }
 
@@ -263,6 +295,8 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
     if (variant === 'modal') {
       return (
         <div
+          ref={this.modalDialogRef}
+          tabIndex={-1}
           role="dialog"
           aria-modal="true"
           aria-label={title}
@@ -271,7 +305,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
               this.handleClose();
             }
           }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs focus:outline-none"
         >
           {card}
         </div>

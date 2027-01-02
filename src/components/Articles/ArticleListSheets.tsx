@@ -871,6 +871,7 @@ export function BoardSearchSheet({
           <input
             ref={inputRef}
             type="text"
+            aria-label="搜尋看板文章"
             enterKeyHint="search"
             value={value}
             onChange={(e) => onChange(e.target.value)}

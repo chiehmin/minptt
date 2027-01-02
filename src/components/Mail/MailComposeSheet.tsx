@@ -176,10 +176,14 @@ export function MailComposeSheet({
               className={`${SHEET_FLUSH_BODY_CLASS} flex flex-col gap-3`}
             >
               <div>
-                <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+                <label
+                  htmlFor="mail-compose-to"
+                  className="mb-1 block text-xs font-medium text-[var(--text-secondary)]"
+                >
                   收件人 PTT ID
                 </label>
                 <input
+                  id="mail-compose-to"
                   type="text"
                   autoCapitalize="none"
                   autoCorrect="off"
@@ -192,10 +196,14 @@ export function MailComposeSheet({
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+                <label
+                  htmlFor="mail-compose-subject"
+                  className="mb-1 block text-xs font-medium text-[var(--text-secondary)]"
+                >
                   主旨
                 </label>
                 <input
+                  id="mail-compose-subject"
                   type="text"
                   value={composeSubject}
                   onChange={(e) => handleComposeSubjectChange(e.target.value)}
@@ -206,10 +214,14 @@ export function MailComposeSheet({
               </div>
 
               <div className="flex flex-1 flex-col">
-                <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+                <label
+                  htmlFor="mail-compose-body"
+                  className="mb-1 block text-xs font-medium text-[var(--text-secondary)]"
+                >
                   內容
                 </label>
                 <textarea
+                  id="mail-compose-body"
                   rows={6}
                   value={composeBody}
                   onChange={(e) => handleComposeBodyChange(e.target.value)}

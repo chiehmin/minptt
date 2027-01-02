@@ -560,6 +560,7 @@ export const PushRow = React.memo(function PushRow({
                   <textarea
                     ref={editInputRef}
                     data-testid={`edit-comment-input-${p.floor}`}
+                    aria-label="編輯留言內容"
                     value={editText}
                     onChange={(e) => setEditText(e.target.value)}
                     onKeyDown={(e) => {

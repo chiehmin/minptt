@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import {
   Ban,
   Bell,
@@ -30,6 +31,7 @@ import type {
   PushItem,
   VoteDetailItem,
 } from '../../../shared/types';
+import { useFocusTrap } from '../../hooks/useFocusTrap';
 import type { useSheetSwipeDismiss } from '../../hooks/useSheetSwipeDismiss';
 import { isDemoMode } from '../../lib/demoMode';
 import type { ReportContentTarget } from '../../lib/legalLinks';
@@ -140,6 +142,8 @@ export function ArticleMoreSheet({
   onConfirmDeleteArticle,
   onNotify,
 }: ArticleMoreSheetProps) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(dialogRef, true);
   const isPopover = anchor !== 'bottom';
   const moreItemDensity = isPopover
     ? 'min-h-[2.375rem] gap-2.5 py-2 text-xs'
@@ -148,11 +152,13 @@ export function ArticleMoreSheet({
 
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       role="dialog"
       aria-modal="true"
       aria-label="文章更多功能"
       data-anchor={anchor}
-      className={`fixed inset-x-0 top-0 keyboard-inset-overlay z-50 flex ${
+      className={`fixed inset-x-0 top-0 keyboard-inset-overlay z-50 flex focus:outline-none ${
         anchor === 'bottom'
           ? 'pt-safe pl-safe pr-safe items-end justify-center'
           : 'items-start justify-end pt-[calc(max(env(safe-area-inset-top,0px),var(--ios-duo-top-clearance,0px))+3.5rem)] pr-[calc(env(safe-area-inset-right,0px)+0.75rem)] pl-[max(0.75rem,env(safe-area-inset-left,0px))] pb-[max(0.75rem,var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))]'
@@ -1209,6 +1215,7 @@ export function ManualCopySheet({ text, onClose }: ManualCopySheetProps) {
       </p>
       <textarea
         readOnly
+        aria-label="手動複製文字內容"
         rows={Math.min(8, Math.max(3, text.split('\n').length + 1))}
         value={text}
         onFocus={(e) => e.currentTarget.select()}

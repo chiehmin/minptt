@@ -114,6 +114,7 @@ export function ArticleSearchBar({
               ref={inputRef}
               type="text"
               data-testid="reader-search-input"
+              aria-label={mode === 'user' ? '搜尋推文 ID' : '搜尋文章正文與推文'}
               enterKeyHint="search"
               autoComplete="off"
               autoCorrect="off"

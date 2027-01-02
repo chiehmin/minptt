@@ -27,7 +27,7 @@ import {
 } from '../UI/BottomSheet';
 import { resolveBbsAccountState } from '../../lib/bbsAccountState';
 import { useSheetSwipeDismiss } from '../../hooks/useSheetSwipeDismiss';
-import { useBackHandler } from '../../lib/backButton';
+import { BACK_LAYER, useBackHandler } from '../../lib/backButton';
 import { getNativePlatform, isNativeApp, openExternalUrl } from '../../native/pttNative';
 import { PRIVACY_POLICY_URL, TERMS_OF_USE_URL } from '../../lib/legalLinks';
 import { safeStorageGet, safeStorageSet } from '../../lib/safeStorage';
@@ -211,10 +211,14 @@ export function LoginModal({ open, onClose, initialMode = 'default' }: LoginModa
     onClose,
   });
 
-  useBackHandler(open, () => {
-    if (!isBusy) onClose();
-    return true;
-  });
+  useBackHandler(
+    open,
+    () => {
+      if (!isBusy) onClose();
+      return true;
+    },
+    BACK_LAYER.MODAL,
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -636,10 +640,14 @@ export function LoginModal({ open, onClose, initialMode = 'default' }: LoginModa
             </div>
           ) : bbs.status === 'needs_2fa' ? (
             <form onSubmit={handleSubmit2fa} className="space-y-3">
-              <label className="block text-xs font-medium text-[var(--text-secondary)]">
+              <label
+                htmlFor="ptt-login-2fa"
+                className="block text-xs font-medium text-[var(--text-secondary)]"
+              >
                 請輸入 PTT 兩步驟驗證碼 (6 位數字)
               </label>
               <input
+                id="ptt-login-2fa"
                 type="text"
                 inputMode="numeric"
                 value={twoFaCode}
@@ -973,10 +981,14 @@ export function LoginModal({ open, onClose, initialMode = 'default' }: LoginModa
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+                  <label
+                    htmlFor="ptt-login-username"
+                    className="mb-1 block text-xs font-medium text-[var(--text-secondary)]"
+                  >
                     PTT 帳號 (ID)
                   </label>
                   <input
+                    id="ptt-login-username"
                     type="text"
                     autoComplete="username"
                     autoCapitalize="none"
@@ -990,12 +1002,16 @@ export function LoginModal({ open, onClose, initialMode = 'default' }: LoginModa
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+                  <label
+                    htmlFor="ptt-login-password"
+                    className="mb-1 block text-xs font-medium text-[var(--text-secondary)]"
+                  >
                     密碼
                   </label>
                   <div className="relative">
                     <KeyRound className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-muted)]" />
                     <input
+                      id="ptt-login-password"
                       type={showPassword ? 'text' : 'password'}
                       autoComplete="current-password"
                       autoCapitalize="none"

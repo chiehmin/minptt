@@ -1,6 +1,7 @@
 import React, {
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -45,7 +46,7 @@ import { getDirectoryBoard, searchAllBoards } from '../../data/pttBoardDirectory
 import { isDemoMode } from '../../lib/demoMode';
 import { formatPttArticleDateOnly } from '../../lib/formatArticleMeta';
 import { getNativePlatform } from '../../native/pttNative';
-import { useBackHandler } from '../../lib/backButton';
+import { BACK_LAYER, useBackHandler } from '../../lib/backButton';
 import {
   clearCssAnimation,
   replayCssAnimation,
@@ -192,6 +193,26 @@ export const BoardsPanel = React.memo(function BoardsPanel({
     [onTabChange],
   );
   const tabIndex = Math.max(0, BOARD_TABS.indexOf(tab));
+  const tabsBaseId = useId();
+  const tabPanelId = `${tabsBaseId}-panel`;
+  const getTabId = (id: BoardTab) => `${tabsBaseId}-tab-${id}`;
+  const handleTabListKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLDivElement>) => {
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
+      const count = BOARD_TABS.length;
+      let nextIdx: number | null = null;
+      if (e.key === 'ArrowRight') nextIdx = (tabIndex + 1) % count;
+      else if (e.key === 'ArrowLeft') nextIdx = (tabIndex - 1 + count) % count;
+      else if (e.key === 'Home') nextIdx = 0;
+      else if (e.key === 'End') nextIdx = count - 1;
+      if (nextIdx === null) return;
+      e.preventDefault();
+      const nextTab = BOARD_TABS[nextIdx];
+      setTab(nextTab);
+      document.getElementById(`${tabsBaseId}-tab-${nextTab}`)?.focus();
+    },
+    [tabIndex, setTab, tabsBaseId],
+  );
 
   const [filter, setFilter] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
@@ -1008,17 +1029,25 @@ export const BoardsPanel = React.memo(function BoardsPanel({
 
   // Android hardware / gesture Back button LIFO handlers:
   // Action Sheets dismiss before Batch-Reorder / Multi-Select; those exit before leaving panel.
-  useBackHandler(isVisible && batchReorderMode, () => {
-    cancelAllDrag();
-    setBatchReorderMode(false);
-  });
-  useBackHandler(isVisible && savedArticleSelectActive, () => {
-    if (confirmBatchDelete) {
-      setConfirmBatchDelete(false);
-      return;
-    }
-    exitSavedArticleSelect();
-  });
+  useBackHandler(
+    isVisible && batchReorderMode,
+    () => {
+      cancelAllDrag();
+      setBatchReorderMode(false);
+    },
+    BACK_LAYER.MODE,
+  );
+  useBackHandler(
+    isVisible && savedArticleSelectActive,
+    () => {
+      if (confirmBatchDelete) {
+        setConfirmBatchDelete(false);
+        return;
+      }
+      exitSavedArticleSelect();
+    },
+    BACK_LAYER.MODE,
+  );
   useBackHandler(isVisible && actionSheetBoard !== null, () => {
     setActionSheetBoard(null);
   });
@@ -1333,9 +1362,13 @@ export const BoardsPanel = React.memo(function BoardsPanel({
   }, [isClsBrowserActive, hasCurrentClsCached, currentClsId, loadBoardClass]);
 
   const canPopCls = isClsBrowserActive && clsPath.length > 1;
-  useBackHandler(canPopCls, () => {
-    handleNavigateBreadcrumb(clsPath.length - 2);
-  });
+  useBackHandler(
+    canPopCls,
+    () => {
+      handleNavigateBreadcrumb(clsPath.length - 2);
+    },
+    BACK_LAYER.VIEW,
+  );
 
   const handleRetryBoardClass = useCallback(() => {
     void loadBoardClass(currentClsId, true);
@@ -1926,7 +1959,12 @@ export const BoardsPanel = React.memo(function BoardsPanel({
 
         {/* Segmented Tabs */}
         <div className="px-3 pt-2.5">
-          <div className="relative grid grid-cols-5 rounded-xl bg-[var(--bg-segment-track)] p-1 text-xs font-medium @max-[21rem]:text-[0.6875rem]">
+          <div
+            role="tablist"
+            aria-label="看板分頁"
+            onKeyDown={handleTabListKeyDown}
+            className="relative grid grid-cols-5 rounded-xl bg-[var(--bg-segment-track)] p-1 text-xs font-medium @max-[21rem]:text-[0.6875rem]"
+          >
             <span
               aria-hidden="true"
               className="segment-active minptt-segment-indicator pointer-events-none absolute inset-y-1 left-1 w-[calc((100%-0.5rem)/5)] rounded-lg bg-[var(--bg-segment-active)] shadow-xs"
@@ -1936,6 +1974,11 @@ export const BoardsPanel = React.memo(function BoardsPanel({
             />
             <button
               type="button"
+              id={getTabId('favorites')}
+              role="tab"
+              aria-selected={tab === 'favorites'}
+              aria-controls={tabPanelId}
+              tabIndex={tab === 'favorites' ? 0 : -1}
               onClick={() => setTab('favorites')}
               className={`relative z-10 flex min-h-[2rem] items-center justify-center gap-1 whitespace-nowrap rounded-lg px-0.5 py-1.5 transition-colors @max-[22rem]:gap-0.5 ${
                 tab === 'favorites'
@@ -1948,6 +1991,11 @@ export const BoardsPanel = React.memo(function BoardsPanel({
             </button>
             <button
               type="button"
+              id={getTabId('hot')}
+              role="tab"
+              aria-selected={tab === 'hot'}
+              aria-controls={tabPanelId}
+              tabIndex={tab === 'hot' ? 0 : -1}
               onClick={() => setTab('hot')}
               className={`relative z-10 flex min-h-[2rem] items-center justify-center gap-1 whitespace-nowrap rounded-lg px-0.5 py-1.5 transition-colors @max-[22rem]:gap-0.5 ${
                 tab === 'hot'
@@ -1960,6 +2008,11 @@ export const BoardsPanel = React.memo(function BoardsPanel({
             </button>
             <button
               type="button"
+              id={getTabId('cls')}
+              role="tab"
+              aria-selected={tab === 'cls'}
+              aria-controls={tabPanelId}
+              tabIndex={tab === 'cls' ? 0 : -1}
               data-testid="boards-tab-cls"
               onClick={() => {
                 if (tab === 'cls' && clsPath.length > 1) {
@@ -1979,6 +2032,11 @@ export const BoardsPanel = React.memo(function BoardsPanel({
             </button>
             <button
               type="button"
+              id={getTabId('bookmarks')}
+              role="tab"
+              aria-selected={tab === 'bookmarks'}
+              aria-controls={tabPanelId}
+              tabIndex={tab === 'bookmarks' ? 0 : -1}
               data-testid="boards-tab-bookmarks"
               onClick={() => setTab('bookmarks')}
               className={`relative z-10 flex min-h-[2rem] items-center justify-center gap-1 whitespace-nowrap rounded-lg px-0.5 py-1.5 transition-colors @max-[22rem]:gap-0.5 ${
@@ -1992,6 +2050,11 @@ export const BoardsPanel = React.memo(function BoardsPanel({
             </button>
             <button
               type="button"
+              id={getTabId('history')}
+              role="tab"
+              aria-selected={tab === 'history'}
+              aria-controls={tabPanelId}
+              tabIndex={tab === 'history' ? 0 : -1}
               data-testid="boards-tab-history"
               onClick={() => setTab('history')}
               className={`relative z-10 flex min-h-[2rem] items-center justify-center gap-1 whitespace-nowrap rounded-lg px-0.5 py-1.5 transition-colors @max-[22rem]:gap-0.5 ${
@@ -2022,6 +2085,13 @@ export const BoardsPanel = React.memo(function BoardsPanel({
               <input
                 ref={searchInputRef}
                 type="text"
+                aria-label={
+                  tab === 'bookmarks'
+                    ? '篩選收藏文章或貼上文章代碼'
+                    : tab === 'history'
+                      ? '篩選瀏覽紀錄或貼上文章代碼'
+                      : '搜尋全站看板或貼上文章代碼'
+                }
                 value={filter}
                 onChange={(e) => setFilter(e.target.value)}
                 onFocus={() => setSearchFocused(true)}
@@ -2192,6 +2262,9 @@ export const BoardsPanel = React.memo(function BoardsPanel({
       {/* List Content */}
       <div
         ref={setListScrollEl}
+        id={tabPanelId}
+        role="tabpanel"
+        aria-labelledby={getTabId(tab)}
         data-testid="boards-list-scroll"
         onScroll={(e) => {
           if (!isVisibleRef.current) return;

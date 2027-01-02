@@ -1,6 +1,7 @@
 import { useEffect, type RefObject } from 'react';
 import type { ArticleSummary } from '../../shared/types';
 import type { SelectedArticleRef } from './appOptimistic';
+import { getScrollBehavior } from '../lib/motion';
 import type { NavSection } from './appRouting';
 
 export interface UseGlobalKeyboardShortcutsOptions {
@@ -138,7 +139,7 @@ export function useGlobalKeyboardShortcuts({
         }
       } else if (e.key === 'g') {
         if (showArticleReader) {
-          document.getElementById('minptt-pushes')?.scrollIntoView({ behavior: 'smooth' });
+          document.getElementById('minptt-pushes')?.scrollIntoView({ behavior: getScrollBehavior() });
         }
       }
     };

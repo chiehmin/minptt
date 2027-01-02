@@ -17,7 +17,7 @@ import {
   SHEET_FLUSH_BODY_CLASS,
   SHEET_FLUSH_HEADER_CLASS,
 } from '../UI/BottomSheet';
-import { useBackHandler } from '../../lib/backButton';
+import { BACK_LAYER, useBackHandler } from '../../lib/backButton';
 import { copyTextNative, openExternalUrl } from '../../native/pttNative';
 import {
   buildReportCopyText,
@@ -76,10 +76,14 @@ export function ReportContentModal({
     onClose,
   });
 
-  useBackHandler(open, () => {
-    onClose();
-    return true;
-  });
+  useBackHandler(
+    open,
+    () => {
+      onClose();
+      return true;
+    },
+    BACK_LAYER.MODAL,
+  );
 
   useEffect(() => {
     if (!open) return;

@@ -396,6 +396,40 @@
       -webkit-user-select: none;
       user-select: none;
     }
+
+    /* Prevent iOS/iPadOS Safari Web auto-zoom when focusing sub-16px inputs (e.g. iPad 17.5px
+       root * 0.875rem = 15.3px, or sm:text-xs = 13.1px). Native iOS already locks zoom at 1.0x
+       in AppBridgeViewController, and Android/desktop browsers do not auto-zoom on focus.
+       Using max(16px, <rem>) per sub-16px utility preserves already >= 16px sizes on 18.5px iPhone
+       roots and leaves larger utilities (e.g. text-lg) untouched. */
+    html[data-platform="ios"]:not([data-native-keyboard="ios"])
+      :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="hidden"]), textarea, select).text-xs {
+      font-size: max(16px, 0.75rem);
+    }
+    html[data-platform="ios"]:not([data-native-keyboard="ios"])
+      :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="hidden"]), textarea, select):is(.text-sm, .text-\[0\.875rem\]) {
+      font-size: max(16px, 0.875rem);
+    }
+    html[data-platform="ios"]:not([data-native-keyboard="ios"])
+      :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="hidden"]), textarea, select).text-\[0\.9375rem\] {
+      font-size: max(16px, 0.9375rem);
+    }
+    @media (min-width: 40rem) {
+      html[data-platform="ios"]:not([data-native-keyboard="ios"])
+        :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="hidden"]), textarea, select).sm\:text-xs {
+        font-size: max(16px, 0.75rem);
+      }
+      html[data-platform="ios"]:not([data-native-keyboard="ios"])
+        :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="hidden"]), textarea, select).sm\:text-sm {
+        font-size: max(16px, 0.875rem);
+      }
+    }
+    @container reader (min-width: 30rem) {
+      html[data-platform="ios"]:not([data-native-keyboard="ios"])
+        :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="hidden"]), textarea, select).\@\[30rem\]\/reader\:text-sm {
+        font-size: max(16px, 0.875rem);
+      }
+    }
   }
 
   /* While a modal BottomSheet is open, lock selection on the entire non-editable document so

@@ -73,8 +73,8 @@ import { pttBbsSession } from '../../backend';
 import { isDemoMode } from '../../lib/demoMode';
 import { copyTextNative, openExternalUrl, shareArticleNative } from '../../native/pttNative';
 import { parsePttDeepLinkUrl } from '../../app/appRouting';
-import { useBackHandler } from '../../lib/backButton';
-import { prefersReducedMotion, triggerIconPop } from '../../lib/motion';
+import { BACK_LAYER, useBackHandler } from '../../lib/backButton';
+import { getScrollBehavior, prefersReducedMotion, triggerIconPop } from '../../lib/motion';
 import { formatPttArticleDate, parsePttAuthorDisplay } from '../../lib/formatArticleMeta';
 import { LoadingProgressBar, ProgressiveLoadingCard } from '../Layout/LoadingState';
 import {
@@ -86,6 +86,7 @@ import { ImageExpandObserverContext, ImageLightbox, ScrollAnchorContext } from '
 import { ReportContentModal } from '../Moderation/ReportContentModal';
 import type { ReportContentTarget } from '../../lib/legalLinks';
 import { PUSH_LONG_PRESS_GHOST_CLICK_MS } from './usePushRowLongPress';
+import { blurActiveEditableOnCoarsePointer } from '../../hooks/useFocusTrap';
 import { clearWindowSelection, useGhostClickGuard } from '../../hooks/useGhostClickGuard';
 import {
   isScrolledNearBottom,
@@ -1076,13 +1077,15 @@ export const ArticleReader = React.memo(function ArticleReader({
               hasReachedBottom = true;
             }
           } else if (grew) {
-            programmaticScrollUntilRef.current = Date.now() + PROGRAMMATIC_SCROLL_GUARD_MS;
+            const behavior = getScrollBehavior();
+            programmaticScrollUntilRef.current =
+              behavior === 'auto' ? 0 : Date.now() + PROGRAMMATIC_SCROLL_GUARD_MS;
             if (opts?.markLiveProgrammatic) {
               programmaticLiveScrollUntilRef.current =
                 Date.now() + LIVE_PROGRAMMATIC_SCROLL_WINDOW_MS;
             }
             if (typeof scroller.scrollTo === 'function') {
-              scroller.scrollTo({ top: nextSh, behavior: 'smooth' });
+              scroller.scrollTo({ top: nextSh, behavior });
             } else {
               scroller.scrollTop = nextMaxTop;
             }
@@ -1134,9 +1137,10 @@ export const ArticleReader = React.memo(function ArticleReader({
             const targetHeight = scroller.scrollHeight;
             const useInstant = Boolean(
               opts?.forceInstant ||
+                prefersReducedMotion() ||
                 (opts?.allowInstant && shouldUseInstantJump(scroller, targetHeight)),
             );
-            const behavior: ScrollBehavior = useInstant ? 'auto' : 'smooth';
+            const behavior: ScrollBehavior = getScrollBehavior(useInstant);
             if (opts?.markLiveProgrammatic) {
               programmaticLiveScrollUntilRef.current =
                 Date.now() + LIVE_PROGRAMMATIC_SCROLL_WINDOW_MS;
@@ -1813,11 +1817,15 @@ export const ArticleReader = React.memo(function ArticleReader({
     }
   }, [canSearchArticle]);
 
-  // Android back-button overlays in priority order (LIFO: lightbox > sheet > menus > user filter > user highlight),
+  // Android back-button overlays in priority order (LIGHTBOX > MODAL > SHEET > MODE),
   // strictly gated on `isVisible` so a CSS-hidden reader never swallows Back presses.
-  useBackHandler(isVisible && floorPreview !== null, () => {
-    setFloorPreview(null);
-  });
+  useBackHandler(
+    isVisible && floorPreview !== null,
+    () => {
+      setFloorPreview(null);
+    },
+    BACK_LAYER.SHEET,
+  );
   useBackHandler(
     isVisible &&
       highlightUserId !== null &&
@@ -1831,6 +1839,7 @@ export const ArticleReader = React.memo(function ArticleReader({
       setHighlightUserId(null);
       setHighlightCursor(0);
     },
+    BACK_LAYER.MODE,
   );
   useBackHandler(
     isVisible &&
@@ -1842,34 +1851,63 @@ export const ArticleReader = React.memo(function ArticleReader({
       setFilterUserId(null);
       setFilterIp(null);
     },
+    BACK_LAYER.MODE,
   );
-  useBackHandler(isVisible && readerSearchOpen, closeReaderSearch);
-  useBackHandler(isVisible && threadNav.showThreadSheet, threadNav.closeThreadSheet);
-  useBackHandler(isVisible && showAuthorMenu, () => {
-    setShowAuthorMenu(false);
-  });
-  useBackHandler(isVisible && showRatingDetails, () => {
-    setShowRatingDetails(false);
-  });
-  useBackHandler(isVisible && showMoreMenu, () => {
-    if (deletingArticle) return;
-    if (confirmDeleteArticle) {
-      setConfirmDeleteArticle(false);
-      setDeleteArticleError(null);
-    } else {
-      setShowMoreMenu(false);
-      setDeleteArticleError(null);
-    }
-  });
-  useBackHandler(isVisible && pushUserSheet !== null, () => {
-    setPushUserSheet(null);
-  });
-  useBackHandler(isVisible && lightboxIdx !== null, () => {
-    setLightboxIdx(null);
-  });
-  useBackHandler(isVisible && copyFallbackText !== null, () => {
-    setCopyFallbackText(null);
-  });
+  useBackHandler(isVisible && readerSearchOpen, closeReaderSearch, BACK_LAYER.MODE);
+  useBackHandler(
+    isVisible && !requiresOver18 && !isCurrentArticleHidden && threadNav.showThreadSheet,
+    threadNav.closeThreadSheet,
+    BACK_LAYER.SHEET,
+  );
+  useBackHandler(
+    isVisible && showAuthorMenu,
+    () => {
+      setShowAuthorMenu(false);
+    },
+    BACK_LAYER.SHEET,
+  );
+  useBackHandler(
+    isVisible && showRatingDetails,
+    () => {
+      setShowRatingDetails(false);
+    },
+    BACK_LAYER.SHEET,
+  );
+  useBackHandler(
+    isVisible && showMoreMenu,
+    () => {
+      if (deletingArticle) return;
+      if (confirmDeleteArticle) {
+        setConfirmDeleteArticle(false);
+        setDeleteArticleError(null);
+      } else {
+        setShowMoreMenu(false);
+        setDeleteArticleError(null);
+      }
+    },
+    BACK_LAYER.SHEET,
+  );
+  useBackHandler(
+    isVisible && pushUserSheet !== null,
+    () => {
+      setPushUserSheet(null);
+    },
+    BACK_LAYER.SHEET,
+  );
+  useBackHandler(
+    isVisible && lightboxIdx !== null,
+    () => {
+      setLightboxIdx(null);
+    },
+    BACK_LAYER.LIGHTBOX,
+  );
+  useBackHandler(
+    isVisible && copyFallbackText !== null,
+    () => {
+      setCopyFallbackText(null);
+    },
+    BACK_LAYER.MODAL,
+  );
 
   useEffect(() => {
     if (!isVisible) {
@@ -2890,7 +2928,7 @@ export const ArticleReader = React.memo(function ArticleReader({
       if (!needsExpansion) {
         const el = findEl();
         if (el) {
-          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          el.scrollIntoView({ behavior: getScrollBehavior(), block: 'center' });
           return;
         }
       }
@@ -2900,13 +2938,13 @@ export const ArticleReader = React.memo(function ArticleReader({
         if (!mountedRef.current || trackedArticleKeyRef.current !== expectedKey) return;
         const el = findEl();
         if (el) {
-          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          el.scrollIntoView({ behavior: getScrollBehavior(), block: 'center' });
           return;
         }
         highlightScrollRafRef.current = requestAnimationFrame(() => {
           highlightScrollRafRef.current = null;
           if (!mountedRef.current || trackedArticleKeyRef.current !== expectedKey) return;
-          findEl()?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          findEl()?.scrollIntoView({ behavior: getScrollBehavior(), block: 'center' });
         });
       });
     },
@@ -3098,7 +3136,7 @@ export const ArticleReader = React.memo(function ArticleReader({
       const scrollNow = (el: HTMLElement) => {
         if (typeof el.scrollIntoView === 'function') {
           el.scrollIntoView({
-            behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+            behavior: getScrollBehavior(),
             block: 'center',
           });
         }
@@ -3646,7 +3684,7 @@ export const ArticleReader = React.memo(function ArticleReader({
         align: 'center',
         maxSettleMs: 1200,
         immediateIfPresent: !needsFilterReset && !needsLimitExpansion,
-        fallbackScrollIntoView: { behavior: 'smooth', block: 'center' },
+        fallbackScrollIntoView: { behavior: getScrollBehavior(), block: 'center' },
       });
     },
     [clearReaderSearchFilterOwnership, clearScrollToBottomTimers, notifyReader, scrollToAnchoredElement],
@@ -4256,9 +4294,7 @@ export const ArticleReader = React.memo(function ArticleReader({
       if (showMoreMenu) {
         closeMoreMenu();
       } else {
-        if (document.activeElement instanceof HTMLElement) {
-          document.activeElement.blur();
-        }
+        blurActiveEditableOnCoarsePointer();
         setConfirmDeleteArticle(false);
         setDeleteArticleError(null);
         setMoreMenuAnchor(anchor);
@@ -4290,11 +4326,11 @@ export const ArticleReader = React.memo(function ArticleReader({
       programmaticLiveScrollUntilRef.current = 0;
     }
     if (!scrollEl) return;
-    const useInstant = shouldUseInstantJump(scrollEl, 0);
+    const useInstant = shouldUseInstantJump(scrollEl, 0) || prefersReducedMotion();
     programmaticScrollUntilRef.current = useInstant
       ? 0
       : Date.now() + PROGRAMMATIC_SCROLL_GUARD_MS;
-    scrollEl.scrollTo({ top: 0, behavior: useInstant ? 'auto' : 'smooth' });
+    scrollEl.scrollTo({ top: 0, behavior: getScrollBehavior(useInstant) });
   }, [cancelActiveScrollAnchor, clearScrollToBottomTimers, scrollEl]);
 
   const handleScrollToPushes = useCallback(() => {
@@ -4325,9 +4361,11 @@ export const ArticleReader = React.memo(function ArticleReader({
         });
         return;
       }
-      programmaticScrollUntilRef.current = Date.now() + PROGRAMMATIC_SCROLL_GUARD_MS;
+      const behavior = getScrollBehavior();
+      programmaticScrollUntilRef.current =
+        behavior === 'auto' ? 0 : Date.now() + PROGRAMMATIC_SCROLL_GUARD_MS;
     }
-    pushEl.scrollIntoView({ behavior: 'smooth' });
+    pushEl.scrollIntoView({ behavior: getScrollBehavior() });
   }, [articleKey, cancelActiveScrollAnchor, clearScrollToBottomTimers, scrollToAnchoredElement]);
 
   const handleScrollToLatestPushes = useCallback(() => {

@@ -3,6 +3,12 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ErrorBoundary } from './ErrorBoundary';
+import {
+  BACK_LAYER,
+  clearAllBackHandlers,
+  dispatchBackButton,
+  registerBackHandler,
+} from '../../lib/backButton';
 import { FEEDBACK_FORM_URL } from '../../lib/legalLinks';
 import * as pttNative from '../../native/pttNative';
 
@@ -255,5 +261,63 @@ describe('ErrorBoundary', () => {
     expect(chunkView.container.querySelector('[data-testid="error-boundary-report-btn"]')).toBeNull();
     chunkView.unmount();
     openSpy.mockRestore();
+  });
+
+  it('traps Tab focus inside modal fallback, restores trigger on reset, and keeps back-handler order across inline onClose re-renders', () => {
+    clearAllBackHandlers();
+    const trigger = document.createElement('button');
+    document.body.appendChild(trigger);
+    trigger.focus();
+
+    const firstClose = vi.fn();
+    const secondClose = vi.fn();
+    const view = mount(
+      <ErrorBoundary variant="modal" resetKey="err-1" onClose={firstClose}>
+        <Boom shouldThrow={true} message="Modal crash" />
+      </ErrorBoundary>,
+    );
+
+    const dialog = view.container.querySelector<HTMLElement>('[role="dialog"][aria-modal="true"]')!;
+    const buttons = Array.from(dialog.querySelectorAll<HTMLButtonElement>('button'));
+    expect(buttons.length).toBeGreaterThanOrEqual(2);
+    expect(document.activeElement).toBe(dialog);
+
+    // Tab wraps within the modal fallback instead of escaping.
+    buttons[buttons.length - 1].focus();
+    const tabEv = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+    document.dispatchEvent(tabEv);
+    expect(tabEv.defaultPrevented).toBe(true);
+    expect(dialog.contains(document.activeElement)).toBe(true);
+
+    // Register a newer same-layer modal and re-render ErrorBoundary with a fresh inline onClose.
+    const newerModalClose = vi.fn(() => true);
+    const unregNewer = registerBackHandler(newerModalClose, BACK_LAYER.MODAL);
+    view.rerender(
+      <ErrorBoundary variant="modal" resetKey="err-1" onClose={secondClose}>
+        <Boom shouldThrow={true} message="Modal crash" />
+      </ErrorBoundary>,
+    );
+
+    expect(dispatchBackButton()).toBe(true);
+    expect(newerModalClose).toHaveBeenCalledTimes(1);
+    expect(secondClose).not.toHaveBeenCalled();
+
+    // Once the newer modal closes, Back invokes the latest onClose without re-registering.
+    unregNewer();
+    expect(dispatchBackButton()).toBe(true);
+    expect(secondClose).toHaveBeenCalledTimes(1);
+    expect(firstClose).not.toHaveBeenCalled();
+
+    // Resetting error detaches the focus trap and restores focus to trigger.
+    view.rerender(
+      <ErrorBoundary variant="modal" resetKey="ok-2" onClose={secondClose}>
+        <Boom shouldThrow={false} />
+      </ErrorBoundary>,
+    );
+    expect(document.activeElement).toBe(trigger);
+
+    view.unmount();
+    trigger.remove();
+    clearAllBackHandlers();
   });
 });

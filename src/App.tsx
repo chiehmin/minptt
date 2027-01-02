@@ -21,7 +21,12 @@ import {
 import { App as CapApp } from '@capacitor/app';
 import { isNativeApp, isPttWebUrl, PttNative } from './native/pttNative';
 import { dispatchBackButton } from './lib/backButton';
-import { clearCssAnimation, prefersReducedMotion, replayCssAnimation } from './lib/motion';
+import {
+  clearCssAnimation,
+  getScrollBehavior,
+  prefersReducedMotion,
+  replayCssAnimation,
+} from './lib/motion';
 import { trackHeartbeat } from './lib/analytics';
 import { pttBbsSession } from './backend';
 import {
@@ -4117,7 +4122,7 @@ function MinPttAppShell() {
               boardsScrollTopByTabRef.current[boardTab] = 0;
               boardsContainerRef.current
                 ?.querySelector('.overflow-y-auto')
-                ?.scrollTo({ top: 0, behavior: 'smooth' });
+                ?.scrollTo({ top: 0, behavior: getScrollBehavior() });
             }
           } else if (activeSection === 'boards' && wasCollapsed) {
             // Un-collapse back to the active drilled board instead of throwing away board context

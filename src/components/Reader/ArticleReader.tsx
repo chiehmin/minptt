@@ -50,7 +50,10 @@ import type {
 import { isValidArticleId } from '../../../shared/aid';
 import { getImageFallbackCandidates, isSameUserId } from '../../../shared/pttParserCore';
 import { invalidateArticleCache } from '../../api/pttApi';
-import { getDetailPushScoreBucket } from '../../store/appStorePersistence';
+import {
+  getDetailPushScoreBucket,
+  hasReliableDetailPushScore,
+} from '../../store/appStorePersistence';
 import {
   useAppModeration,
   useAppReadingState,
@@ -464,6 +467,7 @@ export const ArticleReader = React.memo(function ArticleReader({
     downvotes: number;
     score: number;
     myVote: 1 | -1 | 0;
+    countsKnown: boolean;
   } | null>(null);
   const [ratingBusy, setRatingBusy] = useState(false);
   const [ratingFeedback, setRatingFeedback] = useState<{
@@ -2235,7 +2239,10 @@ export const ArticleReader = React.memo(function ArticleReader({
       setLastReadFloor(article.board, article.id, maxFloor);
     }
     if (!article.requiresOver18) {
-      if (!(article.id.startsWith('optimistic-') && !isValidArticleId(article.id))) {
+      if (
+        hasReliableDetailPushScore(article) &&
+        !(article.id.startsWith('optimistic-') && !isValidArticleId(article.id))
+      ) {
         setLastReadPushScore(article.board, article.id, getDetailPushScoreBucket(article));
       }
       trackedThreadsStore.syncOpenedArticle(trackedOwnerKey, article);
@@ -4539,6 +4546,11 @@ export const ArticleReader = React.memo(function ArticleReader({
     const reqUserLower = signedInUserLower;
     const rateSeq = ++rateReqSeqRef.current;
     const prevRating = activeRating;
+    const hasKnownRatingCounts = Boolean(
+      ratingOverride && ratingOverride.articleKey === reqKey
+        ? ratingOverride.countsKnown
+        : hasReliableDetailPushScore(article),
+    );
     setRatingBusy(true);
     try {
       const res = await pttBbsSession.rateArticle(article.board, article.aid, targetVote);
@@ -4577,6 +4589,13 @@ export const ArticleReader = React.memo(function ArticleReader({
       }
       if (!alreadyRatedNoChange) {
         invalidateArticleCache?.(article.board, article.id);
+        if (
+          hasKnownRatingCounts &&
+          isNestMode &&
+          !(article.id.startsWith('optimistic-') && !isValidArticleId(article.id))
+        ) {
+          setLastReadPushScore(article.board, article.id, nextUpvotes - nextDownvotes);
+        }
       }
       onRatingChangedRef.current?.(article.board, article.id, res.vote, reqUserLower);
       setRatingOverride({
@@ -4585,6 +4604,7 @@ export const ArticleReader = React.memo(function ArticleReader({
         downvotes: nextDownvotes,
         score: alreadyRatedNoChange ? prevRating.score : nextUpvotes - nextDownvotes,
         myVote: res.vote,
+        countsKnown: hasKnownRatingCounts,
       });
       showRatingFeedbackMessage(
         'ok',
@@ -4671,6 +4691,13 @@ export const ArticleReader = React.memo(function ArticleReader({
       if (explicitVote !== undefined) {
         onRatingChangedRef.current?.(reqBoard, reqArticleId, explicitVote, reqUserLower);
       }
+      if (
+        details.summary &&
+        articleRef.current?.commentMode === 'nest' &&
+        !(reqArticleId.startsWith('optimistic-') && !isValidArticleId(reqArticleId))
+      ) {
+        setLastReadPushScore(reqBoard, reqArticleId, details.summary.score);
+      }
       if (details.summary || explicitVote !== undefined) {
         setRatingOverride((prev) => {
           const fallbackRating = articleRef.current?.rating;
@@ -4686,6 +4713,12 @@ export const ArticleReader = React.memo(function ArticleReader({
             downvotes: details.summary ? details.summary.downvotes : baseDown,
             score: details.summary ? details.summary.score : baseScore,
             myVote: explicitVote ?? baseVote,
+            countsKnown: Boolean(
+              details.summary ||
+                (prevSame
+                  ? prevSame.countsKnown
+                  : articleRef.current && hasReliableDetailPushScore(articleRef.current)),
+            ),
           };
         });
       }

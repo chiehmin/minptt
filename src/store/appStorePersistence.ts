@@ -57,6 +57,16 @@ export function normalizePushScoreBucket(score: number): number {
 }
 
 /**
+ * Returns `false` when an `ArticleDetail` cannot reliably represent the list's `.nrec` baseline
+ * (e.g. oversized post truncated by `www.ptt.cc`, or a `CONFIG_NEST` post missing `#article-rating`).
+ */
+export function hasReliableDetailPushScore(
+  detail: Pick<ArticleDetail, 'commentMode' | 'rating' | 'truncatedWarning'>,
+): boolean {
+  return !detail.truncatedWarning && !(detail.commentMode === 'nest' && !detail.rating);
+}
+
+/**
  * Extracts the `.nrec`-comparable push-score bucket from a parsed `ArticleDetail`.
  * Uses `rating.score` on `CONFIG_NEST` articles (mirroring `isArticleLikelyStale`).
  */
@@ -117,7 +127,13 @@ export function formatArticleNewPushBadge(opts: {
 
   let nrecDelta = 0;
   let nrecOverflow = false;
-  if (typeof seenPushScore === 'number' && Number.isFinite(seenPushScore)) {
+  let minNrecDelta = 0;
+  if (
+    typeof currentPushScore === 'number' &&
+    Number.isFinite(currentPushScore) &&
+    typeof seenPushScore === 'number' &&
+    Number.isFinite(seenPushScore)
+  ) {
     const cur = normalizePushScoreBucket(currentPushScore);
     const seen = normalizePushScoreBucket(seenPushScore);
     if (cur > seen) {
@@ -125,19 +141,34 @@ export function formatArticleNewPushBadge(opts: {
         nrecDelta = cur - seen;
       } else {
         // Climbed into `爆` (>=100) or out of a coarse 10-wide `X1..XX` bucket.
+        // Compute the guaranteed lower bound across bucket intervals: `seen` is its bucket max,
+        // while `cur`'s bucket min is `100` (`爆`), `cur` (`1..99`), or `cur - 9` (`-9..0` & `X1..X9`).
+        const curMin = cur === 100 ? 100 : cur > 0 ? cur : cur - 9;
+        minNrecDelta = Math.max(1, curMin - seen);
         nrecOverflow = true;
       }
     }
   }
 
+  if (nrecOverflow) {
+    if (tracked >= minNrecDelta) {
+      return tracked > 99 ? '+99+' : `+${tracked}`;
+    }
+    return '新推';
+  }
   const exactCount = Math.max(tracked, nrecDelta);
   if (exactCount > 0) {
     return exactCount > 99 ? '+99+' : `+${exactCount}`;
   }
-  if (nrecOverflow) {
-    return '新推';
-  }
   return undefined;
+}
+
+/** Formats natural Traditional Chinese screen-reader wording for a `+N` / `+99+` / `新推` pill. */
+export function formatArticleNewPushSrLabel(badge: string): string {
+  if (badge === '新推') return '有新推文';
+  if (badge === '+99+') return '有超過 99 則新推文';
+  if (badge.startsWith('+')) return `有 ${badge.slice(1)} 則新推文`;
+  return `有新推文 ${badge}`;
 }
 
 export function normalizeFloorMap(raw: unknown, into: Record<string, number>): void {

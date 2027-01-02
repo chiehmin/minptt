@@ -2463,9 +2463,10 @@ describe('Inline Header Reading Mode <-> Board Mode Toggle', () => {
 
     const view = renderReader({ article, onRefresh, refreshResetSeq: 0 });
 
-    // #81: single slightly-tighter spacing (py-1.5, not py-2.5).
+    // Balanced unified push spacing (Option A: py-2, pt-1.5, mt-1; neither py-1.5 nor py-2.5).
     const floor1 = view.container.querySelector<HTMLElement>('#minptt-floor-1')!;
-    expect(floor1.className).toContain('py-1.5');
+    expect(floor1.className).toContain('py-2');
+    expect(floor1.className).not.toContain('py-1.5');
     expect(floor1.className).not.toContain('py-2.5');
 
     // #79: non-blocking blocked-board banner with unblock button.

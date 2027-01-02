@@ -94,8 +94,9 @@ export function shouldSkipDynamicCategoryBoard(articles) {
   return total >= 4 && slashCount / total > 0.4;
 }
 
-export function extractBoardCategorySeeds(articles, limit = MAX_CATEGORIES_PER_BOARD) {
+export function extractBoardCategorySeeds(articles, limit = MAX_CATEGORIES_PER_BOARD, boardName = '') {
   if (shouldSkipDynamicCategoryBoard(articles)) return [];
+  const boardLower = String(boardName || '').trim().toLowerCase();
   const countsByLower = new Map();
   for (const a of articles) {
     if (a?.isDeleted || typeof a?.category !== 'string') continue;
@@ -107,6 +108,7 @@ export function extractBoardCategorySeeds(articles, limit = MAX_CATEGORIES_PER_B
       cat.includes('/') ||
       cat.includes('[') ||
       cat.includes(']') ||
+      (boardLower && lower === boardLower) ||
       EXCLUDED_SEED_CATEGORIES.has(cat) ||
       FORBIDDEN_KEYS.has(lower)
     ) {
@@ -313,7 +315,7 @@ async function main() {
           opts.pages,
           opts.delayMs,
         );
-        const cats = extractBoardCategorySeeds(articles, MAX_CATEGORIES_PER_BOARD);
+        const cats = extractBoardCategorySeeds(articles, MAX_CATEGORIES_PER_BOARD, item.board);
         if (cats.length > 0) {
           results.set(key, { board: item.board, categories: cats, hotRank: item.hotRank });
         }

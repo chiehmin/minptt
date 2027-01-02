@@ -73,6 +73,7 @@ vi.mock('../../native/pttNative', async () => {
   };
 });
 
+import { getBoardCategorySeed } from '../../data/pttBoardCategorySeeds';
 import { AppStoreProvider } from '../../store/useAppStore';
 import { ArticleList } from './ArticleList';
 import { ErrorBoundary } from '../Layout/ErrorBoundary';
@@ -419,8 +420,10 @@ describe('Issue #26 hardening (ArticleList, ErrorBoundary, UpdateBanner)', () =>
   });
 
   it('keeps selected static category chip visible even when reloaded articles contain zero matches', () => {
+    const rareCat = getBoardCategorySeed('Gossiping').find((c) => c !== '問卦' && c !== '新聞')!;
+    expect(rareCat).toBeTruthy();
     const initial = [
-      makeArticle(1, { category: '協尋', title: '[協尋] #1' }),
+      makeArticle(1, { category: rareCat, title: `[${rareCat}] #1` }),
       makeArticle(2, { category: '問卦', title: '[問卦] #2' }),
       makeArticle(3, { category: '新聞', title: '[新聞] #3' }),
     ];
@@ -432,17 +435,17 @@ describe('Issue #26 hardening (ArticleList, ErrorBoundary, UpdateBanner)', () =>
     );
     const strip = view.container.querySelector('[data-testid="board-category-strip"]')!;
     const rareBtn = Array.from(strip.querySelectorAll('button')).find(
-      (b) => b.textContent?.trim() === '協尋',
+      (b) => b.textContent?.trim() === rareCat,
     )!;
     expect(rareBtn).toBeTruthy();
     act(() => {
       rareBtn.click();
     });
 
-    // Reload with 18 articles of other categories (0 '協尋' rows); static chip must remain visible
+    // Reload with 18 articles of other categories (0 rareCat rows); static chip must remain visible
     const nextArticles: ArticleSummary[] = [];
     let seq = 1;
-    for (const cat of ['問卦', '新聞', '心得', '討論', '情報', '閒聊']) {
+    for (const cat of ['問卦', '新聞', '心得', '討論', '情報', '閒聊'].filter((c) => c !== rareCat)) {
       for (let k = 0; k < 3; k++) {
         nextArticles.push(makeArticle(seq++, { category: cat, title: `[${cat}] #${seq}` }));
       }
@@ -455,7 +458,7 @@ describe('Issue #26 hardening (ArticleList, ErrorBoundary, UpdateBanner)', () =>
     const updatedStrip = view.container.querySelector('[data-testid="board-category-strip"]')!;
     expect(
       Array.from(updatedStrip.querySelectorAll('button')).some(
-        (b) => b.textContent?.trim() === '協尋',
+        (b) => b.textContent?.trim() === rareCat,
       ),
     ).toBe(true);
     view.unmount();
@@ -629,9 +632,10 @@ describe('Issue #26 hardening (ArticleList, ErrorBoundary, UpdateBanner)', () =>
 
     try {
       const onLoadMore = vi.fn();
+      const rareCat = getBoardCategorySeed('Gossiping').find((c) => c !== '問卦')!;
       // Only 1 matching rare article -> unfilled viewport in normal mode
       const page1 = [
-        makeArticle(1, { category: '協尋', title: '[協尋] 第一篇' }),
+        makeArticle(1, { category: rareCat, title: `[${rareCat}] 第一篇` }),
         ...Array.from({ length: 10 }, (_, i) =>
           makeArticle(i + 2, { category: '問卦', title: `[問卦] 其他 #${i}` }),
         ),
@@ -659,7 +663,7 @@ describe('Issue #26 hardening (ArticleList, ErrorBoundary, UpdateBanner)', () =>
 
       const strip = view.container.querySelector('[data-testid="board-category-strip"]')!;
       const rareBtn = Array.from(strip.querySelectorAll('button')).find(
-        (b) => b.textContent?.trim() === '協尋',
+        (b) => b.textContent?.trim() === rareCat,
       )!;
       act(() => {
         rareBtn.click();

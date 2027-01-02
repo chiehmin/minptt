@@ -112,7 +112,7 @@ vi.mock('../../native/pttNative', async () => {
   };
 });
 
-import { AppStoreProvider } from '../../store/useAppStore';
+import { AppStoreProvider, useAppReadPushScores } from '../../store/useAppStore';
 import { ArticleReader, reconcileOptimisticPushes } from './ArticleReader';
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
@@ -854,5 +854,221 @@ describe('ArticleReader Nest Comments, Floor Refs & Decoupled Rating', () => {
       'opAuthor',
     );
     expect(reconciled.mergedPushes.map((p) => p.floor)).toEqual([1, 3, 4]);
+  });
+
+  it('updates readPushScores on Nest self-rating and rating details, and skips unreliable/over18/optimistic/hidden articles', async () => {
+    let scores: Record<string, number> = {};
+    function Probe() {
+      scores = useAppReadPushScores();
+      return null;
+    }
+
+    const base = createNestArticle();
+    const skippedCases = [
+      { label: 'hidden', article: { ...base, id: 'M.1798000901.A.001' }, isVisible: false },
+      { label: 'over18', article: { ...base, id: 'M.1798000902.A.001', requiresOver18: true }, isVisible: true },
+      { label: 'optimistic', article: { ...base, id: 'optimistic-123' }, isVisible: true },
+      { label: 'truncated', article: { ...base, id: 'M.1798000903.A.001', truncatedWarning: '文章過長' }, isVisible: true },
+      { label: 'ratingless-nest', article: { ...base, id: 'M.1798000904.A.001', rating: undefined }, isVisible: true },
+    ];
+    for (const c of skippedCases) {
+      const v = renderNode(
+        <AppStoreProvider>
+          <Probe />
+          <ArticleReader
+            article={c.article}
+            isVisible={c.isVisible}
+            loading={false}
+            error={null}
+            onRefresh={() => {}}
+            onSearchInBoard={() => {}}
+            onOpenLogin={() => {}}
+          />
+        </AppStoreProvider>,
+      );
+      expect(scores[`testnest:${c.article.id}`], `should skip ${c.label}`).toBeUndefined();
+      v.unmount();
+    }
+
+    // Reliable Nest article starts at 10 - 2 = 8; upvote bumps to 9; rating details bumps to 14.
+    const live = { ...base, id: 'M.1798000910.A.001' };
+    mocks.rateArticle.mockResolvedValueOnce({ message: '', vote: 1 });
+    mocks.fetchArticleRatingDetails.mockResolvedValueOnce({
+      summary: { upvotes: 16, downvotes: 2, score: 14, myVote: 1 },
+      items: [],
+    });
+    const view = renderNode(
+      <AppStoreProvider>
+        <Probe />
+        <ArticleReader
+          article={live}
+          loading={false}
+          error={null}
+          onRefresh={() => {}}
+          onSearchInBoard={() => {}}
+          onOpenLogin={() => {}}
+        />
+      </AppStoreProvider>,
+    );
+    expect(scores[`testnest:${live.id}`]).toBe(8);
+
+    await act(async () => {
+      view.container.querySelector<HTMLButtonElement>('[data-testid="rating-upvote-btn"]')!.click();
+      await Promise.resolve();
+    });
+    expect(scores[`testnest:${live.id}`]).toBe(9);
+
+    await act(async () => {
+      view.container.querySelector<HTMLButtonElement>('[data-testid="rating-details-btn"]')!.click();
+      await Promise.resolve();
+    });
+    expect(scores[`testnest:${live.id}`]).toBe(14);
+    view.unmount();
+
+    // Rating-less Nest upvote must NOT poison readPushScores with synthetic 0 ± 1 (including after
+    // rating details returns summary: null), while voting after a real summary updates normally.
+    const unknownId = 'M.1798000911.A.001';
+    const unknownNegId = 'M.1798000912.A.001';
+    window.localStorage.setItem(
+      'minptt_state_v1',
+      JSON.stringify({ readPushScores: { [`testnest:${unknownNegId}`]: -30 } }),
+    );
+    const unknownArticle = { ...base, id: unknownId, rating: undefined };
+    mocks.fetchArticleRatingDetails.mockResolvedValueOnce({
+      summary: null,
+      items: [{ index: 1, userId: 'myuser', score: -1, ip: '1.2.3.4', timestamp: '01/02' }],
+    });
+    mocks.rateArticle.mockResolvedValueOnce({ message: '', vote: 1 });
+    mocks.fetchArticleRatingDetails.mockResolvedValueOnce({
+      summary: { upvotes: 20, downvotes: 0, score: 20, myVote: 0 },
+      items: [],
+    });
+    mocks.rateArticle.mockResolvedValueOnce({ message: '', vote: 1 });
+    const uv = renderNode(
+      <AppStoreProvider>
+        <Probe />
+        <ArticleReader
+          article={unknownArticle}
+          loading={false}
+          error={null}
+          onRefresh={() => {}}
+          onSearchInBoard={() => {}}
+          onOpenLogin={() => {}}
+        />
+      </AppStoreProvider>,
+    );
+    expect(scores[`testnest:${unknownId}`]).toBeUndefined();
+    await act(async () => {
+      uv.container.querySelector<HTMLButtonElement>('[data-testid="rating-details-btn"]')!.click();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      uv.container.querySelector<HTMLButtonElement>('[data-testid="rating-upvote-btn"]')!.click();
+      await Promise.resolve();
+    });
+    expect(scores[`testnest:${unknownId}`]).toBeUndefined();
+
+    // Once real summary arrives (score 20), countsKnown becomes true and readPushScores updates.
+    await act(async () => {
+      uv.container.querySelector<HTMLButtonElement>('[data-testid="rating-details-btn"]')!.click();
+      await Promise.resolve();
+    });
+    expect(scores[`testnest:${unknownId}`]).toBe(20);
+    await act(async () => {
+      uv.container.querySelector<HTMLButtonElement>('[data-testid="rating-upvote-btn"]')!.click();
+      await Promise.resolve();
+    });
+    expect(scores[`testnest:${unknownId}`]).toBe(21); // upvote after known summary increments 20 -> 21
+    uv.unmount();
+
+    // Negative summaryHint baseline (-30) is preserved when voting on a rating-less Nest post.
+    const negArticle = { ...base, id: unknownNegId, rating: undefined };
+    mocks.rateArticle.mockResolvedValueOnce({ message: '', vote: 1 });
+    const nv = renderNode(
+      <AppStoreProvider>
+        <Probe />
+        <ArticleReader
+          article={negArticle}
+          loading={false}
+          error={null}
+          onRefresh={() => {}}
+          onSearchInBoard={() => {}}
+          onOpenLogin={() => {}}
+        />
+      </AppStoreProvider>,
+    );
+    await act(async () => {
+      nv.container.querySelector<HTMLButtonElement>('[data-testid="rating-upvote-btn"]')!.click();
+      await Promise.resolve();
+    });
+    expect(scores[`testnest:${unknownNegId}`]).toBe(-30);
+    nv.unmount();
+
+    // If article later refreshes with real rating -30 while prevSame still holds synthetic 1/0/1
+    // (countsKnown: false), a summary: null details response must NOT promote countsKnown to true.
+    let resolveInFlightRate!: (v: { message: string; vote: 1 | -1 | 0 }) => void;
+    let setRaceArticle!: React.Dispatch<React.SetStateAction<ArticleDetail>>;
+    const raceId = 'M.1798000913.A.001';
+    const raceUnrated: ArticleDetail = { ...base, id: raceId, rating: undefined };
+    const raceRated: ArticleDetail = {
+      ...base,
+      id: raceId,
+      rating: { upvotes: 0, downvotes: 30, score: -30, myVote: 0 },
+    };
+    mocks.rateArticle.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveInFlightRate = resolve; }),
+    );
+    mocks.fetchArticleRatingDetails.mockResolvedValueOnce({
+      summary: null,
+      items: [{ index: 1, userId: 'myuser', score: 1, ip: '1.2.3.4', timestamp: '01/02' }],
+    });
+    mocks.rateArticle.mockResolvedValueOnce({ message: '', vote: 0 });
+    function RaceHarness() {
+      const [art, setArt] = React.useState<ArticleDetail>(raceUnrated);
+      setRaceArticle = setArt;
+      return (
+        <ArticleReader
+          article={art}
+          loading={false}
+          error={null}
+          onRefresh={() => {}}
+          onSearchInBoard={() => {}}
+          onOpenLogin={() => {}}
+        />
+      );
+    }
+    const rv = renderNode(
+      <AppStoreProvider>
+        <Probe />
+        <RaceHarness />
+      </AppStoreProvider>,
+    );
+    act(() => {
+      rv.container.querySelector<HTMLButtonElement>('[data-testid="rating-upvote-btn"]')!.click();
+    });
+    act(() => {
+      setRaceArticle(raceRated);
+    });
+    expect(scores[`testnest:${raceId}`]).toBe(-30);
+    await act(async () => {
+      resolveInFlightRate({ message: '', vote: 1 });
+      await Promise.resolve();
+    });
+    const upBtnAfterRate = rv.container.querySelector<HTMLButtonElement>('[data-testid="rating-upvote-btn"]')!;
+    expect(upBtnAfterRate.getAttribute('aria-pressed')).toBe('true');
+    expect(upBtnAfterRate.textContent).toContain('1');
+    const detailsCallsBefore = mocks.fetchArticleRatingDetails.mock.calls.length;
+    await act(async () => {
+      rv.container.querySelector<HTMLButtonElement>('[data-testid="rating-details-btn"]')!.click();
+      await Promise.resolve();
+    });
+    expect(mocks.fetchArticleRatingDetails.mock.calls.length).toBe(detailsCallsBefore + 1);
+    await act(async () => {
+      rv.container.querySelector<HTMLButtonElement>('[data-testid="rating-upvote-btn"]')!.click();
+      await Promise.resolve();
+    });
+    expect(rv.container.querySelector<HTMLButtonElement>('[data-testid="rating-upvote-btn"]')?.getAttribute('aria-pressed')).toBe('false');
+    expect(scores[`testnest:${raceId}`]).toBe(-30);
+    rv.unmount();
   });
 });

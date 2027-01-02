@@ -51,6 +51,7 @@ import { getCachedBoardPage } from './lib/boardPageCache';
 import { mergeBbsTailPushes } from '../shared/bbsTailPushes';
 import {
   getDetailPushScoreBucket,
+  hasReliableDetailPushScore,
   normalizePushScoreBucket,
 } from './store/appStorePersistence';
 import {
@@ -2259,11 +2260,15 @@ function MinPttAppShell() {
           return applyRecentlyPushedArticle(preserved.detail, freshPushed).detail;
         });
         setArticleError(null);
-        const detailPushBucket = getDetailPushScoreBucket(reconciledSnapshot.detail);
-        const seenPushScore =
+        const summaryBucket =
           summaryHint && Number.isFinite(summaryHint.pushScore)
-            ? Math.max(normalizePushScoreBucket(summaryHint.pushScore), detailPushBucket)
-            : detailPushBucket;
+            ? normalizePushScoreBucket(summaryHint.pushScore)
+            : undefined;
+        const seenPushScore = hasReliableDetailPushScore(reconciledSnapshot.detail)
+          ? summaryBucket !== undefined
+            ? Math.max(summaryBucket, getDetailPushScoreBucket(reconciledSnapshot.detail))
+            : getDetailPushScoreBucket(reconciledSnapshot.detail)
+          : summaryBucket;
         recordArticleVisit({
           id: merged.id,
           board: merged.board,
@@ -2414,6 +2419,7 @@ function MinPttAppShell() {
                 title: patched.title,
                 author: patched.authorId || patched.author,
                 date: patched.date,
+                ...(Number.isFinite(match.pushScore) ? { pushScore: match.pushScore } : {}),
               });
             })
             .catch(() => {
@@ -2571,6 +2577,7 @@ function MinPttAppShell() {
       title: patched.title,
       author: patched.authorId || patched.author,
       date: patched.date,
+      ...(Number.isFinite(match.pushScore) ? { pushScore: match.pushScore } : {}),
     });
   }, [
     articles,

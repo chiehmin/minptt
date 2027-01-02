@@ -1828,8 +1828,10 @@ describe('ArticleList filters, search presets, #AID/URL jump, Escape, Over-18 & 
       <ArticleList {...makeDefaultProps({ board: 'Gossiping', articles: gossipArticles, onSearch })} />,
     );
     const gossipSeed = getBoardCategorySeed('Gossiping');
-    expect(gossipSeed).toEqual(['問卦', '新聞', '爆卦', '協尋']);
+    expect(gossipSeed).toContain('問卦');
+    expect(gossipSeed.length).toBeGreaterThanOrEqual(2);
     expect(getChipLabels(gView.container)).toEqual(gossipSeed);
+    const absentCat = gossipSeed.find((c) => c !== '問卦')!;
 
     const findBtn = (label: string) =>
       Array.from(
@@ -1838,16 +1840,16 @@ describe('ArticleList filters, search presets, #AID/URL jump, Escape, Over-18 & 
     act(() => findBtn('問卦').click());
     expect(onSearch).not.toHaveBeenCalled();
 
-    // Tapping absent seeded 協尋 silently issues [協尋] without opening search bar
-    act(() => findBtn('協尋').click());
-    expect(onSearch).toHaveBeenLastCalledWith('[協尋]');
+    // Tapping an absent seeded category silently issues [cat] without opening search bar
+    act(() => findBtn(absentCat).click());
+    expect(onSearch).toHaveBeenLastCalledWith(`[${absentCat}]`);
     gView.rerender(
       <ArticleList
         {...makeDefaultProps({
           board: 'Gossiping',
           articles: [],
           loading: false,
-          activeQuery: '[協尋]',
+          activeQuery: `[${absentCat}]`,
           onSearch,
         })}
       />,
@@ -1858,7 +1860,7 @@ describe('ArticleList filters, search presets, #AID/URL jump, Escape, Over-18 & 
       '切回全部',
     );
 
-    // Tapping 爆 while on silent [協尋] replaces it with recommend:100 (not compound)
+    // Tapping 爆 while on silent [cat] replaces it with recommend:100 (not compound)
     act(() => findBtn('爆').click());
     expect(onSearch).toHaveBeenLastCalledWith('recommend:100');
     gView.unmount();
@@ -1903,7 +1905,12 @@ describe('ArticleList filters, search presets, #AID/URL jump, Escape, Over-18 & 
       const sheet = document.querySelector<HTMLElement>('[data-testid="board-search-sheet"]')!;
       expect(sheet).not.toBeNull();
       expect(sheet.parentElement).toBe(document.body);
-      expect(sheet.querySelector('[data-testid="board-search-sheet-categories"]')?.textContent).toContain('標的');
+      const stockSeed = getBoardCategorySeed('Stock');
+      expect(stockSeed.length).toBeGreaterThanOrEqual(2);
+      const stockTargetCat = stockSeed.find((c) => c !== '新聞') ?? stockSeed[0];
+      expect(sheet.querySelector('[data-testid="board-search-sheet-categories"]')?.textContent).toContain(
+        stockTargetCat,
+      );
       const sheetInput = sheet.querySelector<HTMLInputElement>('input')!;
       expect(document.activeElement).toBe(sheetInput);
 
@@ -1966,9 +1973,9 @@ describe('ArticleList filters, search presets, #AID/URL jump, Escape, Over-18 & 
       });
       const targetCatBtn = Array.from(
         document.querySelectorAll<HTMLButtonElement>('[data-testid="board-search-sheet-categories"] button'),
-      ).find((b) => b.textContent?.trim() === '標的')!;
+      ).find((b) => b.textContent?.trim() === stockTargetCat)!;
       act(() => targetCatBtn.click());
-      expect(onSearch).toHaveBeenLastCalledWith('[標的]');
+      expect(onSearch).toHaveBeenLastCalledWith(`[${stockTargetCat}]`);
       expect(document.querySelector('[data-testid="board-search-sheet"]')).toBeNull();
 
       // 9. Selecting 50推+ inside sheet calls recommend:50 & shows amber tag on pill

@@ -384,10 +384,26 @@ export function checkAvailability(check, doctor, opts) {
 
 export function buildGateEnv(baseEnv, doctor) {
   const gateEnv = { ...baseEnv };
-  // Prevent caller-exported profile or output-dir overrides from mis-routing Docker/dist checks.
-  delete gateEnv.PTTBBS_PROFILE;
-  delete gateEnv.PTT_DOCKER_BBS_PROFILE;
-  delete gateEnv.VITE_OUT_DIR;
+  // Prevent caller-exported build/smoke/live/Docker-control overrides from poisoning checks or
+  // accidentally firing formal-site PTT_LIVE_* suites during unit-tests.
+  for (const key of Object.keys(gateEnv)) {
+    if (key.startsWith('VITE_') || key.startsWith('PTT_LIVE_')) {
+      delete gateEnv[key];
+    }
+  }
+  for (const key of [
+    'PTTBBS_PROFILE',
+    'PTTBBS_REF',
+    'PTTWEB_REF',
+    'PTT_DOCKER_BBS_TEST',
+    'PTT_DOCKER_WEB_TEST',
+    'PTT_DOCKER_BBS_PROFILE',
+    'PTT_DOCKER_BBS_GROUP',
+    'PTT_DOCKER_BBS_CONTAINER',
+    'PTT_DOCKER_BBS_ENCODING',
+  ]) {
+    delete gateEnv[key];
+  }
   const extraPathDirs = [];
   if (doctor.android?.sdk && !gateEnv.ANDROID_HOME) gateEnv.ANDROID_HOME = doctor.android.sdk;
   if (doctor.android?.java && !gateEnv.JAVA_HOME) gateEnv.JAVA_HOME = doctor.android.java;

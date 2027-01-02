@@ -4,7 +4,11 @@ import type { ArticleSummary } from '../../../shared/types';
 import { getThumbCacheKey } from '../../lib/hotThumbnailHydrator';
 import { EASE_OUT_EXPO, prefersReducedMotion } from '../../lib/motion';
 import { ARTICLE_NEW_PUSH_BADGE_CLASS } from '../../lib/pushColorClasses';
-import { makeArticleKey, normalizeArticleKey } from '../../store/appStorePersistence';
+import {
+  formatArticleNewPushSrLabel,
+  makeArticleKey,
+  normalizeArticleKey,
+} from '../../store/appStorePersistence';
 import type { FontSizeScale } from '../../store/useAppStore';
 import { ArticleRow } from './ArticleRow';
 import {
@@ -345,7 +349,7 @@ export const PinnedArticleRow = React.memo(function PinnedArticleRow({
         <span className="sr-only" data-testid="article-row-read-status">
           {read
             ? visibleNewPushBadge
-              ? `已讀，有新推文 ${visibleNewPushBadge}，`
+              ? `已讀，${formatArticleNewPushSrLabel(visibleNewPushBadge)}，`
               : '已讀，'
             : '未讀，'}
         </span>

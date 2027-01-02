@@ -147,7 +147,10 @@ export function analyzeChangeImpact(rawFiles, options = {}) {
         nativeIosChanged = true;
         nativeAndroidChanged = true;
         nativeTestSiteChanged = true;
-        if (file.includes('ptt-test-site')) dockerWebChanged = true;
+        if (file.includes('ptt-test-site')) {
+          dockerWebChanged = true;
+          nestRelevantChanged = true;
+        }
       }
       if (!testOnlyScript && file.includes('verify-android-emu')) {
         nativeAndroidChanged = true;
@@ -307,6 +310,7 @@ export function analyzeChangeImpact(rawFiles, options = {}) {
       if (file === 'src/lib/nativeSmoke.ts') {
         nativeSharedChanged = true;
         nativeTestSiteChanged = true;
+        nestRelevantChanged = true;
         categories.add('native_bridge');
         continue;
       }

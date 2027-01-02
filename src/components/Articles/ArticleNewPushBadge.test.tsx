@@ -76,17 +76,26 @@ vi.mock('../../native/pttNative', async () => {
 import {
   DEFAULT_STATE,
   formatArticleNewPushBadge,
+  formatArticleNewPushSrLabel,
   getDetailPushScoreBucket,
+  hasReliableDetailPushScore,
   loadState,
   MAX_READ_PUSH_SCORES,
   normalizePushScoreBucket,
   normalizeReadPushScoresMap,
+  persistStateToStorage,
   STORAGE_KEY,
   TRIMMED_READ_PUSH_SCORES,
 } from '../../store/appStorePersistence';
-import { AppStoreProvider, useAppStore, type BoardReadUndoSnapshot } from '../../store/useAppStore';
+import {
+  AppStoreProvider,
+  useAppReadingState,
+  useAppReadPushScores,
+  useAppStore,
+  type BoardReadUndoSnapshot,
+} from '../../store/useAppStore';
 import { getTrackedThreadKey } from '../../lib/trackedThreads';
-import { trackedThreadsStore } from '../../lib/trackedThreadsStore';
+import { trackedThreadsStore, useTrackedUnreadCounts } from '../../lib/trackedThreadsStore';
 import { ArticleList } from './ArticleList';
 import { areHotGroupedSectionPropsEqual, type HotGroupedSectionProps } from './HotGroupedSection';
 
@@ -196,16 +205,13 @@ describe('Article new-push badge pure helpers', () => {
   });
 
   it('sanitizes readPushScores preserving 0 and negative buckets and trimming at cap', () => {
-    const raw: Record<string, unknown> = {
-      'Bank_Service:M.1.A.001': 0,
-      'bank_service:M.1.A.001': -20,
-      'Gossiping:M.2.A.001': -15,
-      'Stock:M.3.A.001': 180,
-      'Stock:M.4.A.001': 'bad',
-      '__proto__': 99,
-      'constructor': 50,
-    };
+    const raw = JSON.parse(
+      '{"Bank_Service:M.1.A.001":0,"bank_service:M.1.A.001":-20,"Gossiping:M.2.A.001":-15,"Stock:M.3.A.001":180,"Stock:M.4.A.001":"bad","__proto__":99,"constructor":50}',
+    ) as Record<string, unknown>;
+    expect(Object.hasOwn(raw, '__proto__')).toBe(true);
     const normalized = normalizeReadPushScoresMap(raw);
+    expect(Object.hasOwn(normalized, '__proto__')).toBe(false);
+    expect(Object.hasOwn(normalized, 'constructor')).toBe(false);
     expect(normalized).toEqual({
       'bank_service:M.1.A.001': 0,
       'gossiping:M.2.A.001': -10,
@@ -228,6 +234,24 @@ describe('Article new-push badge pure helpers', () => {
     expect(formatArticleNewPushBadge({ read: true, isDeleted: true, currentPushScore: 20, seenPushScore: 5 })).toBeUndefined();
     // Legacy read article with no recorded baseline must NOT flash +20
     expect(formatArticleNewPushBadge({ read: true, currentPushScore: 20 })).toBeUndefined();
+    // Non-finite currentPushScore must never emit a false 新推 on negative X1..XX baselines
+    for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      expect(formatArticleNewPushBadge({ read: true, currentPushScore: bad, seenPushScore: -20 })).toBeUndefined();
+    }
+    // Stale trackedUnreadCount cannot override a larger guaranteed .nrec overflow lower bound
+    expect(formatArticleNewPushBadge({ read: true, currentPushScore: 100, seenPushScore: 10, trackedUnreadCount: 2 })).toBe('新推');
+    expect(formatArticleNewPushBadge({ read: true, currentPushScore: 20, seenPushScore: -50, trackedUnreadCount: 2 })).toBe('新推');
+    expect(formatArticleNewPushBadge({ read: true, currentPushScore: 100, seenPushScore: 98, trackedUnreadCount: 1 })).toBe('新推');
+    expect(formatArticleNewPushBadge({ read: true, currentPushScore: 100, seenPushScore: 98, trackedUnreadCount: 12 })).toBe('+12');
+    expect(formatArticleNewPushBadge({ read: true, currentPushScore: 100, seenPushScore: 10, trackedUnreadCount: 120 })).toBe('+99+');
+    // Screen-reader wording avoids stuttering on 新推 and double-plus on +99+
+    expect(formatArticleNewPushSrLabel('新推')).toBe('有新推文');
+    expect(formatArticleNewPushSrLabel('+99+')).toBe('有超過 99 則新推文');
+    expect(formatArticleNewPushSrLabel('+3')).toBe('有 3 則新推文');
+    // Unreliable detail baselines (truncated or rating-less Nest) are rejected
+    expect(hasReliableDetailPushScore({ commentMode: 'legacy', truncatedWarning: 'truncated' })).toBe(false);
+    expect(hasReliableDetailPushScore({ commentMode: 'nest', rating: undefined })).toBe(false);
+    expect(hasReliableDetailPushScore({ commentMode: 'nest', rating: { upvotes: 3, downvotes: 0, score: 3 } })).toBe(true);
     // Zero baseline IS valid
     expect(formatArticleNewPushBadge({ read: true, currentPushScore: 3, seenPushScore: 0 })).toBe('+3');
     // Unchanged or booed lower without tracked unread -> hidden
@@ -390,6 +414,16 @@ describe('ArticleNewPushBadge store & UI integration', () => {
 
     expect(rowBadge('M.1798000101.A.001')).toBe('+3');
     expect(rowBadge('M.1798000102.A.002')).toBe('新推');
+    expect(
+      container
+        .querySelector('[data-article-key="Bank_Service:M.1798000101.A.001"] [data-testid="article-row-read-status"]')
+        ?.textContent?.trim(),
+    ).toBe('已讀，有 3 則新推文，');
+    expect(
+      container
+        .querySelector('[data-article-key="Bank_Service:M.1798000102.A.002"] [data-testid="article-row-read-status"]')
+        ?.textContent?.trim(),
+    ).toBe('已讀，有新推文，');
     expect(rowBadge('M.1798000103.A.003')).toBe('+6');
     expect(rowBadge('M.1798000104.A.004')).toBeUndefined();
     expect(rowBadge('M.1798000105.A.005')).toBeUndefined();
@@ -552,5 +586,280 @@ describe('ArticleNewPushBadge store & UI integration', () => {
     });
     expect(storeApi!.readPushScores['bank_service:M.1798000200.A.001']).toBe(0);
     expect(Object.hasOwn(storeApi!.history[0], 'pushScore')).toBe(false);
+  });
+
+  it('keeps restoreBoardReadSnapshot monotonic, enforces cap, isolates useAppReadPushScores, and compacts on QuotaExceededError', () => {
+    let storeApi: ReturnType<typeof useAppStore> | null = null;
+    let latestScores: Record<string, number> = {};
+    let readingStateRenders = 0;
+
+    function ReadingStateConsumer() {
+      useAppReadingState();
+      readingStateRenders += 1;
+      return null;
+    }
+    function ScoresConsumer() {
+      latestScores = useAppReadPushScores();
+      return null;
+    }
+    function StoreProbe() {
+      storeApi = useAppStore();
+      return null;
+    }
+
+    act(() => {
+      root.render(
+        <AppStoreProvider>
+          <ReadingStateConsumer />
+          <ScoresConsumer />
+          <StoreProbe />
+        </AppStoreProvider>,
+      );
+    });
+
+    const rendersBeforeScore = readingStateRenders;
+    act(() => {
+      storeApi!.setLastReadPushScore('Gossiping', 'M.1.A.001', 5);
+    });
+    expect(latestScores['gossiping:M.1.A.001']).toBe(5);
+    expect(readingStateRenders).toBe(rendersBeforeScore);
+
+    let snap: BoardReadUndoSnapshot | null = null;
+    act(() => {
+      snap = storeApi!.markBoardReadUpTo('Gossiping', 'M.1.A.001');
+      // Newer push score arrives (e.g. live 2-pane reader) before Undo is clicked.
+      storeApi!.setLastReadPushScore('Gossiping', 'M.1.A.001', 15);
+    });
+    act(() => {
+      storeApi!.restoreBoardReadSnapshot(snap!);
+    });
+    expect(latestScores['gossiping:M.1.A.001']).toBe(15);
+
+    // Restoring a snapshot that pushes total entries past MAX_READ_PUSH_SCORES trims cleanly.
+    const hugeRemoved: Record<string, number> = {};
+    for (let i = 0; i < MAX_READ_PUSH_SCORES + 5; i++) {
+      hugeRemoved[`old:M.${i}.A.001`] = 2;
+    }
+    act(() => {
+      storeApi!.restoreBoardReadSnapshot({
+        board: 'old',
+        prevWatermark: null,
+        removedReadIds: {},
+        removedReadPushScores: hugeRemoved,
+      });
+    });
+    expect(Object.keys(latestScores)).toHaveLength(TRIMMED_READ_PUSH_SCORES);
+    expect(latestScores['gossiping:M.1.A.001']).toBe(15);
+
+    // QuotaExceededError retries once after evicting SWR cache, then compacts readPushScores to 120.
+    window.localStorage.setItem('minptt_swr_dummy', '{}');
+    const rawSetItem = window.localStorage.setItem.bind(window.localStorage);
+    let attempts = 0;
+    const quotaSpy = vi.spyOn(window.localStorage, 'setItem').mockImplementation((k, v) => {
+      attempts += 1;
+      if (attempts <= 2) {
+        throw new DOMException('Quota exceeded', 'QuotaExceededError');
+      }
+      rawSetItem(k, v);
+    });
+    const ok = persistStateToStorage({ ...DEFAULT_STATE, readPushScores: hugeRemoved });
+    quotaSpy.mockRestore();
+    expect(ok).toBe(true);
+    expect(attempts).toBe(3);
+    expect(window.localStorage.getItem('minptt_swr_dummy')).toBeNull();
+    const saved = JSON.parse(window.localStorage.getItem(STORAGE_KEY) || '{}') as {
+      readPushScores?: Record<string, number>;
+    };
+    expect(Object.keys(saved.readPushScores ?? {})).toHaveLength(120);
+  });
+
+  it('renders +N badge in real Hot feed (mixed & grouped) and tracks useTrackedUnreadCounts lifecycle', () => {
+    const hotArt = makeArticle({ id: 'M.1798000301.A.001', board: 'Stock', pushRaw: '14', pushScore: 14 });
+    window.localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        readIds: { 'stock:M.1798000301.A.001': 1000 },
+        readPushScores: { 'stock:M.1798000301.A.001': 9 },
+        settings: { hotFeedLayout: 'mixed' },
+      }),
+    );
+
+    const renderHot = (layout: 'mixed' | 'by-board') => {
+      let api: ReturnType<typeof useAppStore> | null = null;
+      function HotHarness() {
+        api = useAppStore();
+        return (
+          <ArticleList
+            board={HOT_ARTICLES_BOARD}
+            isHotFeed={true}
+            hotMode="all"
+            articles={[hotArt]}
+            pinnedArticles={[]}
+            selectedArticleKey={null}
+            loading={false}
+            loadingMore={false}
+            error={null}
+            requiresOver18={false}
+            activeQuery=""
+            hasMore={false}
+            onSelectArticle={vi.fn()}
+            onRefresh={vi.fn()}
+            onLoadMore={vi.fn()}
+            onSearch={vi.fn()}
+            onConfirmOver18={vi.fn()}
+          />
+        );
+      }
+      act(() => {
+        root.render(
+          <AppStoreProvider>
+            <HotHarness />
+          </AppStoreProvider>,
+        );
+      });
+      act(() => {
+        api!.updateSettings({ hotFeedLayout: layout });
+      });
+      if (layout === 'by-board') {
+        const section = container.querySelector('[data-testid="hot-board-section-Stock"]');
+        expect(section).not.toBeNull();
+        expect(
+          section
+            ?.querySelector('[data-article-key="Stock:M.1798000301.A.001"] [data-testid="article-row-new-push"]')
+            ?.textContent?.trim(),
+        ).toBe('+5');
+      } else {
+        expect(container.querySelector('[data-testid="hot-board-section-Stock"]')).toBeNull();
+        const row = container.querySelector('[data-article-key="Stock:M.1798000301.A.001"]');
+        expect(row?.querySelector('[data-testid="article-row-board-badge"]')?.textContent?.trim()).toBe('Stock');
+        expect(row?.querySelector('[data-testid="article-row-new-push"]')?.textContent?.trim()).toBe('+5');
+      }
+    };
+    renderHot('mixed');
+    renderHot('by-board');
+
+    let observed: Readonly<Record<string, number>> = {};
+    function UnreadProbe({ owner }: { owner: string | null }) {
+      observed = useTrackedUnreadCounts(owner);
+      return null;
+    }
+    const key = getTrackedThreadKey('Stock', 'M.1798000301.A.001');
+    act(() => {
+      root.render(<UnreadProbe owner={null} />);
+    });
+    expect(observed).toEqual({});
+    act(() => {
+      trackedThreadsStore.upsert('alice', {
+        board: 'Stock',
+        articleId: 'M.1798000301.A.001',
+        title: 't',
+        author: 'a',
+        source: 'manual',
+        lastSeenFloor: 10,
+        latestKnownFloor: 14,
+      });
+      root.render(<UnreadProbe owner="alice" />);
+    });
+    expect(observed[key]).toBe(4);
+    act(() => {
+      trackedThreadsStore.toggleMuted('alice', 'Stock', 'M.1798000301.A.001');
+    });
+    expect(observed[key]).toBeUndefined();
+    act(() => {
+      trackedThreadsStore.toggleMuted('alice', 'Stock', 'M.1798000301.A.001');
+      root.render(<UnreadProbe owner="bob" />);
+    });
+    expect(observed).toEqual({});
+    act(() => {
+      root.render(<UnreadProbe owner="alice" />);
+    });
+    expect(observed[key]).toBe(4);
+    act(() => {
+      trackedThreadsStore.markRead('alice', 'Stock', 'M.1798000301.A.001');
+    });
+    expect(observed[key]).toBeUndefined();
+    act(() => {
+      trackedThreadsStore.remove('alice', 'Stock', 'M.1798000301.A.001');
+    });
+    expect(observed).toEqual({});
+  });
+
+  it('throttles readPushScores-only persistence to 1500ms without delaying 300ms non-score writes', () => {
+    vi.useFakeTimers();
+    try {
+      const setItemSpy = vi.spyOn(window.localStorage, 'setItem');
+      let api: ReturnType<typeof useAppStore> | null = null;
+      function Probe() {
+        api = useAppStore();
+        return null;
+      }
+      act(() => {
+        root.render(
+          <AppStoreProvider>
+            <Probe />
+          </AppStoreProvider>,
+        );
+      });
+      setItemSpy.mockClear();
+
+      // (a) Rapid score-only updates do not write at 300ms and coalesce into one write at 1500ms (non-starving).
+      act(() => {
+        api!.setLastReadPushScore('Gossiping', 'M.1.A.001', 1);
+      });
+      act(() => {
+        vi.advanceTimersByTime(300);
+      });
+      expect(setItemSpy).not.toHaveBeenCalled();
+
+      act(() => {
+        vi.advanceTimersByTime(500); // t=800
+        api!.setLastReadPushScore('Gossiping', 'M.1.A.001', 2);
+      });
+      act(() => {
+        vi.advanceTimersByTime(699); // t=1499
+      });
+      expect(setItemSpy).not.toHaveBeenCalled();
+      act(() => {
+        vi.advanceTimersByTime(1); // t=1500
+      });
+      expect(setItemSpy).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(setItemSpy.mock.calls[0][1]).readPushScores['gossiping:M.1.A.001']).toBe(2);
+      setItemSpy.mockClear();
+
+      // (b) A pending 300ms non-score write is not delayed past 300ms by an intervening score-only write.
+      act(() => {
+        api!.updateSettings({ showArticleNewPushIndicator: false });
+      });
+      act(() => {
+        vi.advanceTimersByTime(100);
+        api!.setLastReadPushScore('Gossiping', 'M.1.A.001', 3);
+      });
+      act(() => {
+        vi.advanceTimersByTime(200); // t=300
+      });
+      expect(setItemSpy).toHaveBeenCalledTimes(1);
+      setItemSpy.mockClear();
+
+      // (c) A pending 1500ms score-only write is pulled forward to 300ms by a subsequent non-score mutation.
+      act(() => {
+        api!.setLastReadPushScore('Gossiping', 'M.1.A.001', 4);
+      });
+      act(() => {
+        vi.advanceTimersByTime(100);
+        api!.updateSettings({ showArticleNewPushIndicator: true });
+      });
+      act(() => {
+        vi.advanceTimersByTime(299);
+      });
+      expect(setItemSpy).not.toHaveBeenCalled();
+      act(() => {
+        vi.advanceTimersByTime(1); // 300ms after non-score mutation
+      });
+      expect(setItemSpy).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(setItemSpy.mock.calls[0][1]).readPushScores['gossiping:M.1.A.001']).toBe(4);
+      setItemSpy.mockRestore();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

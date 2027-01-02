@@ -61,6 +61,7 @@ import {
   useAppFavorites,
   useAppModeration,
   useAppReadingState,
+  useAppReadPushScores,
   useAppSettings,
   useAppStoreActions,
   type HotFeedLayout,
@@ -236,7 +237,8 @@ export const ArticleList = React.memo(function ArticleList({
   onNotify,
 }: ArticleListProps) {
   const { favorites, isFavorite } = useAppFavorites();
-  const { isBookmarked, isRead, readPushScores } = useAppReadingState();
+  const { isBookmarked, isRead } = useAppReadingState();
+  const readPushScores = useAppReadPushScores();
   const { blockedAuthors, blockedKeywords, blockedBoards, hiddenArticleKeys, isBlockedAuthor, isBlockedBoard } =
     useAppModeration();
   const settings = useAppSettings();
@@ -2875,7 +2877,7 @@ export const ArticleList = React.memo(function ArticleList({
   return (
     <div
       ref={setRootEl}
-      className="relative flex h-full w-full min-w-0 flex-col overflow-hidden bg-[var(--bg-app)]"
+      className="@container/list relative flex h-full w-full min-w-0 flex-col overflow-hidden bg-[var(--bg-app)]"
     >
       {/* Sticky Top Header */}
       <div

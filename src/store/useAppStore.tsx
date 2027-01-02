@@ -225,7 +225,6 @@ export interface AppReadingStateSlice {
   bookmarks: BookmarkedArticle[];
   history: ReadingHistoryEntry[];
   readIds: Record<string, number>;
-  readPushScores: Record<string, number>;
   boardReadWatermarks: Record<string, BoardReadWatermark>;
   boardLatestRead: Record<string, BoardReadWatermark>;
   lastReadFloors: Record<string, number>;
@@ -302,10 +301,47 @@ function mergeReadPushScore(
   return { ...trimmed, [key]: bucket };
 }
 
+function restoreReadPushScoresMap(
+  prev: Record<string, number>,
+  removed: Record<string, number> | undefined,
+): Record<string, number> {
+  if (!removed) return prev;
+  const removedEntries = Object.entries(removed);
+  if (removedEntries.length === 0) return prev;
+  const restoredOnly: Record<string, number> = {};
+  const nextPrev: Record<string, number> = { ...prev };
+  let changed = false;
+  for (const [k, rawVal] of removedEntries) {
+    if (!k || FORBIDDEN_MAP_KEYS.has(k) || typeof rawVal !== 'number' || !Number.isFinite(rawVal)) {
+      continue;
+    }
+    const bucket = normalizePushScoreBucket(rawVal);
+    if (Object.hasOwn(nextPrev, k)) {
+      if (bucket > nextPrev[k]) {
+        nextPrev[k] = bucket;
+        changed = true;
+      }
+    } else {
+      restoredOnly[k] = bucket;
+      changed = true;
+    }
+  }
+  if (!changed) return prev;
+  // Place restored older entries before newer `prev` entries so MRU eviction keeps newer visits.
+  const merged = { ...restoredOnly, ...nextPrev };
+  const entries = Object.entries(merged);
+  return entries.length > MAX_READ_PUSH_SCORES
+    ? Object.fromEntries(entries.slice(-TRIMMED_READ_PUSH_SCORES))
+    : merged;
+}
+
+const READ_PUSH_SCORE_PERSIST_DELAY_MS = 1500;
+
 const AppStoreContext = createContext<AppStoreValue | null>(null);
 const AppSettingsContext = createContext<AppSettings | null>(null);
 const AppFavoritesContext = createContext<AppFavoritesSlice | null>(null);
 const AppReadingStateContext = createContext<AppReadingStateSlice | null>(null);
+const AppReadPushScoresContext = createContext<Record<string, number> | null>(null);
 const AppModerationContext = createContext<AppModerationSlice | null>(null);
 const AppStoreActionsContext = createContext<AppStoreActionsSlice | null>(null);
 const FavoriteSyncContext = createContext<FavoriteSyncState>(IDLE_FAVORITE_SYNC_STATE);
@@ -544,8 +580,10 @@ export function AppStoreProvider({
   const isDirtyRef = useRef(false);
   const floorsDirtyRef = useRef(false);
   const hasMountedPersistRef = useRef(false);
+  const prevPersistStateRef = useRef<StoreReactState>(state);
   const lastFlushedStateRef = useRef<StoreReactState | null>(null);
   const persistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const persistDueAtRef = useRef(0);
   const floorPersistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const buildPersistedSnapshot = useCallback(
@@ -589,32 +627,43 @@ export function AppStoreProvider({
     }, 300);
   }, [persistFloorsSidecar]);
 
-  const schedulePersist = useCallback(() => {
-    isDirtyRef.current = true;
-    lastFlushedStateRef.current = null;
-    if (persistTimerRef.current !== null) {
-      clearTimeout(persistTimerRef.current);
-    }
-    persistTimerRef.current = setTimeout(() => {
-      persistTimerRef.current = null;
-      if (!isDirtyRef.current && !floorsDirtyRef.current) return;
-      if (floorPersistTimerRef.current !== null) {
-        clearTimeout(floorPersistTimerRef.current);
-        floorPersistTimerRef.current = null;
+  const schedulePersist = useCallback(
+    (delayMs = 300) => {
+      isDirtyRef.current = true;
+      lastFlushedStateRef.current = null;
+      const targetAt = Date.now() + delayMs;
+      // Coalesce lower-priority live push-score updates without delaying a sooner 300ms flush.
+      if (delayMs > 300 && persistTimerRef.current !== null && persistDueAtRef.current <= targetAt) {
+        return;
       }
-      if (persistStateToStorage(buildPersistedSnapshot())) {
-        isDirtyRef.current = false;
-        floorsDirtyRef.current = false;
-        clearSidecarFloors();
+      if (persistTimerRef.current !== null) {
+        clearTimeout(persistTimerRef.current);
       }
-    }, 300);
-  }, [buildPersistedSnapshot, clearSidecarFloors]);
+      persistDueAtRef.current = targetAt;
+      persistTimerRef.current = setTimeout(() => {
+        persistTimerRef.current = null;
+        persistDueAtRef.current = 0;
+        if (!isDirtyRef.current && !floorsDirtyRef.current) return;
+        if (floorPersistTimerRef.current !== null) {
+          clearTimeout(floorPersistTimerRef.current);
+          floorPersistTimerRef.current = null;
+        }
+        if (persistStateToStorage(buildPersistedSnapshot())) {
+          isDirtyRef.current = false;
+          floorsDirtyRef.current = false;
+          clearSidecarFloors();
+        }
+      }, delayMs);
+    },
+    [buildPersistedSnapshot, clearSidecarFloors],
+  );
 
   const flushPersist = useCallback(() => {
     if (persistTimerRef.current !== null) {
       clearTimeout(persistTimerRef.current);
       persistTimerRef.current = null;
     }
+    persistDueAtRef.current = 0;
     if (floorPersistTimerRef.current !== null) {
       clearTimeout(floorPersistTimerRef.current);
       floorPersistTimerRef.current = null;
@@ -634,6 +683,7 @@ export function AppStoreProvider({
       clearTimeout(persistTimerRef.current);
       persistTimerRef.current = null;
     }
+    persistDueAtRef.current = 0;
     if (floorPersistTimerRef.current !== null) {
       clearTimeout(floorPersistTimerRef.current);
       floorPersistTimerRef.current = null;
@@ -653,18 +703,31 @@ export function AppStoreProvider({
     }
   }, [clearSidecarFloors]);
 
-  // Debounced localStorage persistence (only writes when state actually changes)
+  // Debounced localStorage persistence (only writes when state actually changes; throttles
+  // readPushScores-only live updates to avoid re-serializing minptt_state_v1 every 300ms).
   useEffect(() => {
     if (!hasMountedPersistRef.current) {
       hasMountedPersistRef.current = true;
+      prevPersistStateRef.current = state;
       return;
     }
+    const prev = prevPersistStateRef.current;
+    prevPersistStateRef.current = state;
     if (lastFlushedStateRef.current === state) {
       lastFlushedStateRef.current = null;
       return;
     }
     lastFlushedStateRef.current = null;
-    schedulePersist();
+    let scoreOnly = prev !== state && prev.readPushScores !== state.readPushScores;
+    if (scoreOnly) {
+      for (const k of Object.keys(state) as Array<keyof StoreReactState>) {
+        if (k !== 'readPushScores' && state[k] !== prev[k]) {
+          scoreOnly = false;
+          break;
+        }
+      }
+    }
+    schedulePersist(scoreOnly ? READ_PUSH_SCORE_PERSIST_DELAY_MS : 300);
   }, [state, schedulePersist]);
 
   // Flush dirty state immediately if app is backgrounded, closed, or unmounted before debounce completes
@@ -1992,10 +2055,10 @@ export function AppStoreProvider({
       return {
         ...prev,
         readIds: nextReadIds,
-        readPushScores:
-          snapshot.removedReadPushScores && Object.keys(snapshot.removedReadPushScores).length > 0
-            ? { ...prev.readPushScores, ...snapshot.removedReadPushScores }
-            : prev.readPushScores,
+        readPushScores: restoreReadPushScoresMap(
+          prev.readPushScores,
+          snapshot.removedReadPushScores,
+        ),
         boardReadWatermarks: nextWatermarks,
         boardLatestRead: nextLatestRead,
       };
@@ -2333,7 +2396,6 @@ export function AppStoreProvider({
       bookmarks: state.bookmarks,
       history: state.history,
       readIds: state.readIds,
-      readPushScores: state.readPushScores,
       boardReadWatermarks: state.boardReadWatermarks,
       boardLatestRead: state.boardLatestRead,
       get lastReadFloors() {
@@ -2347,7 +2409,6 @@ export function AppStoreProvider({
       state.bookmarks,
       state.history,
       state.readIds,
-      state.readPushScores,
       state.boardReadWatermarks,
       state.boardLatestRead,
       isBookmarked,
@@ -2455,13 +2516,21 @@ export function AppStoreProvider({
       settings: state.settings,
       ...favoritesSlice,
       ...readingStateSlice,
+      readPushScores: state.readPushScores,
       get lastReadFloors() {
         return lastReadFloorsRef.current;
       },
       ...moderationSlice,
       ...actionsSlice,
     }),
-    [state.settings, favoritesSlice, readingStateSlice, moderationSlice, actionsSlice],
+    [
+      state.settings,
+      favoritesSlice,
+      readingStateSlice,
+      state.readPushScores,
+      moderationSlice,
+      actionsSlice,
+    ],
   );
 
   return (
@@ -2469,13 +2538,15 @@ export function AppStoreProvider({
       <AppSettingsContext.Provider value={state.settings}>
         <AppFavoritesContext.Provider value={favoritesSlice}>
           <AppReadingStateContext.Provider value={readingStateSlice}>
-            <AppModerationContext.Provider value={moderationSlice}>
-              <AppStoreContext.Provider value={value}>
-                <FavoriteSyncContext.Provider value={favoriteSyncState}>
-                  {children}
-                </FavoriteSyncContext.Provider>
-              </AppStoreContext.Provider>
-            </AppModerationContext.Provider>
+            <AppReadPushScoresContext.Provider value={state.readPushScores}>
+              <AppModerationContext.Provider value={moderationSlice}>
+                <AppStoreContext.Provider value={value}>
+                  <FavoriteSyncContext.Provider value={favoriteSyncState}>
+                    {children}
+                  </FavoriteSyncContext.Provider>
+                </AppStoreContext.Provider>
+              </AppModerationContext.Provider>
+            </AppReadPushScoresContext.Provider>
           </AppReadingStateContext.Provider>
         </AppFavoritesContext.Provider>
       </AppSettingsContext.Provider>
@@ -2504,6 +2575,12 @@ export function useAppFavorites(): AppFavoritesSlice {
 export function useAppReadingState(): AppReadingStateSlice {
   const ctx = useContext(AppReadingStateContext);
   if (!ctx) throw new Error('useAppReadingState must be used inside AppStoreProvider');
+  return ctx;
+}
+
+export function useAppReadPushScores(): Record<string, number> {
+  const ctx = useContext(AppReadPushScoresContext);
+  if (!ctx) throw new Error('useAppReadPushScores must be used inside AppStoreProvider');
   return ctx;
 }
 

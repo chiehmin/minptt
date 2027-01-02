@@ -5,6 +5,7 @@ import { formatRelativeAge } from '../../../shared/hotRank';
 import { getImageReferrerPolicy } from '../../../shared/pttParserCore';
 import { useNearViewportForCorsBlob, useResolvedImageSrc } from '../../lib/corsImageBlob';
 import type { FontSizeScale } from '../../store/useAppStore';
+import { formatArticleNewPushSrLabel } from '../../store/appStorePersistence';
 import {
   ARTICLE_NEW_PUSH_BADGE_CLASS,
   ARTICLE_RE_BADGE_CLASS,
@@ -139,7 +140,7 @@ export const ArticleRow = React.memo(function ArticleRow({
         <span className="sr-only" data-testid="article-row-read-status">
           {read
             ? visibleNewPushBadge
-              ? `已讀，有新推文 ${visibleNewPushBadge}，`
+              ? `已讀，${formatArticleNewPushSrLabel(visibleNewPushBadge)}，`
               : '已讀，'
             : '未讀，'}
         </span>
@@ -214,7 +215,7 @@ export const ArticleRow = React.memo(function ArticleRow({
           <span className="align-middle break-words">{titleWithoutCat}</span>
         </div>
 
-        <div className={`mt-1 flex items-center gap-1.5 text-[var(--text-muted)] ${fontScale.meta}`}>
+        <div className={`mt-1 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[var(--text-muted)] ${fontScale.meta}`}>
           {isHotFeed && showBoardBadge && (
             <span
               data-testid="article-row-board-badge"
@@ -244,7 +245,7 @@ export const ArticleRow = React.memo(function ArticleRow({
                       className="ml-auto inline-flex shrink-0 items-center gap-1.5 sm:gap-2"
                     >
                       {showAid && (
-                        <span className="font-mono-num hidden text-[var(--text-muted)] group-hover:inline sm:inline">
+                        <span className="font-mono-num hidden text-[var(--text-muted)] sm:@[22rem]/list:inline">
                           {art.aid}
                         </span>
                       )}
@@ -294,7 +295,7 @@ export const ArticleRow = React.memo(function ArticleRow({
                   />
                 )}
                 {showAid && (
-                  <span className="font-mono-num ml-auto hidden text-[var(--text-muted)] group-hover:inline sm:inline">
+                  <span className="font-mono-num ml-auto hidden text-[var(--text-muted)] sm:@[22rem]/list:inline">
                     {art.aid}
                   </span>
                 )}

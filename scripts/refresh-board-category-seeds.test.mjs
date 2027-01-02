@@ -58,6 +58,15 @@ describe('refresh-board-category-seeds', () => {
       { category: '討論' },
     ];
     expect(extractBoardCategorySeeds(mixed)).toEqual(['Live', '討論']);
+
+    // Self-referential board-name tags (e.g. from `Fw: [LoL]`) are excluded case-insensitively.
+    const selfRef = [
+      ...Array.from({ length: 5 }, () => ({ category: 'LoL' })),
+      ...Array.from({ length: 3 }, () => ({ category: 'lol' })),
+      ...Array.from({ length: 4 }, () => ({ category: '閒聊' })),
+      ...Array.from({ length: 3 }, () => ({ category: '情報' })),
+    ];
+    expect(extractBoardCategorySeeds(selfRef, 6, 'LoL')).toEqual(['閒聊', '情報']);
   });
 
   it('round-trips formatted seed output through parseExistingSeeds and parses repo seed file', () => {

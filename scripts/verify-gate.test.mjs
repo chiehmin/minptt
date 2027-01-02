@@ -167,16 +167,53 @@ describe('verify-gate hygiene & receipt', () => {
       expect(androidPlan.checks.map((c) => c.id), `${androidFile} should trigger verify-android-docker-web`).toContain('verify-android-docker-web');
       expect(androidPlan.checks.map((c) => c.id)).not.toContain('verify-ios-docker-web');
     }
+    for (const nestNativeFile of ['src/lib/nativeSmoke.ts', 'scripts/lib/ptt-test-site.mjs']) {
+      const plan = analyzeChangeImpact([nestNativeFile], { tier: 'pr' });
+      const ids = plan.checks.map((c) => c.id);
+      expect(ids, `${nestNativeFile} should trigger verify-android-docker-nest`).toContain('verify-android-docker-nest');
+      expect(ids, `${nestNativeFile} should trigger verify-ios-docker-nest`).toContain('verify-ios-docker-nest');
+    }
   });
 
   it('sanitizes gateEnv, reports all missing requirements, and resolves sequential check dependencies', () => {
+    const poisoned = {
+      PATH: '/usr/bin',
+      PTT_DOCKER_BBS_PORT: '3023',
+      PTT_LIVE_TEST: '1',
+      PTT_LIVE_HTTP: '1',
+      PTT_LIVE_OVERRIDE_LOCKOUT: 'x',
+      PTTBBS_PROFILE: 'nest',
+      PTTBBS_REF: 'main',
+      PTTWEB_REF: 'main',
+      PTT_DOCKER_BBS_TEST: '1',
+      PTT_DOCKER_WEB_TEST: '1',
+      PTT_DOCKER_BBS_PROFILE: 'nest',
+      PTT_DOCKER_BBS_GROUP: 'auth-posts',
+      PTT_DOCKER_BBS_CONTAINER: '',
+      PTT_DOCKER_BBS_ENCODING: 'utf8',
+      VITE_OUT_DIR: 'dist-custom',
+      VITE_MOBILE_BUILD: '1',
+      VITE_DEMO_MODE: 'true',
+      VITE_DEMO_CHANNEL: 'preview',
+      VITE_NIGHTLY_BUILD: '1',
+      VITE_BASE_PATH: '/custom/',
+      VITE_ENABLE_SELF_UPDATE: 'false',
+      VITE_DISTRIBUTION_CHANNEL: 'appstore',
+      VITE_DISABLE_ANALYTICS: '1',
+      VITE_APP_VERSION: '9.9.9',
+      VITE_NATIVE_SMOKE: '1',
+      VITE_NATIVE_SMOKE_SKIP_SHOTS: '1',
+      VITE_NATIVE_SMOKE_CONTROL_TOKEN: 'secret',
+    };
     const env = buildGateEnv(
-      { PATH: '/usr/bin', PTTBBS_PROFILE: 'nest', PTT_DOCKER_BBS_PROFILE: 'nest', VITE_OUT_DIR: 'dist-custom' },
+      poisoned,
       { android: { sdk: '/sdk', java: '/jdk' }, docker: { bin: '/opt/homebrew/bin/docker' } },
     );
-    expect(env.PTTBBS_PROFILE).toBeUndefined();
-    expect(env.PTT_DOCKER_BBS_PROFILE).toBeUndefined();
-    expect(env.VITE_OUT_DIR).toBeUndefined();
+    expect(env.PTT_DOCKER_BBS_PORT).toBe('3023');
+    for (const key of Object.keys(poisoned)) {
+      if (key === 'PATH' || key === 'PTT_DOCKER_BBS_PORT') continue;
+      expect(env[key], `buildGateEnv should strip ${key}`).toBeUndefined();
+    }
     expect(env.ANDROID_HOME).toBe('/sdk');
     expect(env.JAVA_HOME).toBe('/jdk');
     expect(env.PATH).toBe('/opt/homebrew/bin:/usr/bin');
@@ -255,6 +292,56 @@ describe('verify-gate hygiene & receipt', () => {
       const check = spawnSync('/bin/sh', ['-n', '-c', line], { encoding: 'utf8' });
       expect(check.status, `Invalid standalone sh line in native-verify.yml: ${line}\n${check.stderr}`).toBe(0);
     }
+
+    // mobile.yml require-bbs-e2e parity & fail-closed CI bundle-scan guards.
+    const mobileWf = readFileSync(join(REPO_ROOT, '.github/workflows/mobile.yml'), 'utf8');
+    const bbsWf = readFileSync(join(REPO_ROOT, '.github/workflows/bbs-e2e.yml'), 'utf8');
+    const iosExportAction = readFileSync(join(REPO_ROOT, '.github/actions/export-appstore-ipa/action.yml'), 'utf8');
+
+    const nodeBlockMatch = mobileWf.match(/node <<'EOF'\n([\s\S]*?)\n          EOF/);
+    expect(nodeBlockMatch).toBeTruthy();
+    const nodeSyntax = spawnSync(process.execPath, ['--check', '-'], {
+      input: nodeBlockMatch[1],
+      encoding: 'utf8',
+    });
+    expect(nodeSyntax.status, `mobile.yml require-bbs-e2e JS syntax error:\n${nodeSyntax.stderr}`).toBe(0);
+
+    const suitesMatch = nodeBlockMatch[1].match(/const SUITES = \[([^\]]+)\];/);
+    expect(suitesMatch).toBeTruthy();
+    const expectedSuites = suitesMatch[1].match(/'([^']+)'/g).map((s) => s.slice(1, -1));
+    expect(bbsWf).toContain(`'${JSON.stringify(expectedSuites)}'`);
+    expect(bbsWf).toContain('name: Real pttbbs E2E (${{ matrix.profile }} / ${{ matrix.suite }})');
+    expect(bbsWf).toContain("'Real pttweb + boardd E2E (classic)'");
+    expect(nodeBlockMatch[1]).toContain('Real pttbbs E2E (${p} / ${s})');
+    expect(nodeBlockMatch[1]).toContain("ok.has('Real pttweb + boardd E2E (classic)')");
+
+    const androidBlock = mobileWf.slice(mobileWf.indexOf('\n  android:'), mobileWf.indexOf('\n  android:') + 400);
+    expect(androidBlock).toContain('needs: [require-bbs-e2e]');
+    expect(androidBlock).toContain("needs.require-bbs-e2e.result == 'skipped'");
+    for (const job of ['ios-appstore', 'playstore-draft', 'release']) {
+      const idx = mobileWf.indexOf(`\n  ${job}:`);
+      expect(idx, `missing job ${job} in mobile.yml`).toBeGreaterThan(-1);
+      const header = mobileWf.slice(idx, idx + 300);
+      expect(header, `${job} must depend on require-bbs-e2e`).toMatch(/needs:\s*\[[^\]]*\brequire-bbs-e2e\b[^\]]*\]/);
+    }
+
+    const fullFailClosedScanRe =
+      /test -f dist\/index\.html\n\s+rc=0; grep -rq([EF]) '([^']*MINPTT_NATIVE_SMOKE_[^']*)' dist \|\| rc=\$\?\n\s+if \[ "\$rc" -eq 0 \]; then\n[^\n]+\n\s+exit 1\n\s+elif \[ "\$rc" -ne 1 \]; then\n[^\n]+\n\s+exit "\$rc"\n\s+fi/g;
+    const storePattern = 'api\\.github\\.com|latest-release\\.json|AppUpdateHost|MINPTT_NATIVE_SMOKE_';
+    const mobileSmokeScans = [...mobileWf.matchAll(fullFailClosedScanRe)];
+    expect(mobileSmokeScans).toHaveLength(3);
+    const playStoreBuildIdx = mobileWf.indexOf('npm run build:mobile:playstore');
+    expect(playStoreBuildIdx).toBeGreaterThan(-1);
+    const playStoreScan = mobileSmokeScans.find(
+      (m) => m.index !== undefined && m.index > playStoreBuildIdx && m.index < playStoreBuildIdx + 300,
+    );
+    expect(playStoreScan?.[1]).toBe('E');
+    expect(playStoreScan?.[2]).toBe(storePattern);
+
+    const iosSmokeScans = [...iosExportAction.matchAll(fullFailClosedScanRe)];
+    expect(iosSmokeScans).toHaveLength(1);
+    expect(iosSmokeScans[0][1]).toBe('E');
+    expect(iosSmokeScans[0][2]).toBe(storePattern);
   });
 
   it('reads diff coverage for touched files and flags files below 70% lines', () => {

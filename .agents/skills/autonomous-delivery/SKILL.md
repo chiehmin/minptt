@@ -69,17 +69,17 @@ Ask the user **only** when there is a genuine product ambiguity with meaningfull
 
 Run the single impact-aware gate instead of manually remembering commands:
 ```bash
-npm run verify:gate -- --run --tier pr          # routine feature / bugfix
-npm run verify:gate -- --run --tier release     # release / cross-cutting change
+npm run verify:gate -- --run --tier pr                                    # routine feature / bugfix
+npm run verify:gate -- --run --tier release --base <prev-tag> --strict-missing  # release / cross-cutting change
 ```
 The gate automatically:
-- Runs `version:check`, `typecheck`, `test` in parallel.
-- Builds `web+server` / `mobile` and runs `store-dce`, `npm run perf -- --skip-build` (or `npm run perf -- --build` if only perf files changed), `verify:ui`, `ui:triage --strict`, `verify:android` (+ Release Java compile + Android triage), `verify:ios` (+ iOS triage), and `bbs-docker` (`classic`/`nest`) strictly according to `scripts/lib/change-impact.mjs`.
-- Checks hygiene (`git diff --check`, no staged secrets, no `nativeSmoke` in `dist/`, no stray `ios/.../swiftpm/`).
+- Runs `version:check`, `typecheck`, `test` (plus `category-seeds-fresh` in `release` tier) in parallel.
+- Builds `web+server` / `mobile` and runs `store-dce` (incl. `MINPTT_NATIVE_SMOKE_` leak check), `npm run perf -- --skip-build` (or `--build` if only perf files changed), `verify:ui`, `ui:triage --strict`, `verify:android` (+ Release Java compile + Android triage), `verify:ios` (+ iOS triage), `bbs-docker` (`classic`/`nest`/`web`), Chrome CDP `verify:fullstack:docker` (`classic`/`nest`), and native `verify:{android,ios}:docker:{web,nest}` (+ triage) strictly according to `scripts/lib/change-impact.mjs`.
+- Checks hygiene (`git diff --check`, no staged secrets, no `MINPTT_NATIVE_SMOKE_` in `dist/` / synced native `public/`, no stray `ios/.../swiftpm/`).
 - Reads `coverage/coverage-summary.json` (if present) and highlights any touched file under 70% line coverage.
 - Writes `artifacts/verify-gate/receipt.md` + `receipt.json`.
 
-**For BBS / native test-site changes**: also run the isolated simulator-to-test-site suites (`npm run verify:ios:docker`, `npm run verify:android:docker`, or `npm run verify:ios:docker -- --mock-bbs` when Docker is absent locally, and `.github/workflows/bbs-e2e.yml` on CI). **NEVER** run formal-site `--live-bbs` or `test:live` autonomously.
+**For BBS / native test-site changes**: `verify:gate` automatically schedules Docker/test-site suites when impacted (and all of them in `--tier release`); run `npm run verify:ios:docker -- --mock-bbs` only to smoke-test the native bridge when Docker is absent locally, and confirm `.github/workflows/bbs-e2e.yml` on CI. **NEVER** run formal-site `--live-bbs` or `test:live` autonomously.
 
 ---
 
@@ -95,13 +95,13 @@ If `verify:ui`, `verify:ios`, or `verify:android` ran:
 
 ## Phase 6 — Independent Adversarial Review (Convergence Loop)
 
-Before committing or reporting "done" on any non-trivial change (anything beyond a 1-line typo/doc edit):
-1. Spawn a **fresh** read-only `research` subagent (no shared implementation bias) given:
-   - Your Acceptance Contract.
-   - `git diff` (or exact changed file list).
-   - Explicit attack checklist: P0/P1/P2 bugs, race conditions, stale closures, `overflow: clip` / Tailwind v4 / WebView quirks, security & Release-build isolation (`#if DEBUG` / `src/debug/` / `VITE_NATIVE_SMOKE` / SSRF), anti-DDoS invariants, `text-[Npx]`, and missing edge-case tests.
-2. Verify every reported finding directly in code (reject false positives with evidence; fix every valid P0, P1, and actionable P2).
-3. Re-run the affected checks and run a fresh convergence review round until **0 P0 / 0 P1 / 0 actionable P2** remain.
+Before committing or reporting "done" on any non-trivial change (anything beyond a 1-line typo/doc edit), follow **`.agents/skills/adversarial-review/SKILL.md`** end-to-end until **`0 P0 · 0 P1 · 0 actionable P2`** remain (using its tiering: 1 fresh reviewer / up to 3 rounds for Standard; 2–3 parallel domain-specialist reviewers / up to 4 rounds for Deep/Release, tool-agnostic fresh read-only subagent or `delegate_task`, delta R2+ re-checks with prior rejections, and circuit-breaker rules).
+
+Append these **MinPtt-specific attack checks** to the universal checklist:
+- `overflow: clip` / Tailwind v4 `@layer` / `divide-y` bare `transition` flashes / `pt-safe` + `p*` collisions / `WKWebView` & Android WebView Skia quirks.
+- Release-build isolation (`#if DEBUG`, `src/debug/`, `VITE_NATIVE_SMOKE`, store-channel DCE for `api.github.com` / `latest-release.json` / `AppUpdateHost`), URL/Origin/redirect allowlists, and SSRF guards.
+- PTT anti-DDoS invariants (60s hard guard, auto-login anti-storm guard, 120s `TELNET_NOP`, `autoKeepDuplicate: true`, zero autonomous `--live-bbs` / `test:live`, row-22/23-only prompt matching).
+- `rem`-only typography (no `text-[Npx]`), `content-visibility: auto` forbidden on push rows, zero hardcoded competitor names, and Settings preview SSOT parity.
 
 ---
 
@@ -112,5 +112,6 @@ Before committing or reporting "done" on any non-trivial change (anything beyond
 3. **Honest Delivery Report**: summarize:
    - What changed (concise, with clickable `file://` links).
    - The `verify:gate` receipt (clearly distinguishing **`PASS`**, **`SKIPPED_UNAVAILABLE`**, and **`HUMAN_ONLY`** — **never** summarize a skipped check as verified).
+   - The `adversarial-review` convergence receipt (`R1..Rn -> 0 P0 · 0 P1 · 0 actionable P2`, tier/reviewers, dispositions, and any rejected false positives or intentional contract changes).
    - Any bugs caught and fixed + generalized ratchets added.
    - The exact (ideally empty!) residual checklist from `docs/manual-qa.md` that truly requires human eyes/hands (e.g., StoreKit sandbox, real formal PTT write at human speed, physical-device haptics).

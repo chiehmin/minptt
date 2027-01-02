@@ -43,12 +43,21 @@ on:
       - 'src/hooks/useBbsSession.ts'
       - 'src/lib/bbsAccountState.ts'
       - 'src/lib/bbsCooldown.ts'
+      - 'src/lib/bbsDailyLogin.ts'
+      - 'src/lib/pttHtmlParser.ts'
+      - 'src/api/pttApi.ts'
       - 'src/components/Terminal/**'
       - 'src/components/Composer/**'
       - 'src/components/Mail/**'
       - 'shared/aid.ts'
       - 'shared/bbsTailPushes.ts'
       - 'shared/nestComments.ts'
+      - 'shared/polling.ts'
+      - 'shared/pttHtmlParser.ts'
+      - 'shared/pttParserCore.ts'
+      - 'shared/pttPollingClient.ts'
+      - 'server/pttClient.ts'
+      - 'server/pttParser.ts'
       - 'server/wsRelay.ts'
       - 'docker/pttbbs/**'
       - 'scripts/lib/cdp.mjs'
@@ -72,12 +81,21 @@ on:
       - 'src/hooks/useBbsSession.ts'
       - 'src/lib/bbsAccountState.ts'
       - 'src/lib/bbsCooldown.ts'
+      - 'src/lib/bbsDailyLogin.ts'
+      - 'src/lib/pttHtmlParser.ts'
+      - 'src/api/pttApi.ts'
       - 'src/components/Terminal/**'
       - 'src/components/Composer/**'
       - 'src/components/Mail/**'
       - 'shared/aid.ts'
       - 'shared/bbsTailPushes.ts'
       - 'shared/nestComments.ts'
+      - 'shared/polling.ts'
+      - 'shared/pttHtmlParser.ts'
+      - 'shared/pttParserCore.ts'
+      - 'shared/pttPollingClient.ts'
+      - 'server/pttClient.ts'
+      - 'server/pttParser.ts'
       - 'server/wsRelay.ts'
       - 'docker/pttbbs/**'
       - 'scripts/lib/cdp.mjs'
@@ -412,7 +430,7 @@ jobs:
     needs: [prepare-image, docker-bbs-e2e]
     if: >-
       (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
-      (github.event_name == 'workflow_dispatch' && (inputs.pttbbs_ref == '' || inputs.pttbbs_ref == 'aba147c577b7908815444c25bfad4751163aabcd'))
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.pttbbs_ref == '' || inputs.pttbbs_ref == 'aba147c577b7908815444c25bfad4751163aabcd'))
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 25
     strategy:
@@ -683,7 +701,7 @@ jobs:
             type=gha,mode=max,scope=pttbbs-${{ env.PTTBBS_PROFILE }}-web
 
   docker-web-e2e:
-    name: Real pttweb + boardd E2E (classic)
+    name: ${{ needs.prepare-web-image.outputs.is_default_refs == 'true' && 'Real pttweb + boardd E2E (classic)' || 'Real pttweb + boardd E2E (classic / custom-ref)' }}
     needs: [prepare-web-image]
     if: github.event_name != 'workflow_dispatch' || inputs.profile != 'nest'
     runs-on: ubuntu-latest

@@ -15,7 +15,7 @@
 //   npm run verify:gate -- --plan --base origin/main --tier pr
 //   npm run verify:gate -- --run --tier quick
 //   npm run verify:gate -- --run --tier pr --base origin/main
-//   npm run verify:gate -- --run --tier release
+//   npm run verify:gate -- --run --tier release --base <prev-tag> --strict-missing
 
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -251,7 +251,7 @@ export function runHygieneChecks(repoRoot = REPO_ROOT) {
   }
   for (const relBundleDir of ['dist', 'ios/App/App/public', 'android/app/src/main/assets/public']) {
     const absBundleDir = join(repoRoot, relBundleDir);
-    if (existsSync(absBundleDir) && hasStringInDir(absBundleDir, 'MINPTT_NATIVE_SMOKE_RESULT')) {
+    if (existsSync(absBundleDir) && hasStringInDir(absBundleDir, 'MINPTT_NATIVE_SMOKE_')) {
       issues.push(`${relBundleDir}/ contains nativeSmoke harness — rebuild clean bundle before shipping`);
     }
   }
@@ -346,32 +346,117 @@ function runShellCommand(cmd, logPath, env = process.env) {
   });
 }
 
-function checkAvailability(check, doctor, opts) {
-  if (opts.skipNative && (check.requires === 'ios' || check.requires === 'xcode' || check.requires === 'android' || check.id.startsWith('ui-triage-android') || check.id.startsWith('ui-triage-ios'))) {
+export function checkAvailability(check, doctor, opts) {
+  const reqs = Array.isArray(check.requires) ? check.requires : check.requires ? [check.requires] : [];
+  if (
+    opts.skipNative &&
+    (reqs.some((r) => r === 'ios' || r === 'xcode' || r === 'android') ||
+      check.id.startsWith('ui-triage-android') ||
+      check.id.startsWith('ui-triage-ios'))
+  ) {
     return { runnable: false, status: 'SKIPPED_FLAG', note: 'skipped via --skip-native' };
   }
-  if (opts.skipDocker && check.requires === 'docker') {
+  if (opts.skipDocker && (reqs.includes('docker') || check.id.endsWith('-docker'))) {
     return { runnable: false, status: 'SKIPPED_FLAG', note: 'skipped via --skip-docker' };
   }
-  if (check.requires === 'chrome' && !doctor.chrome.ready) {
-    return { runnable: false, status: 'SKIPPED_UNAVAILABLE', note: 'Chrome/Chromium not installed' };
+  const missing = [];
+  if (reqs.includes('chrome') && !doctor.chrome.ready) {
+    missing.push('Chrome/Chromium not installed');
   }
-  if (check.requires === 'xcode' && !doctor.xcode.ready) {
-    return { runnable: false, status: 'SKIPPED_UNAVAILABLE', note: 'Xcode/iOS Simulator runtime unavailable' };
+  if (reqs.includes('xcode') && !doctor.xcode.ready) {
+    missing.push('Xcode/iOS Simulator runtime unavailable');
   }
-  if (check.requires === 'android' && !doctor.android.ready) {
-    return { runnable: false, status: 'SKIPPED_UNAVAILABLE', note: 'Android SDK/JDK/emulator unavailable' };
+  if (reqs.includes('android') && !doctor.android.ready) {
+    missing.push('Android SDK/JDK/emulator unavailable');
   }
-  if (check.requires === 'docker' && !doctor.docker.ready) {
-    return {
-      runnable: false,
-      status: 'SKIPPED_UNAVAILABLE',
-      note: doctor.docker.pttbbsRunning
-        ? 'docker CLI missing (TCP :3023 is reachable — run `npm run test:bbs:docker` directly with PTT_DOCKER_BBS_CONTAINER="")'
+  if (reqs.includes('docker') && !doctor.docker.ready) {
+    missing.push(
+      doctor.docker.pttbbsRunning
+        ? 'docker CLI missing (TCP :3023 is reachable — run Docker suite directly with PTT_DOCKER_BBS_CONTAINER="")'
         : 'Docker daemon unavailable (install colima/docker or run bbs-e2e.yml on GitHub Actions)',
-    };
+    );
+  }
+  if (missing.length > 0) {
+    return { runnable: false, status: 'SKIPPED_UNAVAILABLE', note: missing.join('; ') };
   }
   return { runnable: true, status: 'PENDING', note: '' };
+}
+
+export function buildGateEnv(baseEnv, doctor) {
+  const gateEnv = { ...baseEnv };
+  // Prevent caller-exported profile or output-dir overrides from mis-routing Docker/dist checks.
+  delete gateEnv.PTTBBS_PROFILE;
+  delete gateEnv.PTT_DOCKER_BBS_PROFILE;
+  delete gateEnv.VITE_OUT_DIR;
+  const extraPathDirs = [];
+  if (doctor.android?.sdk && !gateEnv.ANDROID_HOME) gateEnv.ANDROID_HOME = doctor.android.sdk;
+  if (doctor.android?.java && !gateEnv.JAVA_HOME) gateEnv.JAVA_HOME = doctor.android.java;
+  if (doctor.docker?.bin && doctor.docker.bin.includes('/')) extraPathDirs.push(dirname(doctor.docker.bin));
+  if (extraPathDirs.length > 0) {
+    gateEnv.PATH = `${extraPathDirs.join(':')}:${gateEnv.PATH || ''}`;
+  }
+  return gateEnv;
+}
+
+const DOCKER_TRIAGE_DEPS = {
+  'ui-triage-android-docker': {
+    baseDir: 'artifacts/verify-android-docker',
+    parents: [
+      ['verify-android-docker-web', 'artifacts/verify-android-docker/web'],
+      ['verify-android-docker-nest', 'artifacts/verify-android-docker/nest'],
+    ],
+  },
+  'ui-triage-ios-docker': {
+    baseDir: 'artifacts/verify-ios-docker',
+    parents: [
+      ['verify-ios-docker-web', 'artifacts/verify-ios-docker/web'],
+      ['verify-ios-docker-nest', 'artifacts/verify-ios-docker/nest'],
+    ],
+  },
+};
+
+export function resolveSequentialCheck(check, statusById, builtDockerProfiles = new Set()) {
+  if (check.id === 'ui-triage-android' && statusById.get('verify-android') !== 'PASS') {
+    return { skip: true, status: 'SKIPPED_UNAVAILABLE', note: 'verify-android did not pass' };
+  }
+  if (check.id === 'ui-triage-ios' && statusById.get('verify-ios') !== 'PASS') {
+    return { skip: true, status: 'SKIPPED_UNAVAILABLE', note: 'verify-ios did not pass' };
+  }
+  if (check.id === 'ui-triage' && statusById.get('verify-ui') !== 'PASS') {
+    return { skip: true, status: 'SKIPPED_UNAVAILABLE', note: 'verify-ui did not pass' };
+  }
+  if (
+    (check.id === 'perf' || (check.id.startsWith('bbs-docker-fullstack-') && check.cmd.includes('--skip-build'))) &&
+    statusById.get('build-web-server') === 'FAIL'
+  ) {
+    return { skip: true, status: 'SKIPPED_UNAVAILABLE', note: 'build-web-server failed' };
+  }
+  let checkToRun = check;
+  const dockerTriage = DOCKER_TRIAGE_DEPS[check.id];
+  if (dockerTriage) {
+    const passingDirs = dockerTriage.parents
+      .filter(([id]) => statusById.get(id) === 'PASS')
+      .map(([, dir]) => dir);
+    if (passingDirs.length === 0) {
+      return { skip: true, status: 'SKIPPED_UNAVAILABLE', note: 'no paired native docker test-site check passed' };
+    }
+    checkToRun = {
+      ...checkToRun,
+      cmd: checkToRun.cmd.replace(`--dir ${dockerTriage.baseDir}`, `--dir ${passingDirs.join(',')}`),
+    };
+  }
+  // Once a docker/pttbbs profile image has been built cleanly in this run, reuse it via :up*.
+  if (checkToRun.dockerProfile && builtDockerProfiles.has(checkToRun.dockerProfile)) {
+    const suffix = checkToRun.dockerProfile === 'classic' ? '' : `:${checkToRun.dockerProfile}`;
+    const buildToken = `npm run bbs:docker:build${suffix}`;
+    if (checkToRun.cmd.includes(buildToken)) {
+      checkToRun = {
+        ...checkToRun,
+        cmd: checkToRun.cmd.replace(buildToken, `npm run bbs:docker:up${suffix}`),
+      };
+    }
+  }
+  return { skip: false, check: checkToRun };
 }
 
 export function formatReceiptMarkdown(receipt) {
@@ -515,7 +600,7 @@ async function main() {
   const logsDir = join(opts.outDir, 'logs');
   mkdirSync(logsDir, { recursive: true });
 
-  const PARALLEL_IDS = new Set(['version-check', 'typecheck', 'unit-tests', 'bridge-contract-tests']);
+  const PARALLEL_IDS = new Set(['version-check', 'category-seeds-fresh', 'typecheck', 'unit-tests', 'bridge-contract-tests']);
   const results = [];
   const runnableParallel = [];
   const runnableSeq = [];
@@ -530,14 +615,7 @@ async function main() {
     else runnableSeq.push(check);
   }
 
-  const gateEnv = { ...process.env };
-  const extraPathDirs = [];
-  if (doctor.android.sdk && !gateEnv.ANDROID_HOME) gateEnv.ANDROID_HOME = doctor.android.sdk;
-  if (doctor.android.java && !gateEnv.JAVA_HOME) gateEnv.JAVA_HOME = doctor.android.java;
-  if (doctor.docker.bin && doctor.docker.bin.includes('/')) extraPathDirs.push(dirname(doctor.docker.bin));
-  if (extraPathDirs.length > 0) {
-    gateEnv.PATH = `${extraPathDirs.join(':')}:${gateEnv.PATH || ''}`;
-  }
+  const gateEnv = buildGateEnv(process.env, doctor);
 
   const executeOne = async (check) => {
     const logPath = join(logsDir, `${check.id}.log`);
@@ -564,32 +642,20 @@ async function main() {
     const parallelRes = await Promise.all(runnableParallel.map(executeOne));
     results.push(...parallelRes);
   }
-  const parallelFailed = results.some((r) => r.status === 'FAIL');
 
   const statusById = new Map(results.map((r) => [r.id, r.status]));
+  const builtDockerProfiles = new Set();
   for (const check of runnableSeq) {
-    // Skip dependent triage if its capture step was skipped or failed.
-    if (check.id === 'ui-triage-android' && statusById.get('verify-android') !== 'PASS') {
-      results.push({ id: check.id, label: check.label, reason: check.reason, status: 'SKIPPED_UNAVAILABLE', note: 'verify-android did not pass' });
+    const resolved = resolveSequentialCheck(check, statusById, builtDockerProfiles);
+    if (resolved.skip) {
+      results.push({ id: check.id, label: check.label, reason: check.reason, status: resolved.status, note: resolved.note });
+      statusById.set(check.id, resolved.status);
       continue;
     }
-    if (check.id === 'ui-triage-ios' && statusById.get('verify-ios') !== 'PASS') {
-      results.push({ id: check.id, label: check.label, reason: check.reason, status: 'SKIPPED_UNAVAILABLE', note: 'verify-ios did not pass' });
-      continue;
+    const r = await executeOne(resolved.check);
+    if (r.status === 'PASS' && resolved.check.dockerProfile && resolved.check.cmd.includes('bbs:docker:build')) {
+      builtDockerProfiles.add(resolved.check.dockerProfile);
     }
-    if (check.id === 'ui-triage' && statusById.get('verify-ui') !== 'PASS') {
-      results.push({ id: check.id, label: check.label, reason: check.reason, status: 'SKIPPED_UNAVAILABLE', note: 'verify-ui did not pass' });
-      continue;
-    }
-    if (check.id === 'perf' && statusById.get('build-web-server') === 'FAIL') {
-      results.push({ id: check.id, label: check.label, reason: check.reason, status: 'SKIPPED_UNAVAILABLE', note: 'build-web-server failed' });
-      continue;
-    }
-    // Note: if typecheck/unit-tests failed, still run remaining sequential build/UI checks only if not in quick abort.
-    if (parallelFailed && check.requires) {
-      // Keep running so the developer gets a complete single-pass failure report.
-    }
-    const r = await executeOne(check);
     results.push(r);
     statusById.set(r.id, r.status);
   }

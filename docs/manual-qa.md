@@ -4,9 +4,9 @@
 
 > **分工原則**：CI 已透過四層自動化覆蓋絕大多數邏輯、協定、版面與原生殼層回歸：
 > - **離線單元與合約測試（`npm run test`）**：1,300+ 項解析器、Store、多封包 BBS 狀態機、Native bridge 合約（含 `NSCameraUsageDescription` 與發佈 workflow 隔離）與防 DDoS 測試。
-> - **真實 Docker `pttbbs` + 全端瀏覽器 E2E（`.github/workflows/bbs-e2e.yml`）**：同時跑 `classic` 與 `CONFIG_NEST` 真實 `mbbsd` + `svc` 容器（0 正式站流量），除了 `docker.integration.test.ts` 完整 BBS 協定外，還執行 `scripts/verify-fullstack-bbs.mjs`（Chrome CDP + Docker `pttbbs` + 假延遲 404／舊列表 `www.ptt.cc`），一條龍驗證「UI 登入 → 發文樂觀出現 → 404 立刻開啟 → 立刻推文 → 200 去重 → 刪文 → 舊快取重整與整頁重開 tombstone 不復活不重複」。
-> - **真實 Chrome CDP UI E2E（本機 `npm run verify:ui`，不阻斷 GitHub 發版）**：100% 離線驗證手機／平板／桌面、深色／OLED／淺色主題、字體縮放、隱藏熱門縮圖開關、看板模式／ANSI 誤判、500 樓捲動與 Lightbox 關閉無殘留遮罩、`(無標題)` 文章、同標題上色、連結預覽與 0 `console.error`；改動 UI／CSS／解析器或發版前於本機執行。
-> - **真實原生模擬器 E2E（本機 `npm run verify:ios`／`npm run verify:android`；`.github/workflows/native-verify.yml` 僅保留手動 `workflow_dispatch`）**：在改動原生層或發版前以獨立測試包（絕不與發佈包共用）於本機跑真實 iOS Simulator 與 Android Emulator（約 1.5 分鐘，無雲端機房 IP 封鎖或排隊問題），涵蓋安裝冷啟動、版號、Keychain/Keystore、allowlist/SSRF、GIF 清 EXIF（保留 2-frame 動圖並拒偽裝 JPEG）、輸入框聚焦不放大、`BottomSheet` 硬體返回鍵關閉、Android 單返回存活／逾 2 秒重置／雙返回退出，以及分享面板啟動；改動 HTTPS／媒體程式碼時另於本機執行 `npm run verify:ios:live`／`npm run verify:android:live`（0 BBS 登入）驗證 `www.ptt.cc`、`saveImage`、`shortenUrl`、PNG + 2-frame GIF 上傳、`fetchLinkPreview` 與 `openBrowser`。
+> - **真實 Docker `pttbbs` + `boardd`/`pttweb` + 全端瀏覽器 E2E（`.github/workflows/bbs-e2e.yml`）**：同時跑 `classic` 與 `CONFIG_NEST` 真實 `mbbsd` + `svc` 容器（0 正式站流量），涵蓋 `docker.integration.test.ts` 完整 BBS 協定、`scripts/verify-fullstack-bbs.mjs`（Chrome CDP + Docker `pttbbs` + 假延遲 404／舊列表 `www.ptt.cc`），以及 `test:bbs:docker:web`（官方 `daemon/boardd` + `ptt/pttweb` HTTP 解析／Over-18／搜尋／`/poll` 增量）。發版時 `mobile.yml` 會強制確認對應 commit SHA 已通過完整矩陣才允許發布 Release 或上傳商店。
+> - **真實 Chrome CDP UI E2E（本機 `npm run verify:ui`，含於 `npm run verify:gate -- --run --tier release`）**：100% 離線驗證手機／平板／桌面、深色／OLED／淺色主題、字體縮放、隱藏熱門縮圖開關、看板模式／ANSI 誤判、500 樓捲動與 Lightbox 關閉無殘留遮罩、`(無標題)` 文章、同標題上色、連結預覽與 0 `console.error`；改動 UI／CSS／解析器或發版前於本機執行。
+> - **真實原生模擬器與隔離測試站 E2E（本機 `npm run verify:ios`／`verify:android` 與 `verify:ios:docker:web`／`:nest`、`verify:android:docker:web`／`:nest`；`.github/workflows/native-verify.yml` 保留手動 `workflow_dispatch`，`docker_bbs=true` 可補跑 Android 測試站）**：以獨立測試包（絕不與發佈包共用）驗證離線殼層、Keychain/Keystore、allowlist/SSRF、GIF 清 EXIF、輸入框聚焦不放大、`BottomSheet` 返回鍵與 Android 雙返回退出；並透過 `npm run verify:gate -- --run --tier release --base <prev-tag> --strict-missing` 在發版前以 127.0.0.1 隔離測試站（0 正式站流量）實測雙平台 `PttNative` ↔ 真實 `pttbbs`／`pttweb`／`CONFIG_NEST` 全流程（改動 HTTPS／媒體程式碼時另於本機執行 `verify:ios:live`／`verify:android:live`，0 BBS 登入）。
 >
 > **人工實機驗證**只需專注於模擬器與 Docker **物理上測不到**的項目：商店正式簽章與覆蓋升級、iPhone 實體相機拍照、以及正式站 `wss://ws.ptt.cc/bbs`（受 PTT DDoS/BOT 政策限制不可由 CI 登入）。
 
@@ -14,7 +14,7 @@
 
 ## 0. 發版前精簡人工必測（約 1 分鐘）
 
-> 若 `mobile.yml`（與有改動 `src/bbs/` 時的 `bbs-e2e.yml`）皆為綠色，且對應的本機 `verify:ui`／`verify:ios`／`verify:android` 已於發版前通過（有改動 HTTPS／圖床／存圖時另跑本機 `verify:ios:live`／`verify:android:live`），**發版前只需完成以下 2 項**：
+> 若 `mobile.yml` 與 `bbs-e2e.yml`（對應發版 commit SHA 的完整固定版矩陣，無關是否改動 `src/bbs/`）皆為綠色，且本機 `npm run verify:gate -- --run --tier release --base <prev-tag> --strict-missing` 已於發版前通過（有改動 HTTPS／圖床／存圖時另跑本機 `verify:ios:live`／`verify:android:live`），**發版前只需完成以下 2 項**：
 
 1. **商店簽章包安裝與覆蓋升級（`T0-1` / `T0-5`）**：從 TestFlight / Google Play Internal 覆蓋升級安裝，確認簽章正常、既有登入狀態未遺失、開頁無白屏閃退。*(若有改動相機權限或發文框，順便在實體 iPhone 點 1 次「拍照」確認權限對話框正常。)*
 2. **正式站 1 次連線 + 電腦雙登共存（`T0-2`）**：*(僅改動 `src/bbs/` 或原生 WebSocket 時)* 電腦開著 `term.ptt.cc`，手機不手動點登入直接重連或推文 1 次，確認正式站 Edge／Cloudflare 與 `wss://ws.ptt.cc/bbs` 行為正常且電腦端未被踢。
@@ -27,7 +27,7 @@
 
 | 門檻 | 條件 | 失敗處理 |
 | --- | --- | --- |
-| **CI 與本機驗證全綠** | `mobile.yml`（Verify、Android APK、iOS IPA、Publish Nightly）、`pages.yml` 與（有改動 `src/bbs/` 時）`bbs-e2e.yml` 皆為綠色；且對應改動的本機 `verify:ui`／`verify:ios`／`verify:android` 已通過。 | **No-Go**，先修再發。 |
+| **CI 與本機驗證全綠** | `mobile.yml`（Verify、Android APK、iOS IPA、Publish Nightly）、`pages.yml` 與 `bbs-e2e.yml`（發版 SHA 完整 `classic`/`nest`/`fullstack`/`pttweb` 矩陣）皆為綠色；且本機 `npm run verify:gate -- --run --tier release --base <prev-tag> --strict-missing`（含 `verify:ui`、離線原生與雙平台 Docker 測試站 E2E）已通過。 | **No-Go**，先修再發。 |
 | **精簡必測（約 1 分鐘）** | 第 0 節 2 項 **100% 通過**；若跳過 CI 或遇到特殊平台改動再補跑下方對應細項。 | **No-Go**，禁止發版。 |
 | **Tier 1（核心與新功能，約 15 分鐘）** | 全數通過；若僅有不影響登入／資料／閃退的已知 P2，須明確記錄於 Issue。 | 出現 P0/P1 則 **No-Go**。 |
 | **Tier 2（平台專屬與邊界）** | 重大版本（minor）或修改到 `PttNativePlugin`、`Info.plist`、`MainActivity`、`AppBridgeViewController`、多帳號、Web PWA 時，必測對應項目。 | 改動到原生層但未實機測過對應平台 → 暫緩發版。 |
@@ -219,7 +219,7 @@
   - iOS:
   - Android:
   - Web:
-- CI 狀態：`mobile.yml` [ ] / `pages.yml` [ ]
+- CI 狀態：`mobile.yml` [ ] / `bbs-e2e.yml` [ ] / `pages.yml` [ ]
 - 總登入次數：___ 次（有無觸發 DDoS：無 / 有）
 - Tier 0（必測）：[ ] 全部通過（T0-1 ~ T0-5）
 - Tier 1（核心）：[ ] 全部通過（T1-1 ~ T1-6）

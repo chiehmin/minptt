@@ -47,6 +47,15 @@ runs:
         APP_VERSION_CODE: ${{ inputs.build-number }}
       run: |
         npm run build:mobile:appstore
+        test -f dist/index.html
+        rc=0; grep -rqE 'api\.github\.com|latest-release\.json|AppUpdateHost|MINPTT_NATIVE_SMOKE_' dist || rc=$?
+        if [ "$rc" -eq 0 ]; then
+          echo "::error::App Store web bundle leaked self-update endpoint or smoke harness."
+          exit 1
+        elif [ "$rc" -ne 1 ]; then
+          echo "::error::App Store web bundle scan failed (grep exit $rc)."
+          exit "$rc"
+        fi
         node scripts/sync-version.mjs --ios-only "${IOS_MARKETING_VERSION}" --build-number "${APP_VERSION_CODE}"
         npm run cap:sync:ios
 

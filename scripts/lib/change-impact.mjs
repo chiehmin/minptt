@@ -53,6 +53,13 @@ export function analyzeChangeImpact(rawFiles, options = {}) {
   let nativeAndroidChanged = false;
   let nativeSharedChanged = false;
   let dockerBbsChanged = false;
+  let dockerWebChanged = false;
+  let dockerFilesChanged = false;
+  let nestRelevantChanged = false;
+  let nativeTestSiteChanged = false;
+  let nativeIosTestSiteChanged = false;
+  let nativeAndroidTestSiteChanged = false;
+  let categorySeedsCheckRequired = false;
   let perfChanged = false;
   let uiChanged = false;
   let versionChanged = false;
@@ -70,12 +77,13 @@ export function analyzeChangeImpact(rawFiles, options = {}) {
 
     // Pure docs/site/markdown changes
     if (
-      /^(?:README|LICENSE|CHANGELOG|AGENTS)\.md$/i.test(file) ||
+      /^(?:README|LICENSE|CHANGELOG|AGENTS|CLAUDE)\.md$/i.test(file) ||
       file === 'LICENSE' ||
       file.startsWith('docs/') ||
       file.startsWith('site/') ||
       file.startsWith('.agents/') ||
-      file.startsWith('.github/ISSUE_TEMPLATE/')
+      file.startsWith('.github/ISSUE_TEMPLATE/') ||
+      (file.startsWith('docker/pttbbs/') && file.endsWith('.md'))
     ) {
       categories.add('docs');
       if (file.startsWith('site/') || file === 'README.md' || file.startsWith('docs/wiki/')) {
@@ -92,8 +100,16 @@ export function analyzeChangeImpact(rawFiles, options = {}) {
     if (file.startsWith('.github/workflows/') || file.startsWith('.github/actions/')) {
       workflowChanged = true;
       categories.add('ci');
-      if (file.includes('bbs-e2e')) dockerBbsChanged = true;
-      if (file.includes('mobile') || file.includes('playstore') || file.includes('testflight')) {
+      if (file.includes('bbs-e2e')) {
+        dockerBbsChanged = true;
+        dockerWebChanged = true;
+        nestRelevantChanged = true;
+      }
+      if (file.includes('native-verify')) {
+        nativeIosChanged = true;
+        nativeAndroidChanged = true;
+      }
+      if (file.includes('mobile') || file.includes('playstore') || file.includes('testflight') || file.includes('export-appstore-ipa')) {
         storeDceRequired = true;
       }
       continue;
@@ -101,6 +117,9 @@ export function analyzeChangeImpact(rawFiles, options = {}) {
 
     if (file.startsWith('docker/pttbbs/')) {
       dockerBbsChanged = true;
+      dockerWebChanged = true;
+      dockerFilesChanged = true;
+      nestRelevantChanged = true;
       categories.add('docker_bbs');
       continue;
     }
@@ -108,21 +127,29 @@ export function analyzeChangeImpact(rawFiles, options = {}) {
     if (file.startsWith('scripts/')) {
       scriptsChanged = true;
       categories.add('scripts');
+      const testOnlyScript = isTestOnlyFile(file);
       if (file.includes('verify-ui-snapshot') || file.includes('build-ui-golden') || file.startsWith('scripts/fixtures/ui-golden/')) {
         uiChanged = true;
         allScreenshots = true;
       }
       if (file.includes('verify-fullstack-bbs')) {
         dockerBbsChanged = true;
+        nestRelevantChanged = true;
       }
-      if (file.includes('verify-ios-sim')) {
+      if (file.includes('pttweb.integration')) {
+        dockerWebChanged = true;
+        categories.add('docker_bbs');
+      }
+      if (!testOnlyScript && file.includes('verify-ios-sim')) {
         nativeIosChanged = true;
       }
-      if (file.includes('native-smoke-bundle') || file.includes('ptt-test-site') || file.includes('mock-pttbbs-tcp')) {
+      if (!testOnlyScript && (file.includes('native-smoke-bundle') || file.includes('ptt-test-site') || file.includes('mock-pttbbs-tcp'))) {
         nativeIosChanged = true;
         nativeAndroidChanged = true;
+        nativeTestSiteChanged = true;
+        if (file.includes('ptt-test-site')) dockerWebChanged = true;
       }
-      if (file.includes('verify-android-emu')) {
+      if (!testOnlyScript && file.includes('verify-android-emu')) {
         nativeAndroidChanged = true;
       }
       if (file.startsWith('scripts/perf/')) {
@@ -136,6 +163,7 @@ export function analyzeChangeImpact(rawFiles, options = {}) {
       categories.add('native_ios');
       if (/WebSocket|PttNativePlugin\+WebSocket/i.test(file)) {
         bbsChecklistRequired = true;
+        nativeIosTestSiteChanged = true;
       }
       if (/Billing/i.test(file)) {
         billingChanged = true;
@@ -143,6 +171,7 @@ export function analyzeChangeImpact(rawFiles, options = {}) {
       }
       if (/Http|Media|UrlGuards/i.test(file)) {
         nativeHttpsOrSaveImageChanged = true;
+        if (/Http|UrlGuards/i.test(file)) nativeIosTestSiteChanged = true;
       }
       if (/AppBridgeViewController/i.test(file)) {
         iPhoneDuoOrIpadChanged = true;
@@ -156,6 +185,7 @@ export function analyzeChangeImpact(rawFiles, options = {}) {
       categories.add('native_android');
       if (/WebSocket/i.test(file)) {
         bbsChecklistRequired = true;
+        nativeAndroidTestSiteChanged = true;
       }
       if (/Billing/i.test(file)) {
         billingChanged = true;
@@ -163,6 +193,10 @@ export function analyzeChangeImpact(rawFiles, options = {}) {
       }
       if (/Http|Media|UrlGuards|network_security/i.test(file)) {
         nativeHttpsOrSaveImageChanged = true;
+        if (/Http|UrlGuards|network_security/i.test(file)) nativeAndroidTestSiteChanged = true;
+      }
+      if (/DebugLoopback/i.test(file) || file === 'android/app/src/debug/AndroidManifest.xml') {
+        nativeAndroidTestSiteChanged = true;
       }
       allScreenshots = true;
       continue;
@@ -201,6 +235,7 @@ export function analyzeChangeImpact(rawFiles, options = {}) {
       }
       if (file === 'server/pttParser.ts' || file === 'server/pttClient.ts') {
         categories.add('parser');
+        dockerWebChanged = true;
       }
       continue;
     }
@@ -214,6 +249,12 @@ export function analyzeChangeImpact(rawFiles, options = {}) {
           uiChanged = true;
           allScreenshots = true;
         }
+      }
+      if (!isTestOnlyFile(file) && /(?:pttParserCore|pttHtmlParser|polling)/i.test(file)) {
+        dockerWebChanged = true;
+      }
+      if (!isTestOnlyFile(file) && (/(?:^|\/|\b)nest/i.test(file) || /(?:^|\/)rating/i.test(file) || /(?:Nest|Rating)/.test(file))) {
+        nestRelevantChanged = true;
       }
       if (file.includes('aid') || file.includes('bbsTailPushes') || file.includes('nestComments')) {
         dockerBbsChanged = true;
@@ -230,8 +271,13 @@ export function analyzeChangeImpact(rawFiles, options = {}) {
 
       if (file === 'src/bbs/docker.integration.test.ts') {
         dockerBbsChanged = true;
+        nestRelevantChanged = true;
         categories.add('docker_bbs');
         continue;
+      }
+
+      if (!testOnly && (/(?:^|\/)nest/i.test(file) || /(?:^|\/)rating/i.test(file) || /(?:Nest|Rating)/.test(file))) {
+        nestRelevantChanged = true;
       }
 
       if (file.startsWith('src/bbs/')) {
@@ -253,12 +299,14 @@ export function analyzeChangeImpact(rawFiles, options = {}) {
         if (!testOnly) {
           bbsChecklistRequired = true;
           nativeHttpsOrSaveImageChanged = true;
+          nativeTestSiteChanged = true;
         }
         continue;
       }
 
       if (file === 'src/lib/nativeSmoke.ts') {
         nativeSharedChanged = true;
+        nativeTestSiteChanged = true;
         categories.add('native_bridge');
         continue;
       }
@@ -393,6 +441,7 @@ export function analyzeChangeImpact(rawFiles, options = {}) {
           if (file === 'src/api/pttApi.ts') {
             categories.add('parser');
             nativeHttpsOrSaveImageChanged = true;
+            dockerWebChanged = true;
             uiChanged = true;
             allScreenshots = true;
           }
@@ -406,8 +455,9 @@ export function analyzeChangeImpact(rawFiles, options = {}) {
           if (file.includes('pttHtmlParser') || file.includes('pushColorClasses') || file.includes('demoSnapshot') || file.includes('motion')) {
             uiChanged = true;
             allScreenshots = true;
+            if (file.includes('pttHtmlParser')) dockerWebChanged = true;
           }
-          if (file.includes('bbsAccountState') || file.includes('bbsSessionProxy')) {
+          if (file.includes('bbsAccountState') || file.includes('bbsSessionProxy') || file.includes('bbsDailyLogin') || file.includes('bbsCooldown')) {
             bbsChecklistRequired = true;
             dockerBbsChanged = true;
           }
@@ -422,16 +472,29 @@ export function analyzeChangeImpact(rawFiles, options = {}) {
 
   if (tier === 'release') {
     versionChanged = true;
+    categorySeedsCheckRequired = true;
     codeChanged = true;
     clientChanged = true;
     serverChanged = true;
     uiChanged = true;
     nativeIosChanged = true;
     nativeAndroidChanged = true;
+    dockerBbsChanged = true;
+    dockerWebChanged = true;
+    nativeTestSiteChanged = true;
     storeDceRequired = true;
     perfChanged = true;
     allScreenshots = true;
   }
+
+  const includeNest = tier === 'release' || nestRelevantChanged;
+  const dockerStartCmd = (profile) => {
+    const suffix = profile === 'classic' ? '' : `:${profile}`;
+    const base = dockerFilesChanged ? `npm run bbs:docker:build${suffix}` : `npm run bbs:docker:up${suffix}`;
+    return profile === 'nest' ? base : `PTTBBS_PROFILE=classic ${base}`;
+  };
+  const checkDistBundle = (pattern, label) =>
+    `test -f dist/index.html && (rc=0; grep -rqE "${pattern}" dist || rc=$?; if [ "$rc" -eq 0 ]; then echo "${label} leaked into dist/" >&2; exit 1; elif [ "$rc" -ne 1 ]; then echo "${label} scan failed (grep exit $rc)" >&2; exit "$rc"; fi)`;
 
   const checks = [];
   const addCheck = (c) => {
@@ -445,6 +508,16 @@ export function analyzeChangeImpact(rawFiles, options = {}) {
       cmd: 'npm run version:check',
       reason: 'version-tracked file modified',
       tier: 'quick',
+    });
+  }
+
+  if (categorySeedsCheckRequired) {
+    addCheck({
+      id: 'category-seeds-fresh',
+      label: 'Hot-board category seeds freshness (<= 1d from UTC midnight)',
+      cmd: 'npm run categories:sync -- --check-age 1',
+      reason: 'release gate requires fresh category seeds',
+      tier: 'release',
     });
   }
 
@@ -496,6 +569,32 @@ export function analyzeChangeImpact(rawFiles, options = {}) {
     });
   }
 
+  // Run full-stack Chrome CDP + Docker pttbbs right after build-web-server/perf while dist/
+  // still holds the Web PWA bundle (before build-mobile overwrites dist/ with VITE_MOBILE_BUILD=1).
+  if (tier !== 'quick' && dockerBbsChanged) {
+    const fullstackSkip = hasWebBuild ? ' --skip-build' : '';
+    addCheck({
+      id: 'bbs-docker-fullstack-classic',
+      label: 'Full-stack Chrome CDP + Docker pttbbs E2E (classic)',
+      cmd: `trap 'npm run bbs:docker:down >/dev/null 2>&1 || true' EXIT; rm -rf artifacts/fullstack-bbs/classic && ${dockerStartCmd('classic')} && PTT_DOCKER_BBS_TEST=1 PTT_DOCKER_BBS_PROFILE=classic MINPTT_SKIP_TSC=1 node scripts/verify-fullstack-bbs.mjs --out-dir artifacts/fullstack-bbs/classic${fullstackSkip}`,
+      reason: 'BBS/composer/terminal/docker/pttbbs path modified',
+      requires: ['docker', 'chrome'],
+      dockerProfile: 'classic',
+      tier: 'pr',
+    });
+    if (includeNest) {
+      addCheck({
+        id: 'bbs-docker-fullstack-nest',
+        label: 'Full-stack Chrome CDP + Docker pttbbs E2E (CONFIG_NEST)',
+        cmd: `trap 'npm run bbs:docker:down >/dev/null 2>&1 || true' EXIT; rm -rf artifacts/fullstack-bbs/nest && ${dockerStartCmd('nest')} && PTT_DOCKER_BBS_TEST=1 PTT_DOCKER_BBS_PROFILE=nest MINPTT_SKIP_TSC=1 node scripts/verify-fullstack-bbs.mjs --out-dir artifacts/fullstack-bbs/nest${fullstackSkip}`,
+        reason: 'Nest/rating/docker/fullstack path modified',
+        requires: ['docker', 'chrome'],
+        dockerProfile: 'nest',
+        tier: 'pr',
+      });
+    }
+  }
+
   if (tier !== 'quick' && (clientChanged || nativeIosChanged || nativeAndroidChanged || nativeSharedChanged || storeDceRequired)) {
     addCheck({
       id: 'build-mobile',
@@ -507,10 +606,11 @@ export function analyzeChangeImpact(rawFiles, options = {}) {
   }
 
   if (tier !== 'quick' && storeDceRequired) {
+    const storePattern = 'api\\\\.github\\\\.com|latest-release\\\\.json|AppUpdateHost|MINPTT_NATIVE_SMOKE_';
     addCheck({
       id: 'store-dce',
-      label: 'Play Store & App Store self-update DCE check',
-      cmd: 'MINPTT_SKIP_TSC=1 npm run build:mobile:playstore && ! grep -rqE "api\\.github\\.com|latest-release\\.json|AppUpdateHost" dist && MINPTT_SKIP_TSC=1 npm run build:mobile:appstore && ! grep -rqE "api\\.github\\.com|latest-release\\.json|AppUpdateHost" dist && MINPTT_SKIP_TSC=1 npm run build:mobile',
+      label: 'Play Store & App Store self-update DCE & smoke-leak check',
+      cmd: `MINPTT_SKIP_TSC=1 npm run build:mobile:playstore && ${checkDistBundle(storePattern, 'Play Store self-update/smoke')} && MINPTT_SKIP_TSC=1 npm run build:mobile:appstore && ${checkDistBundle(storePattern, 'App Store self-update/smoke')} && MINPTT_SKIP_TSC=1 npm run build:mobile && ${checkDistBundle('MINPTT_NATIVE_SMOKE_', 'Mobile smoke harness')}`,
       reason: 'update/store/vite/App/workflow modified',
       tier: 'pr',
     });
@@ -530,6 +630,7 @@ export function analyzeChangeImpact(rawFiles, options = {}) {
       label: 'Tier 1 zero-token PNG anomaly & diff triage',
       cmd: 'node scripts/ai-ui-triage.mjs --dir artifacts/ui-verify --telemetry artifacts/ui-verify/telemetry.json --out artifacts/ui-triage --strict',
       reason: 'triage verify:ui screenshots into compact contact sheets',
+      requires: 'chrome',
       tier: 'pr',
     });
   }
@@ -558,6 +659,7 @@ export function analyzeChangeImpact(rawFiles, options = {}) {
       label: 'Tier 1 Android screenshot Skia/blank anomaly scan',
       cmd: 'node scripts/ai-ui-triage.mjs --dir artifacts/verify-android --ignore-top-pct 0.055 --ignore-bottom-pct 0.03 --out artifacts/ui-triage-android --strict',
       reason: 'catch Android WebView Skia tile duplication at 0 vision tokens',
+      requires: 'android',
       tier: 'pr',
     });
   }
@@ -580,6 +682,7 @@ export function analyzeChangeImpact(rawFiles, options = {}) {
       label: 'Tier 1 iOS screenshot anomaly scan',
       cmd: 'node scripts/ai-ui-triage.mjs --dir artifacts/verify-ios --ignore-top-pct 0.06 --ignore-bottom-pct 0.035 --out artifacts/ui-triage-ios --strict',
       reason: 'catch iOS blank/band rendering regressions at 0 vision tokens',
+      requires: 'xcode',
       tier: 'pr',
     });
   }
@@ -588,21 +691,115 @@ export function analyzeChangeImpact(rawFiles, options = {}) {
     addCheck({
       id: 'bbs-docker-classic',
       label: 'Real Docker pttbbs E2E (classic profile)',
-      cmd: "trap 'npm run bbs:docker:down >/dev/null 2>&1 || true' EXIT; npm run bbs:docker:up && npm run test:bbs:docker",
+      cmd: `trap 'npm run bbs:docker:down >/dev/null 2>&1 || true' EXIT; ${dockerStartCmd('classic')} && PTT_DOCKER_BBS_PROFILE=classic npm run test:bbs:docker`,
       reason: 'BBS/composer/terminal/docker/pttbbs path modified',
       requires: 'docker',
+      dockerProfile: 'classic',
       tier: 'pr',
     });
-    if (tier === 'release' || files.some((f) => /nest|Nest|rating|Rating|docker\/pttbbs|verify-fullstack|docker\.integration/.test(f))) {
+    if (includeNest) {
       addCheck({
         id: 'bbs-docker-nest',
         label: 'Real Docker pttbbs E2E (CONFIG_NEST profile)',
-        cmd: "trap 'npm run bbs:docker:down >/dev/null 2>&1 || true' EXIT; npm run bbs:docker:up:nest && npm run test:bbs:docker:nest",
+        cmd: `trap 'npm run bbs:docker:down >/dev/null 2>&1 || true' EXIT; ${dockerStartCmd('nest')} && npm run test:bbs:docker:nest`,
         reason: 'Nest/rating/docker/fullstack path modified',
         requires: 'docker',
+        dockerProfile: 'nest',
         tier: 'pr',
       });
     }
+  }
+
+  if (tier !== 'quick' && dockerWebChanged) {
+    addCheck({
+      id: 'bbs-docker-web',
+      label: 'Real Docker pttbbs + boardd + pttweb E2E (classic)',
+      cmd: `trap 'npm run bbs:docker:down >/dev/null 2>&1 || true' EXIT; ${dockerStartCmd('web')} && PTT_DOCKER_BBS_PROFILE=classic npm run test:bbs:docker:web`,
+      reason: 'pttweb/HTTP parser/polling/docker path modified',
+      requires: 'docker',
+      dockerProfile: 'web',
+      tier: 'pr',
+    });
+  }
+
+  const runAndroidTestSite =
+    tier !== 'quick' &&
+    (tier === 'release' ||
+      nativeTestSiteChanged ||
+      nativeAndroidTestSiteChanged ||
+      ((nativeAndroidChanged || nativeSharedChanged) && (dockerBbsChanged || dockerWebChanged)));
+  if (runAndroidTestSite) {
+    addCheck({
+      id: 'verify-android-docker-web',
+      label: 'Android Emulator test-site E2E (pttbbs + boardd + pttweb)',
+      cmd: `trap 'npm run bbs:docker:down >/dev/null 2>&1 || true' EXIT; rm -rf artifacts/verify-android-docker/web && ${dockerStartCmd('web')} && PTT_DOCKER_BBS_PROFILE=classic MINPTT_SKIP_TSC=1 node scripts/verify-android-emu.mjs --docker-bbs --profile classic --with-web --skip-typecheck --out-dir artifacts/verify-android-docker/web`,
+      reason: 'release gate or native Android bridge + test-site path modified',
+      requires: ['android', 'docker'],
+      dockerProfile: 'web',
+      tier: tier === 'release' ? 'release' : 'pr',
+    });
+    if (includeNest) {
+      addCheck({
+        id: 'verify-android-docker-nest',
+        label: 'Android Emulator test-site E2E (CONFIG_NEST)',
+        cmd: `trap 'npm run bbs:docker:down >/dev/null 2>&1 || true' EXIT; rm -rf artifacts/verify-android-docker/nest && ${dockerStartCmd('nest')} && MINPTT_SKIP_TSC=1 node scripts/verify-android-emu.mjs --docker-bbs --profile nest --skip-typecheck --out-dir artifacts/verify-android-docker/nest`,
+        reason: 'release gate or native Android bridge + CONFIG_NEST path modified',
+        requires: ['android', 'docker'],
+        dockerProfile: 'nest',
+        tier: tier === 'release' ? 'release' : 'pr',
+      });
+    }
+    addCheck({
+      id: 'ui-triage-android-docker',
+      label: 'Tier 1 Android test-site screenshot anomaly scan',
+      cmd: 'node scripts/ai-ui-triage.mjs --dir artifacts/verify-android-docker --ignore-top-pct 0.055 --ignore-bottom-pct 0.03 --out artifacts/ui-triage-android-docker --strict',
+      reason: 'scan Android test-site E2E screenshots for blank/band regressions',
+      requires: ['android', 'docker'],
+      tier: tier === 'release' ? 'release' : 'pr',
+    });
+  }
+
+  const runIosTestSite =
+    tier !== 'quick' &&
+    (tier === 'release' ||
+      nativeTestSiteChanged ||
+      nativeIosTestSiteChanged ||
+      ((nativeIosChanged || nativeSharedChanged) && (dockerBbsChanged || dockerWebChanged)));
+  if (runIosTestSite) {
+    addCheck({
+      id: 'verify-ios-docker-web',
+      label: 'iOS Simulator test-site E2E (pttbbs + boardd + pttweb)',
+      cmd: `trap 'npm run bbs:docker:down >/dev/null 2>&1 || true' EXIT; rm -rf artifacts/verify-ios-docker/web && ${dockerStartCmd('web')} && PTT_DOCKER_BBS_PROFILE=classic MINPTT_SKIP_TSC=1 node scripts/verify-ios-sim.mjs --docker-bbs --profile classic --with-web --skip-typecheck --out-dir artifacts/verify-ios-docker/web`,
+      reason: 'release gate or native iOS bridge + test-site path modified',
+      requires: ['xcode', 'docker'],
+      dockerProfile: 'web',
+      tier: tier === 'release' ? 'release' : 'pr',
+    });
+    if (includeNest) {
+      addCheck({
+        id: 'verify-ios-docker-nest',
+        label: 'iOS Simulator test-site E2E (CONFIG_NEST)',
+        cmd: `trap 'npm run bbs:docker:down >/dev/null 2>&1 || true' EXIT; rm -rf artifacts/verify-ios-docker/nest && ${dockerStartCmd('nest')} && MINPTT_SKIP_TSC=1 node scripts/verify-ios-sim.mjs --docker-bbs --profile nest --skip-typecheck --out-dir artifacts/verify-ios-docker/nest`,
+        reason: 'release gate or native iOS bridge + CONFIG_NEST path modified',
+        requires: ['xcode', 'docker'],
+        dockerProfile: 'nest',
+        tier: tier === 'release' ? 'release' : 'pr',
+      });
+    }
+    addCheck({
+      id: 'ui-triage-ios-docker',
+      label: 'Tier 1 iOS test-site screenshot anomaly scan',
+      cmd: 'node scripts/ai-ui-triage.mjs --dir artifacts/verify-ios-docker --ignore-top-pct 0.06 --ignore-bottom-pct 0.035 --out artifacts/ui-triage-ios-docker --strict',
+      reason: 'scan iOS test-site E2E screenshots for blank/band regressions',
+      requires: ['xcode', 'docker'],
+      tier: tier === 'release' ? 'release' : 'pr',
+    });
+  }
+
+  if (tier === 'release') {
+    humanOnlyNotes.add('Complete independent adversarial review (`.agents/skills/adversarial-review/SKILL.md`) over `<prev-tag>..HEAD` until `0 P0 · 0 P1 · 0 actionable P2`.');
+    humanOnlyNotes.add('Push `main` first and confirm a passing pinned `push`/`workflow_dispatch` `.github/workflows/bbs-e2e.yml` (`profile=all`) run on the exact `HEAD` SHA before pushing the `v*` tag.');
+    humanOnlyNotes.add('Complete TestFlight / Google Play Internal upgrade smoke & manual store console submission (`docs/manual-qa.md`).');
   }
 
   if (nativeHttpsOrSaveImageChanged) {
@@ -628,6 +825,7 @@ export function analyzeChangeImpact(rawFiles, options = {}) {
     },
     bbsChecklistRequired,
     storeDceRequired,
+    dockerFilesChanged,
     manualQaTags: [...manualQaTags].sort(),
     humanOnlyNotes: [...humanOnlyNotes],
   };

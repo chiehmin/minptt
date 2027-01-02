@@ -99,6 +99,145 @@ jobs:
           fi
           exit "$fail"
 
+  require-bbs-e2e:
+    name: Require BBS & pttweb E2E Green
+    if: >-
+      startsWith(github.ref, 'refs/tags/v') ||
+      (github.event_name == 'workflow_dispatch' &&
+       (inputs.appstore_release == true || inputs.playstore_release == true))
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Verify full pinned BBS E2E (classic, nest, fullstack, pttweb) passed for commit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          node <<'EOF'
+          const { GH_TOKEN, REPO, SHA, REF_NAME } = process.env;
+          const headers = {
+            Accept: 'application/vnd.github+json',
+            Authorization: `Bearer ${GH_TOKEN}`,
+            'X-GitHub-Api-Version': '2022-11-28',
+          };
+          const api = async (urlOrPath) => {
+            const url = urlOrPath.startsWith('https://') ? urlOrPath : `https://api.github.com${urlOrPath}`;
+            const res = await fetch(url, { headers, signal: AbortSignal.timeout(15_000) });
+            if (!res.ok) {
+              const err = new Error(`GitHub API ${res.status} on ${url}: ${(await res.text()).slice(0, 300)}`);
+              err.retryable = res.status === 429 || res.status >= 500;
+              throw err;
+            }
+            return { data: await res.json(), link: res.headers.get('link') || '' };
+          };
+          const nextLink = (linkHeader) => {
+            const m = /<([^>]+)>;\s*rel="next"/i.exec(linkHeader);
+            return m && m[1].startsWith('https://api.github.com/') ? m[1] : null;
+          };
+          const fetchAll = async (path, key, maxPages = 10) => {
+            const out = [];
+            let url = path;
+            for (let page = 0; url && page < maxPages; page += 1) {
+              const { data, link } = await api(url);
+              if (Array.isArray(data[key])) out.push(...data[key]);
+              url = nextLink(link);
+            }
+            return out;
+          };
+          const isRetryable = (err) =>
+            Boolean(err?.retryable || err?.name === 'TimeoutError' || err?.name === 'AbortError' || err instanceof TypeError);
+          const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+          const ACTIVE = new Set(['queued', 'in_progress', 'waiting', 'requested', 'pending']);
+          const ELIGIBLE_EVENTS = new Set(['push', 'workflow_dispatch']);
+          const SUITES = ['auth-posts', 'guards-anon', 'interactions', 'fullstack'];
+
+          // Require the 4 split suites per profile (emitted only on same-repo push or
+          // default-pttbbs_ref workflow_dispatch, rejecting custom-ref/fork `(/ all)` runs)
+          // and the default-ref pttweb job (`Real pttweb + boardd E2E (classic)`).
+          const hasFullPinnedMatrix = (jobs) => {
+            const ok = new Set(jobs.filter((j) => j.conclusion === 'success').map((j) => j.name));
+            const hasProfile = (p) => SUITES.every((s) => ok.has(`Real pttbbs E2E (${p} / ${s})`));
+            return hasProfile('classic') && hasProfile('nest') && ok.has('Real pttweb + boardd E2E (classic)');
+          };
+
+          const quotedRef = REF_NAME.replace(/'/g, "'\\''");
+          const rejectedRuns = new Set();
+
+          (async () => {
+            const maxPolls = 36; // up to ~6 min if a run is already queued/in_progress
+            for (let attempt = 0; attempt <= maxPolls; attempt += 1) {
+              let runs;
+              try {
+                runs = await fetchAll(
+                  `/repos/${REPO}/actions/workflows/bbs-e2e.yml/runs?head_sha=${encodeURIComponent(SHA)}&per_page=100`,
+                  'workflow_runs',
+                );
+              } catch (err) {
+                if (isRetryable(err) && attempt < maxPolls) {
+                  console.log(`[poll ${attempt + 1}/${maxPolls}] Transient error checking BBS E2E runs: ${err.message}; retrying in 10s...`);
+                  await sleep(10_000);
+                  continue;
+                }
+                throw err;
+              }
+              // Exclude `schedule` (upstream main drift) and `pull_request` (synthetic merge commit).
+              const eligible = runs.filter((r) => ELIGIBLE_EVENTS.has(r.event));
+              let retryNeeded = false;
+              for (const run of eligible.filter((r) => r.status === 'completed' && r.conclusion === 'success')) {
+                if (rejectedRuns.has(run.id)) continue;
+                let jobs;
+                try {
+                  jobs = await fetchAll(`/repos/${REPO}/actions/runs/${run.id}/jobs?per_page=100`, 'jobs');
+                } catch (err) {
+                  if (isRetryable(err) && attempt < maxPolls) {
+                    console.log(`[poll ${attempt + 1}/${maxPolls}] Transient error fetching jobs for run #${run.run_number}: ${err.message}; retrying in 10s...`);
+                    retryNeeded = true;
+                    break;
+                  }
+                  throw err;
+                }
+                if (hasFullPinnedMatrix(jobs)) {
+                  console.log(`BBS E2E gate satisfied by run #${run.run_number} (${run.html_url}) for ${SHA.slice(0, 12)}.`);
+                  return;
+                }
+                rejectedRuns.add(run.id);
+                console.log(`Skipping partial/custom-ref BBS E2E run #${run.run_number} (${run.html_url}) — missing pinned classic/nest/fullstack/pttweb job(s).`);
+              }
+              if (retryNeeded) {
+                await sleep(10_000);
+                continue;
+              }
+              const active = eligible.filter((r) => ACTIVE.has(r.status));
+              if (active.length > 0 && attempt < maxPolls) {
+                console.log(`[poll ${attempt + 1}/${maxPolls}] Waiting for active BBS E2E run(s): ${active.map((r) => `#${r.run_number}(${r.status})`).join(', ')}`);
+                await sleep(10_000);
+                continue;
+              }
+              if (attempt === 0 && eligible.length === 0) {
+                // Brief grace period when main and a v* tag are pushed back-to-back.
+                console.log(`No eligible BBS E2E run yet for ${SHA.slice(0, 12)}; re-checking in 15s...`);
+                await sleep(15_000);
+                continue;
+              }
+              const summary = eligible.length
+                ? eligible.map((r) => `#${r.run_number}:${r.event}/${r.status}/${r.conclusion || 'pending'}`).join(', ')
+                : 'none';
+              console.error(
+                `::error::Release ref '${REF_NAME}' (${SHA.slice(0, 12)}) requires a passing pinned push/workflow_dispatch BBS E2E run (classic, nest, fullstack, pttweb) on this exact commit. Found: ${summary}. Run: gh workflow run bbs-e2e.yml --ref '${quotedRef}' -f profile=all — wait for success, then re-run failed jobs.`,
+              );
+              process.exit(1);
+            }
+          })().catch((err) => {
+            console.error(`::error::${err.message}`);
+            process.exit(1);
+          });
+          EOF
+
   coverage:
     name: Test Coverage (V8)
     if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
@@ -149,6 +288,8 @@ jobs:
 
   android:
     name: Build Android APK
+    needs: [require-bbs-e2e]
+    if: ${{ !cancelled() && (needs.require-bbs-e2e.result == 'success' || needs.require-bbs-e2e.result == 'skipped') }}
     runs-on: ubuntu-latest
     outputs:
       signing_mode: ${{ steps.sign.outputs.signing_mode }}
@@ -257,6 +398,15 @@ jobs:
         run: |
           # Typecheck is enforced by `verify` (which gates release/nightly/playstore jobs).
           npm run build:mobile
+          test -f dist/index.html
+          rc=0; grep -rqF 'MINPTT_NATIVE_SMOKE_' dist || rc=$?
+          if [ "$rc" -eq 0 ]; then
+            echo "::error::Mobile web bundle leaked smoke harness."
+            exit 1
+          elif [ "$rc" -ne 1 ]; then
+            echo "::error::Mobile web bundle scan failed (grep exit $rc)."
+            exit "$rc"
+          fi
           npm run cap:sync:android
 
       - name: Prepare Android release signing keystore
@@ -352,6 +502,15 @@ jobs:
           MINPTT_SKIP_TSC: "1"
         run: |
           npm run build:mobile:playstore
+          test -f dist/index.html
+          rc=0; grep -rqE 'api\.github\.com|latest-release\.json|AppUpdateHost|MINPTT_NATIVE_SMOKE_' dist || rc=$?
+          if [ "$rc" -eq 0 ]; then
+            echo "::error::Play Store web bundle leaked self-update endpoint or smoke harness."
+            exit 1
+          elif [ "$rc" -ne 1 ]; then
+            echo "::error::Play Store web bundle scan failed (grep exit $rc)."
+            exit "$rc"
+          fi
           npm run cap:sync:android
 
       - name: Build signed Play Store AAB
@@ -455,6 +614,15 @@ jobs:
         run: |
           # Typecheck is enforced by `verify` (which gates release/nightly/appstore jobs).
           npm run build:mobile
+          test -f dist/index.html
+          rc=0; grep -rqF 'MINPTT_NATIVE_SMOKE_' dist || rc=$?
+          if [ "$rc" -eq 0 ]; then
+            echo "::error::Mobile web bundle leaked smoke harness."
+            exit 1
+          elif [ "$rc" -ne 1 ]; then
+            echo "::error::Mobile web bundle scan failed (grep exit $rc)."
+            exit "$rc"
+          fi
           node scripts/sync-version.mjs --ios-only "${IOS_MARKETING_VERSION}" --build-number "${APP_VERSION_CODE}"
           npm run cap:sync:ios
 
@@ -515,7 +683,7 @@ jobs:
 
   ios-appstore:
     name: Build Signed iOS App Store IPA
-    needs: [verify]
+    needs: [verify, require-bbs-e2e]
     if: >-
       (github.event_name == 'workflow_dispatch' &&
        inputs.appstore_release == true &&
@@ -600,7 +768,7 @@ jobs:
     concurrency:
       group: playstore-api-upload
       cancel-in-progress: false
-    needs: [verify, android]
+    needs: [verify, android, require-bbs-e2e]
     if: >-
       (github.event_name == 'workflow_dispatch' &&
        inputs.playstore_release == true &&
@@ -683,7 +851,7 @@ jobs:
     concurrency:
       group: github-release
       cancel-in-progress: false
-    needs: [verify, android, ios]
+    needs: [verify, android, ios, require-bbs-e2e]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:

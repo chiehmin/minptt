@@ -15,7 +15,7 @@ on:
         type: boolean
         default: false
       docker_bbs:
-        description: "Also run Android Emulator E2E directly against an isolated Docker pttbbs container (0 formal PTT hits)"
+        description: "Also run Android Emulator test-site E2E against isolated Docker pttbbs + boardd + pttweb (classic-web) and CONFIG_NEST (0 formal PTT hits)"
         type: boolean
         default: false
 
@@ -104,7 +104,7 @@ jobs:
   android-emu:
     name: Android Emulator Smoke (Offline)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     permissions:
       contents: read
       packages: read
@@ -182,7 +182,8 @@ jobs:
             adb shell settings put global hide_error_dialogs 1 || true
             adb shell settings put secure anr_show_background 0 || true
             node scripts/verify-android-emu.mjs --skip-build --keep-booted
-            test "${RUN_DOCKER_BBS}" != "true" || (trap 'npm run bbs:docker:down || true' EXIT; npm run bbs:docker:up && node scripts/verify-android-emu.mjs --docker-bbs --skip-typecheck --keep-booted --out-dir artifacts/verify-android/docker-classic)
+            test "${RUN_DOCKER_BBS}" != "true" || (trap 'npm run bbs:docker:down || true' EXIT; npm run bbs:docker:up:web && node scripts/verify-android-emu.mjs --docker-bbs --with-web --skip-typecheck --keep-booted --out-dir artifacts/verify-android/docker-web)
+            test "${RUN_DOCKER_BBS}" != "true" || (trap 'npm run bbs:docker:down || true' EXIT; npm run bbs:docker:up:nest && node scripts/verify-android-emu.mjs --docker-bbs --profile nest --skip-typecheck --keep-booted --out-dir artifacts/verify-android/docker-nest)
             test "${RUN_LIVE_HTTP}" != "true" || node scripts/verify-android-emu.mjs --live-http --skip-typecheck --keep-booted --warn-on-ip-block
 
       - name: Tear down Docker pttbbs (if started)

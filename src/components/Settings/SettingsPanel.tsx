@@ -92,7 +92,7 @@ import { SettingsAppearanceSection } from './SettingsAppearanceSection';
 import { SettingsBugReportSheet } from './SettingsBugReportSheet';
 import { SettingsTipJarSection } from './SettingsTipJarSection';
 
-const APP_VERSION = import.meta.env.VITE_APP_VERSION || '0.6.2';
+const APP_VERSION = import.meta.env.VITE_APP_VERSION || '0.6.3';
 
 // Module-level coordination for the Chrome extension optional HTTPS host permission prompt so
 // remounting `SettingsPanel` while a prompt is open stays disabled and stale settlements never

@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 // Captures clean, Apple Guideline 2.3.8 / 2.3.9 compliant (4+ safe) App Store screenshots
-// (iPhone 6.9" 1320x2868 and iPhone Duo 3x outer 1398x2034 / inner 2007x2853) directly from
+// (iPhone 6.9" 1320x2868, iPad 13" 2064x2752, and iPhone Duo 3x outer/inner) directly from
 // the compiled MinPtt iOS app running inside Xcode's iOS Simulator.
 //
 // Usage:
 //   npm run screenshots:ios
+//   npm run screenshots:ios:ipad               # iPad 13" (2064x2752 / 2752x2064)
 //   npm run screenshots:ios:duo-outer          # fold iPhone Duo closed in Xcode Device Hub first
 //   npm run screenshots:ios:duo-inner          # unfold iPhone Duo open in Xcode Device Hub first
 //   node scripts/capture-appstore-screenshots.mjs --skip-build
@@ -24,6 +25,7 @@ const BUNDLE_ID = 'dev.cmwang.minptt';
 export const DEFAULT_DISPLAY_TARGET = 'iphone-6.9';
 
 const PREFERRED_DEVICES = [
+  'iPhone 18 Pro Max',
   'iPhone 17 Pro Max',
   'iPhone 16 Pro Max',
   'iPhone 15 Pro Max',
@@ -76,6 +78,27 @@ export const APPSTORE_DISPLAY_TARGETS = {
     ],
     multiDisplay: true,
     postureHint: 'unfolded (inner main display)',
+  },
+  'ipad-13': {
+    id: 'ipad-13',
+    label: 'iPad 13" (2x)',
+    outDirRel: 'docs/screenshots/appstore/ipad-13',
+    preferredDevices: [
+      'iPad Pro 13-inch (M5)',
+      'iPad Pro 13-inch (M4)',
+      'iPad Air 13-inch (M4)',
+      'iPad Air 13-inch (M3)',
+      'iPad Air 13-inch (M2)',
+    ],
+    expectedSizes: [
+      { width: 2064, height: 2752 },
+      { width: 2752, height: 2064 },
+      { width: 2048, height: 2732 },
+      { width: 2732, height: 2048 },
+    ],
+    logicalSizes: [],
+    multiDisplay: false,
+    postureHint: null,
   },
 };
 
@@ -375,6 +398,7 @@ export function parseArgs(argv) {
     else if (arg === '--help' || arg === '-h') help = true;
     else if (arg === '--duo-outer') targetId = 'iphone-duo-outer';
     else if (arg === '--duo-inner') targetId = 'iphone-duo-inner';
+    else if (arg === '--ipad-13') targetId = 'ipad-13';
     else if (arg === '--target' && i + 1 < argv.length) targetId = argv[++i];
     else if (arg.startsWith('--target=')) targetId = arg.slice('--target='.length);
     else if (arg === '--display' && i + 1 < argv.length) displayArg = argv[++i];
@@ -414,6 +438,7 @@ Options:
   --target <id>           Display target (${Object.keys(APPSTORE_DISPLAY_TARGETS).join(', ')}; default: ${DEFAULT_DISPLAY_TARGET})
   --duo-outer             Shorthand for --target iphone-duo-outer (1398x2034 / 2034x1398)
   --duo-inner             Shorthand for --target iphone-duo-inner (2007x2853 / 2853x2007)
+  --ipad-13               Shorthand for --target ipad-13 (2064x2752 / 2752x2064)
   --display <id>          Explicit \`simctl io screenshot --display\` ID/alias/UUID (multi-display)
   --device <name>         Override Simulator device name
   --only <csv>            Capture only filenames matching comma-separated substrings
@@ -543,7 +568,7 @@ function ensureSimulatorDevice(preferredName, preferredDevices = PREFERRED_DEVIC
   }
 
   throw new Error(
-    `Could not find a matching iPhone Simulator device type in Xcode (tried: ${candidates.join(', ')}).`,
+    `Could not find a matching iOS Simulator device type in Xcode (tried: ${candidates.join(', ')}).`,
   );
 }
 
@@ -871,31 +896,42 @@ async function main() {
   console.log(`Using Simulator: ${sim.name} (${sim.runtime}, UDID=${sim.udid})`);
 
   if (!skipBuild) {
-    console.log('1. Building App Store web bundle (self-update disabled) & syncing iOS...');
-    runCmd('npm', ['run', 'build:mobile:appstore'], { inherit: true });
-    runCmd('npm', ['run', 'cap:sync:ios'], { inherit: true });
-
-    console.log('2. Compiling MinPtt for iOS Simulator...');
-    runCmd(
-      'xcodebuild',
-      [
-        '-project',
-        'ios/App/App.xcodeproj',
-        '-scheme',
-        'App',
-        '-configuration',
-        'Debug',
-        '-sdk',
-        'iphonesimulator',
-        '-destination',
-        `id=${sim.udid}`,
-        '-derivedDataPath',
-        DERIVED_DATA,
-        'CODE_SIGNING_ALLOWED=NO',
-        'build',
-      ],
-      { inherit: true },
+    const swiftpmDir = join(
+      ROOT,
+      'ios/App/App.xcodeproj/project.xcworkspace/xcshareddata/swiftpm',
     );
+    const hadSwiftpmBefore = existsSync(swiftpmDir);
+    try {
+      console.log('1. Building App Store web bundle (self-update disabled) & syncing iOS...');
+      runCmd('npm', ['run', 'build:mobile:appstore'], { inherit: true });
+      runCmd('npm', ['run', 'cap:sync:ios'], { inherit: true });
+
+      console.log('2. Compiling MinPtt for iOS Simulator...');
+      runCmd(
+        'xcodebuild',
+        [
+          '-project',
+          'ios/App/App.xcodeproj',
+          '-scheme',
+          'App',
+          '-configuration',
+          'Debug',
+          '-sdk',
+          'iphonesimulator',
+          '-destination',
+          `id=${sim.udid}`,
+          '-derivedDataPath',
+          DERIVED_DATA,
+          'CODE_SIGNING_ALLOWED=NO',
+          'build',
+        ],
+        { inherit: true },
+      );
+    } finally {
+      if (!hadSwiftpmBefore && existsSync(swiftpmDir)) {
+        rmSync(swiftpmDir, { recursive: true, force: true });
+      }
+    }
   }
 
   const appPath = join(DERIVED_DATA, 'Build/Products/Debug-iphonesimulator/App.app');

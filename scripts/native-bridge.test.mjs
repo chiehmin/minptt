@@ -899,9 +899,28 @@ describe('Native Capacitor bridge plugin registration contracts', () => {
     expect(privacyManifest).toContain('<string>NSPrivacyAccessedAPICategoryUserDefaults</string>');
     expect(privacyManifest).toContain('<string>CA92.1</string>');
 
+    expect(infoPlist).toMatch(/<key>UILaunchStoryboardName<\/key>\s*<string>[^<\s]+<\/string>/);
+    expect(infoPlist).not.toMatch(/<key>UIRequiresFullScreen<\/key>\s*<true\s*\/>/);
+    const ipadOrientationsMatch = infoPlist.match(
+      /<key>UISupportedInterfaceOrientations~ipad<\/key>\s*<array>([\s\S]*?)<\/array>/,
+    );
+    expect(ipadOrientationsMatch, 'missing UISupportedInterfaceOrientations~ipad').toBeTruthy();
+    for (const orientation of [
+      'UIInterfaceOrientationPortrait',
+      'UIInterfaceOrientationPortraitUpsideDown',
+      'UIInterfaceOrientationLandscapeLeft',
+      'UIInterfaceOrientationLandscapeRight',
+    ]) {
+      expect(ipadOrientationsMatch[1]).toContain(`<string>${orientation}</string>`);
+    }
+
     const pbxproj = readFileSync(join(root, 'ios/App/App.xcodeproj/project.pbxproj'), 'utf8');
     expect(pbxproj).toContain('PrivacyInfo.xcprivacy in Resources');
-    expect(pbxproj).toContain('TARGETED_DEVICE_FAMILY = 1;');
+    const deviceFamilyMatches = pbxproj.match(/TARGETED_DEVICE_FAMILY\s*=\s*[^;]+;/g) ?? [];
+    expect(deviceFamilyMatches.length).toBeGreaterThanOrEqual(2);
+    for (const entry of deviceFamilyMatches) {
+      expect(entry).toBe('TARGETED_DEVICE_FAMILY = "1,2";');
+    }
     expect(pbxproj).not.toContain('CODE_SIGN_IDENTITY = "iPhone Developer";');
     expect(pbxproj).toContain('"zh-Hant"');
     const iosSwiftFiles = readdirSync(IOS_APP_DIR).filter((f) => f.endsWith('.swift')).sort();

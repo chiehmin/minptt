@@ -1,12 +1,12 @@
 # MinPtt iOS App Store 上架與送審實戰手冊
 
-本文件記錄 MinPtt（`dev.cmwang.minptt`，首版為 **iPhone Only**）提交至 Apple App Store 所需的開發者帳號設定、建置與上傳流程、App Store Connect 問卷對照表、商店文案、審核員備忘錄（Review Notes）及截圖擷取步驟。
+本文件記錄 MinPtt（`dev.cmwang.minptt`，Universal **iPhone / iPad**）提交至 Apple App Store 所需的開發者帳號設定、建置與上傳流程、App Store Connect 問卷對照表、商店文案、審核員備忘錄（Review Notes）及截圖擷取步驟。
 
 ---
 
 ## 1. 專案內已備妥的合規前置作業
 
-- **iPhone Only 目標**：`ios/App/App.xcodeproj/project.pbxproj` 已設為 `TARGETED_DEVICE_FAMILY = 1`（無須額外準備 iPad 截圖；未來若要開放 iPad 版再改回 `"1,2"`）。此設定同樣支援 **iPhone Duo**（展開內螢幕會自動取得 `.regular` horizontal size class，無須開啟 iPad target），且 CI 以 **Xcode 27.1 / `iphoneos27.1` SDK** 建置。
+- **Universal（iPhone + iPad）目標**：`ios/App/App.xcodeproj/project.pbxproj` 已設為 `TARGETED_DEVICE_FAMILY = "1,2"`（原生支援 iPhone、iPad / iPad mini 全螢幕與多工視窗，以及 **iPhone Duo** 展開內螢幕的 `.regular` horizontal size class），送審時須同時於 App Store Connect 提供 iPhone 6.9" 與 iPad 13" 截圖。CI 以 **Xcode 27.1 / `iphoneos27.1` SDK** 建置。
 - **App Store 建置通道（停用自更新）**：`npm run build:mobile:appstore` 帶入 `VITE_DISTRIBUTION_CHANNEL=appstore`，完全切換為 `noopUpdateProvider`（零 GitHub API 請求），並隱藏更新橫幅與設定頁「檢查更新」區塊（符合 Guideline 2.5.2）。
 - **Privacy Manifest**：`ios/App/App/PrivacyInfo.xcprivacy` 已註冊於 Xcode target Resources，宣告 `NSPrivacyTracking = false` 與非關聯身分之裝置識別碼（`Device ID`，本機隨機安裝識別碼）、產品互動（`Product Interaction`）與粗略位置（`Coarse Location`，Umami Cloud 依連線 IP 推算之國家／地區）。
 - **Info.plist 權限與語系**：
@@ -120,7 +120,7 @@ open ios/App/App.xcodeproj
 - **Name**：`MinPtt`（備案：`MinPtt - 純淨開源 PTT`）
 - **Subtitle**（30 字內）：`零廣告、開源直連的現代 PTT 閱讀器`
 - **Promotional Text**（170 字內）：
-  `免費、零廣告、完全開源的批踢踢實業坊（PTT）iPhone 閱讀器。免登入即可瀏覽熱門文章與看板，支援 iPhone Duo 合蓋單手與展開雙欄閱讀、80 欄 ANSI 看板模式與即時推文。`
+  `免費、零廣告、完全開源的批踢踢實業坊（PTT）iPhone / iPad 閱讀器。免登入即可瀏覽熱門文章與看板，支援 iPhone Duo 合蓋單手與展開雙欄閱讀、iPad 雙欄排版、80 欄 ANSI 看板模式與即時推文。`
 - **Keywords**（100 字元內，逗號分隔；**勿**填入 `iPhone` 等 Apple 商標字以免觸犯規範）：
   `PTT,批踢踢,批踢踢實業坊,BBS,看板,熱門文章,NBA,股板,八卦,開源,無廣告,閱讀器,摺疊,折疊,雙欄,雙螢幕`
 - **Support URL**：`https://cmwang.dev/minptt/support.html`
@@ -134,7 +134,7 @@ open ios/App/App.xcodeproj
   ```
 - **Description**：
   ```text
-  MinPtt 是一款免費、完全無廣告且 MIT 授權開源的批踢踢實業坊（PTT）第三方 iPhone 客戶端，專為流暢閱讀與直覺單手操作設計，並原生適配 iPhone Duo。
+  MinPtt 是一款免費、完全無廣告且 MIT 授權開源的批踢踢實業坊（PTT）第三方 iPhone / iPad 客戶端，專為流暢閱讀與直覺操作設計，並原生適配 iPad 雙欄與 iPhone Duo。
 
   【核心特色】
   • 零伺服器直連與硬體加密：瀏覽直接連線 PTT 官方網站，推文、發文、站內信與我的最愛同步隨需直連 PTT BBS；帳密僅加密存於本機 Apple Keychain，絕不經過開發者伺服器。
@@ -213,13 +213,14 @@ Built with the iOS 27.1+ SDK. MinPtt bridges UITraitCollection.verticalBarEdge a
 
 ---
 
-## 7. 自動擷取 App Store 截圖（iPhone 6.9" 與 iPhone Duo 3×）與 4+ 合規檢查
+## 7. 自動擷取 App Store 截圖（iPhone 6.9"、iPad 13" 與 iPhone Duo 3×）與 4+ 合規檢查
 
 ### 7.1 支援的顯示規格
 
 | Target ID | 裝置 / 螢幕 | 規定解析度（無 Alpha 通道） | 輸出目錄 | 備註 |
 | :--- | :--- | :--- | :--- | :--- |
 | `iphone-6.9` | iPhone 6.9"（Dynamic Island） | `1320×2868`（相容 `1290×2796` 等） | `docs/screenshots/appstore/iphone-6.9/` | 必填欄位（Media Manager 標示為 *iPhone with Dynamic Island (medium display)*） |
+| `ipad-13` | iPad 13"（2×） | 直向 `2064×2752` ／ 橫向 `2752×2064`（相容 `2048×2732` ／ `2732×2048`） | `docs/screenshots/appstore/ipad-13/` | 必填欄位（Universal `"1,2"` 必附 iPad 13" 截圖） |
 | `iphone-duo-outer` | iPhone Duo 外螢幕（合蓋 5.4"） | 直向 `1398×2034` ／ 橫向 `2034×1398` | `docs/screenshots/appstore/iphone-duo-outer/` | 3× 實機尺寸（勿直接拿官網 2× `932×1356` 圖上傳） |
 | `iphone-duo-inner` | iPhone Duo 內螢幕（展開 7.6"） | 直向 `2007×2853` ／ 橫向 `2853×2007` | `docs/screenshots/appstore/iphone-duo-inner/` | 3× 實機尺寸（勿直接拿官網 2× `1902×1338` 圖上傳） |
 
@@ -228,10 +229,11 @@ Built with the iOS 27.1+ SDK. MinPtt bridges UITraitCollection.verticalBarEdge a
 
 ### 7.2 擷取指令
 
-#### 標準 iPhone 6.9"
+#### 標準 iPhone 6.9" 與 iPad 13"
 
 ```bash
 npm run screenshots:ios
+npm run screenshots:ios:ipad
 ```
 
 #### iPhone Duo 3×（外螢幕 ＋ 內螢幕）
@@ -258,7 +260,7 @@ npm run screenshots:ios:duo-inner
 1. **禁止出現 18+ 橫幅或 18+ 看板**：畫面上不得出現 `已略過 ... 18+ 看板`、`滿 18 歲並納入` 提示條，亦不得出現 `Gossiping`、`C_Chat`、`HatePolitics`、`Sex`、`Beauty` 等 18+ 看板。
 2. **禁止出現軍事、戰爭、暴力、犯罪或重大政治爭議新聞**：`scripts/capture-appstore-screenshots.mjs` 預設排除 `Stock`（常出現軍事／地緣政治即時新聞）並對候選看板標題與內文執行 `isScreenshotSafeTitle` / `isScreenshotSafeContent` 前置過濾；如遇突發新聞仍須人工複檢。
 3. **禁止出現粗話、不雅手勢／用語或大量刪文／水桶公告**：避免 `(本文已被移除)`、`比中指`、髒話或版務懲處公告出現在截圖可見範圍內，必要時自動切換至乾淨看板或常綠範例文章（`NBA/M.1798265140.A.C62`、`Soft_Job/M.1797814677.A.688`）。
-4. **檔案格式規範**：每張皆須為不透明 PNG（`hasAlpha: no`）、精準符合上方目標解析度（`1320×2868`、`1398×2034`/`2034×1398` 或 `2007×2853`/`2853×2007`）、完整載入無骨架／錯誤提示，且狀態列為乾淨 `9:41`。
+4. **檔案格式規範**：每張皆須為不透明 PNG（`hasAlpha: no`）、精準符合上方目標解析度（`1320×2868`、`2064×2752`/`2752×2064` 相容 `2048×2732`/`2732×2048`、`1398×2034`/`2034×1398` 或 `2007×2853`/`2853×2007`）、完整載入無骨架／錯誤提示，且狀態列為乾淨 `9:41`。
 
 ---
 

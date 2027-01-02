@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   APPSTORE_DISPLAY_TARGETS,
@@ -142,7 +145,8 @@ describe('findReusableSimulatorDevice (avoids duplicate App Store simulators)', 
     };
     const stock18 = { udid: 'stock-18pm', name: 'iPhone 18 Pro Max', isAvailable: true, state: 'Shutdown' };
     expect(findReusableSimulatorDevice([managed17, stock17], null)).toBe(stock17);
-    expect(findReusableSimulatorDevice([managed17, stock17, stock18], 'iPhone 18 Pro Max')).toBe(stock18);
+    expect(findReusableSimulatorDevice([managed17, stock17, stock18], null)).toBe(stock18);
+    expect(findReusableSimulatorDevice([managed17, stock17, stock18], 'iPhone 17 Pro Max')).toBe(stock17);
     expect(findReusableSimulatorDevice([managed17, stock17], managed17.name)).toBe(managed17);
   });
 
@@ -190,6 +194,22 @@ describe('iPhone Duo & multi-display App Store screenshot targets', () => {
 
     expect(resolveDisplayTarget().id).toBe('iphone-6.9');
     expect(APPSTORE_DISPLAY_TARGETS['iphone-6.9'].multiDisplay).toBe(false);
+
+    const ipad = resolveDisplayTarget('ipad-13');
+    expect(ipad.outDirRel).toBe('docs/screenshots/appstore/ipad-13');
+    expect(ipad.multiDisplay).toBe(false);
+    expect(ipad.preferredDevices[0]).toBe('iPad Pro 13-inch (M5)');
+    expect(ipad.preferredDevices).toContain('iPad Air 13-inch (M3)');
+    expect(isExpectedScreenshotSize({ width: 2064, height: 2752 }, ipad)).toBe(true);
+    expect(isExpectedScreenshotSize({ width: 2752, height: 2064 }, ipad)).toBe(true);
+    expect(isExpectedScreenshotSize({ width: 2048, height: 2732 }, ipad)).toBe(true);
+    expect(isExpectedScreenshotSize({ width: 2732, height: 2048 }, ipad)).toBe(true);
+    expect(isExpectedScreenshotSize({ width: 1320, height: 2868 }, ipad)).toBe(false);
+
+    const stockIpadPro = { udid: 'ipad-m5', name: 'iPad Pro 13-inch (M5)', isAvailable: true, state: 'Shutdown' };
+    const stockIpadAir = { udid: 'ipad-m3', name: 'iPad Air 13-inch (M3)', isAvailable: true, state: 'Shutdown' };
+    expect(findReusableSimulatorDevice([stockIpadAir, stockIpadPro], null, ipad.preferredDevices)).toBe(stockIpadPro);
+    expect(findReusableSimulatorDevice([stockIpadAir], null, ipad.preferredDevices)).toBe(stockIpadAir);
     expect(() => resolveDisplayTarget('unknown-device')).toThrow(/Unknown App Store display target/);
   });
 
@@ -210,6 +230,10 @@ describe('iPhone Duo & multi-display App Store screenshot targets', () => {
       targetId: 'iphone-duo-inner',
       skipBuild: true,
       displayArg: 'primary-1',
+    });
+    expect(parseArgs(['--ipad-13', '--skip-build'])).toMatchObject({
+      targetId: 'ipad-13',
+      skipBuild: true,
     });
     expect(parseArgs(['--target', 'iphone-duo-inner', '--only=01,04', '--list-targets'])).toMatchObject({
       targetId: 'iphone-duo-inner',
@@ -265,6 +289,17 @@ Display:
     );
     expect(selectSimulatorDisplayArg('iphone-duo-inner', nameOnlyEnum)).toBe(
       'BBBBBBBB-BBBB-BBBB-BBBB-BBBBBBBBBBBB',
+    );
+  });
+
+  it('removes stray Xcode swiftpm directory in a finally block after building', () => {
+    const src = readFileSync(
+      join(dirname(fileURLToPath(import.meta.url)), 'capture-appstore-screenshots.mjs'),
+      'utf8',
+    );
+    expect(src).toContain('ios/App/App.xcodeproj/project.xcworkspace/xcshareddata/swiftpm');
+    expect(src).toMatch(
+      /const hadSwiftpmBefore = existsSync\(swiftpmDir\);\s*try\s*\{[\s\S]*?['"]cap:sync:ios['"][\s\S]*?['"]xcodebuild['"][\s\S]*?\}\s*finally\s*\{\s*if\s*\(!hadSwiftpmBefore\s*&&\s*existsSync\(swiftpmDir\)\)\s*\{\s*rmSync\(swiftpmDir,\s*\{\s*recursive:\s*true,\s*force:\s*true\s*\}\);/,
     );
   });
 });
